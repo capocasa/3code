@@ -280,3 +280,24 @@ suite "library: AgentSession":
       expect AgentError:
         discard s2.prompt("")
       s2.close()
+
+      # allow-empty-prompt = off: the empty prompt raises even with a
+      # conversation to continue. Same fixture: the lock path nests per
+      # isolateEnv call and another top-level root pushes a path
+      # component past NAME_MAX.
+      writeFile(root / "run" / "stub_responses.json", $(%*[
+        {"content": "first reply"}
+      ]))
+      putEnv("THREECODE_STUB_RESPONSES",
+        root / "run" / "stub_responses.json")
+      resetStubResponses()
+      let saved = allowEmptyPromptEnabled
+      allowEmptyPromptEnabled = false
+      defer: allowEmptyPromptEnabled = saved
+      let s3 = initAgentSession(AgentOptions(cwd: root / "fresh",
+                                             experimental: true))
+      check s3.prompt("go") == "first reply"
+      # The gesture is off: the empty prompt raises instead of continuing.
+      expect AgentError:
+        discard s3.prompt("")
+      s3.close()

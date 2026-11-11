@@ -335,7 +335,7 @@ nimble install https://github.com/capocasa/3code</pre></p>
 <tr><td>Ctrl+D</td><td>exit</td></tr>
 </table><p>If you forget one, <tt class="docutils literal"><span class="pre">:help</span></tt> prints the keys in effect. The full table, kill ring and all, lives in the <a class="reference external" href="reference.html#key-bindings">reference</a>.</p>
 <p>Pasting behaves the way you want: a multi-line paste stays one draft instead of submitting on the first embedded newline, so you can paste a code block, edit it, and submit with Enter. <tt class="docutils literal"><span class="pre">:!</span></tt> and <tt class="docutils literal"><span class="pre">@file</span></tt> prefixes still work inside a pasted draft.</p>
-<p>An empty prompt is a real gesture: press Enter with nothing typed and the ongoing session continues — a turn runs on the conversation exactly as it stands, no user message appended. It is the cheap way to say &quot;keep going&quot; after a turn you want more of. On a fresh session with no turns yet it does nothing. <tt class="docutils literal"><span class="pre">allow-empty-prompt = off</span></tt> in <tt class="docutils literal"><span class="pre">[settings]</span></tt> turns the gesture off (it is on by default).</p>
+<p>An empty prompt is a real gesture: press Enter with nothing typed and the ongoing session continues — a turn runs on the conversation exactly as it stands, no user message appended. It is the cheap way to say &quot;keep going&quot; after a turn you want more of. On a fresh session with no turns yet it does nothing. The same gesture exists on the embedding surfaces: an empty library prompt, ACP <tt class="docutils literal"><span class="pre">session/prompt</span></tt> with an empty array, or an empty HTTP <tt class="docutils literal"><span class="pre">POST /prompt</span></tt> body all continue the turn. <tt class="docutils literal"><span class="pre">allow-empty-prompt = off</span></tt> in <tt class="docutils literal"><span class="pre">[settings]</span></tt> turns the gesture off (it is on by default) and restores the old reject behavior on every surface: the terminal prompt ignores Enter, the library raises <tt class="docutils literal"><span class="pre">AgentError</span></tt>, ACP answers invalid params, HTTP answers 400.</p>
 <p>The defaults are the same readline-style Ctrl keys everywhere, including macOS. If you want the Mac editing keys instead, bind the <tt class="docutils literal"><span class="pre">Cmd</span></tt> names in the config; they arrive through the kitty keyboard protocol (kitty, Ghostty, iTerm2, WezTerm, foot, Warp), which 3code enables automatically where available:</p>
 <p><pre class="listing">[shortcuts]
 edit-in-editor   = AltE CmdE CtrlX&gt;CtrlE
@@ -910,7 +910,7 @@ Arguments: --acp</pre></p>
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-11-11 09:42:33 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-11-11 13:55:16 UTC</small>
       </div>
     </div>
   </div>

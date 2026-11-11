@@ -309,9 +309,12 @@ proc prompt*(s: AgentSession; text: string): string =
   ## as they stand, appending no user message, the embedder's way to say
   ## "keep going" (e.g. after a cancelled turn). Events stream to `onEvent`
   ## as they happen. Raises `AgentError` on turn failure, or on an empty
-  ## prompt with no conversation to continue yet; the session stays valid
+  ## prompt (always with `allow-empty-prompt = off`, otherwise only with
+  ## no conversation to continue yet); the session stays valid
   ## and saved.
   if text.strip.len == 0:
+    if not allowEmptyPromptEnabled:
+      raise newException(AgentError, "empty prompt")
     if s.messages.len <= 1:
       raise newException(AgentError,
         "empty prompt: no conversation to continue yet")

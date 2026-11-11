@@ -353,3 +353,21 @@ suite "acp frontend":
       check userText == "begin"
       check "first reply." in agentText
       check "continued without a prompt." in agentText
+
+  test "allow-empty-prompt = off restores the empty-prompt error":
+    let root = newFixture("acp_empty_off")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    writeFile(root / "xdg" / "3code" / "config",
+      readFile(root / "xdg" / "3code" / "config").replace(
+        "sandbox = off\n", "sandbox = off\nallow-empty-prompt = off\n"))
+    let s = spawnAcp(stub, root, root / "run" / "unused.json")
+    s.send(frame(1, "initialize", %*{"protocolVersion": 1}))
+    discard s.waitFor(1)
+    s.send(frame(2, "session/new", %*{"cwd": root / "proj"}))
+    let sid = s.waitFor(2){"result"}{"sessionId"}.getStr
+    s.send(frame(3, "session/prompt", %*{"sessionId": sid, "prompt": []}))
+    let err = s.waitFor(3)
+    check err{"error"}{"code"}.getInt == -32602
+    check "empty prompt" in err{"error"}{"message"}.getStr
+    check closeAcp(s) == 0
