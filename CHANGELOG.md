@@ -1,5 +1,22 @@
 Changelog
 
+Unreleased
+
+- **`:sandbox on|off` is a per-directory setting.** The toggle used to
+  rewrite the global `[settings] sandbox` line in the user config, so
+  turning the sandbox off in one project silently disarmed it everywhere
+  else. It now writes the switch into the current directory's own
+  settings store (`.3code/config`, or its twin under
+  `~/.config/3code/dirs/` in user mode), where it cascades exactly like
+  every other store setting: nearest store wins, the user-config value
+  is the floor, and other directories are untouched. The global value
+  is set by hand in `~/.config/3code/config` as before. The security
+  rule is unchanged: in project mode an off cannot weaken an enabled
+  sandbox, so `:sandbox off` there stays a session-local choice (the
+  command says so) instead of planting a store line the next launch
+  would ignore. (`tests/config/test_dirsettings.nim`,
+  `tests/tty/test_tty_functional.nim`)
+
 0.9.0  raw fenced networking on Linux and Windows, Ctrl+5 live shell viewport,
        cancel keys honor the draft, plugin ABI and aside fixes
 

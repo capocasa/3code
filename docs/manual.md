@@ -2050,9 +2050,13 @@ rule would silently change what falls under it (the last matching rule wins).
 
 `:sandbox off` disables filesystem and network enforcement for the session,
 live: the fence lifts (ask approvals included) and the wall proxy stops. The
-setting is stored as `sandbox = off` in `[settings]`. `:sandbox on` restores
-enforcement just as live: the running session arms with the same steps a
-launch uses, so bash and the file tools fence immediately. Bare `:sandbox`
+setting is stored as `sandbox = off` in the `[settings]` of the current
+directory's own settings store — never in your user config, and never in any
+other directory's — so the choice follows the directory the way `:provider`
+does, and the global value in `~/.config/3code/config` (set it there by hand)
+stays the floor every other directory falls back to. `:sandbox on` restores
+enforcement just as live and the same way: the running session arms with the
+same steps a launch uses, so bash and the file tools fence immediately. Bare `:sandbox`
 prints the state line (off, armed with the governing policy file, or on but
 not yet armed) and then the rules; `:sandbox show` is the same dump spelled
 out. A command
@@ -2093,9 +2097,10 @@ disables the sandbox for that directory only. The user-owned alternatives,
 all of which work exactly as written:
 
 - globally: `sandbox = off` in `[settings]` of `~/.config/3code/config`
-  (`:sandbox off` writes this), or the one-shot `--no-sandbox` flag;
+  (set it there by hand), or the one-shot `--no-sandbox` flag;
 - per directory: `dirconfig = "user"` plus `sandbox = off` in that
-  directory's store under the config root.
+  directory's store under the config root — which is exactly where
+  `:sandbox off` writes it.
 
 Your own files are also the ones the model must not edit: the user config
 and, under `dirconfig = "user"`, the store configs the session reads are
