@@ -2,6 +2,38 @@ Changelog
 
 Unreleased
 
+- **A sent ask answer never comes back as preloaded prompt text.**
+  Answering an ask with Ctrl-1/2/4 while the answer itself (`:a`, `:d`,
+  `:f`) sat typed in the buffer used to stash that line as a prefill:
+  it reappeared in the next prompt of the same session and, via the
+  teardown draft flush, preloaded a new session's startup - a decision
+  already sent, waiting to be sent again. The key answer now drops an
+  answer-shaped buffer entirely and clears the draft sidecar, so a
+  sent answer is never preloaded in-session or at startup.
+  (`tests/tty/test_ask_answer_no_preload.nim`,
+  `tests/core/test_sandbox_ask.nim`)
+
+- **The sandbox ask card is a permission request, and the answers are
+  direct.** The one-line ":a to allow <path>, :d or wait Ns to deny"
+  card is now a "Sandbox permission request:" block listing the three
+  answers with their keys - Ctrl-1 `:a` allow the path, Ctrl-2 `:f`
+  allow its directory, Ctrl-4 `:d` deny - with the deadline counting
+  down on the deny row. `:f` is the typed shorthand for the directory
+  grant (`:allow-dir` stays as the spelled-out form). The Ctrl keys no
+  longer ride a typed command: the press posts the decision straight to
+  the waiting gate, so nothing is inserted, queued, or echoed (no
+  `❯ :allow` row), and the stashed draft survives as before. The
+  single-rule receipt (`▤ sandbox allow ...`) lost its -/+ diff rows;
+  the diff display stays `:sandbox edit`'s alone. And an allow under a
+  directory ask rule now lands on the ask root itself: the kernel mask
+  a directory ask plants outlives any subpath allow, so the file-scoped
+  grant used to persist while the retry was denied anyway - permission
+  chosen, write still denied. The root grant is the narrowest rule that
+  actually lifts the fence (the `ask /` default floor is exempt); the
+  receipt, resolution line and `[sandbox ask: ...]` marker name the
+  rule actually written. (`tests/core/test_sandbox_ask.nim`,
+  `tests/tty/test_sandbox_ask_prompt.nim`)
+
 - **`:sandbox on|off` is a per-directory setting.** The toggle used to
   rewrite the global `[settings] sandbox` line in the user config, so
   turning the sandbox off in one project silently disarmed it everywhere

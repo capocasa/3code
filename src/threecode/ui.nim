@@ -32,7 +32,7 @@ const CommandNames* = @[":help", ":tokens", ":clear", ":goal"] & CyberCommandNam
                       ":provider", ":reasoning", ":streaming", ":notify", ":tab-title", ":prompt",
                       ":verifier",
                       ":show", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
-                      ":version", ":sandbox", ":sb", ":a", ":d", ":allow", ":allow-dir",
+                      ":version", ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir",
                       ":deny", ":retry", ":private",
                       ":quit", ":exit"] & ComputerCommandNames
 
@@ -183,7 +183,7 @@ proc classifyCommand*(cmd: string): CommandKind =
     # verbs append to the sandbox file and reload, so they mutate.
     if parts.len == 0 or (parts.len == 1 and parts[0] == "show"): ckSafeImmediate
     else: ckMutating
-  of ":a", ":d", ":allow", ":allow-dir", ":deny":
+  of ":a", ":f", ":d", ":allow", ":allow-dir", ":deny":
     # Ask-answer shorthands for `:sandbox allow|deny @d`: policy writes
     # plus a model message, so they queue behind a turn like the verbs
     # they expand to - except while an ask is armed, where the command
@@ -2781,7 +2781,7 @@ proc askAnswerOf*(cmd: string): char =
   case canon
   of ":a", ":allow":
     if arg.len == 0: 'a' else: '\0'
-  of ":allow-dir":
+  of ":f", ":allow-dir":
     # 'A': allow the directory component; the waiting gate widens the
     # grant to the parent dir (basename shaved when the ask names a file).
     if arg.len == 0: 'A' else: '\0'
@@ -3117,12 +3117,12 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
         ok = false
         respErr "unknown :sandbox verb: " & verb &
           "  (show, on, off, allow, readonly, deny, ask, edit)"
-    of ":a", ":d", ":allow", ":allow-dir", ":deny":
-      # `:a`/`:allow` is `:sandbox allow @d`, `:d`/`:deny` the deny
-      # twin - the last path an ask requested; an explicit path stands
-      # in for @d. `:allow-dir` allows the path's directory instead:
-      # the basename is shaved when the path names a file.
-      if name == ":allow-dir":
+    of ":a", ":f", ":d", ":allow", ":allow-dir", ":deny":
+      # `:a`/`:allow` is `:sandbox allow @d`, `:f`/`:allow-dir` allows
+      # the path's directory (basename shaved when the path names a
+      # file), `:d`/`:deny` the deny twin - the last path an ask
+      # requested; an explicit path stands in for @d.
+      if name in [":f", ":allow-dir"]:
         let raw = if arg.len > 0: arg else: sandbox.lastAskDisplayPath()
         if raw.len == 0:
           ok = false

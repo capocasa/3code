@@ -91,7 +91,8 @@ policy and its ask answers, or the turn's own conduct (`:streaming`,
 | `:tab-title` | show tab-title mode |
 | `:tab-title on/off` | toggle the brand + spinner glyph in the terminal tab (same mid-turn rule as `:notify`) |
 | `:allow [P]` / `:deny [P]` | spelled-out forms of `:a`/`:d`: allow/deny P (bare: `@d`, the path the waiting ask named) |
-| `:allow-dir [P]` | allow P's directory (basename shaved when P names a file); the bare form answers the waiting ask with the directory grant |
+| `:f [P]` | allow P's directory (basename shaved when P names a file); the bare form answers the waiting ask with the directory grant |
+| `:allow-dir [P]` | the spelled-out form of `:f` |
 | `:retry` | send the current state as a request, like Enter on an empty prompt |
 | `:retry list` | show patient-retry mode |
 | `:retry on/off` | toggle patient retry of 429/5xx/network errors |
@@ -153,8 +154,8 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts |
 | Ctrl+9 | send the current state as a request, like Enter on an empty prompt; the `retry` shortcut, distinct on kitty-protocol terminals only (legacy terminals type the digit) |
 | Ctrl+5 | expand/collapse the running shell viewport to a bit less than the terminal height; the `expand-shell` shortcut (kitty-protocol terminals, inert when nothing streams) |
-| Ctrl+1 | answer the waiting sandbox ask with `:allow` (kitty-protocol terminals; inert elsewhere, typed commands remain) |
-| Ctrl+2 | answer it with `:allow-dir` (same reachability) |
+| Ctrl+1 | answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals; inert elsewhere) - the decision is posted to the gate, nothing is typed or echoed |
+| Ctrl+2 | answer it with the directory grant (`:f`) (same reachability) |
 | Ctrl+4 | answer it with `:deny` (same reachability) |
 | Alt+P / Alt+N | history search completed at Enter |
 | Alt+< / Alt+> | jump to the oldest entry / back to the draft |

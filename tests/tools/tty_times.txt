@@ -5,6 +5,7 @@
 # shards with these; a missing stem costs balance, never a run. Refresh
 # from the [run i/n] lines of a full run when the suite changes shape.
 test_429_typing_during_backoff 6.7
+test_ask_answer_no_preload 12.0
 test_broken_stdout_exit 0.7
 test_btw_async 5.0
 test_clear_follow_prompt 2.9

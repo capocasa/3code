@@ -1003,6 +1003,9 @@ var
   ## the `:a`/`:d` expansion, the canonical form is what a grant writes.
   ## Set when the ask card renders; it survives the ask (a timed-out
   ## deny can be redeemed at the idle prompt later).
+  lastGrantDisplay: string
+  ## The display path the last ask grant actually wrote (a widened
+  ## grant names the ask root, not the answer's literal target).
 
 proc noteAskRequested*(rawPath: string) =
   lastAskDisplay = askPathDisplay(rawPath)
@@ -1011,6 +1014,8 @@ proc noteAskRequested*(rawPath: string) =
 proc lastAskDisplayPath*(): string = lastAskDisplay
 
 proc lastAskTargetPath*(): string = lastAskTarget
+
+proc lastGrantDisplayPath*(): string = lastGrantDisplay
 
 proc dirComponent*(p: string): string =
   ## `:allow-dir`'s grant path: an existing directory stays itself,
@@ -1084,12 +1089,31 @@ proc grantAskAccess*(target: string; access: AccessKind): bool =
     if not ensureRepoPolicy(getCurrentDir()): return false
     f = repoPolicyPath(getCurrentDir())
   let resolved = resolveRawPath(target)
-  let exact = resolved.len > 0 and askRuleRoot(resolved) == resolved
+  let root = if resolved.len > 0: askRuleRoot(resolved) else: ""
+  let exact = resolved.len > 0 and root == resolved
+  # An allow under a directory ask rule must land on the root itself:
+  # on Linux the ask DIRECTORY is enforced with a mount mask over the
+  # whole subtree and no subpath allow pierces it, so the narrowed
+  # grant persists but the retry is denied anyway - permission chosen,
+  # write still denied. The root is the narrowest grant that lifts the
+  # fence, so an allow whose target sits strictly inside the ask root
+  # widens to the root (the deny answer keeps its file scope: a hard
+  # file deny needs no fence to lift). The `ask /` default floor is
+  # exempt: it is a catch-all, not a planted mask, and widening to /
+  # would grant the machine.
+  var grantPath = target
+  if not exact and access == akWritable and root.len > 1 and
+      dirExists(root):  # root.len > 1: never widen past the `ask /` floor
+    grantPath = root
   let before = policyLinesOf(f)
   result =
     if exact: appendRule(f, target, access)
-    else: sandwall.appendRule(f, target, access, getCurrentDir())
+    else: sandwall.appendRule(f, grantPath, access, getCurrentDir())
   if result:
+    # The path the rule actually landed on: a widened grant names the
+    # ask root, and the receipt/marker must match the file, not the
+    # answer's literal target.
+    lastGrantDisplay = askPathDisplay(if exact: target else: grantPath)
     noteRuleChange(before, policyLinesOf(f))
     current = loadPolicy(getCurrentDir())
     when defined(posix):

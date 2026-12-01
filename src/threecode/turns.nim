@@ -585,17 +585,20 @@ proc commitSandboxChangeItem(verb, path: string) =
   ## phrase, diff. Committed below the live viewport the card rides, so
   ## it outlives the fold; the ask's own resolution line re-pushes the
   ## viewport right after, the same order a live-follow line takes.
-  commitTranscriptBytes(sandboxChangeBytes(verb, path, sandbox.lastRuleDiff),
+  # No diff rows on a single-rule receipt: the phrase IS the receipt,
+  # and the rule it wrote is redundant with it. The diff display is
+  # `:sandbox edit`'s alone.
+  commitTranscriptBytes(sandboxChangeBytes(verb, path, (@[], @[])),
     true)
 
 proc askGateDecide(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retryNoun: string): tuple[fired: bool, granted: bool, marker: string] =
-  ## The interactive half of the sandbox ask gate: render the one-line
-  ## question (`:a to allow <path>, :d or wait <N>s to deny`), count the
-  ## deadline down on it, and wait for the answer - a submitted `:a`/`:d`
-  ## the input-thread command hook posts to the gate, or the timeout,
-  ## which denies too. Allow persists an allow rule via
+  ## The interactive half of the sandbox ask gate: render the key card
+  ## (Ctrl-1 `:a` allow the path, Ctrl-2 `:f` allow its directory,
+  ## Ctrl-4 `:d` deny), count the deadline down on the deny row, and wait
+  ## for the answer - a submitted `:a`/`:f`/`:d` or a Ctrl-1/2/4 press
+  ## posted straight to the gate, or the timeout, which denies too. Allow persists an allow rule via
   ## sandbox.grantAskAllow; deny (explicit or timeout) persists an
   ## explicit deny rule via sandbox.grantAskDeny; both flip an ask rule
   ## that names the target exactly in place. No retry runs here:
@@ -621,8 +624,14 @@ proc askGateDecide(deniedPath: string; cmd: string;
   if cmd.len > 0:
     renderLine("? " & cmd)
     renderLine("")
+  let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
-    ":a to allow " & shown & ", :d or wait " & $remainS & "s to deny"
+    "Ctrl-4  :d      deny " & shown & "  (auto-deny in " & $remainS & "s)"
+  renderLine("")
+  renderLine("Sandbox permission request:")
+  renderLine("")
+  renderLine("Ctrl-1  :a      allow " & shown)
+  renderLine("Ctrl-2  :f      allow " & dirShown)
   renderLine(askLine(askTimeoutMs() div 1000))
   let key =
     if armed:
@@ -640,10 +649,12 @@ proc askGateDecide(deniedPath: string; cmd: string;
     let allowTarget = if key == 'a': target else: sandbox.dirComponent(target)
     if sandbox.grantAskAllow(allowTarget):
       granted = true
-      commitSandboxChangeItem("allow", shown)
-      renderLine("· allowed " & sandbox.askPathDisplay(allowTarget) &
-        " - retrying")
-      marker = "sandbox allow " & sandbox.askPathDisplay(allowTarget) &
+      # The grant may widen to the ask root; the receipt, the
+      # resolution line and the marker name the rule actually written.
+      let grantedShown = sandbox.lastGrantDisplayPath()
+      commitSandboxChangeItem("allow", grantedShown)
+      renderLine("· allowed " & grantedShown & " - retrying")
+      marker = "sandbox allow " & grantedShown &
         "; " & retryNoun & " retried"
     else:
       renderLine("· policy update failed; not retried")

@@ -2,8 +2,9 @@ discard """
   ## The ask gate's answers are submitted commands on a real tty (posix
   ## PTY or Windows ConPTY): typing stays in the editor while an ask
   ## waits, and `:a` / `:d` submitted mid-turn answer it. The card is
-  ## one line - ":a to allow <path>, :d or wait Ns to deny" - with the
-  ## deadline counting down on it; allow and deny (explicit or timeout)
+  ## a "Sandbox permission request:" card (Ctrl-1 :a allow the path,
+  ## Ctrl-2 :f allow its directory, Ctrl-4 :d deny) with the deadline
+  ## counting down on the deny row; allow and deny (explicit or timeout)
   ## both persist a rule, flipping an identical ask rule in place, and
   ## the `[sandbox ask: ...]` marker in the tool output records the
   ## decision for the model. The stub binary normally skips sandbox
@@ -284,22 +285,20 @@ suite "sandbox ask prompt":
       runShellCmd(tty, "echo granted > vault/out.txt")
 
       tty.expectInHistory "? echo granted > vault/out.txt", 30_000
-      tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+      tty.expectInHistory "Sandbox permission request:", 30_000
+      tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
       tty.answerAsk ":a"
-      tty.expectInHistory "allowed ./vault/out.txt - retrying", 30_000
+      tty.expectInHistory "allowed ./vault - retrying", 30_000
       # The sandboxed rerun spawns via CreateProcessWithLogonW, which
-      # Defender/SmartScreen can stall for minutes on a cold
-      # runner; 90s waits failed CI (2026-12).
-      tty.expectInHistory "[sandbox ask: sandbox allow ./vault/out.txt; command retried]", 240_000
-      # The ask rule covers more than the denied file: changing it would
-      # rewrite a rule the user aimed at other paths, so the allow lands
-      # after every existing rule instead (last-match-wins puts it above
-      # the ask rule for this file only). Whether the bash retry then
-      # lands is backend business (the Linux mount mask survives a
-      # subpath allow); this leg pins the policy file shape and marker.
+      # Defender/SmartScreen can stall well past 30s on a cold runner.
+      tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]", 240_000
+      # An allow under a directory ask lands on the ask root itself:
+      # the Linux mount mask over the ask DIRECTORY outlives any
+      # subpath allow, so the root grant is the narrowest one that
+      # actually lifts the fence for the retry. This leg pins the
+      # policy file shape and marker.
       check policyLines(root) ==
-        @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-          "allow ./vault/out.txt"]
+        @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
       tty.expect "\u276f"
       echo "  PASS: :a allows and retries"
 
@@ -317,7 +316,8 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "echo nope > vault/out.txt")
 
-      tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+      tty.expectInHistory "Sandbox permission request:", 30_000
+      tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
       tty.answerAsk ":d"
       tty.expectInHistory "denied; not retried", 30_000
       tty.expectInHistory "[sandbox ask: sandbox deny ./vault/out.txt; not retried]", 30_000
@@ -350,14 +350,14 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "echo granted > vault/out.txt")
 
-      tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+      tty.expectInHistory "Sandbox permission request:", 30_000
+      tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
       tty.answerAsk ":a"
-      tty.expectInHistory "allowed ./vault/out.txt - retrying", 30_000
+      tty.expectInHistory "allowed ./vault - retrying", 30_000
       check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
       # The sandboxed rerun spawns via CreateProcessWithLogonW, which
-      # Defender/SmartScreen can stall for minutes on a cold
-      # runner; 90s waits failed CI (2026-12).
-      tty.expectInHistory "[sandbox ask: sandbox allow ./vault/out.txt; command retried]", 240_000
+      # Defender/SmartScreen can stall well past 30s on a cold runner.
+      tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]", 240_000
       check policyLines(root) ==
         @["deny /", "allow ./", "allow ./vault/out.txt", "deny ./locked"]
       tty.expect "\u276f"
@@ -377,7 +377,8 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "echo late > vault/out.txt")
 
-      tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 2s to deny", 30_000
+      tty.expectInHistory "Sandbox permission request:", 30_000
+      tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
       tty.expectInHistory "denied (timeout); not retried", 10_000
       tty.expectInHistory "[sandbox ask: sandbox deny ./vault/out.txt; not retried (no answer before timeout)]", 10_000
       tty.drain(300)
@@ -393,7 +394,7 @@ suite "sandbox ask prompt":
     else:
       skip()
 
-  test "scripted denial shows the one-line card with a live countdown":
+  test "scripted denial shows the key card with a live countdown":
     # Runs on every host (no kernel backend needed): the card's shape,
     # the countdown ticking on its own line, and the viewport takeover
     # are pure policy and viewport work.
@@ -407,10 +408,11 @@ suite "sandbox ask prompt":
     runShellCmd(tty, scriptedDenial())
 
     tty.expectInHistory "? sh -c \"echo ./vault/out.txt: Permission denied; exit 13\"", 30_000
-    tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
     # The deadline counts down on the card's own line: the next whole
     # second replaces 20s with 19s.
-    tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 19s to deny", 30_000
+    tty.expectInHistory "(auto-deny in 19s)", 30_000
     tty.answerAsk ":d"
     tty.expectInHistory "denied; not retried", 30_000
     check policyLines(root) ==
@@ -433,7 +435,8 @@ suite "sandbox ask prompt":
     runShellCmd(tty,
       "sh -c \"echo ./vault/out.txt: Access is denied.; exit 5\"")
 
-    tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
     tty.answerAsk ":d"
     tty.expectInHistory "denied; not retried", 30_000
     check policyLines(root) ==
@@ -454,7 +457,8 @@ suite "sandbox ask prompt":
     tty.expect "\u276f"
     runShellCmd(tty, scriptedDenial())
 
-    tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
     tty.answerAsk ":a"
     tty.expectInHistory "allowed ./vault/out.txt - retrying", 30_000
     # The sandboxed rerun spawns via CreateProcessWithLogonW, which
@@ -466,7 +470,7 @@ suite "sandbox ask prompt":
     tty.expect "\u276f"
     echo "  PASS: scripted :a flips an exact file ask"
 
-  test "scripted denial :a on a folder ask appends at the end":
+  test "scripted denial :a flips the folder ask in place":
     let root = newFixture("card_append")
     defer: removeDir(root)
     writeConfiguredProvider(root)
@@ -476,17 +480,16 @@ suite "sandbox ask prompt":
     tty.expect "\u276f"
     runShellCmd(tty, scriptedDenial())
 
-    tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
     tty.answerAsk ":a"
     # The sandboxed rerun spawns via CreateProcessWithLogonW, which
-    # Defender/SmartScreen can stall for minutes on a cold
-    # runner; 90s waits failed CI (2026-12).
-    tty.expectInHistory "[sandbox ask: sandbox allow ./vault/out.txt; command retried]", 240_000
+    # Defender/SmartScreen can stall well past 30s on a cold runner.
+    tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]", 240_000
     check policyLines(root) ==
-      @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "allow ./vault/out.txt"]
+      @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
     tty.expect "\u276f"
-    echo "  PASS: scripted :a appends under a folder ask"
+    echo "  PASS: scripted :a flips the folder ask in place"
 
   test ":sandbox off lifts the fence live, :sandbox on restores it":
     # The mid-session toggle is enforcement, not bookkeeping: a write the
@@ -537,14 +540,14 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "save it\n"
-    tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
     check waitForSessionText(tty, root,
-      "[sandbox ask: sandbox allow ./vault/out.txt; tool retried]")
+      "[sandbox ask: sandbox allow ./vault; tool retried]")
     check policyLines(root) ==
-      @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "allow ./vault/out.txt"]
+      @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
     tty.expectInHistory "saved"
     tty.expect "\u276f"
     echo "  PASS: write tool :a grants and retries"
@@ -562,7 +565,8 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "save it\n"
-    tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
     check policyLines(root) ==
@@ -589,14 +593,14 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "show it\n"
-    tty.expectInHistory ":a to allow ./vault/ro.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/ro.txt", 30_000
     tty.answerAsk ":a"
     check waitForSessionText(tty, root, "readable")
     check waitForSessionText(tty, root,
-      "[sandbox ask: sandbox allow ./vault/ro.txt; tool retried]")
+      "[sandbox ask: sandbox allow ./vault; tool retried]")
     check policyLines(root) ==
-      @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "allow ./vault/ro.txt"]
+      @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
     tty.expectInHistory "done"
     tty.expect "\u276f"
     echo "  PASS: read tool :a grants the read"
@@ -612,7 +616,8 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "save it\n"
-    tty.expectInHistory ":a to allow ./vault/out.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
     tty.answerAsk ":d"
     check waitForSessionText(tty, root, "is denied by the policy")
     check waitForSessionText(tty, root,
@@ -637,14 +642,14 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "patch it\n"
-    tty.expectInHistory ":a to allow ./vault/ap.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/ap.txt", 30_000
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "ap.txt", "granted\n")
     check waitForSessionText(tty, root,
-      "[sandbox ask: sandbox allow ./vault/ap.txt; tool retried]")
+      "[sandbox ask: sandbox allow ./vault; tool retried]")
     check policyLines(root) ==
-      @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "allow ./vault/ap.txt"]
+      @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
     tty.expectInHistory "saved"
     tty.expect "\u276f"
     echo "  PASS: apply_patch :a grants and the add lands"
@@ -662,7 +667,8 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "patch it\n"
-    tty.expectInHistory ":a to allow ./vault/ap_a.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/ap_a.txt", 30_000
     tty.answerAsk ":d"
     check waitForFileContent(tty, root / "run" / "open_b.txt", "yes\n")
     tty.drain(300)
@@ -693,20 +699,22 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "patch it\n"
-    tty.expectInHistory ":a to allow ./vault/ap1.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/ap1.txt", 30_000
     tty.answerAsk ":a"
-    tty.expectInHistory ":a to allow ./vault2/ap2.txt, :d or wait 20s to deny", 30_000
+    tty.expectInHistory "Sandbox permission request:", 30_000
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault2/ap2.txt", 30_000
     tty.answerAsk ":d"
     check waitForFileContent(tty, root / "run" / "vault" / "ap1.txt", "one\n")
     tty.drain(300)
     check not fileExists(root / "run" / "vault2" / "ap2.txt")
     check waitForSessionText(tty, root,
-      "[sandbox ask: sandbox allow ./vault/ap1.txt; tool retried]")
+      "[sandbox ask: sandbox allow ./vault; tool retried]")
     check waitForSessionText(tty, root,
       "[sandbox ask: sandbox deny ./vault2/ap2.txt; not retried]")
     check policyLines(root) ==
-      @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "ask ./vault2", "allow ./vault/ap1.txt", "deny ./vault2/ap2.txt"]
+      @["deny /", "allow ./", "deny ./locked", "ask ./vault2",
+        "allow ./vault", "deny ./vault2/ap2.txt"]
     tty.expect "\u276f"
     echo "  PASS: apply_patch two roots ask sequentially"
 
@@ -722,7 +730,7 @@ suite "sandbox ask prompt":
       runShellCmd(tty, "echo x > locked/out.txt")
 
       tty.expectInHistory "Permission denied"
-      tty.expectNo ":a to allow"
+      tty.expectNo "Sandbox permission request:"
       tty.drain(300)
       check not fileExists(root / "run" / "locked" / "out.txt")
       tty.expect "\u276f"

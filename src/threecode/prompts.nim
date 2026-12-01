@@ -4000,16 +4000,18 @@ commands:
   :sandbox readonly P  add a read-only rule (readonly P)
   :sandbox deny T     add a deny rule (deny T)
   :sandbox ask P      deny P, but a sandboxed command blocked on P
-                      raises the timed ask line (see input): :a
-                      allows the path and retries, :d or the countdown
-                      denies it; either answer persists as a rule
+                      raises the timed ask card (see input): :a allows
+                      the path and retries, :f allows its directory,
+                      :d or the countdown denies it; either answer
+                      persists as a rule
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on quit
   :a [P]              allow P (bare: @d, the path the waiting ask named)
                       - shorthand for :sandbox allow; answers that ask
   :allow [P]          the spelled-out form of :a
-  :allow-dir [P]      allow P's directory (basename shaved when P names
+  :f [P]              allow P's directory (basename shaved when P names
                       a file); bare form answers the waiting ask with
                       the directory grant
+  :allow-dir [P]      the spelled-out form of :f
   :d [P]              deny P / @d likewise - the deny twin of :a
   :deny [P]           the spelled-out form of :d
   (T is a path or a host; P a path. Project paths write as ./foo,
@@ -4033,15 +4035,16 @@ input:
                 :commands send in order at the turn's end, and backspace
                 on an empty prompt pulls the last queued line back into
                 the editor
-  ask answer    a sandbox ask shows ":a to allow <path>, :d or wait Ns
-                to deny" with a live countdown; :a allows the path and
-                retries, :d or the elapsed countdown denies it (both
-                persist as sandbox rules); other typing reaches the
+  ask answer    a sandbox ask shows a "Sandbox permission request:" card
+                with a live countdown: Ctrl-1 / :a allows the path and
+                retries, Ctrl-2 / :f allows its directory, Ctrl-4 / :d
+                or the elapsed countdown denies it (every answer
+                persists as a sandbox rule); other typing reaches the
                 editor as usual
-  quick answer  while an ask waits: ctrl+1 = :allow, ctrl+2 =
-                :allow-dir, ctrl+4 = :deny (rebindable in [shortcuts];
-                kitty-protocol terminals; elsewhere the press is a
-                no-op and the typed commands remain)
+  quick answer  while an ask waits the ctrl keys answer the card
+                directly - no command is typed or echoed (rebindable in
+                [shortcuts]; kitty-protocol terminals; elsewhere the
+                press is a no-op and the typed commands remain)
   arrows        full cursor navigation across lines and visual wraps
   ctrl+arrow    word-by-word jumps (also crosses logical lines)
   home / end    jump to start / end of the current logical line

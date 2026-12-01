@@ -13,6 +13,7 @@ import std/[unittest, os, strutils]
 import threecode/sandbox
 import threecode/dirsettings
 import threecode/ui
+import threecode/fatprompt/runtime
 
 proc newFixture(name: string): tuple[base, proj: string] =
   let base = getTempDir() / ("3code_asktest_" & name & "_" & $getCurrentProcessId())
@@ -198,6 +199,23 @@ suite "allow-dir path shaping":
     check sandbox.dirComponent("k.txt") == "."
     check sandbox.dirComponent("") == "."
 
+suite "subpath allow widening":
+  test "an allow under a directory ask grants the ask root":
+    # No subpath allow pierces the kernel mask an ask DIRECTORY plants
+    # over the subtree, so a file-scoped grant would persist while the
+    # retry is still denied. The grant widens to the root - the
+    # narrowest rule that actually lifts the fence - and flips the ask
+    # rule in place.
+    let (base, proj) = newFixture("widen")
+    defer: removeDir(base)
+    withPolicy(proj):
+      check sandbox.grantAskAllow(proj / "vault" / "k.txt")
+      let text = readFile(proj / ".sandbox")
+      check "allow ./vault" in text
+      check "ask ./vault" notin text
+      check sandbox.checkRawPath(proj / "vault" / "k.txt",
+        needsWrite = true).allowed
+
 suite "spelled ask-answer commands":
   test "askAnswerOf accepts :allow, :allow-dir, :deny and keeps deferrals":
     # The gate answers only bare forms; any explicit path defers like
@@ -205,9 +223,23 @@ suite "spelled ask-answer commands":
     check askAnswerOf(":allow") == 'a'
     check askAnswerOf(":a") == 'a'
     check askAnswerOf(":allow-dir") == 'A'
+    check askAnswerOf(":f") == 'A'
     check askAnswerOf(":deny") == 'd'
     check askAnswerOf(":d") == 'd'
     check askAnswerOf(":allow ./x") == '\0'
     check askAnswerOf(":allow-dir ./x") == '\0'
     check askAnswerOf(":deny ./x") == '\0'
     check askAnswerOf(":sandbox allow ./x") == '\0'
+
+suite "ask answers never ride the draft":
+  test "isAskAnswerLine recognizes every bare answer spelling":
+    # The Ctrl-key answer path drops a buffer holding one of these
+    # instead of stashing it: a stashed answer preloads the next
+    # prompt in this session and, via the draft sidecar, a new
+    # session's startup - after the decision was already sent.
+    for cmd in [":a", ":allow", ":f", ":allow-dir", ":d", ":deny",
+                " :a ", ":sandbox allow @d", ":sandbox deny @d"]:
+      check isAskAnswerLine(cmd)
+    for notAns in ["", "hello", ":a ./x", ":sandbox allow ./x",
+                   ":model", "explain :a"]:
+      check not isAskAnswerLine(notAns)
