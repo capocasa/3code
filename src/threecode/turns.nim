@@ -581,12 +581,11 @@ proc stubToolCallResult(stub: JsonNode; onLine: proc(line: string) = nil):
   result.diff = stub{"diff"}.getStr("")
 
 proc commitSandboxChangeItem(verb, path: string) =
-  ## The scrollback record of a policy edit an ask answer made: icon,
-  ## phrase, diff. Committed below the live viewport the card rides, so
+  ## The scrollback record of a policy edit an ask answer made: icon
+  ## and diff. Committed below the live viewport the card rides, so
   ## it outlives the fold; the ask's own resolution line re-pushes the
   ## viewport right after, the same order a live-follow line takes.
-  commitTranscriptBytes(sandboxChangeBytes(verb, path, sandbox.lastRuleDiff),
-    true)
+  commitTranscriptBytes(sandboxChangeBytes(sandbox.lastRuleDiff), true)
 
 proc askGateDecide(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);

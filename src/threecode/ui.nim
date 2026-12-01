@@ -450,6 +450,7 @@ proc completionFor*(line: string): seq[string] =
     result.add "readonly"
     result.add "deny"
     result.add "edit"
+    result.add "clear"
     return
 
 proc readRequired*(editor: var minline.LineEditor, prompt: string,
@@ -2795,14 +2796,28 @@ proc askAnswerOf*(cmd: string): char =
   else:
     '\0'
 
+proc sandboxClearBody(argPath: string;
+    messages: var JsonNode): tuple[ok: bool, body: string] =
+  ## Apply `:sandbox clear <argPath>`: remove every rule line matching
+  ## the target exactly, whatever its verb. The scrollback item is the
+  ## diff (the removed rows); the command is printed to the model too,
+  ## without the colon, as a user message.
+  let sf = sandbox.sandboxPathInCwd()
+  if not sandbox.removeRule(sf, argPath):
+    return (false, cmdErrorS("no sandbox rule for " & argPath &
+      " in " & sf))
+  messages.add %*{"role": "user", "agentSent": true,
+    "content": "sandbox clear " & argPath}
+  (true, sandboxChangeBytes(sandbox.lastRuleDiff))
+
 proc sandboxVerbBody(verb, argPath: string;
     messages: var JsonNode): tuple[ok: bool, body: string] =
   ## Apply `:sandbox <verb> <argPath>` (allow/readonly/deny/ask) and
-  ## build its answer: on success the scrollback item - icon, the
-  ## phrase, no diff rows (the item IS the receipt; the diff display
-  ## is `:sandbox edit`'s alone). The command is printed to the model too, without the
-  ## colon, as a user message: the next turn sees the policy change.
-  ## A literal `@d` expands to the last path an ask requested.
+  ## build its answer: on success the scrollback item - icon and the
+  ## edit's diff (the item IS the receipt). The command is printed to
+  ## the model too, without the colon, as a user message: the next
+  ## turn sees the policy change. A literal `@d` expands to the last
+  ## path an ask requested.
   var path = argPath
   if path.strip() == "@d":
     let disp = sandbox.lastAskDisplayPath()
@@ -2821,9 +2836,7 @@ proc sandboxVerbBody(verb, argPath: string;
     return (false, cmdErrorS("could not write sandbox file at " & sf))
   messages.add %*{"role": "user", "agentSent": true,
     "content": "sandbox " & verb & " " & path}
-  # Receipt without the diff rows: the verb names the one rule it wrote;
-  # the diff display is `:sandbox edit`'s alone.
-  (true, sandboxChangeBytes(verb, path, (@[], @[])))
+  (true, sandboxChangeBytes(sandbox.lastRuleDiff))
 
 proc handleCommand*(cmd: string, messages: var JsonNode, session: var Session,
                    prof: var Profile, editor: var minline.LineEditor): bool =
@@ -3102,8 +3115,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           ok = false
           respErr msg
         else:
-          resp sandboxChangeBytes("edit", sandbox.askPathDisplay(sf),
-            sandbox.lastRuleDiff)
+          resp sandboxChangeBytes(sandbox.lastRuleDiff)
       of "allow", "readonly", "deny", "ask":
         if parts.len < 2:
           ok = false
@@ -3113,10 +3125,19 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           let r = sandboxVerbBody(verb, argPath, messages)
           ok = r.ok
           body.add r.body
+      of "clear":
+        if parts.len < 2:
+          ok = false
+          respErr ":sandbox clear needs a path"
+        else:
+          let argPath = parts[1 .. ^1].join(" ")
+          let r = sandboxClearBody(argPath, messages)
+          ok = r.ok
+          body.add r.body
       else:
         ok = false
         respErr "unknown :sandbox verb: " & verb &
-          "  (show, on, off, allow, readonly, deny, ask, edit)"
+          "  (show, on, off, allow, readonly, deny, ask, clear, edit)"
     of ":a", ":d", ":allow", ":allow-dir", ":deny":
       # `:a`/`:allow` is `:sandbox allow @d`, `:d`/`:deny` the deny
       # twin - the last path an ask requested; an explicit path stands
