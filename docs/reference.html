@@ -116,7 +116,8 @@
 <tr><td><tt class="docutils literal"><span class="pre">:tab-title</span></tt></td><td>show tab-title mode</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:tab-title on/off</span></tt></td><td>toggle the brand + spinner glyph in the terminal tab (same mid-turn rule as <tt class="docutils literal"><span class="pre">:notify</span></tt>)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:allow [P]</span></tt> / <tt class="docutils literal"><span class="pre">:deny [P]</span></tt></td><td>spelled-out forms of <tt class="docutils literal"><span class="pre">:a</span></tt>/<tt class="docutils literal"><span class="pre">:d</span></tt>: allow/deny P (bare: <tt class="docutils literal"><span class="pre">@d</span></tt>, the path the waiting ask named)</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:allow-dir [P]</span></tt></td><td>allow P's directory (basename shaved when P names a file); the bare form answers the waiting ask with the directory grant</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:f [P]</span></tt></td><td>allow P's directory (basename shaved when P names a file); the bare form answers the waiting ask with the directory grant</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:allow-dir [P]</span></tt></td><td>the spelled-out form of <tt class="docutils literal"><span class="pre">:f</span></tt></td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:retry</span></tt></td><td>send the current state as a request, like Enter on an empty prompt</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:retry list</span></tt></td><td>show patient-retry mode</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:retry on/off</span></tt></td><td>toggle patient retry of 429/5xx/network errors</td></tr>
@@ -172,8 +173,8 @@
 <tr><td>Ctrl+@ or Alt+Space</td><td>set the mark (binds <tt class="docutils literal"><span class="pre">exchange-point-and-mark</span></tt> to swap back)</td></tr>
 <tr><td>Ctrl+R / Ctrl+S</td><td>incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts</td></tr>
 <tr><td>Ctrl+9</td><td>send the current state as a request, like Enter on an empty prompt; the <tt class="docutils literal"><span class="pre">retry</span></tt> shortcut, distinct on kitty-protocol terminals only (legacy terminals type the digit)</td></tr>
-<tr><td>Ctrl+1</td><td>answer the waiting sandbox ask with <tt class="docutils literal"><span class="pre">:allow</span></tt> (kitty-protocol terminals; inert elsewhere, typed commands remain)</td></tr>
-<tr><td>Ctrl+2</td><td>answer it with <tt class="docutils literal"><span class="pre">:allow-dir</span></tt> (same reachability)</td></tr>
+<tr><td>Ctrl+1</td><td>answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals; inert elsewhere) - the decision is posted to the gate, nothing is typed or echoed</td></tr>
+<tr><td>Ctrl+2</td><td>answer it with the directory grant (<tt class="docutils literal"><span class="pre">:f</span></tt>) (same reachability)</td></tr>
 <tr><td>Ctrl+4</td><td>answer it with <tt class="docutils literal"><span class="pre">:deny</span></tt> (same reachability)</td></tr>
 <tr><td>Alt+P / Alt+N</td><td>history search completed at Enter</td></tr>
 <tr><td>Alt+&lt; / Alt+&gt;</td><td>jump to the oldest entry / back to the draft</td></tr>

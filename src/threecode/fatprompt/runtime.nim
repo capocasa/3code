@@ -305,10 +305,11 @@ var inputThreadRunning* = false
 # controller (main thread) arms this gate and paints the question into
 # the tool viewport (runBashWithViewport). Typing is never diverted:
 # the editor stays live, and the answer arrives as a submitted command
-# (`:a` / `:d`, the shorthands for `:sandbox allow|deny @d` - @d being
-# the pending ask path). The command hook recognizes an ask answer
-# while the gate is armed and posts the decision here; the wait then
-# returns and the controller grants (and retries) or denies. Silence
+# (`:a` / `:f` / `:d`, the card's typed spellings) or as a Ctrl-1/2/4
+# press, which posts the decision here directly - no command is typed
+# or echoed. The command hook recognizes a typed answer while the gate
+# is armed and posts the decision; the wait then returns and the
+# controller grants (and retries) or denies. Silence
 # until the timeout (default 60s, override with the [settings]
 # ask_timeout_ms config key) counts as deny, with the deadline ticking
 # down on the card the whole while.
@@ -382,10 +383,24 @@ proc requestAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
   if not armAskGate(): return '\0'
   waitAskKey(timeoutMs, onSecond)
 
+proc isAskAnswerLine*(text: string): bool =
+  ## Whether the buffer text is itself a bare ask-gate answer (`:a`,
+  ## `:f`, `:d`, their long spellings, the `:sandbox allow|deny @d`
+  ## forms). Such a line was just sent as the decision, so it must
+  ## never come back as a prefill or land in the draft sidecar - a
+  ## stashed copy would preload it into the next prompt in this
+  ## session and into a new session's startup.
+  let c = colonForm(text)
+  case c
+  of ":a", ":allow", ":f", ":allow-dir", ":d", ":deny",
+     ":sandbox allow @d", ":sandbox deny @d": true
+  else: false
+
 proc askGateArmed*(): bool =
-  ## Whether an ask is waiting for a command answer right now. The
-  ## command hook consults this to run `:a`/`:d` inline (posting the
-  ## decision) instead of queueing them behind the blocked turn.
+  ## Whether an ask is waiting for an answer right now. The command
+  ## hook consults this to run a typed `:a`/`:f`/`:d` inline (posting
+  ## the decision) instead of queueing it behind the blocked turn; the
+  ## Ctrl-1/2/4 keys consult it before posting their answer directly.
   askGatePending.load(moAcquire)
 
 proc postAskAnswer*(answer: char) =
@@ -3005,28 +3020,46 @@ proc inputThreadProc() {.thread.} =
     minline.CommandProcs["expand-shell"] = expandShellKey
     # Ctrl+1 / Ctrl+2 / Ctrl+4 (kitty-protocol terminals; `allow`,
     # `allow-dir`, `deny` in DefaultShortcuts, rebindable via
-    # [shortcuts]): the :allow / :allow-dir / :deny commands as keys.
-    # Armed only while an ask waits, so a mid-draft press answers the
-    # card and nothing else can ever fire them; the stashed draft rides
-    # out the answer commit the way the mid-turn Ctrl-C path stashes
-    # text across an editor reset.
-    let askCommandKey = proc(cmd: string): minline.KeyCallback =
+    # [shortcuts]): the card's three answers as keys. Armed only while
+    # an ask waits, so a mid-draft press answers the card and nothing
+    # else can ever fire them; the stashed draft rides out the answer
+    # commit the way the mid-turn Ctrl-C path stashes text across an
+    # editor reset. The press posts the decision straight to the waiting
+    # gate - the sandbox event is the answer, so no command is typed,
+    # queued, or echoed; the waiting turn applies the rule and paints
+    # the receipt.
+    let askAnswerKey = proc(ans: char): minline.KeyCallback =
       result = proc(ed: var minline.LineEditor) =
         {.cast(gcsafe).}:
           if inputModalActive.load(moAcquire): return
           if not askGateArmed(): return
           if ed.line.text.len > 0:
-            # Record the draft, then stash it across the answer commit's
-            # editor clear: the next prompt comes back with it.
-            ed.historyAdd()
-            ed.prefillText = ed.line.text
-            ed.clearLine()
-          pushInputEvent(InputEvent(kind: ieCommand, text: cmd))
-          if activeCommandHook != nil:
-            activeCommandHook(cmd)
-    minline.CommandProcs["allow"] = askCommandKey(":allow")
-    minline.CommandProcs["allow-dir"] = askCommandKey(":allow-dir")
-    minline.CommandProcs["deny"] = askCommandKey(":deny")
+            if isAskAnswerLine(ed.line.text):
+              # The buffer held the answer itself: it was just sent, so
+              # drop it entirely - no history record, no prefill stash,
+              # and the draft sidecar is cleared so a debounced save of
+              # the typed answer can't preload it at the next startup.
+              ed.clearLine()
+              draftArmed = false
+              var sessionPtr: ptr Session = nil
+              if tryAcquire(inputStateLock):
+                try:
+                  sessionPtr = inputSession
+                finally:
+                  release inputStateLock
+              if sessionPtr != nil:
+                try: saveDraft(sessionPtr[], "")
+                except CatchableError: discard
+            else:
+              # Record the draft, then stash it across the answer commit's
+              # editor clear: the next prompt comes back with it.
+              ed.historyAdd()
+              ed.prefillText = ed.line.text
+              ed.clearLine()
+          postAskAnswer(ans)
+    minline.CommandProcs["allow"] = askAnswerKey('a')
+    minline.CommandProcs["allow-dir"] = askAnswerKey('A')
+    minline.CommandProcs["deny"] = askAnswerKey('d')
     edPtr[].preRedraw = proc(ed: var minline.LineEditor) =
       reserveEditorFooterForRedraw(ed)
     edPtr[].painter = proc(ed: var minline.LineEditor) =
