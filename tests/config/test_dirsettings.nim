@@ -274,6 +274,51 @@ suite "dirsettings: sandbox authority":
     check "sandbox = \"off\"" in readFile(cfgPath)
     sandboxEnabled = true
 
+suite "dirsettings: saveStoreSetting and the per-directory sandbox toggle":
+  test "saveStoreSetting writes the directory's own store, preserving lines":
+    let f = newFixture("savestoresetting")
+    defer: dropFixture(f.base)
+    dirsettings.saveStoreSetting(f.proj, "current", "x.y")
+    dirsettings.saveStoreSetting(f.proj, "sandbox", "on")
+    let cfg = readFile(f.proj / ".3code" / "config")
+    check "current = \"x.y\"" in cfg
+    check "sandbox = \"on\"" in cfg
+    # A rewrite updates in place instead of stacking a second line.
+    dirsettings.saveStoreSetting(f.proj, "sandbox", "off")
+    check readFile(f.proj / ".3code" / "config").splitLines.countIt(
+        it.strip.startsWith("sandbox =")) == 1
+    check "sandbox = \"off\"" in readFile(f.proj / ".3code" / "config")
+
+  test "an off toggle in a user-owned store disables only that directory":
+    let f = newFixture("usertoggle")
+    defer: dropFixture(f.base)
+    dirsettings.dirConfigLocation = "user"
+    sandboxEnabled = true
+    dirsettings.saveStoreSetting(f.proj, "sandbox", "off")
+    dirsettings.applyDirConfig(f.sub)
+    check not sandboxEnabled
+    # A sibling directory outside proj's cascade keeps the global on:
+    # the fresh user-config value, then that directory's (empty) cascade.
+    sandboxEnabled = true
+    dirsettings.applyDirConfig(f.base / "other")
+    check sandboxEnabled
+    sandboxEnabled = true
+
+  test "an on toggle in a project store tightens a globally off sandbox":
+    let f = newFixture("projtoggle")
+    defer: dropFixture(f.base)
+    sandboxEnabled = false  # the user config said off
+    dirsettings.saveStoreSetting(f.proj, "sandbox", "on")
+    dirsettings.applyDirConfig(f.sub)
+    check sandboxEnabled
+    # A sibling directory outside proj's cascade keeps the global off:
+    # the fresh user-config value, then that directory's (empty) cascade.
+    sandboxEnabled = false
+    createDir(f.base / "other")
+    dirsettings.applyDirConfig(f.base / "other")
+    check not sandboxEnabled
+    sandboxEnabled = true
+
 suite "dirsettings: sandbox policy selection":
   test "the store sandbox file is the repo policy slot":
     let f = newFixture("policyslot")

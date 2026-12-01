@@ -1991,12 +1991,22 @@ proc cmdSandboxSettingSelect(target: string): string =
     sandboxEnabled = false
   else:
     return errLnS(&"unknown value: {target} (choose on or off)")
-  # An explicit `:sandbox on|off` is the user editing the GLOBAL
-  # setting: clear any directory override so the write below records
-  # the user's choice instead of the pre-overlay snapshot.
-  dirsettings.dirSandboxOverridden = false
-  dirsettings.globalSandboxEnabled = sandboxEnabled
-  writeConfigFile(configPath(), activeCurrent, activeProviders)
+  # An explicit `:sandbox on|off` is the user editing THIS DIRECTORY's
+  # setting: it lands in cwd's own store and cascades like the other
+  # store settings (nearest wins, the user config is the floor), so it
+  # never touches the global value or any other directory's.
+  dirsettings.dirSandboxOverridden = true
+  if not sandboxEnabled and dirsettings.dirConfigLocation == "project":
+    # A project-owned store may tighten but never weaken: the off only
+    # lives for this session, so do not plant a line that will be
+    # ignored on the next launch.
+    sandbox.disarm()
+    return hintLnS("sandbox: off  (this session runs unconfined)") &
+      hintLnS("a project store cannot weaken the sandbox, so this off is " &
+      "for this session only — set [settings] dirconfig = \"user\" in " &
+      "your config to keep per-directory sandbox choices")
+  dirsettings.saveStoreSetting(getCurrentDir(), "sandbox",
+    if sandboxEnabled: "on" else: "off")
   # Enforcement follows the setting live: `on` arms the running session
   # with the same steps launch uses, `off` lifts the fence (asks
   # included) and stops the wall proxy. A bash child already launched

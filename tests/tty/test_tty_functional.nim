@@ -4608,6 +4608,10 @@ max-tokens = "8192"
     tty.expectNeverInHistory "enforcement starts at the next launch"
     tty.drain(300)
     let armedCount = tty.countInHistory("sandbox: on  (this session enforces")
+    # The on lands in the session dir's own store, never in the user
+    # config: the toggle is a per-directory setting.
+    check "sandbox = \"on\"" in readFile(root / "run" / ".3code" / "config")
+    check "sandbox = \"on\"" notin readFile(root / "xdg" / "3code" / "config")
     tty.send ":sandbox"
     tty.send "\n"
     tty.expectNewInHistory "sandbox: on  (this session enforces", armedCount

@@ -230,6 +230,52 @@ proc dirCurrentFor*(cwd: string): string =
   if v != "": return v
   legacyDirCurrentFor(cwd)
 
+proc writeStoreLine(path, key, value: string) =
+  ## Rewrite `path`'s `[settings]` so `key = "value"`, preserving every
+  ## other line. Raises on I/O failure.
+  var lines: seq[string]
+  if fileExists(path):
+    lines = readFile(path).splitLines
+    if lines.len > 0 and lines[^1].len == 0: lines.setLen(lines.len - 1)
+  var outLines: seq[string]
+  var inSettings = false
+  var sawSettings = false
+  var replaced = false
+  for line in lines:
+    let t = line.strip
+    if t.startsWith('[') and t.endsWith(']'):
+      inSettings = t[1 ..< t.len - 1].strip.toLowerAscii == "settings"
+      if inSettings: sawSettings = true
+    if inSettings and not replaced:
+      let (k, v) = block:
+        let eq = t.find('=')
+        if eq < 0: ("", "")
+        else: (t[0 ..< eq].strip, t[eq + 1 ..^ 1].strip)
+      if k.toLowerAscii == key:
+        outLines.add key & " = \"" & value & "\""
+        replaced = true
+        continue
+    outLines.add line
+  if not replaced:
+    if not sawSettings:
+      outLines.add "[settings]"
+    outLines.add key & " = \"" & value & "\""
+  let tmp = path & ".tmp"
+  writeFile(tmp, outLines.join("\n") & "\n")
+  moveFile(tmp, path)
+
+proc saveStoreSetting*(cwd, key, value: string) =
+  ## Record `key = "value"` in `cwd`'s OWN store (never an ancestor's),
+  ## in the `config` file's `[settings]` section, preserving every other
+  ## line. A silent no-op when the store cannot be created or written
+  ## (read-only tree, unwritable config root).
+  let path = storeFileFor(cwd, StoreConfigFile)
+  try:
+    createDir(path.parentDir)
+    writeStoreLine(path, key, value)
+  except CatchableError:
+    discard
+
 proc saveDirCurrentStore*(cwd, current: string) =
   ## Record `current` in `cwd`'s OWN store (never an ancestor's), in the
   ## `config` file's `[settings]` section, preserving every other line.
@@ -238,36 +284,7 @@ proc saveDirCurrentStore*(cwd, current: string) =
   let path = storeFileFor(cwd, StoreConfigFile)
   try:
     createDir(path.parentDir)
-    var lines: seq[string]
-    if fileExists(path):
-      lines = readFile(path).splitLines
-      if lines.len > 0 and lines[^1].len == 0: lines.setLen(lines.len - 1)
-    var outLines: seq[string]
-    var inSettings = false
-    var sawSettings = false
-    var replaced = false
-    for line in lines:
-      let t = line.strip
-      if t.startsWith('[') and t.endsWith(']'):
-        inSettings = t[1 ..< t.len - 1].strip.toLowerAscii == "settings"
-        if inSettings: sawSettings = true
-      if inSettings and not replaced:
-        let (k, v) = block:
-          let eq = t.find('=')
-          if eq < 0: ("", "")
-          else: (t[0 ..< eq].strip, t[eq + 1 ..^ 1].strip)
-        if k.toLowerAscii == "current":
-          outLines.add "current = \"" & current & "\""
-          replaced = true
-          continue
-      outLines.add line
-    if not replaced:
-      if not sawSettings:
-        outLines.add "[settings]"
-      outLines.add "current = \"" & current & "\""
-    let tmp = path & ".tmp"
-    writeFile(tmp, outLines.join("\n") & "\n")
-    moveFile(tmp, path)
+    writeStoreLine(path, "current", current)
   except CatchableError:
     let legacy = legacyDirCurrentPath(cwd)
     try:
