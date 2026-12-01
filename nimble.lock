@@ -13,7 +13,7 @@
     },
     "sandwall": {
       "version": "0.5.19",
-      "vcsRevision": "58dafd041a6ca4a46bc9484b51d7e17fba8a5188",
+      "vcsRevision": "7a6e24603408d10e34cbf5ebf3630d98c308110b",
       "url": "https://github.com/capocasa/sandwall",
       "downloadMethod": "git",
       "dependencies": [
