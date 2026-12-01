@@ -14,7 +14,6 @@ requires "sandwall >= 0.5.20"
 requires "libsha >= 1.0"
 requires "nimdiff >= 0.1.0"
 requires "zippy >= 0.10"
-requires "ws >= 0.6.0"
 
 import std/strutils
 
