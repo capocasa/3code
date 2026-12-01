@@ -40,7 +40,7 @@ import std/[asynchttpserver, asyncdispatch, atomics, httpcore, json, locks,
             os, options, parseopt, strformat, strutils, tables, times, uri]
 when defined(posix):
   import std/posix except SocketHandle
-import types, util, prompts, session, display, config, library
+import types, util, prompts, session, display, config, library, buildversion
 
 const
   EventKeep = 2000   # ring cap; beyond this the oldest half is dropped
@@ -303,7 +303,7 @@ proc handle(st: RpcState; req: Request): Future[void] {.async, gcsafe.} =
       let busy = if st.busy.load(): "1" else: "0"
       await text(req, Http200,
         &"{getCurrentProcessId()}\t{esc(st.cwd)}\t{esc(model)}\t" &
-        &"{busy}\t{Version}\t{st.sessionId}\t{esc(st.initError)}\n")
+        &"{busy}\t{buildversion.version()}\t{st.sessionId}\t{esc(st.initError)}\n")
     of "/events":
       var after = 0'i64
       try:

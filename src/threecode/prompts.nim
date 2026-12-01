@@ -15,20 +15,14 @@
 ]#
 
 import std/[algorithm, hashes, json, options, os, sequtils, strutils, tables]
-import types, util, modelname, anthropic, plugins, screen
+import types, util, modelname, anthropic, plugins, screen, buildversion
 
 # ThinkBackMode moved to types.nim (Profile.params needs it); re-export
 # for modules that historically reached it through prompts.
 export types.ThinkBackMode, parseThinkBackMode
 
-# these are expected to be overridden by more useful values in config.nims
-const Version* {.strdefine.} = "devel"
-const VersionBranch* {.strdefine.} = ""
-  ## `-<branch>` (e.g. `-main`) on a branch build; empty on a tag.
-const VersionCommit* {.strdefine.} = ""
-  ## `-<short8 commit>`; empty on a tag.
-const VersionStage* {.strdefine.} = ""
-  ## `-unstaged` when the build's sources differed from HEAD.
+export buildversion.Version, buildversion.VersionBranch,
+  buildversion.VersionCommit, buildversion.VersionStage
 
 const DefaultUserAgentTemplate* = "3code $version"
 
