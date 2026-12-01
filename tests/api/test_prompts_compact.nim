@@ -44,11 +44,11 @@ suite "prompts: knownGoodFamily":
   test "MiniMax M2.7-highspeed is known-good":
     check knownGoodFamily("minimax", "MiniMax-M2.7-highspeed") == "minimax"
 
-  test "Hetzner Qwen3.6-35B-A3B-FP8 is known-good":
-    check knownGoodFamily("hetzner", "Qwen/Qwen3.6-35B-A3B-FP8") == "qwen"
+  test "Hetzner GLM-5.3 is known-good":
+    check knownGoodFamily("hetzner", "zai-org/GLM-5.3") == "glm"
 
-  test "Hetzner Qwen3.8-27B is known-good":
-    check knownGoodFamily("hetzner", "Qwen3.8-27B") == "qwen"
+  test "Hetzner Kolibri-1 is known-good":
+    check knownGoodFamily("hetzner", "Aleph-Alpha/Kolibri-1") == "kolibri"
 
   test "OpenRouter Qwen3.8-27B is known-good":
     check knownGoodFamily("openrouter", "qwen/qwen3.8-27b") == "qwen"
@@ -126,11 +126,11 @@ suite "prompts: knownGoodTags":
     check ver == "2"
     check vrt == "7"
 
-  test "Hetzner Qwen3.6-35B-A3B tags are version=3.6, variant=35b-a3b":
-    let (family, ver, vrt) = knownGoodTags("hetzner", "Qwen/Qwen3.6-35B-A3B-FP8")
-    check family == "qwen"
-    check ver == "3.6"
-    check vrt == "35b-a3b"
+  test "Hetzner GLM-5.3 tags are version=5, variant=3":
+    let (family, ver, vrt) = knownGoodTags("hetzner", "zai-org/GLM-5.3")
+    check family == "glm"
+    check ver == "5"
+    check vrt == "3"
 
 suite "prompts: knownGoodReasoning":
   test "returns reasoning level for known-good combo":
