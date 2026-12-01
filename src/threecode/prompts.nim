@@ -866,8 +866,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("together", "Qwen/Qwen3.6-Plus", "qwen", "3.6", "plus", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("together", "Qwen/Qwen3.7-Max", "qwen", "3.7", "max", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("together", "Qwen/Qwen3.7-Plus", "qwen", "3.7", "plus", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
-    # hetzner (Hetzner Inference Experiments; vLLM, OpenAI-compatible)
-    ("hetzner", "Qwen/Qwen3.6-35B-A3B-FP8", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    # hetzner (Hetzner Inference API; vLLM, OpenAI-compatible). The
+    # experiment qwen line ended with the service; the official product
+    # serves glm-5.3 / flash and kolibri.
+    ("hetzner", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("hetzner", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     # darkbloom's qwen line: four catalog builds (the 27B is their
     # 4bit-mtp build), MLX-quantized. All four are image-capable on the
     # fleet (input_modalities and a live image probe agree).
@@ -1053,7 +1056,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("ovh", "Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 128_000, true, false),
     ("ovh", "Qwen3.6-27B", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 128_000, true, false),
     ("ovh", "Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, true, false),
-    ("hetzner", "Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("nanogpt", "qwen/qwen3.5-397b-a17b", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nanogpt", "qwen/qwen3.5-9b", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, false),
     ("nanogpt", "qwen/qwen3.5-plus", "qwen", "3.5", "plus", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
