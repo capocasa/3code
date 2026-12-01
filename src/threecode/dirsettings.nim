@@ -43,6 +43,16 @@ var dirConfigLocation* = "project"
   ## `userConfigRoot()/dirs/<mangled-dir>`. Read from the user config's
   ## `[settings] dirconfig` before any store lookup.
 
+var dirCurrentBaseline* = ""
+  ## The sticky `provider.model` this session resolved for its cwd at
+  ## startup (the same read `resolveDefaultCurrent`'s first rung makes).
+  ## `saveDirCurrentStore` diffs against it so a session that has been
+  ## open while another session switched the same directory's sticky
+  ## never clobbers that newer pick with its own stale view — the same
+  ## concurrent-instance rule `writeConfigFile` applies to the user
+  ## config's `current` via `baselineCurrent`. Empty in callers that
+  ## never ran the startup ladder (their writes stay unconditional).
+
 var dirSandboxOverridden* = false
 var dirWallWarnOverridden* = false
   ## True once a directory config set `sandbox` / `sandbox_wall_warn`,
@@ -281,6 +291,15 @@ proc saveDirCurrentStore*(cwd, current: string) =
   ## `config` file's `[settings]` section, preserving every other line.
   ## Falls back to the legacy `.current` file when the store cannot be
   ## created (read-only tree, unwritable config root).
+  # Concurrent-instance guard: the store's current as it reads from disk
+  # right now. When it moved since this session's startup ladder (and it
+  # is neither the value we recorded then nor the one being written),
+  # another session switched this directory while we were open — the
+  # newer pick stands, our stale view must not win the rename race.
+  let disk = dirCurrentFor(cwd)
+  if dirCurrentBaseline != "" and disk != "" and
+     disk != dirCurrentBaseline and disk != current:
+    return
   let path = storeFileFor(cwd, StoreConfigFile)
   try:
     createDir(path.parentDir)

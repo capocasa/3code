@@ -323,6 +323,7 @@ proc initAgentSession*(opts: AgentOptions): AgentSession =
   # keeps a limitproviders whitelist ahead of every rung — unless the
   # project layer pinned `current`: the repo pin owns selection, and
   # the per-directory sticky must not defeat it on every later start.
+  dirsettings.dirCurrentBaseline = dirsettings.dirCurrentFor(cwd)
   if not (projectLayer != "" and currentOriginLayer == projectLayer):
     activeCurrent = resolveDefaultCurrent(cwd, activeCurrent,
                                           selectableProviders())

@@ -93,3 +93,23 @@ suite "config: per-directory sticky current":
     # Project stores are invisible while the user location is selected.
     saveDirCurrent(projB, "openai.gpt-4o")
     check loadDirCurrent(projA) == "zai.glm-5.2"
+
+  test "a concurrent session's stale write never clobbers a newer pick":
+    # Session A starts (baseline recorded), session B then switches the
+    # directory, A writes its stale view: B's newer pick must stand.
+    dirsettings.dirCurrentBaseline = ""
+    saveDirCurrent(projA, "zai.glm-5.2")
+    dirsettings.dirCurrentBaseline = loadDirCurrent(projA)
+    saveDirCurrent(projA, "openai.gpt-4o")
+    check loadDirCurrent(projA) == "openai.gpt-4o"
+    saveDirCurrent(projA, "zai.glm-5.2")  # A's stale view
+    check loadDirCurrent(projA) == "openai.gpt-4o"
+    # A session that itself re-switches after re-reading still writes.
+    dirsettings.dirCurrentBaseline = loadDirCurrent(projA)
+    saveDirCurrent(projA, "zai.glm-5.2")
+    check loadDirCurrent(projA) == "zai.glm-5.2"
+    # No baseline (caller never ran the startup ladder): unconditional.
+    dirsettings.dirCurrentBaseline = ""
+    saveDirCurrent(projA, "openai.gpt-4o")
+    check loadDirCurrent(projA) == "openai.gpt-4o"
+    dirsettings.dirCurrentBaseline = ""

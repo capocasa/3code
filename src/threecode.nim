@@ -908,6 +908,7 @@ proc main() =
   # accidental switch in one directory would move every start off the
   # pin).
   applyDirSettingsOverlay(safeCwd())
+  dirsettings.dirCurrentBaseline = dirsettings.dirCurrentFor(safeCwd())
   if not (projectLayer != "" and currentOriginLayer == projectLayer):
     activeCurrent = resolveDefaultCurrent(safeCwd(), activeCurrent,
                                          selectableProviders())
