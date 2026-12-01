@@ -871,6 +871,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # serves glm-5.3 / flash and kolibri.
     ("hetzner", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("hetzner", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("hetzner", "Aleph-Alpha/Kolibri-1", "kolibri", "1", "", "high", 1.0, 65536, tbCurrentTurn, false, 262_144, false, false),
     # darkbloom's qwen line: four catalog builds (the 27B is their
     # 4bit-mtp build), MLX-quantized. All four are image-capable on the
     # fleet (input_modalities and a live image probe agree).
