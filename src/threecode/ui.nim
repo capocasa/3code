@@ -400,8 +400,10 @@ proc completionFor*(line: string): seq[string] =
         result.add shortModel(m)
     return
   if words[0] == ":reasoning" and words.len == 2:
-    if not experimentalEnabled:
-      for r in ReasoningLevels: result.add r
+    let prov = currentProvider()
+    let prof = buildProfile(activeCurrent, activeProviders, "")
+    for r in availableReasonings(prov, prof.family, prof.model):
+      result.add r
     return
   if words[0] == ":verifier" and words.len == 2:
     result.add "on"
