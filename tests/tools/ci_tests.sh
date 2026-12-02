@@ -57,7 +57,8 @@ PER_TEST_SECS=${PER_TEST_SECS:-720}
 LOG=$(mktemp "${TMPDIR:-/tmp}/3code_testament.XXXXXXXX") || exit 1
 SNAP=$(mktemp "${TMPDIR:-/tmp}/3code_watch.XXXXXXXX") || exit 1
 FAILS=$(mktemp "${TMPDIR:-/tmp}/3code_fails.XXXXXXXX") || exit 1
-cleanup() { rm -f "$LOG" "$SNAP" "$FAILS"; }
+CFGLOG=$(mktemp "${TMPDIR:-/tmp}/3code_config.XXXXXXXX") || exit 1
+cleanup() { rm -f "$LOG" "$SNAP" "$FAILS" "$CFGLOG"; }
 trap cleanup EXIT
 
 snapshot() {
@@ -183,11 +184,17 @@ run_testament() {
     # shard into one fold_groups.py invocation so their compiles run in
     # parallel across its worker pool.
     core_groups=''
+    config_pid=''
     for u in $units; do
       case $u in
         config)
+          # The config fold runs alongside the core groups' compiles: its
+          # ~60s of compile-and-run used to sit in front of them, and the
+          # core shards are the ones closest to the 5-minute line on a
+          # 3-core runner. One process against the group pool's compiles.
           python3 tests/tools/fold_category.py config \
-            --timeout "${PER_TEST_SECS:-720}" || rc_all=1 ;;
+            --timeout "${PER_TEST_SECS:-720}" >"$CFGLOG" 2>&1 &
+          config_pid=$! ;;
         core:*)
           if [ -n "$core_groups" ]; then
             core_groups="$core_groups,${u#core:}"
@@ -199,6 +206,10 @@ run_testament() {
     if [ -n "$core_groups" ]; then
       python3 tests/tools/fold_groups.py core --only "$core_groups" \
         --timeout "${PER_TEST_SECS:-720}" || rc_all=1
+    fi
+    if [ -n "$config_pid" ]; then
+      wait "$config_pid" || rc_all=1
+      cat "$CFGLOG"
     fi
     if [ -n "$files" ]; then
       # Word-splitting is intentional: test paths contain no spaces.
