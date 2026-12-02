@@ -49,7 +49,7 @@ jobs:
           path: /Users/runner/nim-toolchain
           # Version-first and hash-free (see linux-arm64.yml): never a
           # prefix of a legacy hashed key, no restore-keys.
-          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}-slim
+          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}-slim2
 
       - uses: jiro4989/setup-nim-action@v2
         if: steps.cache-nim.outputs.cache-hit != 'true'
@@ -64,13 +64,16 @@ jobs:
 
       - name: Slim the toolchain before it is cached
         # The action builds Nim from source: the boot's C objects
-        # (csources/bin), the koch nimcache and the compiler's git clone
-        # are most of a 352MB cache that every macOS job then restores
-        # (25s per job); the Linux prebuilt toolchain is 41MB.
+        # (csources/bin), koch boot's generated C, the koch nimcache and
+        # the compiler's git clone are most of a 2.8G tree whose cache
+        # every macOS job restores (25s per job); the Linux prebuilt
+        # toolchain is 41MB.
         if: steps.cache-nim.outputs.cache-hit != 'true'
         run: |
-          du -sh "$HOME"/nim-toolchain/* 2>/dev/null | sort -h | tail -n 6
-          rm -rf "$HOME"/nim-toolchain/nimcache "$HOME"/nim-toolchain/.git
+          # c_code is koch boot's generated C (2.6G on disk), nimcache the
+          # koch/tools compile cache, .git the compiler's clone.
+          rm -rf "$HOME"/nim-toolchain/c_code "$HOME"/nim-toolchain/nimcache \
+            "$HOME"/nim-toolchain/.git
           rm -f "$HOME"/nim-toolchain/csources/bin/*
           du -sh "$HOME"/nim-toolchain
 
@@ -456,7 +459,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /Users/runner/nim-toolchain
-          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}-slim
+          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}-slim2
 
       - uses: jiro4989/setup-nim-action@v2
         if: steps.cache-nim.outputs.cache-hit != 'true'
@@ -468,13 +471,16 @@ jobs:
 
       - name: Slim the toolchain before it is cached
         # The action builds Nim from source: the boot's C objects
-        # (csources/bin), the koch nimcache and the compiler's git clone
-        # are most of a 352MB cache that every macOS job then restores
-        # (25s per job); the Linux prebuilt toolchain is 41MB.
+        # (csources/bin), koch boot's generated C, the koch nimcache and
+        # the compiler's git clone are most of a 2.8G tree whose cache
+        # every macOS job restores (25s per job); the Linux prebuilt
+        # toolchain is 41MB.
         if: steps.cache-nim.outputs.cache-hit != 'true'
         run: |
-          du -sh "$HOME"/nim-toolchain/* 2>/dev/null | sort -h | tail -n 6
-          rm -rf "$HOME"/nim-toolchain/nimcache "$HOME"/nim-toolchain/.git
+          # c_code is koch boot's generated C (2.6G on disk), nimcache the
+          # koch/tools compile cache, .git the compiler's clone.
+          rm -rf "$HOME"/nim-toolchain/c_code "$HOME"/nim-toolchain/nimcache \
+            "$HOME"/nim-toolchain/.git
           rm -f "$HOME"/nim-toolchain/csources/bin/*
           du -sh "$HOME"/nim-toolchain
 
