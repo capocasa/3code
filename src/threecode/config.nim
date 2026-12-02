@@ -2373,7 +2373,8 @@ const ProviderCatalog*: seq[(string, string)] = @[
   ("alibabatoken", "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"),
   ("alibabatoken-cn", "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"),
   # bedrock's OpenAI-compatible endpoint is region-shaped; the catalog
-  # pins us-west-2 and a custom [provider] overrides the region.
+  # pins us-west-2 as the default and the wizard asks for the region
+  # (bearer keys are minted per region).
   ("bedrock",     "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1"),
   ("anthropic",   "https://api.anthropic.com/v1"),
   ("arcee",       "https://conductor.arcee.ai/v1"),

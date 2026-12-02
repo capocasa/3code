@@ -289,6 +289,33 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("bedrock", "global.amazon.ergo-1.0", "ergo", "1", "0", "medium", 0.2, 8192, tbNone, false, 1_048_568, false, false),
     ("bedrock", "us.amazon.ergo-1.0", "ergo", "1", "0", "medium", 0.2, 8192, tbNone, false, 1_048_568, false, false),
 
+    # bedrock, other families already known-good elsewhere (Dec 2026).
+    # Wire ids are bedrock's dotted `vendor.model` ids; the region
+    # prefixes (`us.` / `global.`) normalize away, so configs may
+    # carry either spelling. Reasoning think-back stays off (tbNone):
+    # the OpenAI-compatible endpoint's replay behavior is unverified.
+    # Bedrock access is entitlement-gated per account: glm-5.3 and the
+    # grok pair 403 on the curation account but are listed and
+    # known-good elsewhere; minimax/nemotron/claudes/gpt-5.x stay
+    # off the table (unreachable or unknown here, and the claude
+    # family rides the Anthropic Messages wire, which bedrock's
+    # OpenAI-compatible endpoint does not speak).
+    ("bedrock", "openai.gpt-oss-120b-1:0", "gpt-oss", "", "120b", "medium", 0.2, 8192, tbNone, false, 131_072, false, false),
+    ("bedrock", "openai.gpt-oss-20b-1:0", "gpt-oss", "", "20b", "medium", 0.2, 4096, tbNone, false, 131_072, false, false),
+    ("bedrock", "zai.glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbNone, false, 1_000_000, false, false),
+    ("bedrock", "zai.glm-5", "glm", "5", "", "on", 0.2, 8192, tbNone, false, 200_000, false, false),
+    ("bedrock", "zai.glm-4.7", "glm", "4", "7", "on", 0.2, 8192, tbNone, false, 200_000, false, false),
+    ("bedrock", "zai.glm-4.7-flash", "glm", "4", "flash", "on", 0.2, 8192, tbNone, false, 200_000, false, false),
+    ("bedrock", "deepseek.v3.2", "deepseek", "3.2", "", "medium", 0.2, 8192, tbNone, false, 128_000, false, false),
+    ("bedrock", "deepseek.v3-v1:0", "deepseek", "3", "", "medium", 0.2, 8192, tbNone, false, 128_000, false, false),
+    ("bedrock", "moonshotai.kimi-k2.5", "kimi", "2", "5", "on", 0.6, 8192, tbNone, false, 262_144, false, false),
+    ("bedrock", "xai.grok-4.7", "grok", "4", "7", "high", 0.2, 8192, tbNone, false, 500_000, false, false),
+    ("bedrock", "xai.grok-4.6", "grok", "4", "6", "high", 0.2, 8192, tbNone, false, 500_000, false, false),
+    ("bedrock", "qwen.qwen3-235b-a22b-2507-v1:0", "qwen", "3", "235b-a22b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("bedrock", "qwen.qwen3-32b-v1:0", "qwen", "3", "32b", "on", 0.2, 8192, tbNone, false, 131_072, false, false),
+    ("bedrock", "qwen.qwen3-coder-480b-a35b-v1:0", "qwen", "3", "coder-480b", "on", 0.2, 8192, tbNone, false, 256_000, false, false),
+    ("bedrock", "qwen.qwen3-coder-30b-a3b-v1:0", "qwen", "3", "coder-30b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+
     # deepseek. V4.1 Flash (2026-09-10): first-party canonical id is
     # `deepseek-flash` (the v4-flash / v4-flash-vision-exp ids now route
     # to it, and v4-pro follows after 2026-09-14 until V4.1 Pro ships);

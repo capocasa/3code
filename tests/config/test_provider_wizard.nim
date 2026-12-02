@@ -152,6 +152,23 @@ suite "provider wizard configuration":
     check prompts.anyIt(it.startsWith("  username"))
     check verifiedModels.len == 0
 
+  test "add bedrock asks for the region and builds the runtime url":
+    # bedrock's endpoint is region-shaped and keys are minted per region
+    inputs = @["bedrock", "eu-north-1", "bedrock-api-key-x", "ergo-1.0"]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider add", messages, session, prof, editor)
+
+    check activeProviders.len == 1
+    check activeProviders[0].name == "bedrock"
+    check activeProviders[0].url ==
+      "https://bedrock-runtime.eu-north-1.amazonaws.com/openai/v1"
+    check activeProviders[0].key == "bedrock-api-key-x"
+    check prompts.anyIt(it.startsWith("  region"))
+
   test "add rejects duplicate provider name":
     activeProviders = @[
       ProviderRec(name: "nvidia", url: "https://integrate.api.nvidia.com/v1",

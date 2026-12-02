@@ -879,7 +879,16 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     url = catalogUrl(name)
     if url == "": url = catalogUrl(canonicalKnownGoodProvider(name))
     ensureUniqueName(name)
-    if name == "platte" and not experimentalEnabled:
+    if name == "bedrock" and not experimentalEnabled:
+      # bedrock's OpenAI-compatible endpoint is region-shaped and the
+      # bearer keys are minted per region; the region picks the host.
+      hintLn "  bedrock: bedrock-runtime.<region>.amazonaws.com (e.g. us-west-2)",
+        resetStyle
+      let region = readRequired(editor, "  region               : ")
+        .strip(chars = Whitespace + {'/', '.'})
+      url = "https://bedrock-runtime." & region.toLowerAscii &
+        ".amazonaws.com/openai/v1"
+    elif name == "platte" and not experimentalEnabled:
       # platte hosts one endpoint per user; the username is the first
       # host label. Experimental users type the full url instead.
       hintLn "  platte: https://<username>.on.platte.ai/api/v1", resetStyle
