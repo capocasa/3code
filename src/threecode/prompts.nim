@@ -1041,6 +1041,13 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("deepinfra", "nvidia/NVIDIA-Nemotron-3.5-Lightning", "nemotron", "3.5", "lightning", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("deepinfra", "nvidia/NVIDIA-Nemotron-3.5-Super-VL", "nemotron", "3.5", "super-vl", "on", 0.2, 8192, tbNone, false, 1_048_576, false, true),
     ("openrouter", "z-ai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    # glm-5.4 gateway copies (Dec 2026). Directly served by friendli
+    # (verified against their serverless /models) and baseten (ids follow
+    # their zai-org/ pattern); modal, prime intellect, crusoe and
+    # inferact vllm also serve it but are no catalog providers.
+    ("openrouter", "z-ai/glm-5.4", "glm", "5", "4", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("baseten", "zai-org/GLM-5.4", "glm", "5", "4", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("friendli", "zai-org/GLM-5.4", "glm", "5", "4", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     ("together", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, true, true),
     ("together", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, true, false),
     ("together", "nvidia/NVIDIA-Nemotron-3.5-Super-VL", "nemotron", "3.5", "super-vl", "on", 0.2, 8192, tbNone, false, 1_048_576, true, true),
