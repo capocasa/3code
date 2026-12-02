@@ -341,7 +341,8 @@ def main():
         if platform() == "win":
             binary += ".exe"
         if source_newer_than(binary, path, "src", "tests/tty_expect.nim",
-                             "tests/stub_helpers.nim", "tests/testdata/stub"):
+                             "tests/stub_helpers.nim", "tests/ask_catalogue.nim",
+                             "tests/testdata/stub"):
             jobs.append(("test", stem,
                          ["nim", "c"] + NIMFLAGS +
                          ["--nimCache:" + os.path.join(CACHE, stem),
