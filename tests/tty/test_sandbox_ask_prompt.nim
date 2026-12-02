@@ -353,11 +353,11 @@ suite "sandbox ask prompt":
       tty.expectInHistory "Sandbox permission request:", 30_000
       tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
       tty.answerAsk ":a"
-      tty.expectInHistory "allowed ./vault - retrying", 30_000
+      tty.expectInHistory "allowed ./vault/out.txt - retrying", 30_000
       check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
       # The sandboxed rerun spawns via CreateProcessWithLogonW, which
       # Defender/SmartScreen can stall well past 30s on a cold runner.
-      tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]", 240_000
+      tty.expectInHistory "[sandbox ask: sandbox allow ./vault/out.txt; command retried]", 240_000
       check policyLines(root) ==
         @["deny /", "allow ./", "allow ./vault/out.txt", "deny ./locked"]
       tty.expect "\u276f"
