@@ -941,6 +941,37 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind): bool =
   current = loadPolicy(getCurrentDir())
   true
 
+proc removeRule*(sandboxFile, argPath: string): bool =
+  ## Drop every rule line whose target matches `argPath` exactly (same
+  ## identity `upsertRule` matches on: paths compare normalized, hosts
+  ## on host:port), regardless of its verb - the rule is gone, not
+  ## flipped to anything. Used by `:sandbox clear`. Reloads so the
+  ## removal is live for the next check; the diff lands in
+  ## `lastRuleDiff`. False when the file has no matching rule.
+  if not fileExists(sandboxFile): return false
+  let key = targetKey(argPath, getCurrentDir())
+  var kept: seq[string]
+  var removed: seq[string]
+  for line in policyLinesOf(sandboxFile):
+    let stripped = line.strip
+    if stripped.len == 0 or stripped[0] == '#':
+      kept.add line
+      continue
+    let sp = stripped.find(Whitespace)
+    let target = if sp < 0: "" else: stripped[sp+1 .. ^1].strip
+    if target.len > 0 and targetKey(target, getCurrentDir()) == key:
+      removed.add line
+    else:
+      kept.add line
+  if removed.len == 0: return false
+  try:
+    writeFile(sandboxFile, kept.join("\n") & "\n")
+  except CatchableError:
+    return false
+  noteRuleChange(removed, @[])
+  current = loadPolicy(getCurrentDir())
+  true
+
 # ------------------------------------------------------------- ask gate
 #
 # An `ask` rule denies like `deny`, but a denied bash command whose

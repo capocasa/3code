@@ -15,19 +15,20 @@
 ##   Chrome exits on the locked profile, and both proceed against the
 ##   winner once `/json/version` answers.
 ##
-## The `ws` package is the whole protocol surface here; everything else is
-## std. Chrome's stdout/stderr pipes are never drained, so the browser
-## runs with `--disable-logging` to stay well under the 64KiB pipe buffer.
+## The tab's DevTools websocket is a plain blocking `std/net` socket with a
+## minimal RFC 6455 client (text frames, ping/pong, no TLS: Chrome's debug
+## port is loopback-only). Everything here is synchronous and runs on the
+## caller's thread; the budget is enforced with socket timeouts.
 ##
 ## The whole module is compile-gated (`browserFetchBuild`, types.nim):
-## without `-d:browserFetch` nothing here reaches the binary, not even
-## the `ws` import.
+## without `-d:browserFetch` nothing here reaches the binary.
 
 import types
 
 when browserFetchBuild:
-  import std/[asyncdispatch, httpclient, json, os, osproc, strutils, times, uri]
-  import ws
+  import std/[base64, httpclient, json, nativesockets, net, os, osproc, posix, random,
+              strutils, times, uri]
+  import libsha/sha1
   import util
 
   const
@@ -115,25 +116,151 @@ when browserFetchBuild:
       "headless browser did not answer on 127.0.0.1:" & $BrowserPort &
       " within " & $(BootWaitMs div 1000) & "s (launched " & bin & ")")
 
-  proc runBounded[T](fut: Future[T]): T =
-    ## `waitFor` with a wall-clock cap: pump the dispatcher in slices and
-    ## raise on deadline instead of hanging on a stuck tab.
-    let deadline = getTime() + initDuration(milliseconds = FetchBudgetMs)
-    while not fut.finished:
-      if getTime() >= deadline:
-        raise newException(IOError,
-          "browser fetch exceeded " & $(FetchBudgetMs div 1000) & "s")
-      poll(80)
-    fut.read
+  # Minimal blocking RFC 6455 websocket client, just enough for CDP.
 
-  proc rpc(ws: WebSocket; id: int; methd: string;
-           params: JsonNode): Future[JsonNode] {.async.} =
+  type Cdp* = object
+    sock: Socket
+
+  proc recvAll(sock: Socket; n: int): string =
+    # Byte-at-a-time: the string recv overloads have no start offset, and
+    # their third parameter is a timeout, not an index. Frame sizes here are
+    # CDP evaluate results, so this is not hot.
+    result = newString(n)
+    for i in 0 ..< n:
+      var one = " "
+      let k = sock.recv(one, 1)
+      if k <= 0:
+        raise newException(IOError, "browser websocket closed mid-frame")
+      result[i] = one[0]
+
+  proc maskKey(): array[4, byte] =
+    for i in 0 ..< 4: result[i] = byte random.rand(255)
+
+  proc frameOut(payload: string; opcode: byte): string =
+    ## One masked client frame (FIN + opcode).
+    let mask = maskKey()
+    var hdr = @[byte 0x80 or opcode]
+    let n = payload.len
+    if n <= 125:
+      hdr.add(byte 0x80 or byte n)
+    elif n <= 0xffff:
+      hdr.add(byte 0x80 or 126)
+      hdr.add(byte(n shr 8)); hdr.add(byte(n and 0xff))
+    else:
+      hdr.add(byte 0x80 or 127)
+      let v = uint64(n)
+      for i in countdown(7, 0): hdr.add(byte((v shr (8 * i)) and 0xff))
+    for b in mask: hdr.add(b)
+    result = newString(hdr.len + n)
+    for i in 0 ..< hdr.len: result[i] = char hdr[i]
+    for i in 0 ..< n:
+      result[hdr.len + i] = char(byte(payload[i]) xor mask[i mod 4])
+
+  proc openCdp*(wsUrl: string): Cdp =
+    ## ws://host:port/path -> connect, upgrade, return the raw socket.
+    let rest = wsUrl[5 ..^ 1]  # always ws://, Chrome's debug port does no TLS
+    let slash = rest.find('/')
+    if slash < 0:
+      raise newException(IOError, "bad browser websocket url: " & wsUrl)
+    let colon = rest.rfind(':')
+    let host = rest[0 ..< colon]
+    let portPart = rest[colon + 1 ..< slash]
+    let path = rest[slash ..^ 1]
+    let sock = newSocket()
+    sock.connect(host, Port(parseInt(portPart)), timeout = 3000)
+    when defined(windows):
+      const
+        SolSocket = 0xffff
+        SoRcvTimeo = 0x1006
+        SoSndTimeo = 0x1005
+      nativesockets.setSockOptInt(sock.getFd(), SolSocket, SoRcvTimeo, FetchBudgetMs)
+      nativesockets.setSockOptInt(sock.getFd(), SolSocket, SoSndTimeo, FetchBudgetMs)
+    else:
+      var tv = Timeval(tv_sec: posix.Time(FetchBudgetMs div 1000), tv_usec: 0)
+      discard sock.getFd().setsockopt(SOL_SOCKET, SO_RCVTIMEO, addr tv, sizeof(tv).SockLen)
+      discard sock.getFd().setsockopt(SOL_SOCKET, SO_SNDTIMEO, addr tv, sizeof(tv).SockLen)
+    var nonce = newString(16)
+    for i in 0 ..< 16: nonce[i] = char random.rand(255)
+    let key = base64.encode(nonce)
+    sock.send("GET " & path & " HTTP/1.1\r\n" &
+      "Host: " & host & ":" & portPart & "\r\n" &
+      "Upgrade: websocket\r\nConnection: Upgrade\r\n" &
+      "Sec-WebSocket-Key: " & key & "\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    # Read the 101 response headers (headers end at \r\n\r\n).
+    var head = ""
+    while not head.endsWith("\r\n\r\n"):
+      var one = " "
+      let k = sock.recv(one, 1)
+      if k <= 0:
+        raise newException(IOError, "browser websocket handshake failed")
+      head.add one
+    if not head.startsWith("HTTP/1.1 101"):
+      raise newException(IOError, "browser websocket upgrade refused: " &
+        head.splitLines()[0])
+    # RFC 6455 accept check: base64(sha1(key + GUID)).
+    let accept = base64.encode(
+      block:
+        let h = sha1hexdigest(key & "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+        var raw = newString(20)
+        for i in 0 ..< 20:
+          raw[i] = chr(parseHexInt(h[2*i ..< 2*i+2]))
+        raw)
+    if not head.toLowerAscii.contains("sec-websocket-accept: " &
+        accept.toLowerAscii):
+      raise newException(IOError, "browser websocket accept mismatch")
+    result = Cdp(sock: sock)
+
+  proc closeCdp*(c: var Cdp) =
+    ## Send a close frame and drop the socket; best effort.
+    try:
+      c.sock.send(frameOut("", 0x8))
+    except CatchableError:
+      discard
+    try: c.sock.close()
+    except CatchableError: discard
+
+  proc sendText*(c: Cdp; payload: string) =
+    c.sock.send(frameOut(payload, 0x1))
+
+  proc recvFrame*(c: Cdp): tuple[opcode: byte, data: string] =
+    let h = c.sock.recvAll(2)
+    let opcode = (byte h[0]) and 0x0f
+    let masked = ((byte h[1]) and 0x80) != 0
+    var n = int((byte h[1]) and 0x7f)
+    if n == 126:
+      let e = c.sock.recvAll(2)
+      n = (int byte e[0]) shl 8 or int byte e[1]
+    elif n == 127:
+      let e = c.sock.recvAll(8)
+      n = 0
+      for b in e: n = (n shl 8) or int byte b
+    var mask: array[4, byte]
+    if masked:
+      for i in 0 ..< 4: mask[i] = byte c.sock.recvAll(1)[0]
+    var data = c.sock.recvAll(n)
+    if masked:
+      for i in 0 ..< n:
+        data[i] = char((byte data[i]) xor mask[i mod 4])
+    (opcode, data)
+
+  proc recvText*(c: Cdp): string =
+    ## Next complete text message; pings answered with pongs, close raises.
+    while true:
+      let (op, data) = recvFrame(c)
+      case op
+      of 0x1: return data      # CDP text is never fragmented in practice
+      of 0x9: c.sock.send(frameOut(data, 0xa))  # ping -> pong
+      of 0xa: discard           # pong
+      of 0x8:
+        raise newException(IOError, "browser websocket closed by peer")
+      else: discard
+
+  proc rpc*(c: Cdp; id: int; methd: string; params: JsonNode): JsonNode =
     ## One CDP command and its response. Frames that are not our response
     ## (events, pings) are skipped.
-    await ws.send($ %*{"id": id, "method": methd, "params": params})
+    sendText(c, $ %*{"id": id, "method": methd, "params": params})
     while true:
-      let (op, data) = await ws.receivePacket()
-      if op != Opcode.Text: continue
+      let data = recvText(c)
       let m = parseJson(data)
       if m.hasKey("id") and m["id"].getInt == id:
         return m
@@ -161,21 +288,20 @@ when browserFetchBuild:
     if tabId.len == 0 or wsUrl.len == 0:
       raise newException(IOError, "browser tab response missing id/websocket url")
     let hardDeadline = getTime() + initDuration(milliseconds = FetchBudgetMs)
+    var c = openCdp(wsUrl)
     try:
-      let ws = runBounded(newWebSocket(wsUrl))
       # /json/new only creates the tab (its ?url= form mangles non-trivial
       # URLs); the navigation itself is the standard Page.navigate call.
-      let nav = runBounded(
-        rpc(ws, 1, "Page.navigate", %*{"url": url}))
+      let nav = c.rpc(1, "Page.navigate", %*{"url": url})
       let navErr = nav{"error"}{"data"}.getStr
       if navErr.len > 0:
         raise newException(IOError, "navigation failed: " & navErr)
       var prev = ""
       for i in 2 .. SettleTries + 1:
         if getTime() >= hardDeadline: break
-        let m = runBounded(rpc(ws, i, "Runtime.evaluate",
-                               %*{"expression": ReadyExpr,
-                                  "returnByValue": true}))
+        let m = c.rpc(i, "Runtime.evaluate",
+                      %*{"expression": ReadyExpr,
+                         "returnByValue": true})
         let exc = m{"result", "exceptionDetails"}
         if exc != nil and exc.kind != JNull:
           raise newException(IOError, "browser evaluate failed: " & $exc)
@@ -192,6 +318,7 @@ when browserFetchBuild:
     finally:
       # The tab must die with the fetch even when the conversation failed;
       # closing the target also tears the websocket down from Chrome's side.
+      closeCdp(c)
       try:
         discard client.request(debugBase() & "/json/close/" & tabId, HttpPut)
       except CatchableError:

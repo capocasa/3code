@@ -28,7 +28,10 @@
 ##
 ## Exclusions run through the ignore cascade (`ignore.nim`): global
 ## defaults, per-directory `.gitignore` files read as plain data, and
-## `.3code/ignore` as the override point. Everything here is armed
+## `.3code/ignore` as the override point. Nested git worktrees (a `.git`
+## gitfile pointing at another checkout's gitdir) are pruned by the same
+## walk, like ignored content: another tree's bytes never enter the
+## manifest or the store. Everything here is armed
 ## only while a harness mode runs (`syncManifest` from the turn loop):
 ## no mode, no walk, no copy, no diff.
 
@@ -116,16 +119,17 @@ proc readIgnoreFile(path: string): string =
   except CatchableError:
     ""
 
-proc walkTree(root: string; cancelled: proc (): bool {.gcsafe.} = nil):
-    tuple[files: Table[string, ManifestSig], worktrees: seq[string]] =
+proc walkTree(root: string; cancelled: proc (): bool {.gcsafe.} = nil): Table[string, ManifestSig] =
   ## The ignore-cascade walk: global defaults, the per-directory
   ## `.gitignore` chain (deepest wins), `.3code/ignore` last. A
   ## directory is pruned only when its evaluation ends ignored AND no
   ## anchored negation from any source could match beneath it; every
   ## surviving file is filtered at record time against the full list.
-  # This session's own gitdir when the root is itself a linked worktree;
-  # "" for a plain checkout. A nested gitfile resolving to it is the same
-  # tree; anything else is another checkout — no cross-worktree snapshot.
+  ##
+  ## `rootGitDir` is this session's own gitdir when the root is itself a
+  ## linked worktree; "" for a plain checkout. A nested gitfile resolving
+  ## to it is the same tree; anything else is another checkout — no
+  ## cross-worktree snapshot.
   let rootGitDir = gitfileGitDir(root)
   let cascade = newCascade(root)
   type DirCtx = tuple[path: string, segs: seq[string],
@@ -142,7 +146,7 @@ proc walkTree(root: string; cancelled: proc (): bool {.gcsafe.} = nil):
     # brick the session with no cancel watcher in sight.
     var fileSegs = ctx.segs  # scratch: one alloc per directory, not per file
     for kind, p in walkDir(ctx.path, checkDir = false, skipSpecial = true):
-      if result.files.len >= ManifestMaxEntries: return
+      if result.len >= ManifestMaxEntries: return
       let name = p.lastPathPart
       case kind
       of pcDir:
@@ -150,9 +154,9 @@ proc walkTree(root: string; cancelled: proc (): bool {.gcsafe.} = nil):
         segs.add name
         let wtGitDir = gitfileGitDir(p)
         if wtGitDir.len > 0 and wtGitDir != rootGitDir:
-          # A nested worktree of another checkout: prune it and hand the
-          # path to the arm so the exclusion lands in the ignore file.
-          result.worktrees.add segs.join("/")
+          # A nested worktree of another checkout: pruned like ignored
+          # content — it belongs to a different tree, so neither the
+          # manifest nor the store ever sees it.
           continue
         let rel = segs.join("/")
         let childRules = parseIgnore(readIgnoreFile(p / ".gitignore"), rel)
@@ -166,7 +170,7 @@ proc walkTree(root: string; cancelled: proc (): bool {.gcsafe.} = nil):
         fileSegs.setLen ctx.segs.len
         if kept:
           let sig = localSig(p)
-          if sig.size >= 0: result.files[p] = sig
+          if sig.size >= 0: result[p] = sig
       else: discard  # symlinks and specials: never followed or recorded
 
 proc armManifestEx*(cache: ReadCache; root: string;
@@ -206,11 +210,11 @@ proc armManifestEx*(cache: ReadCache; root: string;
   if cancelled != nil and cancelled():
     outcome = soCancelled
     return false
-  cache.manifest = walked.files
+  cache.manifest = walked
   var totalBytes = 0'i64
   for sig in cache.manifest.values: totalBytes += sig.size
   warn = totalBytes > SnapshotWarnBytes
-  if walked.files.len >= SnapshotRefuseFiles:
+  if walked.len >= SnapshotRefuseFiles:
     outcome = soTooManyFiles
     cache.snapshotRefused = true
     cache.manifest = initTable[string, ManifestSig]()
@@ -220,26 +224,6 @@ proc armManifestEx*(cache: ReadCache; root: string;
     cache.snapshotRefused = true
     cache.manifest = initTable[string, ManifestSig]()
     return false
-  if walked.worktrees.len > 0:
-    # Persist the exclusion at the cascade's override point so later
-    # walks prune the same trees without rediscovering them.
-    let igPath = base / StoreDirName / "ignore"
-    var existing: HashSet[string]
-    for l in readIgnoreFile(igPath).splitLines:
-      let line = l.strip
-      if line.len > 0: existing.incl line
-    var extra = ""
-    for rel in walked.worktrees:
-      let line = "/" & rel & "/"
-      if line in existing: continue
-      extra.add line & "\n"
-    if extra.len > 0:
-      try:
-        createDir(base / StoreDirName)
-        var f = open(igPath, fmAppend)
-        f.write(extra)
-        f.close()
-      except CatchableError: discard
   cache.manifestRoot = base
   cache.manifestArmed = true
   cache.manifestTime = getTime()
@@ -323,7 +307,7 @@ proc foldManifest*(cache: ReadCache) =
   if not dirExists(cache.manifestRoot): return
   # Nested worktrees (other checkouts) are pruned here like at arm:
   # a tree born mid-session is not a session mutation.
-  let now = walkTree(cache.manifestRoot).files
+  let now = walkTree(cache.manifestRoot)
   let snap = snapshotDir(cache.manifestRoot)
   proc snapPath(p: string): string =
     snap / p.substr(cache.manifestRoot.len + 1)

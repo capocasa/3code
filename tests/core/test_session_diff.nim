@@ -337,7 +337,7 @@ suite "working-tree manifest (goal-mode COW snapshot)":
         # a bare-name negation names no subtree, so pruning stands
       check fileExists(".3code/snapshot/node_modules/pkg/junk.js")
 
-  test "a nested worktree is excluded and lands in .3code/ignore":
+  test "a nested worktree is excluded like ignored content":
     withLogDir proc (dir: string) =
       let oldG = globalIgnoreFile
       globalIgnoreFile = dir / "no-such-nimignore"
@@ -351,7 +351,7 @@ suite "working-tree manifest (goal-mode COW snapshot)":
       check "wt/file.txt".absolutePath notin cache.manifest
       check "top.txt".absolutePath in cache.manifest
       check not fileExists(".3code/snapshot/wt/file.txt")
-      check readFile(".3code/ignore").splitLines.anyIt(it.strip == "/wt/")
+      check not fileExists(".3code/ignore")
 
   test "a gitfile matching the session's own gitdir is not excluded":
     withLogDir proc (dir: string) =

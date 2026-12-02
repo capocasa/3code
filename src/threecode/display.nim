@@ -475,17 +475,20 @@ proc toolFollowLineBytes*(line: string): string =
 const SandboxChangeIcon* = util.SandboxChangeIcon
   ## Re-exported from util so sandbox-state strings share one glyph.
 
-proc sandboxChangeBytes*(verb, path: string;
-    diff: tuple[removed, added: seq[string]]): string =
-  ## The scrollback item for a sandbox policy edit: the icon, the phrase
-  ## (the command itself, sans colon - the same text printed to the model),
-  ## and the edit's diff in patch-command syntax without the color.
-  result = SandboxChangeIcon & " sandbox " & verb &
-    (if path.len > 0: " " & path else: "") & "\r\n"
+proc sandboxChangeBytes*(diff: tuple[removed, added: seq[string]]): string =
+  ## The scrollback item for any sandbox policy change: the icon alone -
+  ## the diff IS the message (the command names the rule it touches; an
+  ## edit's span is its own receipt). First diff row rides the icon
+  ## line, the rest continue beneath it, patch syntax without color.
+  var rows: seq[string]
   for l in diff.removed:
-    result.add "  -" & l & "\r\n"
+    rows.add "-" & l
   for l in diff.added:
-    result.add "  +" & l & "\r\n"
+    rows.add "+" & l
+  if rows.len == 0: return SandboxChangeIcon & "\r\n"
+  result = SandboxChangeIcon & " " & rows[0] & "\r\n"
+  for l in rows[1 .. ^1]:
+    result.add "  " & l & "\r\n"
 
 proc toolFollowFlushBytes*(lines: openArray[string]): string =
   ## The `:show N` flush: everything the capped viewport was holding,

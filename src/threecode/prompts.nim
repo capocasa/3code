@@ -3998,6 +3998,8 @@ commands:
                       the path and retries, :f allows its directory,
                       :d or the countdown denies it; either answer
                       persists as a rule
+  :sandbox clear T    remove the rule whose target matches T exactly,
+                      whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on quit
   :a [P]              allow P (bare: @d, the path the waiting ask named)
                       - shorthand for :sandbox allow; answers that ask
