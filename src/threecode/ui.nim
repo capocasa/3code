@@ -3340,8 +3340,9 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
       # Swap this REPL onto another saved session without restarting:
       # the `:sessions` -> quit -> `3code -r <id>` loop collapsed into one
       # command. Bare `:resume` lists candidates (same shape as
-      # `:sessions`); `:resume <id>` loads that session in place. The
-      # startup resume's scrollback replay is NOT run here: the replay
+      # `:sessions`); `:resume <id>` loads that session in place (a bare
+      # number is a position in the listed order, see resolveSessionPath).
+      # The startup resume's scrollback replay is NOT run here: the replay
       # writes raw scrollback rows, which mid-REPL would land on the
       # footer chrome; the conversation itself is fully restored on the
       # wire (and so cache-hot) either way.
@@ -3351,7 +3352,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           resp "no saved sessions for this directory"
         else:
           body.add printSessionListS(paths, session.savePath, false)
-          resp "resume with :resume <id>"
+          resp "resume with :resume <id> (or :resume N: the Nth latest, 0 = newest)"
       else:
         var path = ""
         var lookupErr = ""

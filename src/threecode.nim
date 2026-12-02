@@ -136,7 +136,9 @@ proc usage() {.noreturn.} =
                       .3code/config are not read), then read FILE if given;
                       later -c layers stack on top of it
   -r, --resume[=ID]    resume latest session from this directory, or one by
-                      id, unique id prefix, or name (set with :rename)
+                      id, unique id prefix, name (set with :rename), or
+                      position in the --list order (0 = latest, 1 = the one
+                      before, ...; so -r1 resumes the previous session)
                       (value options take -r ID | -rID | -r=ID | -r:ID | --resume=ID;
                       quote names containing spaces)
   -i, --interactive    drop into the REPL after running an initial prompt

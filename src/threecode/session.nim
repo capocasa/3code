@@ -2109,7 +2109,9 @@ proc resolveSessionPath*(id: string, cwd = ""): string =
   ## else every managed transcript. When `id` is empty and `cwd` is set,
   ## returns the latest session for that cwd via the cwd index (no session
   ## parsed); with `cwd` unset, the latest of any via a plain directory
-  ## listing.
+  ## listing. An all-digit `id` is a position in that same latest-first
+  ## list (`0` the latest, `1` the one before, ...); out of range it
+  ## falls through to the id lookup, so a numeric id prefix still works.
   if id == "":
     let candidates =
       if cwd != "": listSessionPathsForCwd(cwd)
@@ -2117,6 +2119,15 @@ proc resolveSessionPath*(id: string, cwd = ""): string =
     if candidates.len == 0: return ""
     return candidates[0]
   if fileExists(id): return id
+  block numeric:
+    # `-r4`: a position in the latest-first list.
+    for c in id:
+      if c notin {'0'..'9'}: break numeric
+    let candidates =
+      if cwd != "": listSessionPathsForCwd(cwd)
+      else: listSessionPaths()
+    let n = parseUint(id)
+    if n < candidates.len.uint: return candidates[n]
   block exactId:
     let exact = sessionPathForId(id)
     if exact != "": return exact

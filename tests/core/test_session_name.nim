@@ -170,6 +170,27 @@ suite "session names: resolution":
     seed("20260401T120000", "", cwd)
     check resolveSessionPath("n Such", cwd) == ""
 
+  test "a digit id is a latest-first position (0 latest, 1 the one before)":
+    for ts in ["20260401T120000", "20260402T120000", "20260403T120000"]:
+      seed(ts, "", cwd)
+    check sessionIdFromPath(resolveSessionPath("0", cwd)) == "20260403T120000"
+    check sessionIdFromPath(resolveSessionPath("1", cwd)) == "20260402T120000"
+    check sessionIdFromPath(resolveSessionPath("2", cwd)) == "20260401T120000"
+    check resolveSessionPath("0", cwd) == resolveSessionPath("", cwd)
+    # Scoped to the cwd like every other lookup.
+    check sessionIdFromPath(resolveSessionPath("0", otherCwd)) != "20260403T120000"
+
+  test "an out-of-range digit id falls through to the id lookup":
+    seed("20260401T120000", "", cwd)
+    seed("20260402T120000", "", cwd)
+    # 2026 is no session's position here, so it is an id prefix: both ids.
+    expect SessionAmbiguous:
+      discard resolveSessionPath("2026", cwd)
+    check resolveSessionPath("7", cwd) == ""
+    # A position beats a session named like a number.
+    seed("20260403T120000", "1", cwd)
+    check sessionIdFromPath(resolveSessionPath("1", cwd)) == "20260402T120000"
+
 suite "session names: search surfaces the name":
   test "mapString extracts the name from the record body":
     let m = mapString("session 20260401T120000 profile=p cwd=/w\n" &
