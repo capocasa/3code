@@ -24,7 +24,7 @@ import std/[sequtils, strutils]
 const ModelFamilies* = [
   "gpt-oss", "glm", "qwen", "deepseek", "kimi", "kolibri", "minimax",
   "grok", "gpt", "claude", "mimo", "inkling", "laguna", "hy", "ling",
-  "longcat", "0xalpha", "nemotron", "mistral", "union",
+  "longcat", "0xalpha", "nemotron", "ergo", "mistral", "union",
 ]
   ## Hard list of model families, mirroring the families in
   ## `KnownGoodCombos` and `systemPromptFor`. `gpt-oss` is listed before
@@ -150,6 +150,28 @@ func normalizeModelName*(name: string): string =
       break
   # (aliasExpansion duplicates this loop for callers that only need the
   # expansion; keep the two in sync.)
+  # Bedrock-style dotted ids: region scopes (`us.`, `eu.`, `apac.`,
+  # `global.`) are pure display noise and drop outright. Vendor
+  # namespaces (`amazon.ergo-1.0`, `qwen.qwen3-32b-v1`) drop when what
+  # follows still starts with a family; a vendor that IS the family
+  # (`deepseek.v3.2`) stays and the glued check below accepts the dot
+  # as its boundary.
+  for scope in ["global.", "us.", "eu.", "apac."]:
+    if s.startsWith(scope):
+      s = s[scope.len .. ^1]
+      break
+  block dotted:
+    while s.find('.') > 0:
+      let tail = s[s.find('.') + 1 .. ^1]
+      var familyFollows = false
+      for f in ModelFamilies:
+        if tail == f or tail.startsWith(f & "-") or
+           (tail.startsWith(f) and tail.len > f.len and
+            tail[f.len] in {'0'..'9', 'v', '.'}):
+          familyFollows = true
+          break
+      if familyFollows: s = tail
+      else: break dotted
   # Vendor prefix without slash: `zai-glm-5-3-flash`,
   # `deepseek-ai-deepseek-v4-pro`. Chop everything before the last
   # dash-delimited family marker; the position-0 logic below then parses
@@ -180,12 +202,16 @@ func normalizeModelName*(name: string): string =
       fam = f
       rest = s[pfx.len .. ^1]
       break
-    if s.startsWith(f) and s.len > f.len and s[f.len] in {'0'..'9', 'v'}:
+    if s.startsWith(f) and s.len > f.len and s[f.len] in {'0'..'9', 'v', '.'}:
       fam = f
       rest = s[f.len .. ^1]
       break
   if fam == "":
     return name.strip.toLowerAscii  # unknown: keep as-is (lowercased)
+  if rest.startsWith("."):
+    # vendor-dot form with the vendor doubling as the family
+    # (`deepseek.v3.2`)
+    rest = rest[1 .. ^1]
   var toks = rest.split('-').filterIt(it != "")
   # Version: the leading run of version tokens, dot-joined. `5` + `3`
   # (from `glm-5-3-flash`) merges to `5.3`; the run ends at the first

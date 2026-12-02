@@ -3227,6 +3227,13 @@ proc applyNemotronReasoning(p: Profile, body: JsonNode) =
     body["chat_template_kwargs"] = %*{"enable_thinking": true}
   else: discard
 
+proc applyErgoReasoning(p: Profile, body: JsonNode) =
+  ## Amazon Ergo on Bedrock's OpenAI-compatible endpoint: top-level
+  ## `reasoning_effort`, thinking always on (`none`/`off` 400), so only
+  ## the graded levels pass through and anything else sends nothing.
+  if p.reasoning in ["low", "medium", "high"]:
+    body["reasoning_effort"] = %p.reasoning
+
 proc applyClaudeReasoning(p: Profile, body: JsonNode) =
   ## The OpenAI-shaped body is only an intermediate for the claude
   ## family; anthropicBody reads `reasoning_effort` and maps it onto
@@ -3257,6 +3264,7 @@ proc applyReasoning*(p: Profile, body: JsonNode) =
   of "mimo": applyMimoReasoning(p, body)
   of "0xalpha": applyOxAlphaReasoning(p, body)
   of "nemotron": applyNemotronReasoning(p, body)
+  of "ergo": applyErgoReasoning(p, body)
   of "mistral": applyMistralReasoning(p, body)
   of "claude": applyClaudeReasoning(p, body)
   else: discard

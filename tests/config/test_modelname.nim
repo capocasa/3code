@@ -182,6 +182,17 @@ suite "modelname: normalizeModelName":
     check normalizeModelName("zai-glm-5-2") == "glm-5.2"
     check normalizeModelName("glm-5-2") == "glm-5.2"
 
+  test "bedrock dotted region and vendor prefixes":
+    check normalizeModelName("us.amazon.ergo-1.0") == "ergo-1.0"
+    check normalizeModelName("global.amazon.ergo-1.0") == "ergo-1.0"
+    check normalizeModelName("eu.anthropic.claude-opus-4-6-v1") == "claude-opus-4-6-v1"
+    check normalizeModelName("us.deepseek.v3.2") == "deepseek-3.2"
+    check normalizeModelName("qwen.qwen3-32b-v1:0") == "qwen3-32b-v1:0"
+    check normalizeModelName("moonshotai.kimi-k2.5") == "kimi-k2.5"
+    check normalizeModelName("xai.grok-4.7") == "grok-4.7"
+    check normalizeModelName("openai.gpt-oss-120b-1:0") == "gpt-oss-120b-1:0"
+    check normalizeModelName("amazon.ergo-1.0") == "ergo-1.0"
+
   test "flattened vendor prefix chops at last family marker":
     check normalizeModelName("deepseek-ai-deepseek-v4-pro") == "deepseek4-pro"
     check normalizeModelName("deepseek-ai-deepseek-chat") == "deepseek-chat"

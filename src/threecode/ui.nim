@@ -771,6 +771,21 @@ proc readProviderForKey(editor: var minline.LineEditor): string =
   defer: editor.completionCallback = prevCb
   readRequired(editor, "  provider for this key: ")
 
+const BedrockRegions* = [
+  "af-south-1", "ap-east-1", "ap-northeast-1", "ap-northeast-2",
+  "ap-northeast-3", "ap-south-1", "ap-south-2", "ap-southeast-1",
+  "ap-southeast-2", "ap-southeast-3", "ap-southeast-4", "ap-southeast-5",
+  "ap-southeast-7", "ca-central-1", "ca-west-1", "eu-central-1",
+  "eu-central-2", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1",
+  "eu-west-2", "eu-west-3", "il-central-1", "me-central-1", "me-south-1",
+  "sa-east-1", "us-east-1", "us-east-2", "us-gov-east-1",
+  "us-gov-west-1", "us-west-1", "us-west-2",
+]
+  ## Amazon regions where Bedrock's OpenAI-compatible endpoint is
+  ## offered. The wizard's region field tab-completes this list and
+  ## rejects anything else (the host builder assumes `.amazonaws.com`,
+  ## so the cn partitions' `.amazonaws.com.cn` are out by construction).
+
 proc promptNewProvider*(editor: var minline.LineEditor,
                         prefilled = ""): ProviderRec =
   # A prefilled first field (`:provider add <entry>`) already answers the
@@ -879,7 +894,25 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     url = catalogUrl(name)
     if url == "": url = catalogUrl(canonicalKnownGoodProvider(name))
     ensureUniqueName(name)
-    if name == "platte" and not experimentalEnabled:
+    if name == "bedrock" and not experimentalEnabled:
+      # bedrock's OpenAI-compatible endpoint is region-shaped and the
+      # bearer keys are minted per region; the region picks the host.
+      hintLn "  bedrock: bedrock-runtime.<region>.amazonaws.com (e.g. us-west-2)",
+        resetStyle
+      let prevRegionCb = editor.completionCallback
+      editor.completionCallback = proc(ed: LineEditor): seq[string] =
+        @BedrockRegions
+      var region = ""
+      while true:
+        region = readRequired(editor, "  region               : ")
+          .strip(chars = Whitespace + {'/', '.'}).toLowerAscii
+        if region in BedrockRegions: break
+        hintLn &"  '{region}' is not an Amazon Bedrock region; tab completes the list",
+          resetStyle
+      editor.completionCallback = prevRegionCb
+      url = "https://bedrock-runtime." & region &
+        ".amazonaws.com/openai/v1"
+    elif name == "platte" and not experimentalEnabled:
       # platte hosts one endpoint per user; the username is the first
       # host label. Experimental users type the full url instead.
       hintLn "  platte: https://<username>.on.platte.ai/api/v1", resetStyle

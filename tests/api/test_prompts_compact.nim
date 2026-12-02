@@ -11,7 +11,7 @@ const GoldenFamilies = [
   "laguna", "glm", "kolibri", "minimax", "longcat", "qwen", "hy",
   "mistral", "deepseek", "gpt", "gpt-oss", "other", "0xalpha",
   "inkling", "grok", "mimo", "kimi", "claude", "ling", "nemotron",
-  "gemini"]
+  "ergo", "gemini"]
 
 func toolsDigest(tools: JsonNode): string =
   for t in tools:
