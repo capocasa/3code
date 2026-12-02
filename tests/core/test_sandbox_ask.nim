@@ -93,6 +93,24 @@ suite "denied path extraction":
         "touch: cannot touch '" & proj / "locked" / "x" &
         "': Permission denied\n") == ""
 
+  test "bare cwd token from ls scrapes":
+    # `ls` in a fenced cwd prints "cannot open directory '.': Permission
+    # denied"; the quoted '.' followed by a colon must survive the
+    # quote/punctuation stripping and classify as the ask-covered cwd.
+    let (base, proj) = newFixture("dotask")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "ask ./\n")
+    withPolicy(proj):
+      check sandbox.askCoveredPath(".")
+      check sandbox.deniedAskPath("ls",
+        "ls: cannot open directory '.': Permission denied\n") == "."
+      # a directory the policy never mentions still yields nothing
+      let other = base / "other"
+      createDir(other)
+      check sandbox.deniedAskPath("ls /x",
+        "ls: cannot open directory '" & other &
+        "': Permission denied\n") == ""
+
   test "windows denial shape scrapes too":
     let (base, proj) = newFixture("winshape")
     defer: removeDir(base)

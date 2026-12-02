@@ -1131,8 +1131,11 @@ proc pathLike(s: string): bool =
   ## Loose predicate for tokens scraped from an error line. Over-matching
   ## is harmless: candidates are then verified against the policy, and
   ## only ask-covered ones survive.
-  s.len > 1 and (s[0] == '/' or s[0] == '~' or s[0] == '.' or
-    '/' in s)
+  ## The bare `.` and `..` spellings count: `ls` in a fenced cwd fails
+  ## with "cannot open directory '.': Permission denied", and under the
+  ## `ask /` default floor the cwd itself is the ask-covered target.
+  (s.len > 1 and (s[0] == '/' or s[0] == '~' or s[0] == '.' or
+    '/' in s)) or s == "." or s == ".."
 
 proc denialShaped*(s: string): bool =
   ## Whether `s` contains a line shaped like a sandbox denial. The
@@ -1160,8 +1163,16 @@ proc deniedAskPath*(cmd, rawOut: string): string =
     if not denialShaped(line): continue
     for tok in line.split(Whitespace):
       var t = tok
-      if t.len > 1 and t[0] == '\'' and t[^1] == '\'': t = t[1 .. ^2]
-      elif t.len > 1 and t[0] == '"' and t[^1] == '"': t = t[1 .. ^2]
+      if t.len > 1 and t[0] in {'\'', '"'}:
+        # Cut at the matching close quote so trailing punctuation
+        # (`'.':`) cannot eat it and leave an empty token.
+        let close = t.find(t[0], 1)
+        if close > 1:
+          t = t[1 ..< close]
+        else:
+          t = t[1 .. ^1]
+          while t.len > 0 and t[^1] in {':', ',', '.', '\'', '"'}:
+            t.setLen(t.len - 1)
       else:
         if t.len > 0 and t[0] in {'\'', '"'}: t = t[1 .. ^1]
         while t.len > 0 and t[^1] in {':', ',', '.', '\'', '"'}:
