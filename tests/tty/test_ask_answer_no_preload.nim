@@ -125,7 +125,6 @@ suite "ask answers never preload":
     tty.expect "\u276f"
     runShellCmd(tty, scriptedDenial())
 
-    tty.expectInHistory "Sandbox permission request:", 30_000
     # Type the answer into the buffer but answer with the key, not Enter.
     tty.typeText ":a"
     # Ctrl-1 in the kitty keyboard protocol: CSI 49;5u (key '1', ctrl).

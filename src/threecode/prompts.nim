@@ -4149,7 +4149,7 @@ input:
                 :commands send in order at the turn's end, and backspace
                 on an empty prompt pulls the last queued line back into
                 the editor
-  ask answer    a sandbox ask shows a "Sandbox permission request:" card
+  ask answer    a sandbox ask shows the sandbox icon card
                 with a live countdown: Ctrl-1 / :a allows the path and
                 retries, Ctrl-2 / :f allows its directory, Ctrl-4 / :d
                 or the elapsed countdown denies it (every answer

@@ -618,13 +618,11 @@ proc askGateDecide(deniedPath: string; cmd: string;
   # user anything, so it must not rewrite the policy either).
   let armed = armAskGate()
   if cmd.len > 0:
-    renderLine("? " & cmd)
+    renderLine(display.SandboxChangeIcon & " " & cmd)
     renderLine("")
   let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
     "Ctrl-4  :d      deny " & shown & "  (auto-deny in " & $remainS & "s)"
-  renderLine("")
-  renderLine("Sandbox permission request:")
   renderLine("")
   renderLine("Ctrl-1  :a      allow " & shown)
   renderLine("Ctrl-2  :f      allow " & dirShown)
