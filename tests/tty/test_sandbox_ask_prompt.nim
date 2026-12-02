@@ -416,6 +416,30 @@ suite "sandbox ask prompt":
     tty.expect "\u276f"
     echo "  PASS: scripted denial shows the card"
 
+  test "piped denial with a zero pipeline exit still shows the card":
+    # `fenced-prog ... | tail` reports the last leg's exit code, so a
+    # real sandbox denial can arrive wrapped in a zero exit. The gate
+    # must fire on the denial shape plus ask coverage, not on the code.
+    # Runs on every host: bash echoes the line verbatim through cat.
+    let root = newFixture("card_pipe")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 20_000)
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    runShellCmd(tty,
+      "sh -c \"echo ./vault/out.txt: Permission denied; exit 13\" | cat")
+
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
+    tty.answerAsk ":d"
+    tty.expectInHistory "denied; not retried", 30_000
+    check policyLines(root) ==
+      @["deny /", "allow ./", "ask ./vault", "deny ./locked",
+        "deny ./vault/out.txt"]
+    tty.expect "\u276f"
+    echo "  PASS: piped zero-exit denial shows the card"
+
   test "scripted Windows-shape denial shows the card":
     # cmd.exe and native Windows tools print "Access is denied"; the
     # gate must scrape that shape exactly like the POSIX one. Runs on
