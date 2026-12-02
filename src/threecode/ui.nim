@@ -1997,40 +1997,32 @@ proc cmdSandboxSettingSelect(target: string): string =
   # setting: it lands in cwd's own store and cascades like the other
   # store settings (nearest wins, the user config is the floor), so it
   # never touches the global value or any other directory's.
-  dirsettings.dirSandboxOverridden = true
-  if not sandboxEnabled and dirsettings.dirConfigLocation == "project":
-    # A project-owned store may tighten but never weaken: the off only
-    # lives for this session, so do not plant a line that will be
-    # ignored on the next launch.
-    sandbox.disarm()
-    return hintLnS("sandbox: off  (this session runs unconfined)") &
-      hintLnS("a project store cannot weaken the sandbox, so this off is " &
-      "for this session only — set [settings] dirconfig = \"user\" in " &
-      "your config to keep per-directory sandbox choices")
-  dirsettings.saveStoreSetting(getCurrentDir(), "sandbox",
-    if sandboxEnabled: "on" else: "off")
   # Enforcement follows the setting live: `on` arms the running session
   # with the same steps launch uses, `off` lifts the fence (asks
   # included) and stops the wall proxy. A bash child already launched
   # keeps its fence until it exits; there is no un-fencing a running
   # process.
+  dirsettings.dirSandboxOverridden = true
+  dirsettings.saveStoreSetting(getCurrentDir(), "sandbox",
+    if sandboxEnabled: "on" else: "off")
   if sandboxEnabled:
     sandbox.arm(getCurrentDir())
-    return hintLnS("sandbox: on  (this session enforces; policy: " &
+    return hintLnS(util.SandboxChangeIcon &
+      " on  (this session enforces; policy: " &
       sandbox.activePolicyPath(getCurrentDir()) & ")")
   sandbox.disarm()
-  result = hintLnS("sandbox: off  (this session runs unconfined)")
+  result = hintLnS(util.SandboxChangeIcon & " off  (this session runs unconfined)")
 
 proc sandboxStatusLine(): string =
   ## One-line enabled/disabled state that leads every `:sandbox` dump:
   ## the setting, whether the running session enforces, and the
   ## governing policy file when it does.
   if not sandboxEnabled:
-    "sandbox: off  (run unconfined)"
+    util.SandboxChangeIcon & " off  (run unconfined)"
   elif not sandbox.active:
-    "sandbox: on  (session not armed; :sandbox on arms it)"
+    util.SandboxChangeIcon & " on  (session not armed; :sandbox on arms it)"
   else:
-    "sandbox: on  (this session enforces; policy: " &
+    util.SandboxChangeIcon & " on  (this session enforces; policy: " &
       sandbox.activePolicyPath(getCurrentDir()) & ")"
 
 proc nearestCommand(name: string): string =

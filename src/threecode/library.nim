@@ -312,8 +312,8 @@ proc initAgentSession*(opts: AgentOptions): AgentSession =
   # any parent, nearest wins) — applied after the full parse so the
   # user config's own values land first. Every [settings] key cascades
   # (compiled default < user config < nearest store); the security
-  # switches only tighten under project stores, so whatever the arm
-  # below sees is the user's choice or stricter.
+  # switches cascade the same way, so whatever the arm
+  # below sees is the user's stored choice.
   applyDirSettingsOverlay(cwd)
   # Default-provider ladder, same as the CLI main: the directory store
   # cascade first (this directory's or the nearest ancestor's

@@ -695,12 +695,12 @@ suite "single active policy file":
       sandboxEnabled = wasEnabled
       setCurrentDir(oldCwd)
 
-  test "the user config and its store configs are read-only guards":
-    # The security switches live in user-owned files; the model can
-    # neither flip them mid-session (project stores tighten only) nor
-    # edit the files so the NEXT launch disables the fence. A repo
-    # policy that explicitly allows the config root loses to the
-    # appended guards, exactly like the policy files themselves.
+  test "the user config and the store configs are read-only guards":
+    # The files whose sandbox switches are authoritative are guarded:
+    # the model can neither flip them mid-session nor edit them so the
+    # NEXT launch changes the fence. A repo policy that explicitly
+    # allows the config root loses to the appended guards, exactly
+    # like the policy files themselves.
     let (home, projDir) = newFixture("guardsettings")
     defer:
       putEnv("XDG_CONFIG_HOME", "")
@@ -714,12 +714,13 @@ suite "single active policy file":
     writeFile(repoFile, "allow /\nallow " & userCfg & "\n")
     var p = loadPolicy(projDir)
     check p.checkPath(userCfg) == akReadOnly
-    # In project mode the project store config stays writable: goals,
-    # sticky currents and the store itself keep working.
+    # The project store config decides the sandbox switch now, so it
+    # rides the guards too: its goals and sticky currents stay writable
+    # through the store, but the switch itself is out of reach.
     let projStoreCfg = projDir / ".3code" / "config"
     createDir(projStoreCfg.parentDir)
     writeFile(projStoreCfg, "[settings]\nsandbox = \"on\"\n")
-    check p.checkPath(projStoreCfg) == akWritable
+    check p.checkPath(projStoreCfg) == akReadOnly
 
   test "user-mode store configs in the cascade are guarded too":
     let (home, projDir) = newFixture("guarduserstore")

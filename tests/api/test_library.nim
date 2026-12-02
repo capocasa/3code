@@ -311,10 +311,10 @@ suite "library: AgentSession":
                                               model: "stub.nonexistent",
                                               experimental: true))
 
-    test "a refused store disable survives a session reopen":
-      # The authority rule is not startup-only: close the session and
+    test "a stored disable survives a session reopen":
+      # The store cascade is not startup-only: close the session and
       # reopen in the same directory, the project store's `sandbox =
-      # off` is refused again and the session stays confined. A failed
+      # off` is honored again and the session runs unconfined. A failed
       # or previous session leaves no weakened global behind.
       let root = newFixture("authority")
       writeConfig(root)
@@ -340,11 +340,11 @@ models = "stub-model"
       dirsettings.dirConfigLocation = "project"
       let a = initAgentSession(AgentOptions(cwd: root / "run",
                                             experimental: true))
-      check sandboxEnabled
+      check not sandboxEnabled
       a.close()
       let b = initAgentSession(AgentOptions(cwd: root / "run",
                                             experimental: true))
-      check sandboxEnabled
+      check not sandboxEnabled
       b.close()
 
     test "a tightened sandbox never leaks into a later session":

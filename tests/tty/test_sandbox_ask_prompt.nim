@@ -512,13 +512,13 @@ suite "sandbox ask prompt":
       check not fileExists(root / "outside" / "armed.txt")
 
       tty.send ":sandbox off\n"
-      tty.expectInHistory "sandbox: off  (this session runs unconfined)", 10_000
+      tty.expectInHistory "▤ off  (this session runs unconfined)", 10_000
       runShellCmd(tty, "echo lifted > ../outside/lifted.txt")
       check waitForFileContent(tty, root / "outside" / "lifted.txt", "lifted\n")
       tty.expect "\u276f"
 
       tty.send ":sandbox on\n"
-      tty.expectInHistory "sandbox: on  (this session enforces", 10_000
+      tty.expectInHistory "▤ on  (this session enforces", 10_000
       runShellCmd(tty, "echo x > ../outside/rearmed.txt")
       tty.expectInHistory "Permission denied", 10_000
       tty.drain(300)

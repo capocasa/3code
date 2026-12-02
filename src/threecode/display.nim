@@ -472,10 +472,8 @@ proc toolFollowLineBytes*(line: string): string =
   ## so lines that streamed into scrollback match the folded item's rows.
   wrappedSubtleBytes(line)
 
-const SandboxChangeIcon* = "▤"
-  ## Leads every sandbox policy-change item. A filled square reads as the
-  ## wall the policy is (the sandwall), and sits 1 cell wide like the other
-  ## tool icons (verified against unicodewidth: ambiguous -> narrow).
+const SandboxChangeIcon* = util.SandboxChangeIcon
+  ## Re-exported from util so sandbox-state strings share one glyph.
 
 proc sandboxChangeBytes*(verb, path: string;
     diff: tuple[removed, added: seq[string]]): string =
