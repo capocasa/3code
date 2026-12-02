@@ -413,30 +413,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Four core and five tty shards, as linux-amd64.yml: two per half
-        # ran 5:53 (core-2) and 8:07 (tty-2) on this 3-core runner (run
-        # 46905234427), three and four still 5:08 and 5:12 (run
-        # 46928616630). The risk is GitHub's 15-minute acquisition limit,
-        # which kills a queued job ("not acquired by Runner ... even
-        # after multiple attempts") when this repo's macOS capacity is
-        # low: nine test jobs queued past it in run 46914364946, while
-        # four started at once in 46928616630.
+        # Three core and five tty shards: eight jobs, the most that start
+        # inside GitHub's 15-minute acquisition limit when capacity drops
+        # to two macOS runners (waves at +0, +4, +8, +12 minutes). Nine
+        # lost core-3 to the limit in run 46933946895 attempt 3. Core
+        # jobs ran 2:49-4:08 with three shards in attempt 2, under the
+        # 5-minute line; two shards were 5:53.
         include:
           - suite: core-1
             tty_shard: none
-            core_shard: 1/4
+            core_shard: 1/3
             cap: 1200
           - suite: core-2
             tty_shard: none
-            core_shard: 2/4
+            core_shard: 2/3
             cap: 1200
           - suite: core-3
             tty_shard: none
-            core_shard: 3/4
-            cap: 1200
-          - suite: core-4
-            tty_shard: none
-            core_shard: 4/4
+            core_shard: 3/3
             cap: 1200
           - suite: tty-1
             tty_shard: 1/5
