@@ -377,6 +377,9 @@ func waitBarLabel*(w: RetryWaitState): string =
   ## Retry-backoff notice text: the retry context plus the live countdown.
   w.label & " " & humanDuration(w.remainingS)
 
+const RetryHintText* = "Ctrl-9     :retry        retry immediately"
+  ## Second notice row: how to cut the wait short and retry now.
+
 proc spinnerBarBytes*(frame, label: string, elapsed: int): string =
   ## `elapsed < 0` means the label already carries its own clock; do not
   ## append the turn timer.
@@ -501,6 +504,10 @@ func clampToWidth*(s: string; width: int): string =
     inc i, rl
 
 
+proc retryHintRow*(termW = 0): string =
+  if termW > 0: clampToWidth(RetryHintText, termW)
+  else: RetryHintText
+
 proc retryNoticeRow*(frame: FooterFrame; termW = 0): string =
   ## Ticker-row content for a footer frame: while a retry backoff is live
   ## the row carries the retry notice (non-bold magenta, countdown inside
@@ -561,9 +568,10 @@ proc footerLayout*(frame: FooterFrame; termW = 0): FooterLayout =
       # to both. The two rows exist only while a backoff is live; when the
       # wait clears the engine's volatile repaint absorbs them (see
       # paintVolatileRegion), so they never strand as blank scrollback.
-      result.rowsAboveEditor = 3 + barRows
+      result.rowsAboveEditor = 4 + barRows
       result.bytes = "\r\x1b[2K"
       result.bytes.add "\r\n\x1b[2K" & retryNoticeRow(frame, termW)
+      result.bytes.add "\r\n\x1b[2K" & GreyFg & retryHintRow(termW) & Reset
       result.bytes.add "\r\n\x1b[2K"
       result.bytes.add "\r\n\x1b[2K"
       result.bytes.add barText
@@ -596,6 +604,7 @@ proc liveEditorSpinnerFooterBytes*(frame, label, tickerRow: string;
   if padNotice:
     result.add "\r\n\x1b[2K"
     result.add tickerRow
+    result.add "\r\n\x1b[2K" & GreyFg & retryHintRow(termW) & Reset
     result.add "\r\n\x1b[2K"
     result.add "\r\n"
   else:
@@ -693,6 +702,7 @@ proc footerRowTexts*(frame: FooterFrame; termW: int): seq[string] =
     if frame.retryWait.active:
       result.add ""
       result.add retryNoticeRow(frame, termW)
+      result.add GreyFg & retryHintRow(termW) & Reset
       result.add ""
     else:
       result.add retryNoticeRow(frame, termW)

@@ -36,7 +36,7 @@ from ../toolstream import StreamMaxLines, initStreamingView, addLine,
   viewportRowsAt, bannerRowCountAt
 from ../api import ApiStreamHooks, requestTurnInterrupt, requestQuietShutdown,
   setApiStreamHooks, setInterrupted, QuietTooLongMs,
-  clearNetworkQuiet, installInterruptHook
+  clearNetworkQuiet, installInterruptHook, requestRetryNow
 
 
 when defined(windows):
@@ -3029,6 +3029,10 @@ proc inputThreadProc() {.thread.} =
     let retryKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
       {.cast(gcsafe).}:
         if inputModalActive.load(moAcquire): return
+        if inputTurnActive.load(moAcquire):
+          # Mid-turn the press means "stop waiting": a live backoff cuts
+          # short and its curve restarts from zero.
+          requestRetryNow()
         if not inputTurnActive.load(moAcquire) and ed.line.text.len > 0:
           ed.prefillText = ed.line.text
           ed.clearLine()

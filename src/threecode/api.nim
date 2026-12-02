@@ -152,6 +152,16 @@ proc isInterrupted*(): bool {.gcsafe.} =
 proc interruptsSeen*(): int32 {.gcsafe.} =
   interruptCount.load(moAcquire)
 
+var retryNowFlag: Atomic[bool]
+  ## Ctrl-9 / `:retry` pressed while a backoff counts down: the wait cuts
+  ## short and the retry curve restarts from zero — someone is waiting now.
+
+proc requestRetryNow*() {.gcsafe.} =
+  retryNowFlag.store(true, moRelease)
+
+proc takeRetryNow*(): bool {.gcsafe.} =
+  retryNowFlag.exchange(false, moAcquire)
+
 proc setInterrupted*(value: bool) {.gcsafe.} =
   interruptedFlag.store(value, moRelease)
   if value:
@@ -569,6 +579,9 @@ proc emptyReplyWait*(): bool =
     var remaining = backoff * 1000
     while remaining > 0:
       if isInterrupted(): break wait
+      if takeRetryNow():
+        emptyRetryLevel = 0
+        break wait
       let step = min(100, remaining)
       sleep(step)
       remaining -= step
@@ -4004,6 +4017,12 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
       var lastShown = backoff
       while remaining > 0:
         if isInterrupted(): break wait
+        if takeRetryNow():
+          # An immediate retry means someone is watching: the timer resets
+          # to zero and the curve restarts from its floor.
+          serverRetryLevel = 0
+          rateRetryLevel = 0
+          break wait
         let step = min(100, remaining)
         sleep(step)
         remaining -= step
