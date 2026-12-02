@@ -2,6 +2,20 @@ Changelog
 
 Unreleased
 
+- **Amazon Bedrock is a first-class region-shaped provider.** The
+  wizard asks for the region (tab-completes the Bedrock region list,
+  rejects everything else) and builds the runtime host; bearer keys
+  are minted per region. Bedrock's dotted model ids (`us.amazon.ergo
+  -1.0`, `zai.glm-5.3`, `deepseek.v3.2`) now normalize like every
+  other provider's spelling: region scopes and vendor namespaces
+  strip away, so `us.` and `global.` rows of one model show one name.
+  Known-good rows land for the families bedrock serves and 3code
+  already knows: gpt-oss, glm, deepseek, kimi, grok, qwen, plus the
+  existing ergo.
+  (`src/threecode/modelname.nim`, `src/threecode/ui.nim`,
+  `src/threecode/prompts.nim`, `tests/config/test_modelname.nim`,
+  `tests/config/test_provider_wizard.nim`)
+
 - **`:sandbox off` is off, stored in the directory, no arguing.** The
   command used to lecture that a project store cannot weaken the
   sandbox and kept the off session-only. It now always lands in cwd's
