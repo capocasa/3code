@@ -35,7 +35,9 @@ when defined(linux):
     ## The nice value of every live thread of this process, straight
     ## from /proc: the ground truth the worker's nice(5) lands in.
     for dir in walkDir("/proc/self/task", checkDir = false):
-      let stat = readFile(dir.path / "stat")
+      let stat =
+        try: readFile(dir.path / "stat")
+        except OSError: continue
       let close = stat.rfind(')')
       let fields = stat[close + 1 .. ^1].split(' ')
       # After "pid (comm)" the split starts with the blank before the
@@ -75,7 +77,7 @@ suite "threaded snapshot arm":
       var seenNice = false
       var sawRunning = false
       var terminal = false
-      for i in 0 ..< 600:
+      for i in 0 ..< 6000:
         let (state, _, _) = pollSnapArm()
         if state == saRunning:
           sawRunning = true
@@ -84,7 +86,7 @@ suite "threaded snapshot arm":
         else:
           terminal = true
           break
-        os.sleep(10)
+        os.sleep(1)
       check terminal
       check sawRunning
       when defined(linux):
