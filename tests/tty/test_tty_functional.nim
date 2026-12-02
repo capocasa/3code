@@ -820,6 +820,11 @@ suite "terminal visual contract":
       # unnamed id), and resume the named session by name alone.
       tty.send ":rename Feature xyz\n"
       tty.expectInHistory "session named: Feature xyz"
+      # Idle before :clear: the ack paints before the editor restarts for
+      # the next line, and bytes that land in that window are dropped
+      # (":clear" reached the app as "lear" in run 46901878253 and went
+      # to the model as a prompt).
+      tty.expectIdleCaret(30_000)
       tty.send ":clear\n"
       tty.expectInHistory "══════════"
       tty.send ":resume Feature xyz\n"

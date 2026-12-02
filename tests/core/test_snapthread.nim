@@ -35,9 +35,11 @@ when defined(linux):
     ## The nice value of every live thread of this process, straight
     ## from /proc: the ground truth the worker's nice(5) lands in.
     for dir in walkDir("/proc/self/task", checkDir = false):
+      # A thread can exit between the listing and the read; IOError, not
+      # OSError: Nim's IOError is a sibling of OSError under CatchableError.
       let stat =
         try: readFile(dir.path / "stat")
-        except OSError: continue
+        except IOError: continue
       let close = stat.rfind(')')
       let fields = stat[close + 1 .. ^1].split(' ')
       # After "pid (comm)" the split starts with the blank before the
