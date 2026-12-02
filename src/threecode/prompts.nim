@@ -4181,9 +4181,9 @@ input:
   ctrl+5        expand/collapse the ongoing live shell output to a bit
                 less than the terminal height (kitty-protocol terminals;
                 elsewhere ctrl+5 types a digit and :show N remains)
-  ctrl+9        retry now: cut a backoff wait or resend a data-less
-                in-flight request (kitty-protocol terminals; elsewhere
-                ctrl+9 types a digit and the :retry command remains)
+  ctrl+9        retry immediately: cuts a backoff wait and resets its
+                timer (kitty-protocol terminals; elsewhere ctrl+9 types
+                a digit and the :retry command remains)
   alt+p / n     history search completed at enter
   alt+< / >     jump to the oldest entry / back to your draft
   tab           complete :commands, provider names, model names
