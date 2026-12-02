@@ -6,7 +6,14 @@ on:
     # its CI run is green); binary packaging stays a main/tag concern.
     branches: ['**']
     tags: ['[0-9]+.[0-9]+.[0-9]+']
+    paths-ignore:
+      - 'docs/**'
+      - 'AGENTS.md'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
@@ -24,13 +31,39 @@ jobs:
       image: ubuntu:22.04@sha256:b8b6ee6aa931ecd9d0d952abc34dc0e5f7c6a30c6bb71b079fe399fde0329c02
 
     steps:
-      - name: Freeze apt to a pinned archive snapshot
-        # Runs before checkout: the base image has no git yet. ca-certificates
-        # comes from the live archive first (it only affects TLS trust, not
-        # artifact bytes); everything that touches the binary comes from the
-        # frozen snapshot.
+      - name: Bootstrap ca-certificates and zstd for snapshot cache
         run: |
           export DEBIAN_FRONTEND=noninteractive
+          rm -f /etc/apt/apt.conf.d/docker-clean
+          apt-get -o Acquire::Retries=5 update
+          apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates zstd
+
+      - name: Restore pinned apt snapshot cache
+        id: cache-apt
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/apt-cache
+            /var/lib/apt/lists
+          key: apt-snapshot-20260925T000000Z-${{ runner.os }}-${{ runner.arch }}-v1
+
+      - name: Freeze apt to a pinned archive snapshot
+        # Runs before checkout: the base image has no git yet. Everything that
+        # touches the binary comes from the frozen snapshot (either restored
+        # offline from /opt/apt-cache or fetched from snapshot.ubuntu.com on
+        # a cache miss).
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          mkdir -p /opt/apt-cache/partial /var/lib/apt/lists/partial
+          sed -i 's|http://archive.ubuntu.com/ubuntu/|https://snapshot.ubuntu.com/ubuntu/20260925T000000Z/|; s|http://security.ubuntu.com/ubuntu/|https://snapshot.ubuntu.com/ubuntu/20260925T000000Z/|' /etc/apt/sources.list
+          PKGS="build-essential git curl ca-certificates xz-utils procps zstd"
+          if [ "${{ steps.cache-apt.outputs.cache-hit }}" = "true" ]; then
+            if apt-get install -y --no-download --no-install-recommends \
+                -o Dir::Cache::archives=/opt/apt-cache $PKGS; then
+              exit 0
+            fi
+            echo "Cached snapshot install failed; falling back to snapshot.ubuntu.com" >&2
+          fi
           # Runner-side apt fetches flake past apt's own retries (exit
           # 100 twice in a row on the same pinned snapshot, Nov 19, while
           # every snapshot pocket answered 200 from elsewhere). Retry the
@@ -52,13 +85,10 @@ jobs:
             return 1
           }
           try_apt update
-          try_apt install -y --no-install-recommends ca-certificates
-          sed -i 's|http://archive.ubuntu.com/ubuntu/|https://snapshot.ubuntu.com/ubuntu/20260925T000000Z/|; s|http://security.ubuntu.com/ubuntu/|https://snapshot.ubuntu.com/ubuntu/20260925T000000Z/|' /etc/apt/sources.list
-          try_apt update
           # build-essential: gcc/binutils for nim + the binary; git: checkout
           #   + config.nims's version probe; curl/xz: nim source download;
           #   procps: test watchdog ps/pgrep; zstd: actions/cache
-          try_apt install -y --no-install-recommends build-essential git curl ca-certificates xz-utils procps zstd
+          try_apt install -y --no-install-recommends -o Dir::Cache::archives=/opt/apt-cache $PKGS
 
       - uses: actions/checkout@v4
 
@@ -117,7 +147,15 @@ jobs:
         if: steps.cache-nim.outputs.cache-hit == 'true'
         run: echo "/opt/nim-toolchain/bin" >> $GITHUB_PATH
 
+      - name: Restore nimble dependencies cache
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: /root/.nimble
+          key: nimble-v1-root-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('nimble.lock') }}
+
       - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         # nimble.lock pins every dependency to an exact revision + checksum;
         # install honors it, so rebuilds of the same commit get identical
         # dependency trees (bump requires -> `nimble lock` to update).
@@ -246,7 +284,15 @@ jobs:
         if: steps.cache-nim.outputs.cache-hit == 'true'
         run: echo "$HOME/nim-toolchain/bin" >> $GITHUB_PATH
 
+      - name: Restore nimble dependencies cache
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('nimble.lock') }}
+
       - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         # Same lock as the build jobs: what gets tested is what ships.
         run: |
           nimble install -y --depsOnly

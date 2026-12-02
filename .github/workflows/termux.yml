@@ -7,7 +7,14 @@ on:
     # main-only, so no binaries are published from branches.
     branches: ['**']
     tags: ['[0-9]+.[0-9]+.[0-9]+']
+    paths-ignore:
+      - 'docs/**'
+      - 'AGENTS.md'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   # The NDK does all C compilation for the android binary (the host
@@ -23,7 +30,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Restore Nim toolchain cache
+        id: cache-nim
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/nim-toolchain
+          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}
+
       - uses: jiro4989/setup-nim-action@v2
+        if: steps.cache-nim.outputs.cache-hit != 'true'
         with:
           # Exact version, not `stable`: the same commit must compile with
           # the same compiler forever. Bump deliberately, together with
@@ -33,7 +48,19 @@ jobs:
           parent-nim-install-directory: $HOME
           nim-install-directory: nim-toolchain
 
+      - name: Add Nim to PATH on cache hit
+        if: steps.cache-nim.outputs.cache-hit == 'true'
+        run: echo "$HOME/nim-toolchain/bin" >> "$GITHUB_PATH"
+
+      - name: Restore nimble dependencies cache
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('nimble.lock') }}
+
       - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         # nimble.lock pins every dependency to an exact revision + checksum;
         # install honors it, so rebuilds of the same commit get identical
         # dependency trees (bump requires -> `nimble lock` to update).
@@ -43,12 +70,16 @@ jobs:
           # download has been failing silently mid-transfer (2026-11-25,
           # three runs in a row while the URL stayed healthy from outside):
           # retry the whole resolution before giving up.
+          ok=0
           for i in 1 2 3 4; do
-            nimble install -y --depsOnly && break
+            if nimble install -y --depsOnly; then
+              ok=1
+              break
+            fi
             echo "nimble install attempt $i failed; retrying"
             sleep 20
           done
-          nimble install -y --depsOnly
+          [ "$ok" -eq 1 ] || exit 1
 
       - name: Generate nimble.paths for direct nim invocations
         # The committed nimble.lock makes nim disable its pkgs2 package scan
@@ -62,18 +93,29 @@ jobs:
           } > nimble.paths
           cat nimble.paths
 
+      - name: Restore Android NDK cache
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/android-ndk-r26c
+          key: android-ndk-${{ env.NDK_SHA256 }}
+
       - name: Download Android NDK
+        if: steps.cache-ndk.outputs.cache-hit != 'true'
         # The main binary builds for Termux via NDK cross-compile. No
         # -d:termux: that links -landroid-glob (a Termux package for
         # pre-API-28 devices); targeting API 28+ gets glob natively.
         # OpenSSL is dlopen'ed at runtime (Termux's openssl package
         # provides libssl.so.3), so no TLS libs are linked here.
         run: |
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o ndk.zip \
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/ndk.zip \
             https://dl.google.com/android/repository/android-ndk-r26c-linux.zip
-          echo "${NDK_SHA256}  ndk.zip" | sha256sum -c -
-          unzip -q ndk.zip
-          echo "NDK_CLANG=$PWD/android-ndk-r26c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" >> "$GITHUB_ENV"
+          echo "${NDK_SHA256}  /tmp/ndk.zip" | sha256sum -c -
+          unzip -q /tmp/ndk.zip -d "$HOME"
+          rm -f /tmp/ndk.zip
+
+      - name: Set Android NDK compiler path
+        run: echo "NDK_CLANG=$HOME/android-ndk-r26c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" >> "$GITHUB_ENV"
 
       - name: Compute build flags
         # POSIX sh: containers and future runner moves change the default
@@ -231,25 +273,65 @@ jobs:
       # runner killed the step (exit 143, four runs on 2026-11-25). Only
       # the sources land in pkgs2 for the cross-compiles below, so which
       # compiler built the throwaway binaries does not matter.
+      - name: Restore nimble dependencies cache
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('nimble.lock') }}
+
+      - name: Restore Nim 2.4.0 cache (deps install fallback)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        id: cache-nim-stable
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/nim-toolchain
+          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}
+
       - uses: jiro4989/setup-nim-action@v2
+        if: steps.cache-deps.outputs.cache-hit != 'true' && steps.cache-nim-stable.outputs.cache-hit != 'true'
         with:
           nim-version: 2.4.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           parent-nim-install-directory: $HOME
-          nim-install-directory: nim-stable
+          nim-install-directory: nim-toolchain
+
+      - name: Add Nim 2.4.0 to PATH on cache hit
+        if: steps.cache-deps.outputs.cache-hit != 'true' && steps.cache-nim-stable.outputs.cache-hit == 'true'
+        run: echo "$HOME/nim-toolchain/bin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           nimble install -y --depsOnly
 
       # Devel goes on PATH ahead of the stable toolchain for the
-      # cross-compiles; the deps install above never sees it.
+      # cross-compiles; cached weekly so pushes avoid rebuilding Nim devel
+      # from source (~11 min) on every single run.
+      - name: Compute Nim devel cache week
+        id: devel-week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Nim devel cache
+        id: cache-nim-devel
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/nim-devel
+          key: nim-devel-v1-${{ steps.devel-week.outputs.week }}-${{ runner.os }}-${{ runner.arch }}
+
       - uses: jiro4989/setup-nim-action@v2
+        if: steps.cache-nim-devel.outputs.cache-hit != 'true'
         with:
           nim-version: devel
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           parent-nim-install-directory: $HOME
-          nim-install-directory: nim-toolchain
+          nim-install-directory: nim-devel
+
+      - name: Add Nim devel to PATH on cache hit
+        if: steps.cache-nim-devel.outputs.cache-hit == 'true'
+        run: |
+          echo "$HOME/nim-devel/bin" >> "$GITHUB_PATH"
+          "$HOME/nim-devel/bin/nim" --version | head -1
 
       - name: Generate nimble.paths for direct nim invocations
         # Same as the build job: the lock disables nim's pkgs2 scan and the
@@ -260,13 +342,24 @@ jobs:
           } > nimble.paths
           cat nimble.paths
 
+      - name: Restore Android NDK cache
+        id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/android-ndk-r26c
+          key: android-ndk-${{ env.NDK_SHA256 }}
+
       - name: Download Android NDK
+        if: steps.cache-ndk.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o ndk.zip \
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o /tmp/ndk.zip \
             https://dl.google.com/android/repository/android-ndk-r26c-linux.zip
-          echo "${NDK_SHA256}  ndk.zip" | sha256sum -c -
-          unzip -q ndk.zip
-          echo "NDK_CLANG=$PWD/android-ndk-r26c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" >> "$GITHUB_ENV"
+          echo "${NDK_SHA256}  /tmp/ndk.zip" | sha256sum -c -
+          unzip -q /tmp/ndk.zip -d "$HOME"
+          rm -f /tmp/ndk.zip
+
+      - name: Set Android NDK compiler path
+        run: echo "NDK_CLANG=$HOME/android-ndk-r26c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" >> "$GITHUB_ENV"
 
       - name: Cross-compile yrc stub + stress tests (arm64)
         # The stub and the tty stress tests are built for android/arm64

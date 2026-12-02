@@ -33,9 +33,14 @@ set -u
 # build/test-nimflags: extra nim flags for the test binary, one line.
 # CI writes '-d:staticSsl' there (with OPENSSL_STATIC) on macOS/Windows
 # so the test-spawned 3code needs no bundled openssl libs.
+# Pure TTY shards (`TTY_SHARD=i/n`) never execute `./3code` directly (they
+# spawn stub/real binaries built by parallel_tty.py), so skip building it.
 nimflags=''
 [ -f build/test-nimflags ] && nimflags=$(cat build/test-nimflags)
-sh tests/tools/build_binary.sh 3code src/threecode.nim $nimflags || exit $?
+case "${TTY_SHARD:-}" in
+  */*) ;;
+  *) sh tests/tools/build_binary.sh 3code src/threecode.nim $nimflags || exit $? ;;
+esac
 
 TIMEOUT_SECS=${1:-1500}
 [ $# -gt 0 ] && shift
@@ -174,17 +179,27 @@ run_testament() {
     # Config is proven green as one process (592 tests, 0 failures), so its
     # 19 files become one compile. Core folds into six domain groups, one
     # process each (1280 tests, 0 failures): grouping, not a single binary,
-    # is what keeps cross-domain state apart.
+    # is what keeps cross-domain state apart. Batch all core:* groups in a
+    # shard into one fold_groups.py invocation so their compiles run in
+    # parallel across its worker pool.
+    core_groups=''
     for u in $units; do
       case $u in
         config)
           python3 tests/tools/fold_category.py config \
             --timeout "${PER_TEST_SECS:-720}" || rc_all=1 ;;
         core:*)
-          python3 tests/tools/fold_groups.py core --only "${u#core:}" \
-            --timeout "${PER_TEST_SECS:-720}" || rc_all=1 ;;
+          if [ -n "$core_groups" ]; then
+            core_groups="$core_groups,${u#core:}"
+          else
+            core_groups="${u#core:}"
+          fi ;;
       esac
     done
+    if [ -n "$core_groups" ]; then
+      python3 tests/tools/fold_groups.py core --only "$core_groups" \
+        --timeout "${PER_TEST_SECS:-720}" || rc_all=1
+    fi
     if [ -n "$files" ]; then
       # Word-splitting is intentional: test paths contain no spaces.
       # Shard-owned files arrive longest first, so the pool's workers all

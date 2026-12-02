@@ -7,6 +7,13 @@ on:
     # its CI run is green); packaging stays a main/tag concern.
     branches: ['**']
     tags: ['[0-9]+.[0-9]+.[0-9]+']
+    paths-ignore:
+      - 'docs/**'
+      - 'AGENTS.md'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
@@ -54,7 +61,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Restore pinned C toolchain cache
+        id: cache-mingw
+        uses: actions/cache@v4
+        with:
+          path: ~/mingw
+          key: mingw64-04a535d1e0880364ca9609713744f1a9a36835c4ced834cf435c4dc4eca2159a
+
       - name: Install pinned C toolchain
+        if: steps.cache-mingw.outputs.cache-hit != 'true'
         # nim's Windows zip ships no C compiler, so the binary is compiled
         # by whatever gcc is first on PATH — and the image's tool versions
         # float with weekly image rolls. Use the same mingw64.7z Nim's own
@@ -69,11 +84,23 @@ jobs:
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/mingw64.7z" \
             https://nim-lang.org/download/mingw64.7z
           echo "${MINGW64_SHA256}  $RUNNER_TEMP/mingw64.7z" | sha256sum -c -
-          7z x -y -o"$RUNNER_TEMP/mingw" "$RUNNER_TEMP/mingw64.7z" > /dev/null
-          echo "$RUNNER_TEMP/mingw/mingw64/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/mingw/mingw64/bin/gcc" --version | head -1
+          7z x -y -o"$(cygpath -w "$HOME/mingw")" "$RUNNER_TEMP/mingw64.7z" > /dev/null
+          rm -f "$RUNNER_TEMP/mingw64.7z"
+
+      - name: Add pinned C toolchain to PATH
+        run: |
+          cygpath -w "$HOME/mingw/mingw64/bin" >> "$GITHUB_PATH"
+          "$HOME/mingw/mingw64/bin/gcc" --version | head -1
+
+      - name: Restore Nim toolchain cache
+        id: cache-nim
+        uses: actions/cache@v4
+        with:
+          path: ~/nim-toolchain
+          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}
 
       - uses: jiro4989/setup-nim-action@v2
+        if: steps.cache-nim.outputs.cache-hit != 'true'
         with:
           # Exact version, not `stable`: the same commit must compile with
           # the same compiler forever. Bump deliberately, together with
@@ -83,7 +110,19 @@ jobs:
           parent-nim-install-directory: $HOME
           nim-install-directory: nim-toolchain
 
+      - name: Add Nim to PATH on cache hit
+        if: steps.cache-nim.outputs.cache-hit == 'true'
+        run: cygpath -w "$HOME/nim-toolchain/bin" >> "$GITHUB_PATH"
+
+      - name: Restore nimble dependencies cache
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('nimble.lock') }}
+
       - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         # nimble.lock pins every dependency to an exact revision + checksum;
         # install honors it, so rebuilds of the same commit get identical
         # dependency trees (bump requires -> `nimble lock` to update).
@@ -125,7 +164,7 @@ jobs:
         # toolchain nim uses. OPENSSL_STATIC is exported in native form
         # (D:/...): nim and the linker are Windows binaries.
         run: |
-          MINGW_BIN="$(cygpath -u "$RUNNER_TEMP")/mingw/mingw64/bin"
+          MINGW_BIN="$HOME/mingw/mingw64/bin"
           # One msys2 bash for everything. msys2's usr/bin goes FIRST so
           # the pacman-installed perl/make win over git-bash's gutted
           # perl (msys2 ships neither until installed; pacman itself is
@@ -187,6 +226,9 @@ jobs:
           echo "SSL_CERT_FILE=$PWD/cacert.pem" >> "$GITHUB_ENV"
 
       - name: Build
+        # Only the `build` entry packages 3code.exe; tty shards compile only
+        # the stub binaries they actually execute via parallel_tty.py.
+        if: matrix.suite == 'build' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch')
         run: |
           # Both Compute branches set BUILD_FLAGS; empty here means the
           # Compute step silently failed and the release would ship
@@ -289,14 +331,11 @@ jobs:
         # test_interrupt_network_connect, test_resize_ticker,
         # test_broken_stdout_exit). The remaining tests pass on Windows.
         run: |
-          # Smoke-check: the statically linked 3code binary starts
-          # standalone (no DLLs anywhere near it).
-          ./3code.exe -v || { echo "3code.exe failed to start"; exit 1; }
           OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        # 20min step for a 900s watchdog: a shard's tests are ~2:30 after
-        # the shared setup; the cap self-reports with room to spare.
+        # 30min step for a 1500s (25min) watchdog so the cap self-reports with
+        # room to spare instead of GitHub killing the step first.
         if: matrix.suite != 'build'
-        timeout-minutes: 20
+        timeout-minutes: 30
 
       - name: Upload artifact (GitHub Actions)
         if: matrix.suite == 'build' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
@@ -305,13 +344,18 @@ jobs:
           name: 3code-windows-amd64
           path: 3code-windows-amd64.zip
 
+  # Deploy only once the entire build + tty-1 + tty-2 matrix is green.
+  deploy:
+    needs: [build]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 3code-windows-amd64
       - name: Upload artifact to 3code.capocasa.dev
-        if: matrix.suite == 'build' && github.ref == 'refs/heads/main'
         run: |
-          # --retry: 5xx is transient on the upload endpoint. The .sha256
-          # rides along so the main-channel installer can verify.
-          # shasum: macOS runners ship no GNU sha256sum
-          if command -v sha256sum >/dev/null 2>&1; then sha256sum 3code-windows-amd64.zip; else shasum -a 256 3code-windows-amd64.zip; fi > 3code-windows-amd64.zip.sha256
+          sha256sum 3code-windows-amd64.zip > 3code-windows-amd64.zip.sha256
           curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-windows-amd64.zip" \
             https://3code.capocasa.dev/main/builds/upload.nim
           curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-windows-amd64.zip.sha256" \

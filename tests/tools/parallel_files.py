@@ -24,9 +24,17 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 
+def default_jobs():
+    cpus = os.cpu_count() or 2
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return max(1, cpus)
+    return max(1, cpus - 1)
+
+
 def run_one(path, timeout, logdir):
     start = time.monotonic()
-    log = os.path.join(logdir, os.path.basename(path) + ".log")
+    safe_name = path.replace("/", "_").replace("\\", "_")
+    log = os.path.join(logdir, safe_name + ".log")
     cmd = ["testament", "--print", "--megatest:off", "--backendLogging:off",
            "r", path]
     with open(log, "wb") as out:
@@ -36,7 +44,13 @@ def run_one(path, timeout, logdir):
         try:
             rc = proc.wait(timeout=timeout if timeout > 0 else None)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
+            if os.name == "nt":
+                proc.kill()
+            else:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             proc.wait()
             rc = -9
             with open(log, "ab") as f:
@@ -59,8 +73,7 @@ def tail(path, n=40):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("-j", "--jobs", type=int,
-                    default=max(1, (os.cpu_count() or 2) - 1))
+    ap.add_argument("-j", "--jobs", type=int, default=default_jobs())
     ap.add_argument("--timeout", type=int, default=720)
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("files", nargs="+")

@@ -57,54 +57,68 @@ root=openssl-static
 mkdir -p "$root/src"
 cd "$root"
 
-if [ ! -f version ]; then
-  ver=$(resolve "$series")
-  echo "$ver" > version
+# Download, verify, and unpack the source tarball when missing. We only
+# write `version` AFTER verification and unpack succeed so a partial failure
+# (or a cached arm64 slice carrying `version` without `src/`) never tricks a
+# subsequent target build into skipping the download.
+if [ ! -f "$target/lib/libssl.a" ]; then
+  need_src=0
+  if [ ! -f version ]; then
+    need_src=1
+  else
+    ver=$(cat version)
+    [ -d "src/openssl-$ver" ] || need_src=1
+  fi
+  if [ "$need_src" -eq 1 ]; then
+    ver=$(resolve "$series")
+    cd src
+    for f in "openssl-$ver.tar.gz" "openssl-$ver.tar.gz.asc"; do
+      curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$f" \
+        "https://github.com/openssl/openssl/releases/download/openssl-$ver/$f"
+    done
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o pubkeys.asc \
+      https://openssl-library.org/source/pubkeys.asc \
+      || curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o pubkeys.asc \
+        https://www.openssl.org/source/pubkeys.asc
 
-  cd src
-  for f in "openssl-$ver.tar.gz" "openssl-$ver.tar.gz.asc"; do
-    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$f" \
-      "https://github.com/openssl/openssl/releases/download/openssl-$ver/$f"
-  done
-  curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o pubkeys.asc \
-    https://openssl-library.org/source/pubkeys.asc \
-    || curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o pubkeys.asc \
-      https://www.openssl.org/source/pubkeys.asc
+    # gpgv, not gpg --import: the import path drags in an agent/keybox,
+    # and on the Windows runner both candidates are unusable that way
+    # (msys2's gpg exits 2 without a word; git-bash's hangs forever under
+    # msys2 bash - it sat 90 minutes in run 38713657681). gpgv is the
+    # unattended verifier apt-style tools use: no agent, no keybox.
+    # gpgv rejects armored keyrings, so dearmor first - in pure shell
+    # (awk+base64, byte-identical to gpg --dearmor) because every gpg on
+    # the Windows runner is untrusted to even start.
+    awk '/-----BEGIN PGP PUBLIC KEY BLOCK-----/{inblk=1;body=0;next}
+         inblk&&body==0&&/^$/{body=1;next}
+         inblk&&body==1&&/^-----END/{inblk=0;next}
+         inblk&&body==1&&/^=/{next}
+         inblk&&body==1{print}' pubkeys.asc > pubkeys.b64
+    # BSD base64 (macOS) wants -D; GNU (linux, msys2, git-bash) wants -d.
+    echo aGk= | base64 -d >/dev/null 2>&1 && b64f=-d || b64f=-D
+    base64 "$b64f" < pubkeys.b64 > pubkeys.gpg
+    gpgv="${GPGV:-gpgv}"
+    command -v "$gpgv" >/dev/null 2>&1 \
+      || { echo "$gpgv not found; cannot verify the openssl tarball" >&2; exit 1; }
+    # pubkeys.asc is itself downloaded, so the pin is enforced on the key
+    # gpgv reports as having made the good signature - a substituted key
+    # file cannot print the pinned fingerprint.
+    sig=$("$gpgv" --keyring "$PWD/pubkeys.gpg" "openssl-$ver.tar.gz.asc" \
+      "openssl-$ver.tar.gz" 2>&1) \
+      || { echo "openssl tarball signature verification failed:" >&2
+           printf '%s\n' "$sig" >&2; exit 1; }
+    printf '%s\n' "$sig" | grep -q "Good signature" \
+      || { echo "openssl tarball signature not good:" >&2
+           printf '%s\n' "$sig" >&2; exit 1; }
+    fp=$(printf '%s\n' "$sig" | sed -n 's/.*using [A-Z0-9]* key //p' | head -1)
+    printf '%s\n' "$fp" | grep -qix "$release_fp" \
+      || { echo "openssl release key fingerprint mismatch: '$fp'" >&2; exit 1; }
+    echo "fetch_openssl: $ver signature verified $(date +%T)" >&2
 
-  # gpgv, not gpg --import: the import path drags in an agent/keybox,
-  # and on the Windows runner both candidates are unusable that way
-  # (msys2's gpg exits 2 without a word; git-bash's hangs forever under
-  # msys2 bash - it sat 90 minutes in run 38713657681). gpgv is the
-  # unattended verifier apt-style tools use: no agent, no keybox.
-  # gpgv rejects armored keyrings, so dearmor first - in pure shell
-  # (awk+base64, byte-identical to gpg --dearmor) because every gpg on
-  # the Windows runner is untrusted to even start.
-  awk '/-----BEGIN PGP PUBLIC KEY BLOCK-----/{inblk=1;body=0;next}
-       inblk&&body==0&&/^$/{body=1;next}
-       inblk&&body==1&&/^-----END/{inblk=0;next}
-       inblk&&body==1&&/^=/{next}
-       inblk&&body==1{print}' pubkeys.asc > pubkeys.b64
-  # BSD base64 (macOS) wants -D; GNU (linux, msys2, git-bash) wants -d.
-  echo aGk= | base64 -d >/dev/null 2>&1 && b64f=-d || b64f=-D
-  base64 "$b64f" < pubkeys.b64 > pubkeys.gpg
-  gpgv="${GPGV:-gpgv}"
-  command -v "$gpgv" >/dev/null 2>&1 \
-    || { echo "$gpgv not found; cannot verify the openssl tarball" >&2; exit 1; }
-  # pubkeys.asc is itself downloaded, so the pin is enforced on the key
-  # gpgv reports as having made the good signature - a substituted key
-  # file cannot print the pinned fingerprint.
-  sig=$("$gpgv" --keyring "$PWD/pubkeys.gpg" "openssl-$ver.tar.gz.asc" \
-    "openssl-$ver.tar.gz" 2>&1 || true)
-  printf '%s\n' "$sig" | grep -q "Good signature" \
-    || { echo "openssl tarball signature not good:" >&2
-         printf '%s\n' "$sig" >&2; exit 1; }
-  fp=$(printf '%s\n' "$sig" | sed -n 's/.*using [A-Z0-9]* key //p' | head -1)
-  printf '%s\n' "$fp" | grep -qix "$release_fp" \
-    || { echo "openssl release key fingerprint mismatch: '$fp'" >&2; exit 1; }
-  echo "fetch_openssl: $ver signature verified $(date +%T)" >&2
-
-  tar -xzf "openssl-$ver.tar.gz"
-  cd ..
+    tar -xzf "openssl-$ver.tar.gz"
+    cd ..
+    echo "$ver" > version
+  fi
 fi
 ver=$(cat version)
 

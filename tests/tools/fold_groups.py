@@ -221,6 +221,13 @@ def report_run(result, quiet=False):
         sys.stdout.flush()
 
 
+def default_jobs():
+    cpus = os.cpu_count() or 2
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return max(1, min(4, cpus))
+    return max(1, min(4, cpus - 1))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("category")
@@ -231,8 +238,7 @@ def main():
     ap.add_argument("--baseline", action="store_true")
     ap.add_argument("--compare")
     ap.add_argument("--json")
-    ap.add_argument("-j", "--jobs", type=int,
-                    default=max(1, min(4, (os.cpu_count() or 2) - 1)))
+    ap.add_argument("-j", "--jobs", type=int, default=default_jobs())
     ap.add_argument("--timeout", type=int, default=720)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
@@ -263,10 +269,14 @@ def main():
         # apples to apples.
         groups = [(m, [m]) for m in files if m not in solo]
     elif args.only:
-        selected = [g for g in groups if g[0] == args.only]
-        if not selected:
-            raise SystemExit(f"fold_groups: no group '{args.only}' in {spec}")
-        groups = selected
+        wanted = [w.strip() for w in args.only.split(",") if w.strip()]
+        wanted_set = set(wanted)
+        known_groups = {g[0] for g in groups}
+        missing = [w for w in wanted if w not in known_groups]
+        if missing:
+            raise SystemExit(
+                f"fold_groups: no group(s) '{','.join(missing)}' in {spec}")
+        groups = [g for g in groups if g[0] in wanted_set]
 
     print(f"fold_groups: {cat}: {len(groups)} groups, "
           f"{sum(len(m) for _, m in groups)} modules, {args.jobs} compile "

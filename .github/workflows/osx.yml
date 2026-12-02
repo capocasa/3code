@@ -11,6 +11,13 @@ on:
     # its CI run is green); packaging stays a main/tag concern.
     branches: ['**']
     tags: ['[0-9]+.[0-9]+.[0-9]+']
+    paths-ignore:
+      - 'docs/**'
+      - 'AGENTS.md'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
@@ -59,27 +66,49 @@ jobs:
         if: steps.cache-nim.outputs.cache-hit == 'true'
         run: echo "$HOME/nim-toolchain/bin" >> $GITHUB_PATH
 
+      - name: Restore nimble dependencies cache
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('nimble.lock') }}
+
       - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         # nimble.lock pins every dependency to an exact revision + checksum;
         # install honors it, so rebuilds of the same commit get identical
         # dependency trees (bump requires -> `nimble lock` to update).
         run: |
           nimble install -y --depsOnly
 
-      - name: Build static OpenSSL (latest 3.5 LTS, both slices)
-        # OpenSSL is linked into the binary (-d:staticSsl in config.nims),
-        # replacing the Homebrew dylibs the tarball used to bundle - the
-        # dylib dance caused #53 (relocation broke the signature, macOS 26
-        # SIGKILLs the loader) and #56, and the bottle was arm64-only, so
-        # Intel users had no usable libs at all. A static copy is frozen
-        # at build time, so instead of pinning one version forever the
-        # script resolves the newest 3.5.x release and verifies the
-        # tarball's PGP signature; the series and key fingerprint are the
-        # conscious-bump pins. Both slices build from one verified source
-        # download (~4 min each on the 3-core runner).
-        run: |
-          sh tests/tools/fetch_openssl.sh 3.5 darwin64-arm64
-          sh tests/tools/fetch_openssl.sh 3.5 darwin64-x86_64
+      - name: Resolve the newest OpenSSL 3.5 release
+        id: openssl
+        run: echo "version=$(sh tests/tools/fetch_openssl.sh --resolve 3.5)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore static OpenSSL arm64 cache
+        id: cache-openssl-arm64
+        uses: actions/cache@v4
+        with:
+          path: |
+            openssl-static/darwin64-arm64
+            openssl-static/version
+          key: openssl-darwin64-arm64-${{ steps.openssl.outputs.version }}-${{ hashFiles('tests/tools/fetch_openssl.sh') }}
+
+      - name: Build static OpenSSL arm64 (latest 3.5 LTS)
+        if: steps.cache-openssl-arm64.outputs.cache-hit != 'true'
+        run: sh tests/tools/fetch_openssl.sh 3.5 darwin64-arm64
+
+      - name: Restore static OpenSSL x86_64 cache
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        id: cache-openssl-x86_64
+        uses: actions/cache@v4
+        with:
+          path: openssl-static/darwin64-x86_64
+          key: openssl-darwin64-x86_64-${{ steps.openssl.outputs.version }}-${{ hashFiles('tests/tools/fetch_openssl.sh') }}
+
+      - name: Build static OpenSSL x86_64 (latest 3.5 LTS)
+        if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && steps.cache-openssl-x86_64.outputs.cache-hit != 'true'
+        run: sh tests/tools/fetch_openssl.sh 3.5 darwin64-x86_64
 
       - name: Compute build flags
         # POSIX sh, not bash: the linux jobs run the same step under a
@@ -139,6 +168,7 @@ jobs:
           # 1. fenced network: allowlist proxy lets google.com through
           printf 'allow\ndeny ./subdir\nallow *\ndeny 1.1.1.1\n' > .sandbox
           "$BIN" wall proxy --policy .sandbox --port 0 > /tmp/wallport.txt 2>&1 &
+          WALL_PID=$!
           sleep 2
           PORT=$(awk '{print $2}' /tmp/wallport.txt)
           [ -n "$PORT" ] || fail "wall proxy did not start"
@@ -167,7 +197,7 @@ jobs:
           fi
           [ ! -e subdir/bad.txt ] || fail "./subdir/bad.txt exists despite the deny"
 
-          kill %1 2>/dev/null || true
+          kill "$WALL_PID" 2>/dev/null || true
           unset http_proxy https_proxy
 
           # 5. open network: a policy without host rules must not block
@@ -351,18 +381,6 @@ jobs:
           name: 3code-macos-universal
           path: 3code-macos-universal.tar.gz
 
-      - name: Upload artifact to 3code.capocasa.dev
-        if: github.ref == 'refs/heads/main'
-        run: |
-          # --retry: 5xx is transient on the upload endpoint. The .sha256
-          # rides along so the main-channel installer can verify.
-          # shasum: macOS runners ship no GNU sha256sum
-          if command -v sha256sum >/dev/null 2>&1; then sha256sum 3code-macos-universal.tar.gz; else shasum -a 256 3code-macos-universal.tar.gz; fi > 3code-macos-universal.tar.gz.sha256
-          curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-macos-universal.tar.gz" \
-            https://3code.capocasa.dev/main/builds/upload.nim
-          curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-macos-universal.tar.gz.sha256" \
-            https://3code.capocasa.dev/main/builds/upload.nim
-
   # The suite moved out of the build job so it can split into shards
   # (see linux-amd64.yml): on this 3-core runner the serial tty run was 9
   # of the 15 test minutes. Each job sets itself up the way the build job
@@ -428,13 +446,36 @@ jobs:
         if: steps.cache-nim.outputs.cache-hit == 'true'
         run: echo "$HOME/nim-toolchain/bin" >> $GITHUB_PATH
 
+      - name: Restore nimble dependencies cache
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('nimble.lock') }}
+
       - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         run: nimble install -y --depsOnly
 
+      - name: Resolve the newest OpenSSL 3.5 release
+        id: openssl
+        run: echo "version=$(sh tests/tools/fetch_openssl.sh --resolve 3.5)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore static OpenSSL arm64 cache
+        id: cache-openssl-arm64
+        uses: actions/cache@v4
+        with:
+          path: |
+            openssl-static/darwin64-arm64
+            openssl-static/version
+          key: openssl-darwin64-arm64-${{ steps.openssl.outputs.version }}-${{ hashFiles('tests/tools/fetch_openssl.sh') }}
+
       - name: Build static OpenSSL (latest 3.5 LTS, arm64 slice)
+        if: steps.cache-openssl-arm64.outputs.cache-hit != 'true'
         run: sh tests/tools/fetch_openssl.sh 3.5 darwin64-arm64
 
       - uses: actions/setup-java@v4
+        if: startsWith(matrix.suite, 'core')
         with:
           distribution: temurin
           java-version: '21'
@@ -464,3 +505,20 @@ jobs:
           mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags &&
           PER_TEST_SECS=720 sh tests/tools/ci_tests.sh ${{ matrix.cap }}
         timeout-minutes: 30
+
+  # Deploy only once build AND all test shards are green, matching linux-*.yml.
+  deploy:
+    needs: [build, test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: 3code-macos-universal
+      - name: Upload artifact to 3code.capocasa.dev
+        run: |
+          sha256sum 3code-macos-universal.tar.gz > 3code-macos-universal.tar.gz.sha256
+          curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-macos-universal.tar.gz" \
+            https://3code.capocasa.dev/main/builds/upload.nim
+          curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-macos-universal.tar.gz.sha256" \
+            https://3code.capocasa.dev/main/builds/upload.nim

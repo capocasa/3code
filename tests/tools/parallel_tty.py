@@ -50,17 +50,21 @@ TIMES_LIST = os.path.join(ROOT, "tests", "tools", "tty_times.txt")
 # A stem missing from tty_times.txt: near the suite median, so an unknown
 # test neither starves a shard nor lands all of them on one.
 UNKNOWN_SECS = 3.0
-# The two stub variants the tty tests build through ensureStubBinary. The
+# Binary variants the tty tests build through stub_helpers.binaryPath. The
 # tag is Nim's `$secureHash(defines)` (sha1, first 16 hex chars, lowercase).
-STUB_VARIANTS = [
-    ("-d:ssl -d:providerStub --threads:on ",
-     "-d:ssl -d:providerStub --threads:on"),
-    ("-d:ssl -d:providerStub --threads:on -d:fastStubRetries",
-     "-d:ssl -d:providerStub --threads:on -d:fastStubRetries"),
-    ("-d:ssl -d:providerStub --threads:on -d:release",
-     "-d:ssl -d:providerStub --threads:on -d:release"),
-    ("-d:ssl -d:providerStub --threads:on -d:computerUse",
-     "-d:ssl -d:providerStub --threads:on -d:computerUse"),
+BINARY_VARIANTS = [
+    ("3code_stub", "-d:ssl -d:providerStub --threads:on ",
+     "-d:ssl -d:providerStub --threads:on", "default"),
+    ("3code_stub", "-d:ssl -d:providerStub --threads:on -d:fastStubRetries",
+     "-d:ssl -d:providerStub --threads:on -d:fastStubRetries", "fastStubRetries"),
+    ("3code_stub", "-d:ssl -d:providerStub --threads:on -d:release",
+     "-d:ssl -d:providerStub --threads:on -d:release", "release"),
+    ("3code_stub", "-d:ssl -d:providerStub --threads:on -d:computerUse",
+     "-d:ssl -d:providerStub --threads:on -d:computerUse", "computerUse"),
+    ("3code_real", "-d:ssl -d:testPlainHttp --threads:on",
+     "-d:ssl -d:testPlainHttp --threads:on", "real"),
+    ("3code_quiet", "-d:ssl -d:testPlainHttp --threads:on -d:QuietTooLongMs=3000",
+     "-d:ssl -d:testPlainHttp --threads:on -d:QuietTooLongMs=3000", "quiet"),
 ]
 
 
@@ -139,12 +143,42 @@ def source_newer_than(binary, *inputs):
     return False
 
 
-def stub_path(defines):
+def binary_path(out_name, defines):
     tag = hashlib.sha1(defines.encode()).hexdigest()[:16]
-    out = os.path.join(ROOT, "build", "3code_stub_" + tag)
+    out = os.path.join(ROOT, "build", out_name + "_" + tag)
     if platform() == "win":
         out += ".exe"
     return out
+
+
+def needed_variants(selected):
+    """Return only the BINARY_VARIANTS referenced by `selected` tests."""
+    kinds = set()
+    for path in selected:
+        try:
+            text = open(path, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        if re.search(r"ensureStubBinary\(\s*\)", text):
+            kinds.add("default")
+        if "-d:fastStubRetries" in text:
+            kinds.add("fastStubRetries")
+        if "-d:release" in text:
+            kinds.add("release")
+        if "-d:computerUse" in text and os.environ.get("DISPLAY"):
+            kinds.add("computerUse")
+        if "3code_real" in text:
+            kinds.add("real")
+        if "3code_quiet" in text:
+            kinds.add("quiet")
+    return [v for v in BINARY_VARIANTS if v[3] in kinds]
+
+
+def default_jobs():
+    cpus = os.cpu_count() or 2
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return max(1, min(4, cpus))
+    return min(4, max(1, cpus - 1))
 
 
 def compile_one(args):
@@ -223,8 +257,7 @@ def failure_excerpt(path, tail_n=40, before=25):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("-j", "--jobs", type=int,
-                    default=min(4, max(1, (os.cpu_count() or 2) - 1)))
+    ap.add_argument("-j", "--jobs", type=int, default=default_jobs())
     ap.add_argument("--timeout", type=int, default=720)
     ap.add_argument("--build-only", action="store_true")
     ap.add_argument("--list", action="store_true")
@@ -289,12 +322,13 @@ def main():
           f"{len(tier_skipped)} other-tier, {args.jobs} compile workers, "
           f"run cap {args.timeout or 'off'}s", flush=True)
 
-    # Compile the two stub variants alongside the test binaries. Different
-    # output paths mean different build locks; the build script's up-to-date
-    # check turns the second one into a no-op on a warm tree.
+    # Compile only the stub/real binary variants this shard's tests actually
+    # execute alongside the test binaries. Different output paths mean
+    # different build locks; build_binary.sh's up-to-date check turns a warm
+    # binary into a no-op.
     jobs = []
-    for defines, flags in STUB_VARIANTS:
-        out = stub_path(defines)
+    for out_name, defines, flags, _ in needed_variants(selected):
+        out = binary_path(out_name, defines)
         if source_newer_than(out, "src", "tests/testdata/stub"):
             jobs.append(("stub", os.path.basename(out),
                          ["sh", "tests/tools/build_binary.sh", out,
