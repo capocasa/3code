@@ -123,6 +123,17 @@ task testSoak, "Run the tty stress tier (tests/tools/tty_soak.txt)":
   exec "python3 tests/tools/parallel_tty.py --soak " &
       "--timeout ${PER_TEST_SECS:-1800}"
 
+task testAskSweep, "Sweep the ask-gate catalogue and write a report":
+  # The data-gathering half of the ask tests: every case in
+  # tests/ask_catalogue.nim against a real PTY, repeated so a flake
+  # shows as a flake, with a written report (testresults/ask-sweep-*).
+  # Verdicts live in tests/tty/test_ask_matrix.nim, which runs in CI.
+  # The task exits nonzero while a persistent gap is open: the report is
+  # the product, not the exit code.
+  exec "nim c --hints:off -d:testing -d:ssl -d:providerStub --threads:on " &
+      "--out:build/ask_sweep tests/tools/ask_sweep.nim"
+  exec "build/ask_sweep " & getEnv("ASK_SWEEP_ARGS", "--repeat 2")
+
 task testContract, "Run the interactive contract tier (tests/tools/contract_tier.txt)":
   # The 2-3 minute tier that answers "did I break prompt/submit, ESC/Ctrl-C
   # cancel, interrupt during a tool or network call, or quit?" Run it per
