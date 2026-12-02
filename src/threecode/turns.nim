@@ -587,6 +587,11 @@ proc commitSandboxChangeItem(verb, path: string) =
   ## viewport right after, the same order a live-follow line takes.
   commitTranscriptBytes(sandboxChangeBytes(sandbox.lastRuleDiff), true)
 
+var onAskNotification*: proc(shown: string) {.gcsafe.} = nil
+  ## Set by the host (threecode.nim owns the desktop-notification backend)
+  ## to fire a system notification when an ask card appears, so a user
+  ## away from the terminal still sees the question before auto-deny.
+
 proc askGateDecide(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retryNoun: string): tuple[fired: bool, granted: bool, marker: string] =
@@ -629,6 +634,8 @@ proc askGateDecide(deniedPath: string; cmd: string;
   renderLine("Ctrl-1  :a      allow " & shown)
   renderLine("Ctrl-2  :f      allow " & dirShown)
   renderLine(askLine(askTimeoutMs() div 1000))
+  if armed and onAskNotification != nil:
+    onAskNotification(shown)
   let key =
     if armed:
       waitAskKey(onSecond = proc(remainS: int) = updateLine(askLine(remainS)))
