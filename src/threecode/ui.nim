@@ -1487,6 +1487,18 @@ proc cmdModelList(prof: Profile): string =
     else:
       result.add hintLnS(short)
 
+func dottedHeadListed(p: ProviderRec; target: string): bool =
+  ## Whether a dotted target's leading segment (`amazon` in
+  ## `amazon.ergo-1.0`) is a vendor namespace the provider's own ids carry
+  ## (`global.amazon.ergo-1.0`). findModel's normalized pass strips dotted
+  ## prefixes, which is what lets bedrock's wire ids select by their dotted
+  ## spelling; a head no id carries is a mistyped provider prefix
+  ## (`nosuchprov.glm-5.3`), and that pass must not turn it into a silent
+  ## switch to the current provider's same-named model. Undotted targets
+  ## pass: nothing to mistake them for.
+  let cut = target.find('.')
+  if cut <= 0: return true
+  "." & target[0 ..< cut] & "." in ("." & p.models.join("."))
 proc pickModel*(target: string): tuple[prov: ProviderRec, idx: int, rest: string] =
   ## Resolution for `:model <target>`. A bare name goes to the current
   ## provider, exactly first (full id or short name), normalized only as
@@ -1521,7 +1533,7 @@ proc pickModel*(target: string): tuple[prov: ProviderRec, idx: int, rest: string
       break
   if near.name != "": return (near, -1, rest)
   let k = cur.findModel(target)
-  if k >= 0: return (cur, k, target)
+  if k >= 0 and dottedHeadListed(cur, target): return (cur, k, target)
   (near, -1, rest)
 
 proc modelSuggests(target: string): seq[string] =

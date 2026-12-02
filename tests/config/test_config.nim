@@ -793,6 +793,23 @@ suite "config: provider-prefixed :model selection":
     check "opencodego.glm-5.3" in r.body
     check prof.name == "zai.glm-5.2"
 
+  test "bedrock's dotted wire ids select on the provider that lists them":
+    # findModel's normalized pass strips the vendor namespace
+    # (`amazon.ergo-1.0` -> `ergo-1.0`), and the head being a segment of
+    # a listed id is what separates that from a mistyped provider prefix.
+    activeProviders = @[
+      ProviderRec(name: "bedrock", url: "https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1",
+                  key: "k",
+                  models: @["global.amazon.ergo-1.0", "us.amazon.ergo-1.0", "zai.glm-5.3"])]
+    activeCurrent = "bedrock.global.amazon.ergo-1.0"
+    let (sel, idx, rest) = pickModel("amazon.ergo-1.0")
+    check sel.name == "bedrock"
+    check idx == 0
+    check rest == "amazon.ergo-1.0"
+    let (same, j, _) = pickModel("zai.glm-5.3")
+    check same.name == "bedrock"
+    check same.models[j] == "zai.glm-5.3"
+
   test "provider that lacks the model says so and points elsewhere":
     prof = buildProfile(activeCurrent, activeProviders, "")
     # glm-5.2 lives on zai and baseten alike, so both homes are offered
