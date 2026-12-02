@@ -4604,17 +4604,17 @@ max-tokens = "8192"
     # same lines on all platforms. ---
     tty.send ":sandbox on"
     tty.send "\n"
-    tty.expectInHistory "sandbox: on  (this session enforces"
+    tty.expectInHistory "▤ on  (this session enforces"
     tty.expectNeverInHistory "enforcement starts at the next launch"
     tty.drain(300)
-    let armedCount = tty.countInHistory("sandbox: on  (this session enforces")
+    let armedCount = tty.countInHistory("▤ on  (this session enforces")
     # The on lands in the session dir's own store, never in the user
     # config: the toggle is a per-directory setting.
     check "sandbox = \"on\"" in readFile(root / "run" / ".3code" / "config")
     check "sandbox = \"on\"" notin readFile(root / "xdg" / "3code" / "config")
     tty.send ":sandbox"
     tty.send "\n"
-    tty.expectNewInHistory "sandbox: on  (this session enforces", armedCount
+    tty.expectNewInHistory "▤ on  (this session enforces", armedCount
     tty.expectInHistory ")\n\ndeny      /"
     tty.expectNeverInHistory "sandbox not active"
     tty.drain(200)
@@ -4629,20 +4629,20 @@ max-tokens = "8192"
     # names the off state. ---
     tty.send ":sandbox off"
     tty.send "\n"
-    tty.expectInHistory "sandbox: off  (this session runs unconfined)"
+    tty.expectInHistory "▤ off  (this session runs unconfined)"
     tty.drain(200)
     tty.send ":sandbox"
     tty.send "\n"
-    tty.expectInHistory "sandbox: off  (run unconfined)"
+    tty.expectInHistory "▤ off  (run unconfined)"
     tty.drain(200)
     # --- Re-arm after a disarm: the session must fence again. ---
     tty.send ":sandbox on"
     tty.send "\n"
-    tty.expectInHistory "sandbox: on  (this session enforces"
+    tty.expectInHistory "▤ on  (this session enforces"
     tty.drain(300)
     tty.send ":sandbox off"
     tty.send "\n"
-    tty.expectInHistory "sandbox: off  (this session runs unconfined)"
+    tty.expectInHistory "▤ off  (this session runs unconfined)"
     tty.expect "❯"
     tty.expectAlive()
 

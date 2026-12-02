@@ -2,6 +2,18 @@ Changelog
 
 Unreleased
 
+- **`:sandbox off` is off, stored in the directory, no arguing.** The
+  command used to lecture that a project store cannot weaken the
+  sandbox and kept the off session-only. It now always lands in cwd's
+  own store (`<dir>/.3code/config`) and is honored there, whatever
+  owns the store: every store in the cascade decides freely, nearest
+  wins. Because a store's config now carries authority, it rides the
+  hidden guard rules like the user config, so the sandboxed tools
+  cannot edit it mid-session. All sandbox state lines lead with the
+  sandwall icon (`▤`) instead of the `sandbox:` word.
+  (`src/threecode/ui.nim`, `src/threecode/dirsettings.nim`,
+  `src/threecode/sandbox.nim`, `tests/config/test_dirsettings.nim`)
+
 - **A sent ask answer never comes back as preloaded prompt text.**
   Answering an ask with Ctrl-1/2/4 while the answer itself (`:a`, `:d`,
   `:f`) sat typed in the buffer used to stash that line as a prefill:

@@ -33,11 +33,10 @@
 ## ride every load as hidden guard rules (`hiddenRules`), appended
 ## last so no file rule can weaken them, enforced by the in-process
 ## checks and carried through to the box subprocess, but never shown
-## in `:sandbox show`. The user-owned
-## settings files that carry the security switches (the user config
-## and, under `dirconfig = "user"`, the session's store config files)
-## ride the same way, so a project-controlled store cannot edit the
-## files that would disable the sandbox on the next launch. The
+## in `:sandbox show`. The settings files that carry the sandbox
+## switches (the user config and the session's store config files)
+## ride the same way, so the sandboxed tools cannot edit the files
+## that would change the sandbox on the next launch. The
 ## private-mode transcript directory rides as an absolute deny, so no
 ## policy can ever let a session read private transcripts off disk.
 ##
@@ -594,18 +593,14 @@ proc mtimeOf(path: string): Time =
   except OSError: fromUnix(0)
 
 proc authorityGuardPaths*(projectDir: string): seq[string] =
-  ## The user-owned files whose sandbox switches are authoritative for
-  ## this session: the user config, and — when the user config put the
-  ## stores under the config root (`dirconfig = "user"`) — the store
-  ## configs of the directory cascade. A project-local `.3code/config`
-  ## is deliberately absent: its security booleans are capped by the
-  ## monotonic overlay, and guarding the whole project store would
-  ## break legitimate goals and sticky-current writes. Paths are
-  ## guarded even when they do not exist yet, like the policy slots.
+  ## The files whose sandbox switches are authoritative for this
+  ## session: the user config, and the store `config` of every
+  ## directory in the cascade — an explicit `:sandbox off` stored in a
+  ## directory is honored wherever the store lives. Paths are guarded
+  ## even when they do not exist yet, like the policy slots.
   result = @[configPath()]
-  if dirsettings.dirConfigLocation == "user":
-    for d in dirsettings.ancestorsNearestFirst(projectDir):
-      result.add dirsettings.storeFileFor(d, dirsettings.StoreConfigFile)
+  for d in dirsettings.ancestorsNearestFirst(projectDir):
+    result.add dirsettings.storeFileFor(d, dirsettings.StoreConfigFile)
 
 proc guardRules*(projectDir: string): seq[Rule] =
   ## Hidden read-only rules covering every policy file path the
@@ -619,15 +614,13 @@ proc guardRules*(projectDir: string): seq[Rule] =
   ## so they need no separate entries. Appended last after every load;
   ## paths that collapse guard once.
   ##
-  ## The user-owned settings files that carry the security switches
-  ## ride along as read-only guards: the user config, and, when the
-  ## user config chose `dirconfig = "user"`, every store `config` file
-  ## this session's cascade consults. The same project-controlled files
-  ## that applyStoreBooleans refuses to let weaken the sandbox must not
-  ## be able to edit the user files that would weaken it on the next
-  ## launch instead. Only the cascade's config files are covered, not a
+  ## The settings files that carry the sandbox switches ride along as
+  ## read-only guards: the user config, and every store `config` file
+  ## this session's cascade consults. The same files whose switches
+  ## decide the sandbox must not be editable by the sandboxed tools
+  ## themselves. Only the cascade's config files are covered, not a
   ## whole store tree: goal files and policy files keep their own
-  ## slots, and in project mode the project store stays fully writable.
+  ## slots.
   ##
   ## The private-mode transcript directory rides as a hidden deny for
   ## the same reason it is separate from `sessions/`: any ordinary
@@ -648,9 +641,8 @@ proc guardRules*(projectDir: string): seq[Rule] =
   candidates.add systemPolicyPath()
   # The security-switch authority itself: never editable by the model.
   candidates.add configPath()
-  if dirsettings.dirConfigLocation == "user":
-    for d in dirsettings.ancestorsNearestFirst(projectDir):
-      candidates.add dirsettings.storeFileFor(d, dirsettings.StoreConfigFile)
+  for d in dirsettings.ancestorsNearestFirst(projectDir):
+    candidates.add dirsettings.storeFileFor(d, dirsettings.StoreConfigFile)
   for path in candidates:
     let p = path.normalizedPath
     if p.len > 0 and p notin guarded:
@@ -811,14 +803,14 @@ proc checkRawPath*(path: string; needsWrite: bool): tuple[allowed: bool, reason:
           policySlot = true
           break
       if policySlot:
-        (false, "sandbox: " & shown & " is a policy file (sandbox rules " &
+        (false, util.SandboxChangeIcon & " " & shown & " is a policy file (sandbox rules " &
           "can only be changed by the user, :sandbox edit)")
       else:
-        (false, "sandbox: " & shown & " is read-only (" & policyHint() & ")")
+        (false, util.SandboxChangeIcon & " " & shown & " is read-only (" & policyHint() & ")")
   of akDeny, akAsk:
     # akAsk denies identically here; only the bash tool's ask flow
     # redeems it (see the ask-gate section below).
-    (false, "sandbox: " & shown & " is denied by the policy (" & policyHint() & ")")
+    (false, util.SandboxChangeIcon & " " & shown & " is denied by the policy (" & policyHint() & ")")
 
 proc ensureRepoPolicy*(dir: string): bool =
   ## Materialize `dir/.sandbox` from the effective policy text (the

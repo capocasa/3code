@@ -185,11 +185,11 @@ suite "headless cli (binary)":
     check r.code == 3
     check r.o.len == 0
 
-  test "a project store's sandbox = off cannot disable the fence":
-    # Repository-controlled `.3code/config` may not turn an enabled
-    # sandbox off. The subprocess must run the turn confined for real:
-    # the write tool's hard deny fires, the file is not written, and
-    # the denial lands in the persisted transcript.
+  test "a project store's sandbox = off disables the fence":
+    # A store's `sandbox = off` is the stored choice for that directory.
+    # The subprocess must run the turn unconfined for real: the write
+    # lands even under the policy's hard deny, and no denial lands in
+    # the persisted transcript.
     var arr = newJArray()
     arr.add %*{"content": "", "tool_calls": [{
       "id": "call_1", "type": "function",
@@ -211,11 +211,11 @@ suite "headless cli (binary)":
                   [("stub_sandbox", "1")])
     check r.code == 0
     check r.o.len == 0
-    check not fileExists(root / "run" / "locked" / "out.txt")
+    check readFile(root / "run" / "locked" / "out.txt") == "nope\n"
     var denied = false
     for f in walkFiles(root / "share" / "3code" / "sessions" / "*.3log"):
       if "is denied by the policy" in readFile(f): denied = true
-    check denied
+    check not denied
     removeFile(root / "run" / ".3code" / "config")
     removeFile(root / "run" / ".sandbox")
     stubReplies()  # restore the file for any later run

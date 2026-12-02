@@ -76,6 +76,11 @@ const
   BlueFg* = "\x1b[34m"
   Reset* = "\x1b[0m"
 
+const SandboxChangeIcon* = "▤"
+  ## Leads every sandbox state line and policy-change item. A filled
+  ## square reads as the wall the sandbox is (the sandwall), and sits
+  ## 1 cell wide (verified against unicodewidth: ambiguous -> narrow).
+
 var
   BrightWhiteFg* = "\x1b[97m"      # assistant text + `:command` help tokens
   OffWhiteFg* = "\x1b[38;5;252m"   # high-tier near-white (tool banners)

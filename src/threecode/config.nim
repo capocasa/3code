@@ -850,8 +850,8 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
   ##
   ## `isProjectStore` marks the discovered `.3code/config` layer: its
   ## security switches (`sandbox`, `sandbox_wall_warn`) and `dirconfig`
-  ## are NOT applied here. That file is repository-controlled, and those
-  ## keys belong to `dirsettings.applyDirConfig`, the monotonic overlay
+  ## are NOT applied here. Those keys belong to
+  ## `dirsettings.applyDirConfig`, the store overlay
   ## that lets a project store tighten security but never weaken it (and
   ## never relocate the stores). Everything else in the file layers
   ## normally.
@@ -977,9 +977,8 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
            "termdbg", "ask_timeout_ms", "google_project":
           stashRuntime("settings", e.key, v)
         # The project layer's security switches belong to
-        # dirsettings.applyDirConfig, the monotonic clamp (a repo store
-        # may tighten, never weaken): applying them here would let a
-        # repository-controlled file weaken an enabled sandbox.
+        # dirsettings.applyDirConfig, the store overlay: applying them
+        # here would bypass the cascade's nearest-wins resolution.
         of "sandbox", "sandbox_enabled", "sandbox_wall_warn":
           if not isProjectStore:
             userSettingsRaw[canonicalSettingsKey(e.key)] = e.value
@@ -1369,9 +1368,8 @@ proc writeConfigFile*(path: string, current: string,
   if not userSettingBool("tab-title", tabTitleEnabled, true):
     buf.add "tab-title = \"off\"\n"
   # A store's security switch must not edit the user config: while an
-  # override is in effect (a user-owned store weakened the value, or a
-  # project store tightened it), persist the user config's own value
-  # instead of the effective one.
+  # override is in effect (a store set the value), persist the user
+  # config's own value instead of the effective one.
   let effSandbox =
     if dirsettings.dirSandboxOverridden: dirsettings.globalSandboxEnabled
     else: sandboxEnabled
@@ -1743,8 +1741,7 @@ proc applyEarlySandboxSettings*(path: string) =
 
 proc applyDirSettingsOverlay*(cwd: string) =
   ## The full directory overlay over the user config parse: the two
-  ## security switches through `dirsettings.applyDirConfig` (project
-  ## stores may only tighten them, never weaken), and every other
+  ## security switches through `dirsettings.applyDirConfig`, and every other
   ## `[settings]` key nearest-store-wins over the user config's value —
   ## the cascade every setting follows: compiled default < user config
   ## (`~/.config/3code/config`) < the nearest directory store
