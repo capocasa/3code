@@ -2,6 +2,14 @@ Changelog
 
 Unreleased
 
+- **Permission asks fire a desktop notification.** When the sandbox
+  ask gate renders its card, the same desktop notification the
+  turn-end path uses now pops "Permission needed" with the denied
+  path, so an ask pending while you are away from the terminal is
+  visible before the timeout denies it. Honors `:notify on/off`;
+  headless sessions never notify.
+  (`src/threecode/turns.nim`, `src/threecode.nim`)
+
 - **Amazon Bedrock is a first-class region-shaped provider.** The
   wizard asks for the region (tab-completes the Bedrock region list,
   rejects everything else) and builds the runtime host; bearer keys
