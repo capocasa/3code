@@ -423,10 +423,12 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
     # passes a live callback. There is no duplicated bash branch here.
     return runActionStreaming(act, cache)
   of akRead:
-    let path = resolvePath(act.path)
     let (rdOk, rdReason) = sandbox.checkRawPath(act.path, needsWrite = false)
     if not rdOk:
       return (&"error: {rdReason}", 1, "")
+    let path =
+      if sandbox.active and sandboxEnabled: sandbox.resolveRawPath(act.path)
+      else: resolvePath(act.path)
     if not fileExists(path):
       return (&"error: {path} does not exist", 1, "")
     if isImagePath(path):
@@ -501,10 +503,12 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
       body.add &"\n... [{skipped} line(s) skipped: over {LineSkipBytes} bytes each] ..."
     return (body, 0, "")
   of akWrite:
-    let path = resolvePath(act.path)
     let (wrOk, wrReason) = sandbox.checkRawPath(act.path, needsWrite = true)
     if not wrOk:
       return (&"error: {wrReason}", 1, "")
+    let path =
+      if sandbox.active and sandboxEnabled: sandbox.resolveRawPath(act.path)
+      else: resolvePath(act.path)
     try:
       let dir = parentDir(path)
       if dir != "": createDir(dir)
@@ -533,10 +537,12 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
         # replace text at the top of the file.
         return (&"error: patch: edit {i + 1} has an empty search string " &
                 "(lost or mangled arguments); nothing was applied", 1, "")
-    let path = resolvePath(act.path)
     let (paOk, paReason) = sandbox.checkRawPath(act.path, needsWrite = true)
     if not paOk:
       return (&"error: {paReason}", 1, "")
+    let path =
+      if sandbox.active and sandboxEnabled: sandbox.resolveRawPath(act.path)
+      else: resolvePath(act.path)
     if not fileExists(path):
       return (&"error: {path} does not exist", 1, "")
     try:
@@ -581,11 +587,13 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
       if op.path.len == 0:
         msgs.add "error: missing path on operation"; anyFail = true
         continue
-      let path = resolvePath(op.path)
       # Every apply_patch op mutates (add/update/delete), so all need write.
       let (apOk, apReason) = sandbox.checkRawPath(op.path, needsWrite = true)
       if not apOk:
         msgs.add &"error: {apReason}"; anyFail = true; continue
+      let path =
+        if sandbox.active and sandboxEnabled: sandbox.resolveRawPath(op.path)
+        else: resolvePath(op.path)
       case op.kind
       of vkAdd:
         try:
@@ -689,24 +697,31 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
   of akWebFetch:
     if act.body.len == 0:
       return ("error: web_fetch requires a url", 1, "")
+    # Validate scheme/host/port up front (blocks file://, cloud metadata,
+    # and internal DevTools endpoints on both plain and browser fetch).
+    var initialHost = ""
+    var initialPort = 0'u16
+    try:
+      let (u, p) = validateWebUrl(act.body)
+      initialHost = u.hostname
+      initialPort = p
+    except CatchableError as e:
+      return ("error: web_fetch: " & e.msg, 1, "")
     # web_fetch runs in this process, outside the wall proxy that
-    # fences bash children, so host rules must be applied here too.
-    # web_search stays ungated: it only talks to the fixed configured
-    # search endpoints, never a model-chosen URL.
-    if sandboxEnabled and sandbox.active and
-        sandbox.wallProxyNeeded(sandbox.current):
+    # fences bash children, so host rules must be applied here too — on
+    # the initial URL AND on every redirect hop. Reload policy before
+    # checking `wallProxyNeeded` so mid-session host rules take effect.
+    var hostGate: proc(host: string; port: uint16) {.closure.} = nil
+    if sandboxEnabled and sandbox.active:
       discard sandbox.reloadIfChanged(getCurrentDir())
-      let u = parseUri(act.body)
-      # a malformed port string must deny like any other unfetchable
-      # URL, not raise out of the tool call
-      let port = try:
-        if u.port.len > 0: uint16(parseInt(u.port))
-        elif u.scheme.toLowerAscii == "https": 443'u16
-        else: 80'u16
-      except ValueError: 0'u16
-      if not sandbox.checkRawHost(u.hostname, port):
-        return ("error: sandbox: " & u.hostname & " is denied by the " &
-                "policy (" & sandbox.policyHint() & ")", 1, "")
+      if sandbox.wallProxyNeeded(sandbox.current):
+        if not sandbox.checkRawHost(initialHost, initialPort):
+          return ("error: sandbox: " & initialHost & " is denied by the " &
+                  "policy (" & sandbox.policyHint() & ")", 1, "")
+        hostGate = proc(host: string; port: uint16) =
+          if not sandbox.checkRawHost(host, port):
+            raise newException(IOError, "sandbox: " & host & " is denied by the " &
+              "policy (" & sandbox.policyHint() & ")")
     when browserFetchBuild:
       proc browserRetry(): tuple[output: string, code: int, diff: string] =
         # Second tier for `browserfetch = on`: re-ask in the shared headless
@@ -718,7 +733,7 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
         except CatchableError:
           return ("", 0, "")
     try:
-      let text = fetchUrl(act.body)
+      let text = fetchUrl(act.body, hostGate = hostGate)
       # A plain fetch whose text is next to nothing is a JS shell (SPA
       # markup, no server-rendered content): the browser tier renders it.
       when browserFetchBuild:
@@ -727,6 +742,8 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
           if rendered.output.len > 0: return rendered
       return (capText(text), 0, "")
     except CatchableError as e:
+      if "sandbox:" in e.msg or "blocked " in e.msg:
+        return ("error: " & e.msg, 1, "")
       when browserFetchBuild:
         let rendered = browserRetry()
         if rendered.output.len > 0: return rendered

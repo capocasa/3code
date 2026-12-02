@@ -165,19 +165,22 @@ when defined(posix):
 
 proc restoreTerminal*() {.noconv.} =
   ## Single point of terminal restore. Registered once as an exit proc
-  ## and called from signal handlers. Covers cursor visibility, color/style
-  ## reset, and bracketed-paste teardown.
+  ## and safe to call during crash teardown. Covers cursor visibility,
+  ## color/style reset, bracketed-paste teardown, and kitty keyboard pop.
+  ## Only emits escape bytes when stdout is a tty so redirected/piped
+  ## stdout never receives terminal escape garbage.
   if terminalRestoreSuppressed: return
-  try:
-    stdout.write "\x1b[?25h"   # show cursor
-    stdout.write "\x1b[0m"     # reset attributes (colors, bold, dim, etc.)
-    stdout.write "\x1b[?2004l" # disable bracketed paste
-    when defined(posix):
-      stdout.write kittyKeyboardOff
-    stdout.flushFile()
-  except CatchableError: discard
+  if not isatty(stdout): return
+  when defined(posix):
+    const resetSeq = "\x1b[?25h\x1b[0m\x1b[?2004l" & kittyKeyboardOff
+    discard posix.write(1.cint, resetSeq.cstring, resetSeq.len)
+  else:
+    try:
+      stdout.write "\x1b[?25h\x1b[0m\x1b[?2004l"
+      stdout.flushFile()
+    except CatchableError: discard
 
-if isatty(stdin):
+if isatty(stdin) and isatty(stdout):
   addExitProc(restoreTerminal)
 
 # Holds one byte read ahead by `terminalHasPendingInput` that turned out
@@ -307,6 +310,11 @@ when defined(windows):
     ## consumed by conhost's ctrl-C handling) - so a byte is emitted on
     ## the DOWN, and on an UP only when no matching DOWN preceded it.
 
+  var pendingHighSurrogate: int32 = 0
+    ## UTF-16 high surrogate (0xD800..0xDBFF) waiting for its low surrogate
+    ## (0xDC00..0xDFFF) from the next KEY_EVENT_RECORD so non-BMP characters
+    ## (emoji) decode to valid UTF-8 instead of unpaired surrogates.
+
   proc recordVtBytes(rec: ptr ConsoleRecord): seq[int] =
     ## One KEY_EVENT record translated to the VT byte grammar the
     ## editor decodes. Printables ride their key-DOWN; control chars
@@ -319,16 +327,40 @@ when defined(windows):
     let down = recordKeyDown(rec)
     if ch != 0 and ch >= 32:
       if not down: return @[]
+      # Pair UTF-16 surrogates across consecutive KEY_EVENT_RECORDs.
+      if ch >= 0xD800 and ch <= 0xDBFF:
+        pendingHighSurrogate = ch
+        return @[]
+      var codepoint = ch
+      if ch >= 0xDC00 and ch <= 0xDFFF:
+        if pendingHighSurrogate != 0:
+          codepoint = 0x10000 + ((pendingHighSurrogate - 0xD800) shl 10) + (ch - 0xDC00)
+          pendingHighSurrogate = 0
+        else:
+          return @[]  # stray unpaired low surrogate
+      else:
+        pendingHighSurrogate = 0
       let mods = recordModifiers(rec)
-      if (mods and (leftAltPressed or rightAltPressed)) != 0:
-        return @[27, ch.int]
-      if ch > 0x7F:
-        # Console chars are UTF-16; the editor decodes UTF-8.
+      # Windows AltGr sets rightAltPressed + leftCtrlPressed to type
+      # international printables (@, {, }, [, ], \, |, ~, €): never treat
+      # AltGr as an ESC-prefixed Alt chord.
+      let isAltGr = (mods and rightAltPressed) != 0 and
+                    (mods and leftCtrlPressed) != 0
+      let hasAlt = (mods and (leftAltPressed or rightAltPressed)) != 0 and not isAltGr
+      if hasAlt:
+        result = @[27]
+        if codepoint > 0x7F:
+          for b in toUTF8(Rune(codepoint)):
+            result.add b.ord
+        else:
+          result.add codepoint.int
+        return result
+      if codepoint > 0x7F:
         result = @[]
-        for b in toUTF8(cast[Rune](ch)):
+        for b in toUTF8(Rune(codepoint)):
           result.add b.ord
         return result
-      return @[ch.int]
+      return @[codepoint.int]
     if ch != 0 and ch < 32:
       if down:
         lastCtlDown = ch
@@ -349,7 +381,7 @@ when defined(windows):
           (mods and (leftAltPressed or rightAltPressed)) == 0:
         lastCtlDown = vk - 0x41 + 1
         return @[(vk - 0x41 + 1).int]
-    if ch != 0: return @[]            # printable on a key-up: already sent
+    if not down or ch != 0: return @[]  # never emit navSeq on key-up
     navSeq(recordVk(rec), recordModifiers(rec))
 
   var vtPending: Deque[int]
@@ -727,6 +759,17 @@ template callHook*(hook, ed: untyped) =
     let fn = cast[HookRawFn](fnWord)
     let env = rawArr[1]
     fn(ed, env)
+
+template withMutateUnlocked(ed: var LineEditor; body: untyped) =
+  ## Temporarily release the preMutate/postMutate critical section
+  ## (terminalLock in the persistent input thread) across blocking I/O,
+  ## subprocesses, or process suspend so background streaming and GUI
+  ## rendering never stall behind user input waits.
+  callHook(ed.postMutate, ed)
+  try:
+    body
+  finally:
+    callHook(ed.preMutate, ed)
 
 proc isEscapeTailByte*(b: int): bool =
   ## True when `b` can validly be the second byte of a terminal escape
@@ -2116,7 +2159,9 @@ proc pasteClipboard*(ed: var LineEditor) =
   ## Insert the system clipboard at the cursor, replacing any
   ## selection. Falls back to the kill ring when the platform has no
   ## clipboard reader (the common case on bare X11 without xclip).
-  var s = clipboard.clipboardRead()
+  var s = ""
+  withMutateUnlocked(ed):
+    s = clipboard.clipboardRead()
   if s.len == 0 and ed.lastKill.len > 0:
     s = ed.lastKill
   if s.len == 0: return
@@ -2923,19 +2968,26 @@ proc cmdInsertTab(ed: var LineEditor) = ed.insertTab()
 
 proc readNextRune(ed: var LineEditor): string =
   ## Read one full rune from the key stream (for C-q and C-], which
-  ## take their argument from the next keystroke).
-  let c1 = ed.getCh()
-  if c1 < 0: return ""
-  result.add c1.char
-  if c1 >= 0x80:
-    let n = expectedSeqLen(c1)
-    for _ in 1 ..< n:
-      let b = ed.getCh()
-      if b >= 0 and (b and 0xC0) == 0x80:
-        result.add b.char
-      else:
-        if b >= 0: ed.escPutback = b
-        break
+  ## take their argument from the next keystroke). Release preMutate
+  ## while blocking in getCh so background streaming never stalls.
+  var c1 = -1
+  var buf = ""
+  var putback = -1
+  withMutateUnlocked(ed):
+    c1 = ed.getCh()
+    if c1 >= 0:
+      buf.add c1.char
+      if c1 >= 0x80:
+        let n = expectedSeqLen(c1)
+        for _ in 1 ..< n:
+          let b = ed.getCh()
+          if b >= 0 and (b and 0xC0) == 0x80:
+            buf.add b.char
+          else:
+            putback = b
+            break
+  if putback >= 0: ed.escPutback = putback
+  buf
 
 proc cmdQuotedInsert(ed: var LineEditor) =
   ## C-q: insert the next rune literally (a literal tab, an escape
@@ -2979,7 +3031,8 @@ when defined(posix):
       ed.write "\x1b[?25h"
     resetAttributes()
     stdout.flushFile()
-    requestBackground()
+    withMutateUnlocked(ed):
+      requestBackground()
     ed.write "\e[?2004h"
     ed.write kittyKeyboardOn
     if ed.painter != nil:
@@ -3619,24 +3672,25 @@ proc readBracketedPaste(ed: var LineEditor): string =
   const endLen = endSeq.len
   var tail = ""
   var capped = false
-  while true:
-    let b = ed.getCh()
-    if b < 0:
-      return result
-    if not capped:
-      if result.len >= MaxBufferBytes:
-        capped = true
-      else:
-        result.add b.chr
-    tail.add b.chr
-    if tail.len > endLen:
-      tail = tail[tail.len - endLen ..< tail.len]
-    if tail == endSeq:
-      # Remove the terminator and return the paste content. Only the
-      # uncapped run can end with it: past the cap nothing was appended.
-      if not capped and result.len >= endLen:
-        result.setLen(result.len - endLen)
-      return result
+  withMutateUnlocked(ed):
+    while true:
+      let b = ed.getCh()
+      if b < 0:
+        break
+      if not capped:
+        if result.len >= MaxBufferBytes:
+          capped = true
+        else:
+          result.add b.chr
+      tail.add b.chr
+      if tail.len > endLen:
+        tail = tail[tail.len - endLen ..< tail.len]
+      if tail == endSeq:
+        # Remove the terminator and return the paste content. Only the
+        # uncapped run can end with it: past the cap nothing was appended.
+        if not capped and result.len >= endLen:
+          result.setLen(result.len - endLen)
+        break
 
 proc stdinHasByteNow*(): bool =
   ## Return true if stdin has at least one byte available right now
@@ -4367,7 +4421,6 @@ proc readLineWith*(ed: var LineEditor, prompt: string,
         if not noHistory and not hidechars:
           ed.historyAdd()
         ed.historyFlush()
-        ed.write "\x1b[?2004l"
         ed.submitted = true
         return ed.line.text
       if ed.pendingCaret:
@@ -4458,15 +4511,17 @@ proc readLineWith*(ed: var LineEditor, prompt: string,
         var buf = ""
         buf.add c1.char
         let n = expectedSeqLen(c1)
-        var bad = false
-        for _ in 1 ..< n:
-          let b = ed.getCh()
-          if b >= 0 and (b and 0xC0) == 0x80:
-            buf.add b.char
-          else:
-            putback = b
-            bad = true
-            break
+        var bad = n == 0
+        if n > 1:
+          withMutateUnlocked(ed):
+            for _ in 1 ..< n:
+              let b = ed.getCh()
+              if b >= 0 and (b and 0xC0) == 0x80:
+                buf.add b.char
+              else:
+                putback = b
+                bad = true
+                break
         # Only commit a complete sequence; a truncated one would leave a
         # malformed (invalid-UTF-8) buffer that breaks rune walking.
         if not bad: ed.insertText(buf)
@@ -4524,6 +4579,7 @@ proc readLine*(ed: var LineEditor, prompt = "", hidechars = false,
     defer:
       when defined(posix):
         if haveOldMode:
+          write("\x1b[?2004l")
           write(kittyKeyboardOff)
       if haveOldMode:
         discard fd.tcSetAttr(TCSADRAIN, addr oldMode)
@@ -4553,11 +4609,9 @@ proc readLine*(ed: var LineEditor, prompt = "", hidechars = false,
               if pushedBack.len > 0:
                 return pushedBack.popFirst()
               continue
-            # Not a reply: replay any bytes the scan consumed, then let the
-            # editor's escape handling see the leading ESC.
-            if pushedBack.len > 0:
-              pushedBack.addLast(27)
-              return pushedBack.popFirst()
+            # Not a reply: return the leading ESC first; any tail bytes the
+            # scan consumed stay at the front of pushedBack in original order.
+            return 27
           return ch.ord.int
         # EINTR from SIGWINCH (and friends): retry. The outer driver
         # uses `resizePending` to redraw on the next iteration; we

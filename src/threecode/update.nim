@@ -14,7 +14,8 @@
 ## "true"`/`"false"` under `[settings]` in `~/.config/3code/config`
 ## wins.
 
-import std/[httpclient, json, os, parsecfg, parseutils, strutils, times]
+import std/[httpclient, json, os, osproc, parsecfg, parseutils, streams, strutils, times]
+import libsha/sha256
 import config, prompts, util
 
 const autoUpdate {.booldefine.} = false
@@ -60,9 +61,27 @@ proc autoUpdateEnabled*(): bool =
 proc lastVersionMarker(): string = userDataRoot() / "last-version"
 proc updateCheckMarker(): string = userDataRoot() / "last-update-check"
 
+proc validReleaseTag*(tag: string): bool =
+  ## Strict release-tag syntax (`v?N.N.N`): prevents URL path traversal,
+  ## query injection, or pre-release tags from driving auto-update.
+  var t = tag
+  if t.len > 0 and t[0] == 'v': t = t[1 .. ^1]
+  let parts = t.split('.')
+  if parts.len != 3: return false
+  for p in parts:
+    if p.len == 0 or p.len > 8: return false
+    for ch in p:
+      if ch notin {'0'..'9'}: return false
+  true
+
 proc parseSemver*(s: string): seq[int] =
   var t = s.strip
   if t.len > 0 and t[0] == 'v': t = t[1 .. ^1]
+  # Drop any pre-release (`-rc.1`) or build metadata (`+...`) before
+  # splitting on `.` so `1.2.3-rc.1` never parses as `@[1, 2, 3, 1]`
+  # and ranks above stable `1.2.3`.
+  let dash = t.find({'-', '+'})
+  if dash >= 0: t = t[0 ..< dash]
   for part in t.split('.'):
     var n = 0
     discard parseutils.parseInt(part, n, 0)
@@ -106,7 +125,55 @@ proc fetchLatestTag(): string =
     debugOut "fetchLatestTag failed: " & e.msg
     ""
 
+proc sha256FileHex*(path: string): string =
+  ## Compute lowercase 64-char hex SHA-256 of `path` using streaming reads.
+  let st = newFileStream(path, fmRead)
+  if st == nil: return ""
+  defer: st.close()
+  var h = newSha256()
+  var buf = newString(65536)
+  while true:
+    let n = st.readData(addr buf[0], buf.len)
+    if n <= 0: break
+    if n == buf.len:
+      discard h.add(buf)
+    else:
+      discard h.add(buf[0 ..< n])
+  h.finish()
+  result = newStringOfCap(64)
+  for w in h.values:
+    result.add toHex(w, 8).toLowerAscii
+
+proc verifySha256*(filePath, assetName, sumsText: string): bool =
+  ## Verify `filePath` matches the `<64-hex>  <assetName>` entry in
+  ## GitHub release's `SHASUMS256.txt`.
+  var expected = ""
+  for rawLine in sumsText.splitLines:
+    let ln = rawLine.strip
+    if ln.len < 66: continue
+    let sp = ln.find({' ', '\t'})
+    if sp != 64: continue
+    let hexPart = ln[0 ..< 64].toLowerAscii
+    var validHex = true
+    for ch in hexPart:
+      if ch notin {'0'..'9', 'a'..'f'}:
+        validHex = false
+        break
+    if not validHex: continue
+    var fname = ln[sp .. ^1].strip
+    if fname.startsWith("*"): fname = fname[1 .. ^1]
+    if fname == assetName:
+      expected = hexPart
+      break
+  if expected.len != 64: return false
+  let actual = sha256FileHex(filePath)
+  actual.len == 64 and actual == expected
+
 proc downloadAsset(tag, asset, dest: string): bool =
+  if not validReleaseTag(tag): return false
+  if asset.len == 0 or '/' in asset or '\\' in asset or ".." in asset or
+      '?' in asset or '#' in asset:
+    return false
   let url = "https://github.com/" & Repo & "/releases/download/" &
             tag & "/" & asset
   try:
@@ -121,21 +188,60 @@ proc downloadAsset(tag, asset, dest: string): bool =
     debugOut "downloadAsset failed: " & e.msg
     false
 
+proc archiveEntrySafe(entry: string): bool =
+  ## Reject absolute paths, drive-letter paths, and `..` traversal components
+  ## inside a release archive before extraction.
+  let e = entry.strip.replace('\\', '/')
+  if e.len == 0: return true
+  if e.startsWith("/"): return false
+  if e.len >= 2 and e[1] == ':': return false
+  for seg in e.split('/'):
+    if seg == "..": return false
+  true
+
+proc runTar(args: openArray[string]): tuple[output: string, code: int] =
+  try:
+    let p = startProcess("tar", args = args,
+                         options = {poUsePath, poStdErrToStdOut})
+    defer: p.close()
+    let outp = p.outputStream.readAll()
+    let code = p.waitForExit()
+    (outp, code)
+  except CatchableError:
+    ("", -1)
+
 proc extractArchive*(archive, workDir: string): string =
   ## Extract `archive` into `workDir` (wiped first). Returns the path to
   ## the directory containing the extracted binary (and any bundled
   ## sibling libs), or "" on failure. Tarballs on Linux/macOS use
   ## gzipped tar; Windows ships a zip and Win10's bsdtar handles both via
-  ## `tar -xf` (autodetects compression).
+  ## `tar -xf` (autodetects compression). Inspects archive entries before
+  ## extraction and rejects any traversal or symlink member.
   try: removeDir(workDir) except CatchableError: discard
   try: createDir(workDir) except CatchableError: return ""
-  let cmd =
-    when defined(windows):
-      "tar -xf " & quoteShell(archive) & " -C " & quoteShell(workDir)
-    else:
-      "tar -xzf " & quoteShell(archive) & " -C " & quoteShell(workDir)
-  let rc = execShellCmd(cmd)
-  if rc != 0: return ""
+  let listArgs =
+    when defined(windows): @["-tf", archive]
+    else: @["-tzf", archive]
+  let (listing, listRc) = runTar(listArgs)
+  if listRc != 0: return ""
+  for ln in listing.splitLines:
+    if not archiveEntrySafe(ln):
+      return ""
+  let extractArgs =
+    when defined(windows): @["-xf", archive, "-C", workDir]
+    else: @["-xzf", archive, "-C", workDir]
+  let (_, rc) = runTar(extractArgs)
+  if rc != 0:
+    try: removeDir(workDir) except CatchableError: discard
+    return ""
+  for kind, path in walkDir(workDir, relative = false):
+    if kind in {pcLinkToFile, pcLinkToDir}:
+      try: removeDir(workDir) except CatchableError: discard
+      return ""
+  for f in walkDirRec(workDir, yieldFilter = {pcLinkToFile, pcLinkToDir}):
+    discard f
+    try: removeDir(workDir) except CatchableError: discard
+    return ""
   for f in walkDirRec(workDir):
     if f.extractFilename == BinName:
       return parentDir(f)
@@ -171,7 +277,7 @@ proc swapInstall*(srcDir, destBin: string): bool =
   let destName = destBin.extractFilename
   var hasBin = false
   for entry in walkDir(srcDir):
-    if entry.kind in {pcFile, pcLinkToFile} and
+    if entry.kind == pcFile and
         entry.path.extractFilename == BinName:
       hasBin = true
       break
@@ -179,7 +285,7 @@ proc swapInstall*(srcDir, destBin: string): bool =
   if destName != BinName and destName notin zipDocMembers and
       fileExists(srcDir / destName): return false
   for entry in walkDir(srcDir):
-    if entry.kind notin {pcFile, pcLinkToFile}: continue
+    if entry.kind != pcFile: continue
     let name = entry.path.extractFilename
     if name in zipDocMembers: continue
     let dest = if name == BinName: destBin else: destDir / name
@@ -228,30 +334,45 @@ proc selfUpdateCheck*(curVersion = Version, targetPath = "",
   if not force and not autoUpdateEnabled(): return
   if Tarball.len == 0: return
   let latest = fetchLatestTag()
-  if latest.len == 0: return
+  if not validReleaseTag(latest): return
   if not semverGt(latest, curVersion): return
   let cache = userDataRoot() / "update"
   try: createDir(cache) except CatchableError: return
   let tarPath = cache / Tarball
+  let sumsPath = cache / "SHASUMS256.txt"
+  defer:
+    try: removeFile(tarPath) except CatchableError: discard
+    try: removeFile(sumsPath) except CatchableError: discard
+  if not downloadAsset(latest, "SHASUMS256.txt", sumsPath): return
   if not downloadAsset(latest, Tarball, tarPath): return
+  let sumsText = try: readFile(sumsPath) except CatchableError: ""
+  if not verifySha256(tarPath, Tarball, sumsText):
+    debugOut "selfUpdateCheck: SHA-256 verification failed for " & Tarball
+    return
   let extractDir = cache / "extract"
+  defer:
+    try: removeDir(extractDir) except CatchableError: discard
   let srcDir = extractArchive(tarPath, extractDir)
   if srcDir.len == 0: return
   let dest = if targetPath.len > 0: targetPath else: getAppFilename()
   discard swapInstall(srcDir, dest)
-  try: removeFile(tarPath) except CatchableError: discard
-  try: removeDir(extractDir) except CatchableError: discard
 
 when defined(posix):
   import std/posix
 
+  proc c_exit(code: cint) {.importc: "_exit", header: "<unistd.h>", noreturn.}
+
   proc spawnBackgroundUpdateMaybe*() =
     ## Double-fork + setsid so the worker survives the parent exiting and
-    ## SIGHUP from the controlling terminal. Throttle is claimed before
-    ## the fork so concurrent launches don't pile up.
+    ## SIGHUP from the controlling terminal. Throttle is claimed and argv
+    ## is prepared before fork() so the post-fork child never touches
+    ## Nim's allocator in a multithreaded process.
     if not autoUpdateEnabled() or Tarball.len == 0: return
     if not throttleExpired(): return
     touchThrottle()
+    let exe = getAppFilename()
+    let argv = allocCStringArray([exe, "--self-update-check"])
+    defer: deallocCStringArray(argv)
     let pid = posix.fork()
     if pid < 0: return
     if pid > 0:
@@ -260,21 +381,17 @@ when defined(posix):
       return
     discard posix.setsid()
     let pid2 = posix.fork()
-    if pid2 < 0: quit(1)
-    if pid2 > 0: quit(0)
+    if pid2 < 0: c_exit(1)
+    if pid2 > 0: c_exit(0)
     let fd = posix.open("/dev/null", O_RDWR)
     if fd >= 0:
       discard posix.dup2(fd, 0)
       discard posix.dup2(fd, 1)
       discard posix.dup2(fd, 2)
       if fd > 2: discard posix.close(fd)
-    let exe = getAppFilename()
-    let argv = allocCStringArray([exe, "--self-update-check"])
     discard posix.execv(exe.cstring, argv)
-    quit(1)
+    c_exit(1)
 elif defined(windows):
-  import std/osproc
-
   proc spawnBackgroundUpdateMaybe*() =
     ## Windows: spawn the worker detached via `poDaemon`. The worker
     ## survives the parent exiting and runs without a console window.

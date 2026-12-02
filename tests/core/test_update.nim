@@ -28,6 +28,43 @@ suite "update: semver":
     check parseSemver("0.2.4") == @[0, 2, 4]
     check parseSemver("v1.0") == @[1, 0]
     check parseSemver("0.2.4-rc1") == @[0, 2, 4]
+    check parseSemver("1.2.3-rc.1") == @[1, 2, 3]
+    check not semverGt("1.2.3-rc.1", "1.2.3")
+
+  test "validReleaseTag rejects traversal, query injection, and prereleases":
+    check validReleaseTag("0.9.0")
+    check validReleaseTag("v1.2.3")
+    check not validReleaseTag("../evil")
+    check not validReleaseTag("0.9.0?foo=1")
+    check not validReleaseTag("0.9.0/extra")
+    check not validReleaseTag("0.9.0-rc.1")
+    check not validReleaseTag("")
+
+  test "verifySha256 validates matching digest and rejects tamper":
+    let tmp = getTempDir() / "3code-sha256-test.bin"
+    writeFile(tmp, "hello update")
+    defer: removeFile(tmp)
+    let digest = sha256FileHex(tmp)
+    check digest.len == 64
+    let sums = digest & "  3code-linux-amd64.tar.gz\n"
+    check verifySha256(tmp, "3code-linux-amd64.tar.gz", sums)
+    check not verifySha256(tmp, "3code-linux-arm64.tar.gz", sums)
+    check not verifySha256(tmp, "3code-linux-amd64.tar.gz",
+      "0".repeat(64) & "  3code-linux-amd64.tar.gz\n")
+
+  when defined(posix):
+    test "swapInstall refuses symlinked binary":
+      let src = getTempDir() / "3code-update-symlink-src"
+      let dst = getTempDir() / "3code-update-symlink-dst"
+      let secret = getTempDir() / "3code-update-secret"
+      removeDir(src); removeDir(dst)
+      createDir(src); createDir(dst)
+      writeFile(secret, "host-secret")
+      createSymlink(secret, src / "3code")
+      defer:
+        removeDir(src); removeDir(dst); removeFile(secret)
+      check not swapInstall(src, dst / "3code")
+      check not fileExists(dst / "3code")
 
 suite "update: swapInstall skip list":
   ## `swapInstall` must copy the binary (and any sibling runtime libs)

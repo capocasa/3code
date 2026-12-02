@@ -88,7 +88,7 @@ type
     spClosing,
     spClosed
 
-  AgentSession* = ref object
+  AgentSessionObj* = object
     profile*: Profile
     messages*: JsonNode
     state*: Session
@@ -98,22 +98,28 @@ type
     phase: SessionPhase
     turnWorker: Thread[TurnJob]
     turnWorkerActive: bool
+    turnGen: int64
     ## The async turn's worker slot. It must live in the session: Nim's
     ## thread wrapper keeps a pointer to the Thread object it was handed,
     ## so a handle built in `promptAsync`'s stack frame would leave the
     ## worker reading a dead stack frame (the pre-fix async crash).
     ## `promptAsync` returns a `TurnHandle` that joins this slot.
 
+  AgentSession* = ref AgentSessionObj
+
   AgentError* = object of CatchableError
     ## Initialization failures (no config, unknown model, locks held),
     ## closed/busy session rejections, and turn-level failures raised to
     ## the blocking caller.
 
-  TurnJob = ref object
-    ## createThread argument for `promptAsync`. The session and the prompt
-    ## text travel in one heap box because thread procs can't capture.
-    s: AgentSession
-    text: string
+  TurnJob = object
+    ## createThread argument for `promptAsync`. Uses a non-owning raw
+    ## pointer to `AgentSessionObj` and shared-heap text bytes so the
+    ## worker thread never touches non-atomic ORC refcounts owned by the
+    ## spawning thread.
+    sPtr: ptr AgentSessionObj
+    textBuf: cstring
+    textLen: int
 
   TurnHandle* = object
     ## What `promptAsync` returns: pass it to `joinTurn` to wait for the
@@ -129,35 +135,41 @@ const
     ## Stable text for every refusal of a second concurrent submission,
     ## including a close that lands mid-turn.
 
-proc phaseFault(s: AgentSession): string =
+proc phaseFault(s: ptr AgentSessionObj): string =
   ## Why the session cannot accept work right now ("" = it can).
-  case s.phase
+  case s[].phase
   of spIdle: ""
   of spRunning: busyTurnMsg
   of spClosing: "session close already in progress"
   of spClosed: "session is closed"
 
-proc admitTurn(s: AgentSession) =
+proc admitTurnPtr(s: ptr AgentSessionObj) =
   ## Reserve the one turn slot, atomically against other threads and the
   ## worker. Raises `AgentError` without side effects when the session is
   ## closed, closing, or already running a turn.
-  withLock s.lifeLock:
+  withLock s[].lifeLock:
     let fault = phaseFault(s)
     if fault.len > 0:
       raise newException(AgentError, fault)
-    s.phase = spRunning
+    s[].phase = spRunning
 
-proc releaseTurn(s: AgentSession) =
+proc admitTurn(s: AgentSession) =
+  admitTurnPtr(addr s[])
+
+proc releaseTurnPtr(s: ptr AgentSessionObj) =
   ## Give the turn slot back. Runs on the caller's thread or the worker's;
   ## on every success/failure path of a turn.
-  withLock s.lifeLock:
-    if s.phase == spRunning: s.phase = spIdle
+  withLock s[].lifeLock:
+    if s[].phase == spRunning: s[].phase = spIdle
+
+proc releaseTurn(s: AgentSession) =
+  releaseTurnPtr(addr s[])
 
 proc requireIdle(s: AgentSession) =
   ## Gate for non-turn operations (`command`) that mutate the conversation
   ## and so must not interleave with a running turn.
   withLock s.lifeLock:
-    let fault = phaseFault(s)
+    let fault = phaseFault(addr s[])
     if fault.len > 0:
       raise newException(AgentError, fault)
 
@@ -197,9 +209,12 @@ proc normalizeItem(bytes: string): string =
   ## One transcript item as plain text: ANSI stripped, \r\n -> \n, trimmed.
   stripAnsi(bytes).replace("\r\n", "\n").replace('\r', '\n').strip
 
+proc emitPtr(s: ptr AgentSessionObj; ev: AgentEvent) =
+  if s[].onEvent != nil:
+    s[].onEvent(ev)
+
 proc emit(s: AgentSession; ev: AgentEvent) =
-  if s.onEvent != nil:
-    s.onEvent(ev)
+  emitPtr(addr s[], ev)
 
 # ---------- init / close ----------
 
@@ -246,7 +261,7 @@ proc requireLive(s: AgentSession) =
   ## once the session is closing or closed.
   withLock s.lifeLock:
     if s.phase in {spClosing, spClosed}:
-      raise newException(AgentError, phaseFault(s))
+      raise newException(AgentError, phaseFault(addr s[]))
 
 proc initAgentSession*(opts: AgentOptions): AgentSession =
   ## Create or resume a session and install the headless plumbing.
@@ -386,21 +401,22 @@ proc initAgentSession*(opts: AgentOptions): AgentSession =
   # Headless plumbing last, so a raised init leaves the terminal path
   # untouched. Once installed, the rollback defer restores it.
   hooksInstalled = true
+  let sPtr = addr s[]
   termengine.engineOutputEnabled = false
   termengine.headlessTranscriptHook = proc(bytes: string) =
     let text = normalizeItem(bytes)
     if text.len == 0: return
-    s.emit(AgentEvent(kind: aevTool, text: text, toolCode: -1))
+    emitPtr(sPtr, AgentEvent(kind: aevTool, text: text, toolCode: -1))
   fatruntime.installApiHeadlessHooks(fatruntime.HeadlessStreamHooks(
     contentDelta: proc(chunk: string) =
-      s.emit(AgentEvent(kind: aevDelta, text: chunk)),
+      emitPtr(sPtr, AgentEvent(kind: aevDelta, text: chunk)),
     reasoningDelta: proc(text: string) =
-      s.emit(AgentEvent(kind: aevReasoning, text: text)),
+      emitPtr(sPtr, AgentEvent(kind: aevReasoning, text: text)),
     contentFinished: nil,  # turn-end reply arrives via the transcript hook
     finalUsage: proc(usage: Usage; elapsed: int) =
-      s.emit(AgentEvent(kind: aevDone, usage: usage, elapsed: elapsed)),
+      emitPtr(sPtr, AgentEvent(kind: aevDone, usage: usage, elapsed: elapsed)),
     retryNotice: proc(msg: string) =
-      s.emit(AgentEvent(kind: aevRetry, text: msg))))
+      emitPtr(sPtr, AgentEvent(kind: aevRetry, text: msg))))
   # Plugins: for the CLI they load before argv is parsed (their CLI
   # surface must exist first); here at session init, before the first
   # prompt. The session event fires with the final profile.
@@ -423,6 +439,7 @@ proc close*(s: AgentSession) =
   ## terminal state is marked last. Only then is a persistence failure
   ## reported on stderr: it never skips ownership release or keeps the
   ## slot reserved.
+  var needJoin = false
   withLock s.lifeLock:
     case s.phase
     of spClosed: return
@@ -430,7 +447,12 @@ proc close*(s: AgentSession) =
       raise newException(AgentError, "session close already in progress")
     of spRunning:
       raise newException(AgentError, "close refused: " & busyTurnMsg)
-    of spIdle: s.phase = spClosing
+    of spIdle:
+      s.phase = spClosing
+      needJoin = s.turnWorkerActive
+      s.turnWorkerActive = false
+  if needJoin:
+    joinThread(s.turnWorker)
   var saveErr: ref SessionSaveError = nil
   try: saveSession(s.state, s.messages)
   except SessionSaveError as e: saveErr = e
@@ -449,46 +471,54 @@ proc close*(s: AgentSession) =
 
 # ---------- prompts and commands ----------
 
-proc promptBody(s: AgentSession; text: string): string =
-  ## Turn implementation shared by `prompt` and the `promptAsync` worker.
-  ## The caller holds the turn reservation; this proc neither admits nor
-  ## releases it, so the two entry points never double-book the slot.
+proc promptBodyPtr(s: ptr AgentSessionObj; text: string): string =
+  ## Turn implementation shared by `prompt`, `promptPtr`, and the
+  ## `promptAsync` worker. The caller holds the turn reservation; this
+  ## proc neither admits nor releases it, so the entry points never
+  ## double-book the slot.
   if text.strip.len == 0:
-    if s.messages.len <= 1:
+    if s[].messages.len <= 1:
       raise newException(AgentError,
         "empty prompt: no conversation to continue yet")
   else:
     var promptText = text
-    pluginOnPrompt(promptText, s.state.savePath, s.profile.name, s.profile.model)
-    s.messages.add %*{"role": "user",
-                      "content": buildUserMessage(s.messages, promptText,
-                        s.state.cwd, s.profile.vision,
-                        sessionImageDir(s.state.savePath),
-                        lastLLM = lastAssistantText(s.messages),
-                        lastPrompt = s.state.lastPrompt,
-                        lastCmd = lastBashCommand(s.state.toolLog),
-                        lastBashOut = lastBashOutput(s.state.toolLog),
-                        lastBtw = lastBtwInclude(s.state.lastBtwQ,
-                          s.state.lastBtwA))}
+    pluginOnPrompt(promptText, s[].state.savePath, s[].profile.name, s[].profile.model)
+    s[].messages.add %*{"role": "user",
+                        "content": buildUserMessage(s[].messages, promptText,
+                          s[].state.cwd, s[].profile.vision,
+                          sessionImageDir(s[].state.savePath),
+                          lastLLM = lastAssistantText(s[].messages),
+                          lastPrompt = s[].state.lastPrompt,
+                          lastCmd = lastBashCommand(s[].state.toolLog),
+                          lastBashOut = lastBashOutput(s[].state.toolLog),
+                          lastBtw = lastBtwInclude(s[].state.lastBtwQ,
+                            s[].state.lastBtwA))}
     if text.strip.len > 0:
-      s.state.lastPrompt = text
-    refreshSystemPrompt(s.messages, s.profile, s.state.promptState)
-    clearDraft(s.state)
-  let interrupted = runTurnsInteractive(s.profile, s.messages, s.state)
-  saveSession(s.state, s.messages)
+      s[].state.lastPrompt = text
+    refreshSystemPrompt(s[].messages, s[].profile, s[].state.promptState)
+    clearDraft(s[].state)
+  let interrupted = runTurnsInteractive(s[].profile, s[].messages, s[].state)
+  saveSession(s[].state, s[].messages)
   if interrupted:
     raise newException(AgentError, InterruptedByUserMsg)
-  # The final assistant text is the last assistant message's content.
-  # Tool turns end with the model's closing reply; an empty reply
-  # surfaces as "" (runTurns already emitted its notices). Dmail
-  # checkpoint markers stay in the stored content but are harness
-  # bookkeeping, not reply text, so they are stripped here like the
-  # terminal path strips them at paint time.
-  for i in countdown(s.messages.len - 1, 0):
-    let m = s.messages[i]
+  for i in countdown(s[].messages.len - 1, 0):
+    let m = s[].messages[i]
     if m.kind == JObject and m{"role"}.getStr == "assistant":
       return cutPartialTrailingMarker(stripCheckpointMarkers(m{"content"}.getStr("")))
   ""
+
+proc promptBody(s: AgentSession; text: string): string =
+  promptBodyPtr(addr s[], text)
+
+proc promptPtr*(s: ptr AgentSessionObj; text: string): string =
+  ## Non-owning pointer variant of `prompt*` for worker threads owned by
+  ## in-process frontends (rpc, acp, pluginagent) so they never touch
+  ## `AgentSession`'s non-atomic ORC refcount across threads.
+  admitTurnPtr(s)
+  try:
+    result = promptBodyPtr(s, text)
+  finally:
+    releaseTurnPtr(s)
 
 proc prompt*(s: AgentSession; text: string): string =
   ## Blocking interface: submit a user prompt, run the full turn loop
@@ -501,22 +531,24 @@ proc prompt*(s: AgentSession; text: string): string =
   ## prompt with no conversation to continue yet, and on a closed session
   ## or an already-running turn (before any model or tool call); the turn
   ## slot is released on every path, so the session stays valid.
-  admitTurn(s)
-  try:
-    result = promptBody(s, text)
-  finally:
-    releaseTurn(s)
+  promptPtr(addr s[], text)
 
 proc promptThread(job: TurnJob) {.thread.} =
   {.cast(gcsafe).}:
     # The slot was reserved by `promptAsync` before the spawn; the worker
     # releases it when the shared turn body returns or raises.
+    var promptText = ""
+    if job.textLen > 0 and job.textBuf != nil:
+      promptText = newString(job.textLen)
+      copyMem(addr promptText[0], job.textBuf, job.textLen)
+    if job.textBuf != nil:
+      deallocShared(job.textBuf)
     try:
-      discard promptBody(job.s, job.text)
+      discard promptBodyPtr(job.sPtr, promptText)
     except CatchableError as e:
-      job.s.emit(AgentEvent(kind: aevError, text: e.msg))
+      emitPtr(job.sPtr, AgentEvent(kind: aevError, text: e.msg))
     finally:
-      releaseTurn(job.s)
+      releaseTurnPtr(job.sPtr)
 
 proc promptAsync*(s: AgentSession; text: string): TurnHandle =
   ## Threaded interface: run the turn on a library-managed worker thread;
@@ -528,18 +560,38 @@ proc promptAsync*(s: AgentSession; text: string): TurnHandle =
   ## blocking `prompt` from another thread). A failed spawn releases the
   ## slot before re-raising.
   admitTurn(s)
-  if s.turnWorkerActive:
+  var joinPrev = false
+  withLock s.lifeLock:
+    if s.turnWorkerActive:
+      joinPrev = true
+      s.turnWorkerActive = false
+  if joinPrev:
     joinThread(s.turnWorker)
-    s.turnWorkerActive = false
+  var buf: cstring = nil
+  if text.len > 0:
+    buf = cast[cstring](allocShared0(text.len + 1))
+    copyMem(buf, unsafeAddr text[0], text.len)
+  var gen: int64
   try:
-    createThread(s.turnWorker, promptThread, TurnJob(s: s, text: text))
+    withLock s.lifeLock:
+      inc s.turnGen
+      gen = s.turnGen
+    createThread(s.turnWorker, promptThread,
+                 TurnJob(sPtr: addr s[], textBuf: buf, textLen: text.len))
   except CatchableError:
+    if buf != nil: deallocShared(buf)
     releaseTurn(s)
     raise
-  s.turnWorkerActive = true
+  withLock s.lifeLock:
+    s.turnWorkerActive = true
   result.join = proc () =
-    joinThread(s.turnWorker)
-    s.turnWorkerActive = false
+    var shouldJoin = false
+    withLock s.lifeLock:
+      if s.turnWorkerActive and s.turnGen == gen:
+        shouldJoin = true
+        s.turnWorkerActive = false
+    if shouldJoin:
+      joinThread(s.turnWorker)
 
 proc joinTurn*(h: TurnHandle) =
   ## Wait for the async turn started by `promptAsync`. Safe to repeat and

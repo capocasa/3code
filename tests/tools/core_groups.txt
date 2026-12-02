@@ -1,4 +1,4 @@
-# Core fold: 59 unittest modules -> 6 binaries + 1 per-file test.
+# Core fold: 60 unittest modules -> 6 binaries + 1 per-file test.
 #
 # A fold concatenates the modules in the order listed (each module's tests
 # run before the next module's top-level code), and a group runs in its own
@@ -14,8 +14,8 @@
 # same binary and must reach its argv dispatch before any other module's
 # tests run.
 
-# Session state, cross-process locks, drafts. test_session first: see above.
-session: test_session test_session_diff test_session_name test_terminal_lock test_ticker_cleanup
+# Session state, cross-process locks, drafts, snapshots. test_session first: see above.
+session: test_session test_session_diff test_session_name test_terminal_lock test_ticker_cleanup test_snapthread
 
 # Sandbox policy, wall/cascade, per-language walls. Heavy fs + cwd + netns.
 sandbox: test_sandbox_ask test_sandbox_cascade test_sandbox_devices test_sandbox_dotnet test_sandbox_java test_sandbox_traversal test_sandbox_userns test_wall_bash test_sweep_stale_bash_dirs

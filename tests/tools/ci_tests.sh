@@ -139,8 +139,11 @@ run_testament() {
       done
     done
     # Core's solo files stay per-file in the pool: the fold spec names
-    # them, so the pool list cannot drift from the spec.
-    for f in $(python3 tests/tools/fold_groups.py --list-solo core); do
+    # them, so the pool list cannot drift from the spec. Fail hard if
+    # fold_groups.py rejects an unlisted test file so core is never
+    # silently skipped.
+    solo_out=$(python3 tests/tools/fold_groups.py --list-solo core) || return 2
+    for f in $solo_out; do
       files="$files $f"
     done
     # The non-tty suite is a set of units: the config fold, each core
@@ -149,7 +152,8 @@ run_testament() {
     # tests/tools/core_times.txt); CI spreads the suite across jobs that
     # way. Every unit is in exactly one shard.
     units='config'
-    for g in $(python3 tests/tools/fold_groups.py --list core |
+    list_out=$(python3 tests/tools/fold_groups.py --list core) || return 2
+    for g in $(printf '%s\n' "$list_out" |
               grep -v '^solo:' |
               sed -n 's/^\([a-z_][a-z_0-9]*\): .*/\1/p'); do
       units="$units core:$g"

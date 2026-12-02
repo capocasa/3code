@@ -429,26 +429,32 @@ proc translateAnthropicEvent*(st: var AnthropicStreamState,
     let d = j{"delta"}
     if d == nil or d.kind != JObject: return
     let idx = j{"index"}.getInt(0)
-    let text = d{"text_delta"}{"text"}.getStr("")
-    if text.len > 0:
-      result.add chunk(%*{"content": text})
-    let think = d{"thinking_delta"}{"thinking"}.getStr("")
-    if think.len > 0:
-      result.add chunk(%*{"reasoning_content": think})
-      for i, (bi, b) in st.openBlocks:
-        if bi == idx and b{"thinking"} != nil:
-          st.openBlocks[i][1]["thinking"] =
-            %(b{"thinking"}.getStr & think)
-    let sig = d{"signature_delta"}{"signature"}.getStr("")
-    if sig.len > 0:
-      for i, (bi, b) in st.openBlocks:
-        if bi == idx and b{"signature"} != nil:
-          st.openBlocks[i][1]["signature"] = %(b{"signature"}.getStr & sig)
-    let frag = d{"input_json_delta"}{"partial_json"}.getStr("")
-    if frag.len > 0:
-      result.add chunk(%*{"tool_calls": [%*{
-        "index": idx,
-        "function": {"arguments": frag}}]})
+    case d{"type"}.getStr
+    of "text_delta":
+      let text = d{"text"}.getStr("")
+      if text.len > 0:
+        result.add chunk(%*{"content": text})
+    of "thinking_delta":
+      let think = d{"thinking"}.getStr("")
+      if think.len > 0:
+        result.add chunk(%*{"reasoning_content": think})
+        for i, (bi, b) in st.openBlocks:
+          if bi == idx and b{"thinking"} != nil:
+            st.openBlocks[i][1]["thinking"] =
+              %(b{"thinking"}.getStr & think)
+    of "signature_delta":
+      let sig = d{"signature"}.getStr("")
+      if sig.len > 0:
+        for i, (bi, b) in st.openBlocks:
+          if bi == idx and b{"signature"} != nil:
+            st.openBlocks[i][1]["signature"] = %(b{"signature"}.getStr & sig)
+    of "input_json_delta":
+      let frag = d{"partial_json"}.getStr("")
+      if frag.len > 0:
+        result.add chunk(%*{"tool_calls": [%*{
+          "index": idx,
+          "function": {"arguments": frag}}]})
+    else: discard
   of "content_block_stop":
     let idx = j{"index"}.getInt(0)
     for i, (bi, b) in st.openBlocks:

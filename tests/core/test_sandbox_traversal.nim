@@ -105,6 +105,21 @@ suite "checkRawPath traversal":
                                      needsWrite = true)
         check not r.allowed
         check "denied" in r.reason
+        # Symlink followed by `..` must resolve the symlink BEFORE
+        # collapsing `..`, matching POSIX kernel lookup. Lexical
+        # normalization would turn `sub/out/../secret.txt` into
+        # `sub/secret.txt` (inside proj) while OS open() follows `out`
+        # to `outside` and `..` to `proj.parentDir`.
+        let escViaLink = proj & "/sub/out/../escape.txt"
+        let rEsc = sandbox.checkRawPath(escViaLink, needsWrite = true)
+        check not rEsc.allowed
+        check "denied" in rEsc.reason
+        # Dangling symlink pointing outside followed by `..` must also deny.
+        createSymlink(outside / "missing", proj / "sub" / "dangling")
+        let rDang = sandbox.checkRawPath(proj & "/sub/dangling/../escape.txt",
+                                         needsWrite = true)
+        check not rDang.allowed
+        check "denied" in rDang.reason
       finally:
         sandbox.active = wasActive
         sandbox.current = saved

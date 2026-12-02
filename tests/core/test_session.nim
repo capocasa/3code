@@ -1427,6 +1427,22 @@ suite "session: cross-process lock ownership":
       acquireSessionLock(target)
       releaseSessionLock(target)
 
+  test "refusing a live legacy lock preserves its PID and session metadata":
+    let target = root / "legacy_live.3log"
+    let lp = sessionLockPathFor(target)
+    createDir(parentDir(lp))
+    let payload = $getCurrentProcessId() & "\n" & "legacy-sid-42"
+    writeFile(lp, payload)
+    # First contender must be refused AND must preserve the legacy file
+    # untouched so a second contender is also refused (never stolen).
+    expect SessionLocked:
+      acquireSessionLock(target)
+    check readFile(lp) == payload
+    expect SessionLocked:
+      acquireSessionLock(target)
+    check readFile(lp) == payload
+    removeFile(lp)
+
   test "two contenders reclaiming the same legacy-stale lock yield one owner":
     let target = root / "stale.3log"
     let lp = sessionLockPathFor(target)

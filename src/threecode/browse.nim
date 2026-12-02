@@ -29,7 +29,7 @@ when browserFetchBuild:
   import std/[base64, httpclient, json, nativesockets, net, os, osproc, posix, random,
               strutils, times, uri]
   import libsha/sha1
-  import util
+  import util, web
 
   const
     BrowserPort = 9223
@@ -107,7 +107,8 @@ when browserFetchBuild:
       "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " &
       "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
     ]
-    discard startProcess(bin, args = args, options = {poDaemon})
+    let p = startProcess(bin, args = args, options = {poDaemon})
+    p.close()
     let deadline = getTime() + initDuration(milliseconds = BootWaitMs)
     while getTime() < deadline:
       if browserAlive(): return
@@ -274,8 +275,10 @@ when browserFetchBuild:
 
   proc renderUrl*(url: string): string =
     ## Fetch `url` in a fresh tab of the shared browser and return the
-    ## rendered text. Raises IOError (no browser, boot/step timeout,
-    ## tab-creation failure, page that never renders text).
+    ## rendered text. Raises IOError (blocked URL/scheme, no browser,
+    ## boot/step timeout, tab-creation failure, page that never renders
+    ## text).
+    discard validateWebUrl(url)
     ensureBrowser()
     let client = newHttpClient(timeout = 3000)
     defer: client.close()
@@ -296,6 +299,9 @@ when browserFetchBuild:
       let navErr = nav{"error"}{"data"}.getStr
       if navErr.len > 0:
         raise newException(IOError, "navigation failed: " & navErr)
+      let navErrText = nav{"result"}{"errorText"}.getStr
+      if navErrText.len > 0:
+        raise newException(IOError, "navigation failed: " & navErrText)
       var prev = ""
       for i in 2 .. SettleTries + 1:
         if getTime() >= hardDeadline: break

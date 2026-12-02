@@ -11,7 +11,7 @@ discard """
 
 import std/[json, os, strutils, unittest]
 import ../plugin_helpers
-import threecode/[library, runtime]
+import threecode/[library, prompts, runtime]
 
 suite "plugins: full turn":
   when defined(providerStub):
@@ -109,3 +109,12 @@ debug = "on"
       let dbg = readFile(root / "dbg.log")
       check "tc_on_prompt" in dbg
       check "tool_pre write verdict=1" in dbg
+      # Repeated setup(p) calls must not duplicate plugin tools into the
+      # shared family base.tools array across turns.
+      let tools1 = activeTools(s.profile)
+      let tools2 = activeTools(s.profile)
+      check tools1.len == tools2.len
+      var echoCount = 0
+      for t in tools2:
+        if t{"function"}{"name"}.getStr == "fixture_echo": inc echoCount
+      check echoCount == 1

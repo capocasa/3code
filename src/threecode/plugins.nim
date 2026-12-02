@@ -261,6 +261,7 @@ proc freeViews(ev: pointer; hook: HookId) =
   of hToolResult:
     let e = cast[ptr TcToolResultEvent](ev)
     f(e.name.data); f(e.args.data); f(e.output.data); f(e.diff.data)
+    if e.code != nil: deallocShared(e.code)
     dealloc(e)
   of hToolExec:
     let e = cast[ptr TcToolExecEvent](ev)
@@ -991,11 +992,14 @@ proc pluginsDeliverCliOptions*(vals: seq[(string, string)]) =
   ev[] = TcCliOptionsEvent(abi: TcAbiVersion,
                            structSize: sizeof(TcCliOptionsEvent).int32)
   viewFill(ev.options, text)
+  var ok = true
   for i in 0 ..< libs.len:
     let t0 = epochTime()
-    if syncCall(i, hCliOptions, ev, syncTimeoutMs()): break
+    if syncCall(i, hCliOptions, ev, syncTimeoutMs()):
+      ok = false
+      break
     traceHook(libs[i], hCliOptions, (epochTime() - t0) * 1000)
-  freeViews(ev, hCliOptions)
+  if ok: freeViews(ev, hCliOptions)
 
 proc pluginsHaveTool*(name: string): bool =
   if not pluginsToolsEnabled: return false
@@ -1012,6 +1016,7 @@ proc pluginToolSchemas*(): JsonNode =
   result = newJArray()
   if not pluginsToolsEnabled: return
   var tools: seq[PluginTool]
+  var badNotes: seq[string]
   pLock.acquire()
   tools = regTools
   if regParsedGen != regGen:
@@ -1024,12 +1029,14 @@ proc pluginToolSchemas*(): JsonNode =
       try: regParsed[t.name] = parseJson(t.schema)
       except CatchableError:
         regParsed[t.name] = newJNull()
-        pLock.release()
-        noteLoad &"tool {t.name}: schema is not valid JSON, not advertised"
-        pLock.acquire()
+        badNotes.add &"tool {t.name}: schema is not valid JSON, not advertised"
     if regParsed[t.name].kind != JObject: continue
-    result.add regParsed[t.name]
+    # Deep-copy each cached schema so callers on the turn and net threads
+    # never share non-atomic ORC JsonNode refcounts across threads.
+    result.add copy(regParsed[t.name])
   pLock.release()
+  for msg in badNotes:
+    noteLoad msg
 
 proc pluginSystemPrompt*(base, provider, model, family: string): string =
   ## `tc_on_system_prompt` with memoization per (provider, model,
@@ -1196,8 +1203,9 @@ proc pluginOnToolResult*(name, args: string; output: var string;
   viewFill(ev.name, name)
   viewFill(ev.args, args)
   mutFill(ev.output, output, CapToolResult)
-  var evCode = code.int32
-  ev.code = addr evCode
+  let evCode = cast[ptr int32](allocShared0(sizeof(int32)))
+  evCode[] = code.int32
+  ev.code = evCode
   ev.elapsedMs = elapsedMs.int32
   viewFill(ev.diff, diff)
   var ok = true
@@ -1214,7 +1222,7 @@ proc pluginOnToolResult*(name, args: string; output: var string;
         output = now
   if not ok: return  # original result stands; block owned by plugin thread
   output = tcView(ev.output)
-  code = evCode.int
+  code = evCode[].int
   freeViews(ev, hToolResult)
 
 proc pluginToolExec*(name, args: string): tuple[output: string; code: int] =
@@ -1255,11 +1263,12 @@ proc fireAsync(hook: HookId; ev: pointer) =
     # drop-oldest: observe hooks are advisory; a burst never blocks
     # or grows without bound. One note per drop.
     let old = queue[0]
+    let oldHook = old.hook
     queue.delete(0)
     pLock.release()
-    freeViews(old.ev, old.hook)
+    freeViews(old.ev, oldHook)
     dealloc(old)
-    pdbg &"plugins: async queue full, dropped oldest {HookSyms[old.hook]}"
+    pdbg &"plugins: async queue full, dropped oldest {HookSyms[oldHook]}"
     pLock.acquire()
   queue.add job
   pCond.signal()

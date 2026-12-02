@@ -709,38 +709,115 @@ proc sandboxPathInCwd*(): string =
   ## The repo-level policy file for the current working directory.
   repoPolicyPath(getCurrentDir())
 
-proc resolveRawPath(p: string): string =
-  ## Canonical form of `p`: ~-expanded, absolute, normalized, symlinks
-  ## resolved, mirroring sandwall's normalize() so the in-process gate
-  ## and the OS backends decide on the same string. Without this, a
-  ## path like `<proj>/sub/../../etc` still starts with the project
-  ## prefix as a raw string and isPathUnder lets it through. Write
-  ## targets may not exist yet, so symlink resolution runs on the
-  ## deepest existing ancestor and re-appends the tail (sandwall's
-  ## canonicalForDisplay pattern). Empty for an empty input.
+proc resolveRawPath*(p: string): string =
+  ## Canonical form of `p`: ~-expanded, absolute, and resolved
+  ## left-to-right with symlinks expanded BEFORE collapsing `..`
+  ## (matching OS kernel lookup semantics). Collapsing `..` lexically
+  ## before symlink resolution would let `<proj>/link/../passwd` (where
+  ## `link -> /etc/ssl`) look like `<proj>/passwd` to the gate while
+  ## OS `open()` follows `link` first and escapes the policy. Write
+  ## targets may not exist yet, so once a component does not exist on
+  ## disk the remaining tail is appended lexically. Empty for empty input.
   if p.len == 0: return ""
   var q = p
   if q.startsWith("~"): q = expandTilde(q)
-  let abs = try: absolutePath(q) except CatchableError: q
-  result = abs.normalizedPath
-  var dir = result
-  var tail = ""
-  while dir.len > 0:
-    when defined(windows):
-      # A bare drive prefix is the cwd ON that drive, not an ancestor:
-      # resolving it would map a nonexistent C:\foo onto the project
-      # dir and let the gate treat it as ./foo.
-      if dir.len in 2..3 and dir[1] == ':': break
-    try:
-      let r = expandFilename(dir)
-      if r.len > 0:
-        return if tail.len > 0: r & tail else: r
-    except CatchableError:
-      discard
-    let (head, last) = splitPath(dir)
-    if last.len == 0: break
-    tail = DirSep & last & tail
-    dir = head.normalizedPath
+  var abs = try: absolutePath(q) except CatchableError: q
+  when defined(windows):
+    abs = abs.replace('/', '\\')
+    var root = ""
+    var rest = abs
+    if rest.len >= 2 and rest[1] == ':':
+      # Drive-letter root (e.g. C:\ or C:)
+      if rest.len >= 3 and rest[2] == '\\':
+        root = rest[0 .. 2]
+        rest = rest[3 .. ^1]
+      else:
+        return abs.normalizedPath
+    elif rest.startsWith("\\\\"):
+      # UNC root \\server\share\
+      let s1 = rest.find('\\', 2)
+      if s1 > 2:
+        let s2 = rest.find('\\', s1 + 1)
+        if s2 > s1:
+          root = rest[0 .. s2]
+          rest = rest[s2 + 1 .. ^1]
+        else:
+          return abs.normalizedPath
+      else:
+        return abs.normalizedPath
+    var stack: seq[string] = @[]
+    var pending: seq[string] = @[]
+    let initParts = rest.split('\\')
+    for i in countdown(initParts.len - 1, 0):
+      if initParts[i].len > 0: pending.add initParts[i]
+    var linkDepth = 0
+    const MaxSymlinkDepth = 40
+    while pending.len > 0:
+      let seg = pending.pop()
+      if seg.len == 0 or seg == ".": continue
+      if seg == "..":
+        if stack.len > 0: discard stack.pop()
+        continue
+      let cur = if stack.len == 0: root & seg else: root & stack.join("\\") & "\\" & seg
+      if linkDepth < MaxSymlinkDepth and symlinkExists(cur):
+        let target =
+          try: expandSymlink(cur).replace('/', '\\')
+          except CatchableError:
+            try: expandFilename(cur).replace('/', '\\')
+            except CatchableError: ""
+        if target.len > 0:
+          inc linkDepth
+          var tRest = target
+          if tRest.len >= 3 and tRest[1] == ':' and tRest[2] == '\\':
+            root = tRest[0 .. 2]
+            stack.setLen(0)
+            tRest = tRest[3 .. ^1]
+          elif tRest.startsWith("\\\\"):
+            let s1 = tRest.find('\\', 2)
+            let s2 = if s1 > 2: tRest.find('\\', s1 + 1) else: -1
+            if s2 > s1:
+              root = tRest[0 .. s2]
+              stack.setLen(0)
+              tRest = tRest[s2 + 1 .. ^1]
+          let tParts = tRest.split('\\')
+          for i in countdown(tParts.len - 1, 0):
+            if tParts[i].len > 0: pending.add tParts[i]
+          continue
+      stack.add seg
+    if stack.len == 0: return root
+    return root & stack.join("\\")
+  else:
+    if not abs.startsWith("/"):
+      return abs.normalizedPath
+    var stack: seq[string] = @[]
+    var pending: seq[string] = @[]
+    let initParts = abs.split('/')
+    for i in countdown(initParts.len - 1, 0):
+      if initParts[i].len > 0: pending.add initParts[i]
+    var linkDepth = 0
+    const MaxSymlinkDepth = 40
+    while pending.len > 0:
+      let seg = pending.pop()
+      if seg.len == 0 or seg == ".": continue
+      if seg == "..":
+        if stack.len > 0: discard stack.pop()
+        continue
+      let cur = "/" & (if stack.len == 0: seg else: stack.join("/") & "/" & seg)
+      if linkDepth < MaxSymlinkDepth and symlinkExists(cur):
+        let target =
+          try: expandSymlink(cur)
+          except CatchableError: ""
+        if target.len > 0:
+          inc linkDepth
+          if target.startsWith("/"):
+            stack.setLen(0)
+          let tParts = target.split('/')
+          for i in countdown(tParts.len - 1, 0):
+            if tParts[i].len > 0: pending.add tParts[i]
+          continue
+      stack.add seg
+    if stack.len == 0: return "/"
+    return "/" & stack.join("/")
 
 
 proc contractPolicyPath*(resolved: string): string =

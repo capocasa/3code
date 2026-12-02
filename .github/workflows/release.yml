@@ -20,13 +20,30 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_SHA: ${{ github.sha }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            tag="${{ inputs.tag }}"
-            sha=$(gh api "repos/${{ github.repository }}/commits/$tag" -q '.sha')
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
           else
-            tag="${{ github.ref_name }}"
-            sha="${{ github.sha }}"
+            tag="$REF_NAME"
+          fi
+          case "$tag" in
+            *[!0-9.]*|""|.*|*.)
+              echo "ERROR: invalid release tag '$tag' (expected N.N.N)" >&2
+              exit 1
+              ;;
+          esac
+          if ! printf '%s\n' "$tag" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "ERROR: invalid release tag '$tag' (expected N.N.N)" >&2
+            exit 1
+          fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            sha=$(gh api "repos/$GH_REPO/commits/$tag" -q '.sha')
+          else
+            sha="$EVENT_SHA"
           fi
           echo "tag=$tag sha=$sha"
           mkdir -p dl
@@ -90,14 +107,22 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            tag="${{ inputs.tag }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            tag="$INPUT_TAG"
           else
-            tag="${{ github.ref_name }}"
+            tag="$REF_NAME"
+          fi
+          if ! printf '%s\n' "$tag" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "ERROR: invalid release tag '$tag' (expected N.N.N)" >&2
+            exit 1
           fi
           gh release create "$tag" \
-            --repo ${{ github.repository }} \
+            --repo "$GH_REPO" \
             --title "$tag" \
             --generate-notes \
             3code-linux-amd64.tar.gz \
