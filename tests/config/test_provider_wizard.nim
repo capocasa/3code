@@ -154,7 +154,7 @@ suite "provider wizard configuration":
 
   test "add bedrock asks for the region and builds the runtime url":
     # bedrock's endpoint is region-shaped and keys are minted per region
-    inputs = @["bedrock", "eu-north-1", "bedrock-api-key-x", "ergo-1.0"]
+    inputs = @["bedrock", "berlin-1", "eu-north-1", "bedrock-api-key-x", "ergo-1.0"]
     var editor: LineEditor
     var prof: Profile
     var messages = newJArray()
@@ -168,6 +168,9 @@ suite "provider wizard configuration":
       "https://bedrock-runtime.eu-north-1.amazonaws.com/openai/v1"
     check activeProviders[0].key == "bedrock-api-key-x"
     check prompts.anyIt(it.startsWith("  region"))
+    # a second region input was consumed: berlin-1 was rejected and the
+    # retry answered eu-north-1, so the built url carries the real region
+    check verifiedModels.len == 0
 
   test "add rejects duplicate provider name":
     activeProviders = @[
