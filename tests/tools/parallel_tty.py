@@ -24,7 +24,8 @@ too (git-bash): the per-test kill is the process there, not its group.
 Usage: parallel_tty.py [-j N] [--timeout SECS] [--build-only] [--list]
                   [--soak | --no-soak] [--shard i/n]
   -j N             compile workers (default: min(4, max(1, cpu_count - 1)))
-  --timeout S      per-test run cap, 0 = off (default 720)
+  --timeout S      per-test run cap, 0 = off (default 720); a failed test
+                  runs once more and is reported FLAKY if that passes
   --build-only     compile and stop
   --list           print the selected files and exit
   --soak           run only the soak tests in tests/tools/tty_soak.txt
@@ -341,6 +342,7 @@ def main():
             print(f"SKIP {f} ({why})")
         return 0
 
+    flaky = []
     logdir = os.path.join(ROOT, "build", "parallel_tty_logs")
     os.makedirs(logdir, exist_ok=True)
     which = f"shard {shard[0]}/{shard[1]}, " if shard else ""
@@ -428,15 +430,35 @@ def main():
         if rc == 0:
             print(f"[run {i}/{len(selected)}] PASS {stem} ({dur:.1f}s)",
                   flush=True)
+            continue
+        # One retry, labeled: a PTY test's frame geometry depends on when
+        # the child's paints land relative to the harness's drains, and on
+        # a loaded runner a long suite (test_tty_functional) trips that
+        # race in one of its 59 scenarios every few runs (runs 46901878253,
+        # 46933100627, 46992029310) while passing alone. The first failure
+        # is printed in full above the retry so the flake stays visible;
+        # the verdict is the retry's.
+        first_log = log
+        print(f"[run {i}/{len(selected)}] FAIL {stem} (rc={rc}, "
+              f"{dur:.1f}s); retrying once", flush=True)
+        print(failure_excerpt(first_log), flush=True)
+        log = os.path.join(logdir, stem + ".retry.run.log")
+        rc, dur, log = run_one(binary, args.timeout, log)
+        if rc == 0:
+            flaky.append(stem)
+            print(f"[run {i}/{len(selected)}] PASS {stem} on retry "
+                  f"({dur:.1f}s, FLAKY)", flush=True)
         else:
             run_failed.append((stem, rc))
             print(f"[run {i}/{len(selected)}] FAIL {stem} (rc={rc}, "
-                  f"{dur:.1f}s)", flush=True)
+                  f"{dur:.1f}s) on retry", flush=True)
             print(failure_excerpt(log), flush=True)
 
     print(f"parallel_tty: {which}{len(selected) - len(run_failed)}/{len(selected)} "
           f"passed, {len(skipped)} disabled, {len(tier_skipped)} "
-          f"other-tier, {len(failed)} build failures", flush=True)
+          f"other-tier, {len(failed)} build failures" +
+          (f", {len(flaky)} flaky (passed on retry): {' '.join(flaky)}"
+           if flaky else ""), flush=True)
     if failed:
         print("build failures:", flush=True)
         for kind, name, _ in failed:
