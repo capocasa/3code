@@ -65,9 +65,9 @@ jobs:
       - name: Slim the toolchain before it is cached
         # The action builds Nim from source: the boot's C objects
         # (csources/bin), koch boot's generated C, the koch nimcache and
-        # the compiler's git clone are most of a 2.8G tree whose cache
-        # every macOS job restores (25s per job); the Linux prebuilt
-        # toolchain is 41MB.
+        # the compiler's git clone are most of a 2.8G tree: the cache went
+        # from 352MB (a 25s restore in every macOS job) to 39MB, in line
+        # with the Linux prebuilt toolchain's 41MB.
         if: steps.cache-nim.outputs.cache-hit != 'true'
         run: |
           # c_code is koch boot's generated C (2.6G on disk), nimcache the
@@ -472,9 +472,9 @@ jobs:
       - name: Slim the toolchain before it is cached
         # The action builds Nim from source: the boot's C objects
         # (csources/bin), koch boot's generated C, the koch nimcache and
-        # the compiler's git clone are most of a 2.8G tree whose cache
-        # every macOS job restores (25s per job); the Linux prebuilt
-        # toolchain is 41MB.
+        # the compiler's git clone are most of a 2.8G tree: the cache went
+        # from 352MB (a 25s restore in every macOS job) to 39MB, in line
+        # with the Linux prebuilt toolchain's 41MB.
         if: steps.cache-nim.outputs.cache-hit != 'true'
         run: |
           # c_code is koch boot's generated C (2.6G on disk), nimcache the
