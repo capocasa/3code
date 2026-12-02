@@ -61,6 +61,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Exclude the workspace from Defender real-time scanning
+        # The sandboxed retry the ask-gate tty tests exercise
+        # (CreateProcessWithLogonW) stalls for minutes on a cold runner
+        # while Defender scans the freshly built stub: run 46911262155 hit
+        # two 240s timeouts (a 12-minute tty-1), where the same tests take
+        # 17-72s once the binary has been scanned.
+        run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE"
+        shell: pwsh
+
       - name: Restore pinned C toolchain cache
         id: cache-mingw
         uses: actions/cache@v4
