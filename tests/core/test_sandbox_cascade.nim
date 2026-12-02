@@ -413,13 +413,10 @@ suite "single active policy file":
         let r = handleCommandResult(":sb ask " & opt, messages, session,
                                     prof, editor)
         check r.ok
-        # The item IS the receipt: icon and the command sans colon.
-        # Rule verbs name the one rule they wrote - no diff rows; the
-        # diff display is `:sandbox edit`'s alone.
-        check r.body.contains("sandbox ask " & opt.replace(DirSep, '/'))
-        for line in r.body.splitLines:
-          let t = line.strip
-          check not (t.len > 0 and (t[0] == '-' or t[0] == '+'))
+        # The item IS the receipt: icon and the diff. The existing
+        # deny for the same target flips in place to ask.
+        check r.body == "▤ -deny " & opt.replace(DirSep, '/') &
+          "\r\n  +ask " & opt.replace(DirSep, '/') & "\r\n"
         check readFile(repoFile) ==
           "ask " & opt.replace(DirSep, '/') & "\n" &
           "allow " & varDir.replace(DirSep, '/') & "\n"
@@ -427,18 +424,20 @@ suite "single active policy file":
         let r = handleCommandResult(":sandbox edit", messages, session,
                                     prof, editor)
         check r.ok
-        # edit is the one verb whose receipt carries the diff rows: the
-        # editor rewrote deny opt -> (removed) and allow ./ -> added.
-        check r.body.contains("sandbox edit")
+        # The editor rewrote ask opt -> deny opt and allow varDir ->
+        # allow ./; nothing is common to before and after, so the diff
+        # is the whole receipt.
+        check r.body.contains("-ask " & opt.replace(DirSep, '/'))
         check r.body.contains("-allow " & varDir)
+        check r.body.contains("+deny " & opt.replace(DirSep, '/'))
         check r.body.contains("+allow ./")
         check readFile(repoFile) == "deny " & opt & "\nallow ./\n"
     finally:
       setCurrentDir(oldCwd)
 
-  test "a :sandbox allow receipt carries no diff rows":
-    # The rule verbs' receipt is the bare icon+phrase item; only
-    # `:sandbox edit` may show -/+ lines.
+  test "a :sandbox allow receipt is the diff":
+    # The rule verbs' receipt is icon+diff; replacing ask opt adds one
+    # + row, riding the icon line.
     let (home, projDir) = newFixture("allowreceipt")
     defer:
       putEnv("XDG_CONFIG_HOME", "")
@@ -455,13 +454,7 @@ suite "single active policy file":
       let r = handleCommandResult(":sandbox allow ./work", messages,
                                   session, prof, editor)
       check r.ok
-      check r.body.contains("sandbox allow ./work")
-      # diff rows are indented two spaces ("  -old" / "  +new"); strip
-      # before testing the leading sign.
-      for line in r.body.splitLines:
-        let t = line.strip
-        doAssert not (t.len > 0 and (t[0] == '-' or t[0] == '+')),
-          "receipt carries a diff row: " & line
+      check r.body == "▤ +allow ./work\r\n"
       check readFile(repoFile) ==
         "ask " & opt & "\nallow ./work\n"
     finally:
