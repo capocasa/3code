@@ -854,9 +854,12 @@ Enter on an empty prompt queues, and the controller answers with a
 turn that sends the conversation state as it stands — no user message
 appended, nothing echoed beyond the command line. It needs an ongoing
 conversation (a system-only session has nothing to continue); at idle
-without one it does nothing. It never interrupts a request in flight
-or cuts a backoff short: typed while a turn runs, the submit lines up
-behind it and fires when the turn yields.
+without one it does nothing. Typed while a turn runs, it never
+touches a request in flight — but a live backoff cuts short: the
+wait ends, the curve restarts from zero, and the next attempt fires
+immediately (the notice row's `Ctrl-9 :retry retry immediately` hint
+names the key). At idle the submit lines up behind the turn and
+fires when the turn yields.
 
 Even with patient retry off, 3code gives transient failures about a minute
 before returning to the interactive prompt. The setting is stored as
