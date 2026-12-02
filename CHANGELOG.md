@@ -2,6 +2,14 @@ Changelog
 
 Unreleased
 
+- **Nested git worktrees are excluded like ignored content in the
+  goal-mode snapshot walk.** A directory whose `.git` gitfile points at
+  another checkout's gitdir is pruned by the walk itself, like ignored
+  content: no manifest entry, no store copy, and no `/wt/` line
+  appended to `.3code/ignore` at arm time — the bespoke persistence is
+  gone.
+  (`tests/core/test_session_diff.nim`)
+
 - **A sent ask answer never comes back as preloaded prompt text.**
   Answering an ask with Ctrl-1/2/4 while the answer itself (`:a`, `:d`,
   `:f`) sat typed in the buffer used to stash that line as a prefill:
