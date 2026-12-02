@@ -379,16 +379,10 @@ jobs:
           set -e
           mkdir -p build
           COMMON="-d:release --os:android --cpu:arm64 --mm:yrc -d:ssl -d:testPlainHttp -d:providerStub -d:fastStubRetries --threads:on --path:src --path:tests --clang.exe:$NDK_CLANG --clang.linkerexe:$NDK_CLANG"
-          # Four compiles at once on the 4-core runner: sequential they were
-          # 27s of a job that sits at the 5-minute line (the spinner stress
-          # test alone runs ~236s under qemu).
-          nim c $COMMON --nimcache:build/yrc_stub_cache -o:build/3code_stub_android src/threecode.nim &
+          nim c $COMMON --nimcache:build/yrc_stub_cache -o:build/3code_stub_android src/threecode.nim
           for t in test_spinner_race_stress test_resize_ticker test_gui_join_freeze; do
-            nim c $COMMON --nimcache:build/yrc_${t}_cache -o:build/${t}_android tests/tty/${t}.nim &
+            nim c $COMMON --nimcache:build/yrc_${t}_cache -o:build/${t}_android tests/tty/${t}.nim
           done
-          rc=0
-          for j in 1 2 3 4; do wait -n || rc=1; done
-          [ $rc -eq 0 ] || { echo "cross-compile failed" >&2; exit 1; }
           file build/3code_stub_android
 
       - name: Run yrc stress tests in emulated Termux
