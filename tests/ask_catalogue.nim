@@ -425,7 +425,9 @@ proc askCases*(): seq[AskCase] =
   # --- bash: shapes that must not ask at all.
   result.add askCase("bash-exit0-denial", "bash",
     bashCall(scripted(v & ": Permission denied", 0)),
-    noAsk(), note = "denial text on a zero exit is not a denial")
+    allow(v, "sandbox allow ./vault; command retried",
+          policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
+    note = "the gate reads the denial SHAPE, not the exit status")
   result.add askCase("bash-failure-no-denial", "bash",
     bashCall(scripted("make: *** No rule to make target", 2)),
     noAsk(), note = "plain failure, no denial phrase")
