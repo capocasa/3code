@@ -38,11 +38,15 @@ proc stubEnv(root, responsesPath: string): seq[EnvVar] =
 
 proc startTty(root: string): TtySession =
   let stub = ensureStubBinary()
+  # Wide terminal: the no-provider warning embeds the config file's
+  # full path, and at 80 columns the wrap point moves with the fixture's
+  # TMPDIR length (it split ":provider add" under a long TMPDIR).
   result = newTtySession(stub,
                          args = ["-x", "-i"],
                          cwd = root / "run",
                          env = stubEnv(root, ""),
-                         keepHistory = false)
+                         keepHistory = false,
+                         cols = 200)
 
 suite "no-config bootstrap":
   test "first run with no config enters wizard and accepts a provider":
