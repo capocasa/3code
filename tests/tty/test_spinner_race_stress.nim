@@ -11,7 +11,7 @@ discard """
 ## same LineEditor (typing). Without synchronization this is a data race that
 ## corrupts the heap and crashes with SIGSEGV in the allocator. Repeated
 ## runs across many backoff windows surface the crash reliably.
-import std/[json, os, posix, strutils, unittest]
+import std/[json, os, posix, strutils, times, unittest]
 import tty_expect
 import stub_helpers
 
@@ -53,6 +53,22 @@ proc stubEnv(root, responsesPath: string; guiLive = false): seq[EnvVar] =
 proc rawSend(s: TtySession; text: string) =
   if text.len == 0: return
   discard posix.write(s.masterFd, text[0].unsafeAddr, text.len)
+
+proc settle(s: TtySession; maxMs: int) =
+  ## Drain until the turn is over (app idle, one caret drawn) or `maxMs`
+  ## passed. The fixed sleeps this replaces kept waiting out the last
+  ## queued turn after it had already finished, which on a 3-core mac or
+  ## under qemu is minutes of a CI job (the stress windows inside the
+  ## loops are untouched).
+  let deadline = epochTime() + maxMs / 1000
+  while epochTime() < deadline and not s.exited:
+    s.drain(0)
+    if s.turnIdle:
+      var carets = 0
+      for i in 0 ..< s.grid.rows.len:
+        inc carets, s.drawnCaretCount(i)
+      if carets == 1: return
+    s.drain(50, recordFrame = false)
 
 suite "spinner runs through backoff while typing":
   test "no SIGSEGV when typing during backoff backoff":
@@ -155,7 +171,7 @@ suite "spinner runs through backoff while typing":
         tty.expectInHistory "interrupted by user"
         tty.expectAlive()
       # Let the last queued turn finish and the idle prompt return.
-      tty.drain(4000, recordFrame = false)
+      settle(tty, 4000)
       tty.expectAlive()
     echo "  PASS: cancel during live stream did not crash"
 
@@ -213,7 +229,7 @@ suite "spinner runs through backoff while typing":
         rawSend(tty, if burst mod 2 == 1: "\x03" else: "\x1b")
         tty.drain(40, recordFrame = false)
         tty.expectAlive()
-      tty.drain(1500, recordFrame = false)
+      settle(tty, 1500)
       tty.expectAlive()
     echo "  PASS: buffered-cancel reset during live ticks did not crash"
 
@@ -283,6 +299,6 @@ suite "spinner runs through backoff while typing":
         if burst mod 10 == 0:
           tty.expectAlive()
       # The turn must finish and the child survive it.
-      tty.drain(3000, recordFrame = false)
+      settle(tty, 3000)
       tty.expectAlive()
     echo "  PASS: resize churn during viewport stream did not crash"
