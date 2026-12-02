@@ -93,6 +93,21 @@ suite "denied path extraction":
         "touch: cannot touch '" & proj / "locked" / "x" &
         "': Permission denied\n") == ""
 
+  test "bash wrapper prefix does not shadow the denied path":
+    # `cmd.sh: line 4: <bin>: Permission denied` names the wrapper
+    # script earlier in the line; under a bare `ask /` floor the wrapper
+    # path itself classifies as ask-covered and used to win the scan,
+    # so the gate never fired for the binary that was really denied.
+    let (base, proj) = newFixture("wrapper")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "ask /\n")
+    withPolicy(proj):
+      let bin = getHomeDir() / ".nimble" / "bin" / "nim"
+      check sandbox.askCoveredPath(bin)
+      check sandbox.deniedAskPath(bin & " c -r x.nim",
+        "/tmp/3code_bash_1/cmd.sh: line 4: " & bin &
+        ": Permission denied\n") == bin
+
   test "bare cwd token from ls scrapes":
     # `ls` in a fenced cwd prints "cannot open directory '.': Permission
     # denied"; the quoted '.' followed by a colon must survive the

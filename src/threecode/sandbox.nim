@@ -1148,6 +1148,31 @@ proc denialShaped*(s: string): bool =
   "Permission denied" in s or "Operation not permitted" in s or
     "Access is denied" in s
 
+const denialPhrases =
+  ["Permission denied", "Operation not permitted", "Access is denied"]
+
+proc pathBeforePhrase(line, phrase: string): string =
+  ## The denied path an error line names, extracted by anchoring on the
+  ## denial phrase and taking what sits directly before it, quote-aware
+  ## (`prog: cannot touch '/a b/x': Permission denied`). Anchoring is
+  ## what keeps reporter prefixes out: a bash wrapper line like
+  ## `cmd.sh: line 4: /x: Permission denied` also contains earlier
+  ## path-shaped tokens (the wrapper's own path) that a whole-line scan
+  ## would rank first even though they are not what was denied.
+  let idx = line.find(phrase)
+  if idx <= 0: return ""
+  var s = strip(line[0 ..< idx])
+  while s.len > 0 and s[^1] in {':', ' ', '\t'}:
+    s.setLen(s.len - 1)
+  if s.len > 0 and s[^1] in {'\'', '"'}:
+    # Cut between the matching quotes; the path may contain spaces.
+    let open = s.find(s[^1])
+    if open < s.len - 1:
+      return s[open + 1 ..< s.len - 1]
+    return ""
+  for tok in s.split(Whitespace):
+    if tok.len > 0: result = tok
+
 proc deniedAskPath*(cmd, rawOut: string): string =
   ## The path whose sandbox denial failed a bash command, when that path
   ## is ask-covered. The parsed mutation target (shell.bashMutationPath)
@@ -1159,6 +1184,18 @@ proc deniedAskPath*(cmd, rawOut: string): string =
   ## up, which includes every hard-deny denial.
   let mut = bashMutationPath(cmd)
   if mut.len > 0 and askCoveredPath(mut): return mut
+  # Phrase-anchored extraction first: the token before the denial
+  # phrase is the denied path, not some earlier path-shaped token in
+  # the same line (the bash `cmd.sh: line 4:` prefix names the wrapper
+  # script, which an `ask /` floor happily classifies as ask-covered
+  # and would shadow the real target).
+  for line in rawOut.splitLines():
+    if not denialShaped(line): continue
+    for phrase in denialPhrases:
+      let t = pathBeforePhrase(line, phrase)
+      if t.len > 0 and pathLike(t) and askCoveredPath(t): return t
+  # Fallback: whole-line token scan for shapes the anchor misses
+  # (path after the phrase, multi-line reports).
   for line in rawOut.splitLines():
     if not denialShaped(line): continue
     for tok in line.split(Whitespace):
