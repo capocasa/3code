@@ -2,6 +2,13 @@ Changelog
 
 Unreleased
 
+- **`--resume` takes a position.** `3code -r1` resumes the session before
+  the latest, `-r4` the fifth latest: a plain number counts back through
+  this directory's sessions in `--list` order (`-r0` is the bare `-r`).
+  `:resume 1` accepts the same. A number past the end falls through to
+  the id-prefix lookup as before, and a position beats a session that
+  was named like a number.
+  (`src/threecode/session.nim`)
 - **Permission asks fire a desktop notification.** When the sandbox
   ask gate renders its card, the same desktop notification the
   turn-end path uses now pops "Permission needed" with the denied

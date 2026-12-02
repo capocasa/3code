@@ -1217,7 +1217,19 @@ Resume the latest session:
 
 ```
 3code --resume
+# or
+3code -r
 ```
+
+A number counts back through the sessions of this directory in the order
+`--list` shows them (latest first): `-r0` is the latest (the same as a
+bare `-r`), `-r1` the one before it, `-r4` the fifth latest:
+
+```
+3code -r1
+```
+
+The positions are the same ones `:resume 1` accepts inside a session.
 
 Resume a session by ID (any value-taking option accepts the value
 attached, `=`/`:`-separated, or space-separated):
@@ -1259,7 +1271,8 @@ The name is session identity, not display chrome: the terminal tab title
 Or, without restarting, from inside a running 3code: `:resume` lists this
 directory's sessions, `:resume abc123` swaps the running REPL onto that
 session (state, locks, and profile move with it; the scrollback is not
-replayed, scroll up or `:show` for old turns).
+replayed, scroll up or `:show` for old turns). `:resume 1` takes a
+position in that listing the same way `-r1` does.
 
 Sessions are listed and searched per working directory by default, so
 unrelated projects stay out of each other's history; `-a` opts out of the

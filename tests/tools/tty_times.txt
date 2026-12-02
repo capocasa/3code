@@ -46,6 +46,7 @@ test_quit_signals 11.4
 test_rebreak_item_order 2.2
 test_repro_spacing 0.6
 test_resize_ticker 8.7
+test_resume_position 4.0
 test_resume_replay_bytes 3.5
 test_retry_exhaustion 9.2
 test_retry_fixes 8.3
