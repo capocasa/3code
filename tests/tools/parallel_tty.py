@@ -2,11 +2,12 @@
 """Build the tty tests in parallel, then run them one at a time.
 
 With --shard i/n the tests are split into n duration-balanced subsets
-(longest-processing-time over tests/tools/tty_times.txt) and only subset i
-is built and run; CI runs the subsets as separate jobs, so each runner
-still runs one PTY test at a time while the whole category takes a third
-of the wall time. Every test of the selection lands in exactly one shard,
-so a shard run proves what a full run proves for its subset.
+(longest-processing-time over tests/tools/tty_times.txt, plus each
+shard's compile cost) and only subset i is built and run; CI runs the
+subsets as separate jobs, so each runner still runs one PTY test at a
+time while the whole category takes a fraction of the wall time. Every
+test of the selection lands in exactly one shard, so a shard run proves
+what a full run proves for its subset.
 
 `testament cat tty` compiles and runs each of the 55 tty files sequentially:
 one full source compile per file, then the test. The tty tests are
@@ -50,6 +51,9 @@ TIMES_LIST = os.path.join(ROOT, "tests", "tools", "tty_times.txt")
 # A stem missing from tty_times.txt: near the suite median, so an unknown
 # test neither starves a shard nor lands all of them on one.
 UNKNOWN_SECS = 3.0
+# A test binary's compile (~10s) as its share of the compile pool's wall
+# time: the pool runs 4 workers on the 4-core runner.
+COMPILE_TEST_SECS = 2.5
 # Binary variants the tty tests build through stub_helpers.binaryPath. The
 # tag is Nim's `$secureHash(defines)` (sha1, first 16 hex chars, lowercase).
 BINARY_VARIANTS = [
@@ -89,20 +93,42 @@ def read_times(path):
     return times
 
 
+def variants_of(path):
+    """The BINARY_VARIANTS a single test builds (see needed_variants)."""
+    return {v[3] for v in needed_variants([path])}
+
+
+def variant_secs(kind):
+    # The release stub is the long pole of a shard's compile phase on the
+    # 4-core runner (78s against ~36s for the others).
+    return 78.0 if kind == "release" else 36.0
+
+
 def shard_of(paths, index, count):
     """Subset `index` (1-based) of `count` duration-balanced subsets.
 
     Longest-processing-time: walk the tests from slowest to fastest and
     append each to the shard with the least load so far. Deterministic, so
     the same selection always splits the same way.
+
+    A shard's load is its run time plus its compile phase: every test
+    binary is a share of the compile pool, and the first test of a shard
+    that needs a stub variant pays that variant's whole build. Run time
+    alone split 55 tests into three equal 246s shards whose jobs ran
+    4:35, 4:43 and 5:50: the slow one carried four stub variants.
     """
     times = read_times(TIMES_LIST)
     loads = [0.0] * count
     shards = [[] for _ in range(count)]
-    for path in sorted(paths, key=lambda p: -times.get(os.path.basename(p)[:-4],
-                                                       UNKNOWN_SECS)):
+    built = [set() for _ in range(count)]
+    secs = lambda p: times.get(os.path.basename(p)[:-4], UNKNOWN_SECS)
+    for path in sorted(paths, key=lambda p: (-secs(p), p)):
         i = min(range(count), key=lambda k: (loads[k], k))
-        loads[i] += times.get(os.path.basename(path)[:-4], UNKNOWN_SECS)
+        compile_secs = COMPILE_TEST_SECS
+        for kind in variants_of(path) - built[i]:
+            built[i].add(kind)
+            compile_secs += variant_secs(kind)
+        loads[i] += secs(path) + compile_secs
         shards[i].append(path)
     return sorted(shards[index - 1])
 

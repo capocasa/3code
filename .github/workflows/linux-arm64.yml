@@ -225,7 +225,7 @@ jobs:
     # userns, PTYs) that a container's seccomp profile may not allow.
     # No needs: build — the tests compile their own binaries, and they
     # must also run on branch pushes, where the build job is skipped.
-    # Suite split into six duration-balanced shards, one per job (see
+    # Suite split into eight duration-balanced shards, one per job (see
     # linux-amd64.yml): CORE_SHARD i/n for the non-tty units, TTY_SHARD i/n
     # for the tty category, stress tests included. Every unit and
     # test is in exactly one shard.
@@ -247,14 +247,20 @@ jobs:
             core_shard: 3/3
             cap: 1200
           - suite: tty-1
-            tty_shard: 1/3
-            cap: 1500
+            tty_shard: 1/5
+            cap: 900
           - suite: tty-2
-            tty_shard: 2/3
-            cap: 1500
+            tty_shard: 2/5
+            cap: 900
           - suite: tty-3
-            tty_shard: 3/3
-            cap: 1500
+            tty_shard: 3/5
+            cap: 900
+          - suite: tty-4
+            tty_shard: 4/5
+            cap: 900
+          - suite: tty-5
+            tty_shard: 5/5
+            cap: 900
     name: test (${{ matrix.suite }})
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -316,14 +322,12 @@ jobs:
         # is propagated. The old `for c in ...; testament cat` loop ran
         # categories sequentially and, worse, a single hung test stalled
         # the pipe so the step showed nothing after it.
-        # 2400s, not 5400: the last measured full run on this 4-core
-        # runner took 15m45s (Nov 25, before core folding), and the fold
-        # replaces 58 per-file compiles with 6. 40 min keeps 2x headroom.
-        # Same class of cut as 1800->2400 (Oct 6) and 2400->3600 (Nov 5),
-        # now that the suite is faster. timeout-minutes keeps a 5-min
-        # attribution window above the watchdog so the cap self-reports.
+        # The cap is the global watchdog: a shard runs ~170s of tests under
+        # up to 1.5 min of compile, so 900 (tty) and 1200 (core) are 3x
+        # headroom. timeout-minutes keeps a 5-min attribution window above
+        # the watchdog so the cap self-reports.
         run: sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        timeout-minutes: 45
+        timeout-minutes: 25
 
   # The dev-server upload is its own job, not a build step: a
   # deploy-endpoint hiccup (a mid-migration web root 404ing upload.nim,

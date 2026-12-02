@@ -271,9 +271,14 @@ print_failures() {
   # plus its 40-line tail, up to the next runner line. Without this shape
   # a failing batch file's diagnosis (its own error output) never leaves
   # the runner - the arm64 sandbox failures were unactionable exactly so.
+  # Same for fold_groups.py: a group that exits nonzero prints its whole
+  # run log right after the FAIL: line (the arm64 session fold's rc=1 with
+  # 0 failed tests named nothing else).
   sed 's/\x1b\[[0-9;]*m//g' "$LOG" | awk '
     /^\[[0-9]+\/[0-9]+\] FAIL / { inpar = 1 }
     /^\[[0-9]+\/[0-9]+\] PASS / { inpar = 0 }
+    /^(PASS|FAIL): fold_/    { inpar = ($1 == "FAIL:") }
+    /^fold_groups: /         { inpar = 0 }
     inpar                       { print; next }
     /^diff --git .*diffStrings_/ { indiff = 1 }
     indiff                     { print; if ($0 == "" && NR > 1) indiff = 0; next }
