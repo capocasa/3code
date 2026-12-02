@@ -327,6 +327,27 @@ jobs:
           } > nimble.paths
           cat nimble.paths
 
+      - name: Restore tty stub binaries cache
+        # The two stub 3code variants every tty shard compiles (default and
+        # fastStubRetries; the names carry Nim's hash of the defines) are
+        # 36-63s of each shard's compile phase, rebuilt from identical
+        # sources whenever a push touches only tests. Keyed on the sources
+        # they are built from.
+        if: matrix.tty_shard != 'none'
+        id: cache-stubs
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/3code_stub_660b33d9ec263e99
+            build/3code_stub_601b442af4130ff3
+          key: tty-stubs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**', 'tests/testdata/stub/**', 'config.nims', 'nimble.lock') }}
+
+      - name: Keep restored stubs newer than the checkout
+        # checkout dates every source file to now; parallel_tty.py and
+        # build_binary.sh decide "up to date" by mtime.
+        if: matrix.tty_shard != 'none' && steps.cache-stubs.outputs.cache-hit == 'true'
+        run: touch build/3code_stub_660b33d9ec263e99 build/3code_stub_601b442af4130ff3
+
       - name: Run tests
         # tests/tools/ci_tests.sh wraps `testament all`: categories still run in
         # parallel (one testament child per category), but output lands in

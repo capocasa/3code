@@ -408,37 +408,45 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Three core and four tty shards. Two per half ran 5:53 (core-2)
-        # and 8:07 (tty-2) on this 3-core runner (run 46905234427); more
-        # shards than these queue past GitHub's 15-minute acquisition
-        # limit, which kills the job ("not acquired by Runner ... even
-        # after multiple attempts"): this repo gets about two macOS
-        # runners at a time, and eight jobs of ~4 minutes start within the
-        # window where nine did not (run 46914364946).
+        # Four core and five tty shards, as linux-amd64.yml: two per half
+        # ran 5:53 (core-2) and 8:07 (tty-2) on this 3-core runner (run
+        # 46905234427), three and four still 5:08 and 5:12 (run
+        # 46928616630). The risk is GitHub's 15-minute acquisition limit,
+        # which kills a queued job ("not acquired by Runner ... even
+        # after multiple attempts") when this repo's macOS capacity is
+        # low: nine test jobs queued past it in run 46914364946, while
+        # four started at once in 46928616630.
         include:
           - suite: core-1
             tty_shard: none
-            core_shard: 1/3
+            core_shard: 1/4
             cap: 1200
           - suite: core-2
             tty_shard: none
-            core_shard: 2/3
+            core_shard: 2/4
             cap: 1200
           - suite: core-3
             tty_shard: none
-            core_shard: 3/3
+            core_shard: 3/4
+            cap: 1200
+          - suite: core-4
+            tty_shard: none
+            core_shard: 4/4
             cap: 1200
           - suite: tty-1
-            tty_shard: 1/4
+            tty_shard: 1/5
             cap: 900
           - suite: tty-2
-            tty_shard: 2/4
+            tty_shard: 2/5
             cap: 900
           - suite: tty-3
-            tty_shard: 3/4
+            tty_shard: 3/5
             cap: 900
           - suite: tty-4
-            tty_shard: 4/4
+            tty_shard: 4/5
+            cap: 900
+          - suite: tty-5
+            tty_shard: 5/5
             cap: 900
     name: test (${{ matrix.suite }})
     env:
@@ -528,6 +536,27 @@ jobs:
             for d in "$HOME"/.nimble/pkgs2/*/; do echo "--path:\"$d\""; done
           } > nimble.paths
           cat nimble.paths
+
+      - name: Restore tty stub binaries cache
+        # The two stub 3code variants every tty shard compiles (default and
+        # fastStubRetries; the names carry Nim's hash of the defines) are
+        # 36-63s of each shard's compile phase, rebuilt from identical
+        # sources whenever a push touches only tests. Keyed on the sources
+        # they are built from.
+        if: matrix.tty_shard != 'none'
+        id: cache-stubs
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/3code_stub_660b33d9ec263e99
+            build/3code_stub_601b442af4130ff3
+          key: tty-stubs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**', 'tests/testdata/stub/**', 'config.nims', 'nimble.lock') }}
+
+      - name: Keep restored stubs newer than the checkout
+        # checkout dates every source file to now; parallel_tty.py and
+        # build_binary.sh decide "up to date" by mtime.
+        if: matrix.tty_shard != 'none' && steps.cache-stubs.outputs.cache-hit == 'true'
+        run: touch build/3code_stub_660b33d9ec263e99 build/3code_stub_601b442af4130ff3
 
       - name: Run tests
         # OPENSSL_STATIC + build/test-nimflags make the test-built 3code
