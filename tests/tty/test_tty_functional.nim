@@ -563,6 +563,10 @@ suite "terminal visual contract":
     check promptIdx > verifyIdx
     # Typing must land on the fresh prompt; if the bug regresses, the
     # keystrokes go into the abyss and :q never reaches the parser.
+    # Settle first: the prompt paints before the editor restarts for the
+    # next line, and keys that land in that window are dropped ("hello"
+    # never echoed in run 46908111455).
+    tty.drain(400)
     tty.send "hello"
     tty.drain(200)
     tty.expect "❯ hello"
