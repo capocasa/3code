@@ -303,49 +303,58 @@ when defined(macosx):
   type NotifyJob = object
     bodyBuf: cstring
     bodyLen: int
+    titleBuf: cstring
+    titleLen: int
 
   var
     notifyThread: Thread[NotifyJob]
     notifyThreadStarted = false
 
-  proc notifyTurnFinishedThreaded(job: NotifyJob) {.thread, gcsafe.} =
+  proc notifyThreaded(job: NotifyJob) {.thread, gcsafe.} =
     ## Runs the macOS notification helper on a managed worker thread with
     ## shared-heap body bytes (never sharing ORC JsonNodes or stack
     ## Thread handles across threads).
-    var body = ""
-    if job.bodyLen > 0 and job.bodyBuf != nil:
+    var (title, body) = ("", "")
+    if job.bodyBuf != nil:
       body = newString(job.bodyLen)
       copyMem(addr body[0], job.bodyBuf, job.bodyLen)
-    if job.bodyBuf != nil:
       deallocShared(job.bodyBuf)
+      title = newString(job.titleLen)
+      copyMem(addr title[0], job.titleBuf, job.titleLen)
+      deallocShared(job.titleBuf)
     if body.len > 0:
       {.cast(gcsafe).}:
-        notify("3code", "Turn finished", body)
+        notify("3code", title, body)
 
-proc notifyTurnFinished(messages: JsonNode) {.gcsafe.} =
-  let body = turnFinishedBody(messages)
+proc notifyDesktop(title, body: string) {.gcsafe.} =
+  ## Fire-and-forget desktop notification. The macOS backend compiles and
+  ## runs a Swift helper on first use; a consent-waiting helper must never
+  ## park the controller, so the call rides a reusable worker thread.
+  ## Linux's dbus path is a fast direct call and stays synchronous.
   if body.len == 0: return
   when defined(macosx):
-    # The macOS backend compiles and runs a Swift helper on first use; a
-    # consent-waiting helper must never park the controller between the
-    # turn's end and the rest loop the deferred side effects ride, so the
-    # call fires on a reusable worker thread. Linux's dbus path is a fast
-    # direct call and stays synchronous.
     {.cast(gcsafe).}:
       if notifyThreadStarted:
         joinThread(notifyThread)
         notifyThreadStarted = false
       let buf = cast[cstring](allocShared0(body.len + 1))
       copyMem(buf, unsafeAddr body[0], body.len)
+      let tbuf = cast[cstring](allocShared0(title.len + 1))
+      copyMem(tbuf, unsafeAddr title[0], title.len)
       try:
-        createThread(notifyThread, notifyTurnFinishedThreaded,
-                     NotifyJob(bodyBuf: buf, bodyLen: body.len))
+        createThread(notifyThread, notifyThreaded,
+                     NotifyJob(bodyBuf: buf, bodyLen: body.len,
+                               titleBuf: tbuf, titleLen: title.len))
         notifyThreadStarted = true
       except CatchableError:
         deallocShared(buf)
+        deallocShared(tbuf)
   else:
     {.cast(gcsafe).}:
-      notify("3code", "Turn finished", body)
+      notify("3code", title, body)
+
+proc notifyTurnFinished(messages: JsonNode) {.gcsafe.} =
+  notifyDesktop("Turn finished", turnFinishedBody(messages))
 
 proc commitUserPromptTranscript(line: string) =
   ## Controller-owned transcript append for user prompt items submitted
@@ -408,6 +417,9 @@ when defined(tcNativeGui):
 
 proc main() =
   startupTrace("main-enter")
+  turns.onAskNotification = proc(shown: string) {.gcsafe.} =
+    if notifyEnabled:
+      notifyDesktop("Permission needed", shown)
   when defined(tcNativeGui):
     # Native GUI-subsystem build (`nimble gui`): headless only. A
     # GUI-subsystem Windows binary has no console attached, so anything
