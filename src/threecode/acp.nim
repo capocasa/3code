@@ -31,15 +31,17 @@ const
   JrAppError = -32000
 
 type
-  PromptJob = ref object
-    ## Worker-thread argument: the frontend, the request id to answer, and
-    ## the assembled prompt text travel in one heap box because thread
-    ## procs can't capture.
-    fe: AcpFrontend
-    reqId: JsonNode
-    text: string
+  PromptJob = object
+    ## Worker-thread argument: non-owning raw pointer + shared-heap JSON
+    ## request-id and prompt bytes so the worker never touches the main
+    ## thread's non-atomic ORC refcounts (including `msg["id"]`).
+    fePtr: ptr AcpFrontendObj
+    reqIdBuf: cstring
+    reqIdLen: int
+    textBuf: cstring
+    textLen: int
 
-  AcpFrontend = ref object
+  AcpFrontendObj = object
     initialized: bool
     model: string
     debug: bool
@@ -52,6 +54,8 @@ type
     workerStarted: bool
     msgSeq: int
     toolSeq: int
+
+  AcpFrontend = ref AcpFrontendObj
 
 # ---------- JSON access ----------
 #
@@ -67,30 +71,42 @@ proc jget(n: JsonNode; key: string): JsonNode =
 
 # ---------- wire ----------
 
-proc send(fe: AcpFrontend; node: JsonNode) =
+proc sendPtr(fe: ptr AcpFrontendObj; node: JsonNode) =
   ## One JSON-RPC record per line, atomically: turn updates stream from the
   ## worker thread while the main thread answers other requests. A failed
   ## write means the client is gone; exiting mirrors the SIGPIPE behavior
   ## a POSIX client hangup would produce anyway.
   try:
-    withLock fe.gate:
+    withLock fe[].gate:
       stdout.writeLine $node
       stdout.flushFile()
   except CatchableError:
-    if fe.s != nil: fe.s.interrupt()
+    if fe[].s != nil: fe[].s.interrupt()
     quit 0
 
+proc send(fe: AcpFrontend; node: JsonNode) =
+  sendPtr(addr fe[], node)
+
+proc respondPtr(fe: ptr AcpFrontendObj; id: JsonNode; result: JsonNode) =
+  sendPtr(fe, %*{"jsonrpc": "2.0", "id": id, "result": result})
+
 proc respond(fe: AcpFrontend; id: JsonNode; result: JsonNode) =
-  fe.send(%*{"jsonrpc": "2.0", "id": id, "result": result})
+  respondPtr(addr fe[], id, result)
+
+proc respondErrPtr(fe: ptr AcpFrontendObj; id: JsonNode; code: int; msg: string) =
+  sendPtr(fe, %*{"jsonrpc": "2.0", "id": id,
+                 "error": {"code": code, "message": msg}})
 
 proc respondErr(fe: AcpFrontend; id: JsonNode; code: int; msg: string) =
-  fe.send(%*{"jsonrpc": "2.0", "id": id,
-             "error": {"code": code, "message": msg}})
+  respondErrPtr(addr fe[], id, code, msg)
+
+proc notifyUpdatePtr(fe: ptr AcpFrontendObj; update: JsonNode) =
+  if fe[].sessionId.len == 0: return
+  sendPtr(fe, %*{"jsonrpc": "2.0", "method": "session/update",
+                 "params": {"sessionId": fe[].sessionId, "update": update}})
 
 proc notifyUpdate(fe: AcpFrontend; update: JsonNode) =
-  if fe.sessionId.len == 0: return
-  fe.send(%*{"jsonrpc": "2.0", "method": "session/update",
-             "params": {"sessionId": fe.sessionId, "update": update}})
+  notifyUpdatePtr(addr fe[], update)
 
 # ---------- sessions ----------
 
@@ -102,10 +118,12 @@ proc openSession(fe: AcpFrontend; cwd, resumeId: string) =
   ## an explicit sessionless gap: the old object and its identity are
   ## dropped first, and on failure the frontend stays sessionless with
   ## `initError` naming why. A later valid open recovers.
+  if fe.workerStarted:
+    joinThread(fe.worker)
+    fe.workerStarted = false
   let old = fe.s
   fe.s = nil
   fe.sessionId = ""
-  if old != nil: old.close()
   var opts = AgentOptions(
     cwd: cwd,
     resumeId: resumeId,
@@ -164,16 +182,32 @@ proc replayHistory(fe: AcpFrontend) =
 # ---------- prompt turns ----------
 
 proc runPromptTurn(job: PromptJob) =
-  let fe = job.fe
-  inc fe.msgSeq
-  var mid = "msg_" & $fe.msgSeq
-  fe.s.onEvent = proc(ev: AgentEvent) =
+  let fe = job.fePtr
+  var reqIdStr = ""
+  if job.reqIdLen > 0 and job.reqIdBuf != nil:
+    reqIdStr = newString(job.reqIdLen)
+    copyMem(addr reqIdStr[0], job.reqIdBuf, job.reqIdLen)
+  if job.reqIdBuf != nil:
+    deallocShared(job.reqIdBuf)
+  var promptText = ""
+  if job.textLen > 0 and job.textBuf != nil:
+    promptText = newString(job.textLen)
+    copyMem(addr promptText[0], job.textBuf, job.textLen)
+  if job.textBuf != nil:
+    deallocShared(job.textBuf)
+  let reqId =
+    try: parseJson(reqIdStr)
+    except CatchableError: newJNull()
+  inc fe[].msgSeq
+  var mid = "msg_" & $fe[].msgSeq
+  let sPtr = addr fe[].s[]
+  sPtr[].onEvent = proc(ev: AgentEvent) =
     case ev.kind
     of aevDelta:
-      fe.notifyUpdate(%*{"sessionUpdate": "agent_message_chunk",
+      notifyUpdatePtr(fe, %*{"sessionUpdate": "agent_message_chunk",
         "messageId": mid, "content": {"type": "text", "text": ev.text}})
     of aevReasoning:
-      fe.notifyUpdate(%*{"sessionUpdate": "agent_thought_chunk",
+      notifyUpdatePtr(fe, %*{"sessionUpdate": "agent_thought_chunk",
         "messageId": mid, "content": {"type": "text", "text": ev.text}})
     of aevTool:
       # Transcript items arrive committed and plain-text; one completed
@@ -188,44 +222,42 @@ proc runPromptTurn(job: PromptJob) =
       if ev.text.startsWith("» ") or ev.text.startsWith("⚑ "):
         stderr.writeLine "3code acp: " & ev.text
         return
-      inc fe.toolSeq
+      inc fe[].toolSeq
       var title = ev.text.splitLines()[0]
       if title.len > 80: title = title[0 ..< 80] & "..."
-      fe.notifyUpdate(%*{"sessionUpdate": "tool_call",
-        "toolCallId": "call_" & $fe.toolSeq,
+      notifyUpdatePtr(fe, %*{"sessionUpdate": "tool_call",
+        "toolCallId": "call_" & $fe[].toolSeq,
         "title": title, "kind": "other", "status": "completed",
         "content": [{"type": "content",
                      "content": {"type": "text", "text": ev.text}}]})
     of aevDone:
-      let window = fe.s.profile.params.contextWindow
+      let window = sPtr[].profile.params.contextWindow
       if window.isSome and ev.usage.totalTokens > 0:
-        fe.notifyUpdate(%*{"sessionUpdate": "usage_update",
+        notifyUpdatePtr(fe, %*{"sessionUpdate": "usage_update",
           "used": ev.usage.promptTokens + ev.usage.completionTokens,
           "size": window.get})
       # Next model call (after tool results) opens a new message.
-      inc fe.msgSeq
-      mid = "msg_" & $fe.msgSeq
+      inc fe[].msgSeq
+      mid = "msg_" & $fe[].msgSeq
     of aevRetry, aevNotice, aevError:
       stderr.writeLine "3code acp: " & ev.text
   try:
-    discard fe.s.prompt(job.text)
-    fe.respond(job.reqId, %*{"stopReason": "end_turn"})
+    discard promptPtr(sPtr, promptText)
+    respondPtr(fe, reqId, %*{"stopReason": "end_turn"})
   except AgentError as e:
-    if e.msg == InterruptedByUserMsg:
-      fe.respond(job.reqId, %*{"stopReason": "cancelled"})
+    if isInterruptedMsg(e.msg):
+      respondPtr(fe, reqId, %*{"stopReason": "cancelled"})
     else:
-      fe.respondErr(job.reqId, JrAppError, e.msg)
+      respondErrPtr(fe, reqId, JrAppError, e.msg)
   except CatchableError as e:
     # A SessionSaveError lands here: an application error response, so a
     # persistence failure is never a successful end_turn.
-    fe.respondErr(job.reqId, JrAppError, e.msg)
-    # A SessionSaveError lands here: an application error response, so a
-    # persistence failure is never a false end_turn.
+    respondErrPtr(fe, reqId, JrAppError, e.msg)
   finally:
     # Exception-safe reset: busy clears only after the stream surface is
     # detached, and never leaks on an unexpected raise above.
-    fe.s.onEvent = nil
-    fe.busy.store(false)
+    sPtr[].onEvent = nil
+    fe[].busy.store(false, moRelease)
 
 proc acpPromptThread(job: PromptJob) {.thread.} =
   {.cast(gcsafe).}:
@@ -267,12 +299,27 @@ proc handlePrompt(fe: AcpFrontend; id: JsonNode; params: JsonNode) =
   if fe.busy.exchange(true):
     fe.respondErr(id, JrAppError, "a prompt turn is already in progress")
     return
-  if fe.workerStarted: joinThread(fe.worker)
+  if fe.workerStarted:
+    joinThread(fe.worker)
+    fe.workerStarted = false
+  let idStr = if id != nil: $id else: "null"
+  var idBuf: cstring = nil
+  if idStr.len > 0:
+    idBuf = cast[cstring](allocShared0(idStr.len + 1))
+    copyMem(idBuf, unsafeAddr idStr[0], idStr.len)
+  var txtBuf: cstring = nil
+  if text.len > 0:
+    txtBuf = cast[cstring](allocShared0(text.len + 1))
+    copyMem(txtBuf, unsafeAddr text[0], text.len)
   try:
     createThread(fe.worker, acpPromptThread,
-                 PromptJob(fe: fe, reqId: id, text: text))
+                 PromptJob(fePtr: addr fe[],
+                           reqIdBuf: idBuf, reqIdLen: idStr.len,
+                           textBuf: txtBuf, textLen: text.len))
   except CatchableError as e:
-    fe.busy.store(false)
+    if idBuf != nil: deallocShared(idBuf)
+    if txtBuf != nil: deallocShared(txtBuf)
+    fe.busy.store(false, moRelease)
     fe.respondErr(id, JrAppError, "cannot start turn thread: " & e.msg)
     return
   fe.workerStarted = true

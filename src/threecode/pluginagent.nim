@@ -26,13 +26,17 @@ type
     text: string
     promptTokens, completionTokens, reasoningTokens, elapsedMs: int
 
-  AgentTurnJob = ref object
-    s: library.AgentSession
-    text: string
+  AgentTurnJob = object
+    ## Non-owning pointer + shared-heap prompt bytes so the turn worker
+    ## never touches the frontend thread's non-atomic ORC refcounts.
+    sPtr: ptr library.AgentSessionObj
+    textBuf: cstring
+    textLen: int
 
 var
   agentSession: library.AgentSession  # nil until agentOpen succeeds
   agentErr = ""
+  lastPolledText = ""  # keeps ev.text.data alive until next agentPollEvent
   evLock: Lock
   evInit = false
   ring: seq[EvItem]
@@ -67,11 +71,18 @@ proc onEventCb(ev: AgentEvent) {.gcsafe.} =
 
 proc turnThreadMain(job: AgentTurnJob) {.thread.} =
   {.cast(gcsafe).}:
+    var promptText = ""
+    if job.textLen > 0 and job.textBuf != nil:
+      promptText = newString(job.textLen)
+      copyMem(addr promptText[0], job.textBuf, job.textLen)
+    if job.textBuf != nil:
+      deallocShared(job.textBuf)
     try:
-      discard job.s.prompt(job.text)
+      discard library.promptPtr(job.sPtr, promptText)
     except CatchableError as e:
       pushEvent(taeError, e.msg)
-    turnBusy.store(false)
+    finally:
+      turnBusy.store(false, moRelease)
 
 # -- service impls (frontend thread) --------------------------------
 
@@ -106,6 +117,7 @@ proc agentCloseImpl(): cint {.gcsafe.} =
     if agentSession == nil: return 1.cint
     if turnBusy.load(moAcquire):
       agentSession.interrupt()
+    if turnStarted:
       joinThread(turnThread)
       turnStarted = false
     try:
@@ -131,9 +143,20 @@ proc agentStartImpl(prompt: string): cint {.gcsafe.} =
       joinThread(turnThread)
       turnStarted = false
     if prompt.strip.len > 0: pushEvent(taeUser, prompt)
-    turnBusy.store(true)
-    createThread(turnThread, turnThreadMain,
-                 AgentTurnJob(s: agentSession, text: prompt))
+    var buf: cstring = nil
+    if prompt.len > 0:
+      buf = cast[cstring](allocShared0(prompt.len + 1))
+      copyMem(buf, unsafeAddr prompt[0], prompt.len)
+    turnBusy.store(true, moRelease)
+    try:
+      createThread(turnThread, turnThreadMain,
+                   AgentTurnJob(sPtr: addr agentSession[],
+                                textBuf: buf, textLen: prompt.len))
+    except CatchableError as e:
+      turnBusy.store(false, moRelease)
+      if buf != nil: deallocShared(buf)
+      agentErr = e.msg
+      return 3.cint
     turnStarted = true
     0.cint
 
@@ -213,9 +236,10 @@ proc agentPollEventImpl(ev: ptr TcAgentEvent): cint {.gcsafe.} =
                         completionTokens: item.completionTokens.int32,
                         reasoningTokens: item.reasoningTokens.int32,
                         elapsedMs: item.elapsedMs.int32)
-    if item.text.len > 0:
-      ev.text = TcStr(data: cast[cstring](addr item.text[0]),
-                      len: item.text.len.int32)
+    lastPolledText = move(item.text)
+    if lastPolledText.len > 0:
+      ev.text = TcStr(data: cast[cstring](addr lastPolledText[0]),
+                      len: lastPolledText.len.int32)
     1.cint
 
 proc agentForceClose*(): cint =

@@ -528,3 +528,11 @@ suite ":btw asides in the .3log":
       Usage(promptTokens: 11, completionTokens: 7, totalTokens: 18,
             cachedTokens: 3), 1_000)))
     check "↑8" in bytes and "↓7" in bytes
+
+  test "btwQuestionWrite distinguishes :btw QUESTION from bare :btw and other commands":
+    check btwQuestionWrite(":btw what is this?")
+    check btwQuestionWrite(":b quick question")
+    check not btwQuestionWrite(":btw")
+    check not btwQuestionWrite(":btw   ")
+    check not btwQuestionWrite(":help")
+    check not btwQuestionWrite("plain text")

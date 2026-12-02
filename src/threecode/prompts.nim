@@ -3862,7 +3862,12 @@ proc setup*(p: Profile): tuple[prompt: string, tools: JsonNode] =
   # tc_on_system_prompt, memoized per (provider, model, family).
   let pluginTools = pluginToolSchemas()
   if pluginTools.len > 0:
-    for t in pluginTools: tools.add t
+    # Build a fresh array so appending plugin schemas never mutates the
+    # shared module-global `base.tools` JArray across turns.
+    var merged = newJArray()
+    for t in tools: merged.add t
+    for t in pluginTools: merged.add t
+    tools = merged
   (pluginSystemPrompt(prompt, p.name, p.model, p.family), tools)
 
 let DefaultSystemPrompt* = glmSetup.prompt.replace(

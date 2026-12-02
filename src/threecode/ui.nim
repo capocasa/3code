@@ -9,7 +9,7 @@
 ## (config-file) order. The provider-add wizard in `runProviderAdd` validates
 ## the API key with a one-token probe before saving.
 
-import std/[algorithm, atomics, json, options, os, sequtils, strformat, strutils, tables, terminal, times]
+import std/[algorithm, atomics, json, locks, options, os, sequtils, strformat, strutils, tables, terminal, times]
 import types, util, prompts, session, config, api, compact, display, minline,
   fatprompt, streamexec, sandbox, actions, tabtitle, engine as termengine,
   auth_xai, auth_anthropic, auth_openai, auth_google, oauth, turns, plugins,
@@ -279,7 +279,8 @@ proc btwQuestionWrite*(cmd: string): bool =
   let sp = c.find(Whitespace)
   var name = if sp < 0: c else: c[0 ..< sp]
   let (canon, ambig) = canonicalCommandName(name)
-  if ambig.len > 0: return false
+  if canon != ":btw" or ambig.len > 0: return false
+  sp >= 0 and c[sp + 1 .. ^1].strip.len > 0
 
 proc pathCompletions*(frag: string): seq[string] =
   let base = safeCwd()
@@ -524,28 +525,42 @@ proc verifyModels(name, url, key: string; models: seq[string]): VerifyResult =
     # a growable seq crashes the worker at startup (threadimpl reads the
     # handle by pointer). Pre-sized slots work.
     var waiters = newSeq[Thread[VerifyWorkerArg]](n)
-    for i, m in models:
-      createThread(waiters[i], proc(arg: VerifyWorkerArg) {.thread, nimcall.} =
-        {.cast(gcsafe).}:
-          var (family, version, variant) = knownGoodTags(arg.name, arg.m)
-          if family == "": family = guessFamily(arg.m)
-          let prof = Profile(name: arg.name & "." & arg.m, url: arg.url,
-                             key: arg.key, model: arg.m, family: family,
-                             version: version, variant: variant)
-          let (ok, err) = verifyProfile(prof)
-          arg.oks[][arg.i] = ok
-          arg.errs[][arg.i] = err
-          discard arg.remaining[].fetchSub(1, moAcquireRelease)
-      , VerifyWorkerArg(i: i, m: m, name: name, url: url, key: key,
-                        oks: addr oks, errs: addr errs,
-                        remaining: addr remaining))
-    let jobDone = proc(): bool {.closure.} =
-      remaining.load(moAcquire) == 0
-    let cancelJob = proc() {.closure.} =
-      cancelled.store(true, moRelease)
-    let wasCancelled = wizardVerifyCancelHook(jobDone, cancelJob)
-    for th in waiters.mitems: joinThread(th)
-    if wasCancelled or cancelled.load(moAcquire):
+    var started = 0
+    var wasCancelled = false
+    try:
+      for i, m in models:
+        createThread(waiters[i], proc(arg: VerifyWorkerArg) {.thread, nimcall.} =
+          {.cast(gcsafe).}:
+            try:
+              var (family, version, variant) = knownGoodTags(arg.name, arg.m)
+              if family == "": family = guessFamily(arg.m)
+              let prof = Profile(name: arg.name & "." & arg.m, url: arg.url,
+                                 key: arg.key, model: arg.m, family: family,
+                                 version: version, variant: variant)
+              let (ok, err) = verifyProfile(prof)
+              arg.oks[][arg.i] = ok
+              arg.errs[][arg.i] = err
+            except CatchableError as e:
+              arg.oks[][arg.i] = false
+              arg.errs[][arg.i] = e.msg
+            finally:
+              discard arg.remaining[].fetchSub(1, moAcquireRelease)
+        , VerifyWorkerArg(i: i, m: m, name: name, url: url, key: key,
+                          oks: addr oks, errs: addr errs,
+                          remaining: addr remaining))
+        inc started
+      let jobDone = proc(): bool {.closure.} =
+        remaining.load(moAcquire) == 0
+      let cancelJob = proc() {.closure.} =
+        cancelled.store(true, moRelease)
+      wasCancelled = wizardVerifyCancelHook(jobDone, cancelJob) or
+                     cancelled.load(moAcquire)
+    finally:
+      if remaining.load(moAcquire) > 0:
+        cancelled.store(true, moRelease)
+      for i in 0 ..< started:
+        joinThread(waiters[i])
+    if wasCancelled:
       errLn "cancelled"
       return VerifyResult(cancelled: true)
   var kept: seq[string]
@@ -635,37 +650,45 @@ proc runOauthLogin(
   var ts: TokenSet
   var err = ""
   var th: Thread[OauthWorkerArg]
-  createThread(th, proc(arg: OauthWorkerArg) {.thread, nimcall.} =
-    {.cast(gcsafe).}:
-      try:
-        arg.ts[] = arg.login(
-          openUrl = openBrowserUrl,
-          showUrl = proc(url: string) {.gcsafe.} =
-            # Worker prints once listen is up; one-shot line, no lock needed.
-            hintLn &"  open {url}", resetStyle
-            stdout.flushFile,
-          cancelFlag = arg.cancel)
-      except oauth.OAuthError as e:
-        arg.err[] = e.msg
-      except CatchableError as e:
-        arg.err[] = e.msg
-      arg.done[].store(true, moRelease)
-  , OauthWorkerArg(cancel: addr cancel, ts: addr ts, err: addr err,
-                   done: addr done, login: login))
-  let jobDone = proc(): bool {.closure.} =
-    done.load(moAcquire)
-  let cancelJob = proc() {.closure.} =
-    cancel.store(true, moRelease)
+  var started = false
   var wasCancelled = false
-  if wizardVerifyCancelHook != nil:
-    wasCancelled = wizardVerifyCancelHook(jobDone, cancelJob)
-  else:
-    while not done.load(moAcquire):
-      sleep(50)
+  try:
+    createThread(th, proc(arg: OauthWorkerArg) {.thread, nimcall.} =
+      {.cast(gcsafe).}:
+        try:
+          arg.ts[] = arg.login(
+            openUrl = openBrowserUrl,
+            showUrl = proc(url: string) {.gcsafe.} =
+              # Worker prints once listen is up; one-shot line, no lock needed.
+              hintLn &"  open {url}", resetStyle
+              stdout.flushFile,
+            cancelFlag = arg.cancel)
+        except oauth.OAuthError as e:
+          arg.err[] = e.msg
+        except CatchableError as e:
+          arg.err[] = e.msg
+        finally:
+          arg.done[].store(true, moRelease)
+    , OauthWorkerArg(cancel: addr cancel, ts: addr ts, err: addr err,
+                     done: addr done, login: login))
+    started = true
+    let jobDone = proc(): bool {.closure.} =
+      done.load(moAcquire)
+    let cancelJob = proc() {.closure.} =
+      cancel.store(true, moRelease)
+    if wizardVerifyCancelHook != nil:
+      wasCancelled = wizardVerifyCancelHook(jobDone, cancelJob) or
+                     cancel.load(moAcquire)
+    else:
+      while not done.load(moAcquire):
+        sleep(50)
+      wasCancelled = cancel.load(moAcquire)
+  finally:
+    if not done.load(moAcquire):
+      cancel.store(true, moRelease)
+    if started:
+      joinThread(th)
   if wasCancelled:
-    cancel.store(true, moRelease)
-  joinThread(th)
-  if wasCancelled or cancel.load(moAcquire):
     errLn "  login cancelled"
     raise newException(minline.InputCancelled, "oauth cancelled")
   if err != "":
@@ -2512,6 +2535,9 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
     if cmdWasQuit:
       done = true
       return ""
+    if pendingTermSignal() != 0:
+      done = true
+      return ""
     if consumeSigintIdleExit():
       # SIGINT from outside while idle (kill -INT from a supervisor like
       # mpx): exit through the same path as :q, so the terminal restore
@@ -2526,42 +2552,74 @@ proc goalEditScratch*(): string =
   ## The scratch copy `:goal edit` round-trips the goal text through.
   getTempDir() / "3code-goal-edit.md"
 
-var inlineEdits: seq[tuple[path: string, code: int]]
-  ## Editors the input thread already ran (see `openGoalEditNow`), as
-  ## (file, exit status): the command's own run picks the status up here
-  ## instead of opening the editor a second time. Written from the input
-  ## thread and consumed by the controller's drain, strictly in that
-  ## order (the queued command is what carries the order).
+# `inlineEdits`: editors the input thread already ran (see
+# `openGoalEditNow`), guarded by `inlineEditsLock`.
+# `goalEditSnap*`: controller-published snapshot of current goal text
+# and mode conflict status so `openGoalEditNow` on the input thread
+# never dereferences live `messages` (`JsonNode` ref) or `goalSteps`
+# concurrently with the controller thread.
+var
+  inlineEditsLock: Lock
+  inlineEdits: seq[tuple[path: string, code: int]]
+  goalEditSnapLock: Lock
+  goalEditSnapValid = false
+  goalEditSnapConflict = false
+  goalEditSnapText = ""
+initLock(inlineEditsLock)
+initLock(goalEditSnapLock)
+
+proc publishGoalEditSnapshot*(messages: JsonNode; steps: seq[GoalStepRecord]) =
+  ## Snapshot goal-edit inputs on the controller thread before handing
+  ## control to a turn or idle wait.
+  let conflict = not noMode(conflictingMode(goalMode, ".", messages, steps))
+  let text = goalTextFromMessages(messages)
+  withLock goalEditSnapLock:
+    goalEditSnapConflict = conflict
+    goalEditSnapText = text
+    goalEditSnapValid = true
 
 proc takeInlineEdit*(path: string): int =
   ## The exit status of an editor already run over `path`, removed from
   ## the record; -1 when none was.
   result = -1
-  for i, e in inlineEdits:
-    if e.path == path:
-      result = e.code
-      inlineEdits.delete(i)
-      break
+  withLock inlineEditsLock:
+    for i, e in inlineEdits:
+      if e.path == path:
+        result = e.code
+        inlineEdits.delete(i)
+        break
 
-proc openGoalEditNow*(messages: JsonNode; steps: seq[GoalStepRecord]): bool =
+proc openGoalEditNow*(): bool =
   ## `:goal edit` typed mid-turn: put the editor in front of the user at
-  ## once, on the input thread (which owns stdin), the way a prompt typed
-  ## mid-turn is read at once - not at the turn boundary, which in goal
-  ## mode can be minutes away. Only the editor runs here: the file it
-  ## leaves is what the command's own run at the drain decides on (re-arm,
-  ## clear, unchanged), so the conversation is only ever mutated by the
-  ## controller's thread. False when the verb refuses before any editor
-  ## would open (a conflicting mode): the refusal then prints at the drain
-  ## as before.
-  let scratch = goalEditScratch()
-  if not noMode(conflictingMode(goalMode, ".", messages, steps)):
+  ## once, on the input thread (which owns stdin), reading only the
+  ## lock-protected controller snapshot instead of touching live
+  ## `messages`/`goalSteps` across threads.
+  var conflict = false
+  var text = ""
+  var valid = false
+  withLock goalEditSnapLock:
+    valid = goalEditSnapValid
+    conflict = goalEditSnapConflict
+    if goalEditSnapText.len > 0:
+      text = newString(goalEditSnapText.len)
+      copyMem(addr text[0], unsafeAddr goalEditSnapText[0], goalEditSnapText.len)
+  if not valid or conflict:
     return false
+  let scratch = goalEditScratch()
   try:
-    writeFile(scratch, goalTextFromMessages(messages))
+    writeFile(scratch, text)
   except OSError, IOError:
     return false
-  inlineEdits.add (scratch, runExternalEditor(scratch))
+  let code = runExternalEditor(scratch)
+  withLock inlineEditsLock:
+    inlineEdits.add (scratch, code)
   true
+
+proc openGoalEditNow*(messages: JsonNode; steps: seq[GoalStepRecord]): bool =
+  ## Compatibility overload for single-threaded callers/tests: publishes
+  ## the snapshot first and delegates to the lock-safe path.
+  publishGoalEditSnapshot(messages, steps)
+  openGoalEditNow()
 
 proc modeVerbResult*(m: ModeDesc; parts: seq[string]; arg: string;
                     forced: bool; session: var Session;

@@ -15,12 +15,16 @@
 ## There is no automatic failover: the configured engine is used as-is and a
 ## missing key surfaces as a runtime error for engines that need one.
 
-import std/[httpclient, json, strutils, uri, unicode, tables]
+import std/[httpclient, json, nativesockets, net, streams, strutils, uri, unicode, tables]
 import zippy
 import util
 
 const UserAgent = "Mozilla/5.0 (X11; Linux x86_64) 3code/web"
 const DefaultFetchCap = 20_000
+const MaxRawFetchBytes* = 5 * 1024 * 1024
+const MaxDecodedFetchBytes* = 10 * 1024 * 1024
+const MaxFetchRedirects = 5
+const BrowserDebugPort = 9223'u16
 const SearchResultCap = 10
 const SnippetCap = 500
 
@@ -28,8 +32,9 @@ type
   SearchHit* = object
     title*, url*, snippet*: string
 
-proc newClient(): HttpClient =
+proc newClient(maxRedirects = 5): HttpClient =
   result = newHttpClient(timeout = 20_000, userAgent = UserAgent,
+                         maxRedirects = maxRedirects,
                          sslContext = bundledSslContext())
   result.headers = newHttpHeaders({
     "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
@@ -161,25 +166,178 @@ proc stripHtml*(html: string): string =
 
 # ---------- Fetch ----------
 
-proc decodeBody*(cenc, body: string): string =
-  ## Undo HTTP content-encoding. Nim httpclient does not decode it, and
-  ## some servers (Amazon) gzip even when not asked; we asked anyway.
+proc isCloudMetadataIp(ip: IpAddress): bool =
+  case ip.family
+  of IpAddressFamily.IPv4:
+    # Link-local / cloud metadata range 169.254.0.0/16 (AWS/GCP/Azure IMDS).
+    ip.address_v4[0] == 169'u8 and ip.address_v4[1] == 254'u8
+  of IpAddressFamily.IPv6:
+    # AWS IMDSv2 IPv6 endpoint fd00:ec2::254 and IPv4-mapped ::ffff:169.254/112.
+    let a = ip.address_v6
+    if a[0] == 0xfd'u8 and a[1] == 0x00'u8 and a[2] == 0x0e'u8 and a[3] == 0xc2'u8 and
+        a[4] == 0 and a[5] == 0 and a[6] == 0 and a[7] == 0 and
+        a[8] == 0 and a[9] == 0 and a[10] == 0 and a[11] == 0 and
+        a[12] == 0 and a[13] == 0 and a[14] == 0x02'u8 and a[15] == 0x54'u8:
+      return true
+    if a[0] == 0 and a[1] == 0 and a[2] == 0 and a[3] == 0 and
+        a[4] == 0 and a[5] == 0 and a[6] == 0 and a[7] == 0 and
+        a[8] == 0 and a[9] == 0 and a[10] == 0xff'u8 and a[11] == 0xff'u8 and
+        a[12] == 169'u8 and a[13] == 254'u8:
+      return true
+    false
+
+proc isLoopbackHost(hostLower: string): bool =
+  if hostLower in ["localhost", "127.0.0.1", "::1", "0.0.0.0", "::"]:
+    return true
+  if hostLower.endsWith(".localhost"):
+    return true
+  try:
+    let ip = parseIpAddress(hostLower)
+    case ip.family
+    of IpAddressFamily.IPv4:
+      return ip.address_v4[0] == 127'u8 or
+        (ip.address_v4[0] == 0'u8 and ip.address_v4[1] == 0'u8 and
+         ip.address_v4[2] == 0'u8 and ip.address_v4[3] == 0'u8)
+    of IpAddressFamily.IPv6:
+      let a = ip.address_v6
+      var allZero = true
+      for i in 0 .. 14:
+        if a[i] != 0: allZero = false; break
+      return allZero and (a[15] == 0'u8 or a[15] == 1'u8)
+  except ValueError:
+    false
+
+proc validateWebUrl*(url: string): tuple[uri: Uri, port: uint16] =
+  ## Validate a model- or redirect-supplied URL for `web_fetch` and
+  ## `browse.renderUrl`:
+  ## - Only `http://` and `https://` are allowed (blocks `file://`,
+  ##   `javascript:`, `data:`, `chrome://`, etc.).
+  ## - Rejects malformed or out-of-range ports (no `RangeDefect`).
+  ## - Unconditionally blocks cloud metadata endpoints (`169.254.0.0/16`,
+  ##   `fd00:ec2::254`, `metadata.google.internal`, `metadata.goog`) and
+  ##   3code's own headless Chrome DevTools port (`127.0.0.1:9223`).
+  let u = parseUri(url)
+  let scheme = u.scheme.toLowerAscii
+  if scheme notin ["http", "https"]:
+    raise newException(IOError, "blocked URL scheme: '" & u.scheme &
+      "' (only http and https are allowed)")
+  var host = u.hostname.strip
+  if host.startsWith("[") and host.endsWith("]") and host.len > 2:
+    host = host[1 .. ^2]
+  if host.len == 0:
+    raise newException(IOError, "URL has no host: " & url)
+  let hostLower = host.toLowerAscii
+  var port: uint16 = if scheme == "https": 443'u16 else: 80'u16
+  if u.port.len > 0:
+    var p = -1
+    try: p = parseInt(u.port)
+    except ValueError:
+      raise newException(IOError, "invalid URL port: " & u.port)
+    if p < 1 or p > 65535:
+      raise newException(IOError, "invalid URL port: " & u.port)
+    port = uint16(p)
+  if hostLower in ["metadata.google.internal", "metadata.goog",
+                   "metadata.aws.internal", "instance-data"]:
+    raise newException(IOError, "blocked metadata host: " & host)
+  try:
+    let ip = parseIpAddress(hostLower)
+    if isCloudMetadataIp(ip):
+      raise newException(IOError, "blocked cloud metadata IP: " & host)
+  except ValueError:
+    # Check DNS resolution if available so hostnames pointing at metadata
+    # IPs are caught before connecting. Ignore resolution failures here
+    # so normal network errors surface from the HTTP client.
+    try:
+      let info = getHostByName(hostLower)
+      for addrStr in info.addrList:
+        try:
+          if isCloudMetadataIp(parseIpAddress(addrStr)):
+            raise newException(IOError, "blocked cloud metadata IP for host: " & host)
+        except ValueError: discard
+    except CatchableError as e:
+      if "blocked cloud metadata" in e.msg: raise
+  if port == BrowserDebugPort and isLoopbackHost(hostLower):
+    raise newException(IOError, "blocked internal browser debug endpoint: " & host & ":" & $port)
+  (u, port)
+
+proc readBoundedBody(s: Stream; maxBytes: int): string =
+  if s == nil: return ""
+  result = newStringOfCap(min(maxBytes, 65536))
+  var buf = newString(16384)
+  while true:
+    let n = s.readData(addr buf[0], buf.len)
+    if n <= 0: break
+    if result.len + n > maxBytes:
+      raise newException(IOError,
+        "response body exceeds " & $(maxBytes div (1024 * 1024)) & " MiB limit")
+    let oldLen = result.len
+    result.setLen(oldLen + n)
+    copyMem(addr result[oldLen], addr buf[0], n)
+
+proc decodeBody*(cenc, body: string; maxBytes = MaxDecodedFetchBytes): string =
+  ## Undo HTTP content-encoding with decompression-bomb bounds. Nim
+  ## httpclient does not decode it, and some servers (Amazon) gzip even
+  ## when not asked; we asked anyway.
   if "gzip" in cenc or "deflate" in cenc:
-    zippy.uncompress(body)
+    if body.len > MaxRawFetchBytes:
+      raise newException(IOError, "compressed response exceeds size limit")
+    # Gzip streams carry a 4-byte little-endian ISIZE trailer: reject
+    # obvious bombs before allocating decompression buffers.
+    if body.len >= 18 and body[0] == '\x1f' and body[1] == '\x8b':
+      let isize = uint32(body[^4].ord) or
+                  (uint32(body[^3].ord) shl 8) or
+                  (uint32(body[^2].ord) shl 16) or
+                  (uint32(body[^1].ord) shl 24)
+      if isize > uint32(maxBytes):
+        raise newException(IOError,
+          "decompressed response exceeds " & $(maxBytes div (1024 * 1024)) & " MiB limit")
+    result = zippy.uncompress(body)
+    if result.len > maxBytes:
+      raise newException(IOError,
+        "decompressed response exceeds " & $(maxBytes div (1024 * 1024)) & " MiB limit")
   elif "br" in cenc:
     raise newException(IOError, "unsupported content-encoding: " & cenc)
   else:
-    body
+    if body.len > maxBytes:
+      raise newException(IOError,
+        "response body exceeds " & $(maxBytes div (1024 * 1024)) & " MiB limit")
+    result = body
 
-proc fetchUrl*(url: string): string =
-  let client = newClient()
+proc fetchUrl*(url: string;
+               hostGate: proc(host: string; port: uint16) {.closure.} = nil): string =
+  let client = newClient(maxRedirects = 0)
   defer: client.close()
-  let resp = guardedHttp(client.get(url), IOError, "fetching " & url)
+  var curUrl = url
+  var resp: Response
+  for hop in 0 .. MaxFetchRedirects:
+    let (u, port) = validateWebUrl(curUrl)
+    if hostGate != nil:
+      hostGate(u.hostname, port)
+    resp = guardedHttp(client.request(curUrl, HttpGet), IOError,
+                       "fetching " & curUrl)
+    let code = resp.code.int
+    if code in [301, 302, 303, 307, 308]:
+      let loc = resp.headers.getOrDefault("location").toString.strip
+      if loc.len == 0:
+        raise newException(IOError, "HTTP " & $resp.code & " redirect missing Location")
+      if hop == MaxFetchRedirects:
+        raise newException(IOError, "too many redirects fetching " & url)
+      curUrl = $combine(u, parseUri(loc))
+      continue
+    break
   if resp.code.int div 100 != 2:
-    raise newException(IOError, "HTTP " & $resp.code & " fetching " & url)
+    raise newException(IOError, "HTTP " & $resp.code & " fetching " & curUrl)
+  let rawBody =
+    if resp.bodyStream != nil: readBoundedBody(resp.bodyStream, MaxRawFetchBytes)
+    else:
+      let b = resp.body
+      if b.len > MaxRawFetchBytes:
+        raise newException(IOError,
+          "response body exceeds " & $(MaxRawFetchBytes div (1024 * 1024)) & " MiB limit")
+      b
   let body = decodeBody(
     resp.headers.getOrDefault("content-encoding").toString.toLowerAscii,
-    resp.body)
+    rawBody)
   let ctype = resp.headers.getOrDefault("content-type").toString.toLowerAscii
   if "html" in ctype or "xml" in ctype:
     stripHtml(body)

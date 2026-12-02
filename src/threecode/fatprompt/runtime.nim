@@ -963,16 +963,25 @@ proc releaseIdleSubmittedInput*() =
   ## single owner of this flag's lifecycle.
   inputIdleLinePending.store(false, moRelease)
 
+proc lockedIdleFooterFrame(): FooterFrame {.gcsafe.} =
+  ## Payload-fresh snapshot of `fatPromptState`'s idle footer frame under
+  ## `frameModelLock` so cross-thread readers never observe a half-freed
+  ## `NimStringV2` payload while `emitFatPromptEvent` mutates it.
+  {.cast(gcsafe).}:
+    acquire frameModelLock
+    try:
+      let shared = footerFrame(fatPromptState)
+      result = freshFrame(shared)
+    finally:
+      release frameModelLock
+
 proc liveFatPromptFrame(): FooterFrame =
   ## The footer frame the persistent prompt's editor redraws paint around:
   ## the animating spinner/bar-tick frame while the GUI thread owns the
   ## footer, the idle state frame otherwise. Single source so the erase
   ## path (beginEditorRedraw) and the diff path (diffEditorFrame) can never
   ## disagree about what sits above the editor.
-  if getFrameModel().mode == amIdle:
-    footerFrame(fatPromptState)
-  else:
-    currentFrameFromModel()
+  currentFrameFromModel()
 
 var lastResumeSeen {.threadvar.}: int
   ## Resume generation last painted against. When the process comes back
@@ -1135,13 +1144,19 @@ proc commitTranscriptBytes*(transcriptBytes: string; restoreEditor = true;
   ## submits, which repaint an empty prompt) drops the editor model inside
   ## the commit, AFTER its walk-up consumed the pre-submit geometry.
   ## Empty bytes mean "consume the chrome, commit nothing".
-  debugOut &"writeTranscriptWithFatPrompt enter barLabel={currentBarLabel.len}"
-  let oldFooter = footerFrame(fatPromptState)
+  var barLabelSnap = ""
+  acquire frameModelLock
+  try:
+    barLabelSnap = freshString(currentBarLabel)
+  finally:
+    release frameModelLock
+  debugOut &"writeTranscriptWithFatPrompt enter barLabel={barLabelSnap.len}"
+  let oldFooter = lockedIdleFooterFrame()
   if receiptTouchesNextResponse and transcriptBytes.hasNonNewlineBytes:
     receiptTouchesNextResponse = false
   if beforeRepaint != nil:
     beforeRepaint()
-  let newFooter = footerFrame(fatPromptState)
+  let newFooter = lockedIdleFooterFrame()
   # The submit path (restoreEditor=false) commits the prompt as scrollback and
   # then drops the editor chrome. Reset the editor's row model inside the same
   # terminal-write critical section as the transcript append: without this,
@@ -1176,8 +1191,15 @@ proc commitTranscriptBytes*(transcriptBytes: string; restoreEditor = true;
         reserveFooter,
         flushWithPrevious,
         clearEditor)
-  if reserveFooter and transcriptBytes.hasNonNewlineBytes and currentBarLabel.len > 0:
-    emitFatPromptEvent setBarEvent(currentBarLabel, hasGap = true)
+  if reserveFooter and transcriptBytes.hasNonNewlineBytes:
+    var labelNow = ""
+    acquire frameModelLock
+    try:
+      labelNow = freshString(currentBarLabel)
+    finally:
+      release frameModelLock
+    if labelNow.len > 0:
+      emitFatPromptEvent setBarEvent(labelNow, hasGap = true)
   debugOut "writeTranscriptWithFatPrompt exit"
 
 # --- Live follow (`:show N` on the running call) --------------------------
@@ -2564,7 +2586,8 @@ proc runInHandoffTerminal*(command: string): int {.gcsafe.} =
       let hadCookedSnapshot = inputOrigTermiosValid
       restoreInputTermios()
       termui.writeRaw("\x1b[?2004l\x1b[?25h" & minline.kittyKeyboardOff)
-      result = execShellCmd(command)
+      termui.withTerminalLockDroppedForJoin:
+        result = execShellCmd(command)
       if haveRaw: discard tcSetAttr(STDIN_FILENO.cint, TCSADRAIN, addr raw)
       inputOrigTermiosValid = hadCookedSnapshot
       recordRawMode()
@@ -2575,7 +2598,8 @@ proc runInHandoffTerminal*(command: string): int {.gcsafe.} =
       discard getConsoleMode(h, addr rawMode)
       let hadCookedSnapshot = inputOrigConsoleModeValid
       restoreInputTermios()
-      result = execShellCmd(command)
+      termui.withTerminalLockDroppedForJoin:
+        result = execShellCmd(command)
       discard setConsoleMode(h, rawMode and not
         (ENABLE_LINE_INPUT or ENABLE_ECHO_INPUT))
       inputOrigConsoleModeValid = hadCookedSnapshot

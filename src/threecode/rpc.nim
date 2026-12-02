@@ -50,13 +50,15 @@ const
 type
   RpcEventRow = tuple[seqNum: int64, kind, text: string]
 
-  RpcJob = ref object
-    ## Worker-thread argument: the state and the prompt text travel in one
-    ## heap box because thread procs can't capture.
-    st: RpcState
-    text: string
+  RpcJob = object
+    ## Worker-thread argument: non-owning raw pointer + shared-heap text
+    ## bytes so the worker never touches the main thread's non-atomic ORC
+    ## refcounts.
+    stPtr: ptr RpcStateObj
+    textBuf: cstring
+    textLen: int
 
-  RpcState = ref object
+  RpcStateObj = object
     s: AgentSession
     sessionId: string
     initError: string
@@ -69,6 +71,8 @@ type
     nextSeq: int64
     worker: Thread[RpcJob]
     workerStarted: bool
+
+  RpcState = ref RpcStateObj
 
 # ---------- TSV cell escaping ----------
 
@@ -99,12 +103,15 @@ proc unpercent(s: string): string =
 
 # ---------- event ring ----------
 
+proc pushPtr(st: ptr RpcStateObj; kind, text: string) =
+  withLock st[].gate:
+    inc st[].nextSeq
+    st[].events.add((st[].nextSeq, kind, text))
+    if st[].events.len > EventKeep:
+      st[].events = st[].events[EventKeep div 2 .. ^1]
+
 proc push(st: RpcState; kind, text: string) =
-  withLock st.gate:
-    inc st.nextSeq
-    st.events.add((st.nextSeq, kind, text))
-    if st.events.len > EventKeep:
-      st.events = st.events[EventKeep div 2 .. ^1]
+  pushPtr(addr st[], kind, text)
 
 proc rowsAfter(st: RpcState; after: int64): string =
   withLock st.gate:
@@ -155,6 +162,9 @@ proc openSession(st: RpcState; dir: string) =
   ## event ring deliberately spans sessions (clients reconnect with
   ## `after`); scrollback is the transcript surface and reads only from
   ## the live session.
+  if st.workerStarted:
+    joinThread(st.worker)
+    st.workerStarted = false
   let old = st.s
   st.s = nil
   st.sessionId = ""
@@ -205,17 +215,24 @@ proc scrollbackRows(st: RpcState): string =
     result.add role & "\t" & esc(content) & "\n"
 
 proc runRpcTurn(job: RpcJob) =
-  let st = job.st
+  let st = job.stPtr
+  var promptText = ""
+  if job.textLen > 0 and job.textBuf != nil:
+    promptText = newString(job.textLen)
+    copyMem(addr promptText[0], job.textBuf, job.textLen)
+  if job.textBuf != nil:
+    deallocShared(job.textBuf)
   # An empty prompt is a continue, not a message: no user row in the
   # event stream, the turn runs on the stored messages as they stand.
-  if job.text.strip.len > 0: st.push("user", job.text)
+  if promptText.strip.len > 0: pushPtr(st, "user", promptText)
   var mid = 1
-  st.s.onEvent = proc(ev: AgentEvent) =
+  let sPtr = addr st[].s[]
+  sPtr[].onEvent = proc(ev: AgentEvent) =
     case ev.kind
     of aevDelta:
-      st.push("delta", ev.text)
+      pushPtr(st, "delta", ev.text)
     of aevReasoning:
-      st.push("reasoning", ev.text)
+      pushPtr(st, "reasoning", ev.text)
     of aevTool:
       # Committed transcript items, plain text. User echoes, reply echo
       # and harness autosends are already represented as their own event
@@ -224,41 +241,41 @@ proc runRpcTurn(job: RpcJob) =
           isEmptyReplyMsg(ev.text):
         return
       if ev.text.startsWith("» ") or ev.text.startsWith("⚑ "):
-        st.push("notice", ev.text)
+        pushPtr(st, "notice", ev.text)
         return
-      st.push("tool", ev.text)
+      pushPtr(st, "tool", ev.text)
     of aevDone:
-      let window = st.s.profile.params.contextWindow
+      let window = sPtr[].profile.params.contextWindow
       let w = if window.isSome: $window.get else: "-"
-      st.push("usage", &"prompt={ev.usage.promptTokens} " &
+      pushPtr(st, "usage", &"prompt={ev.usage.promptTokens} " &
                         &"completion={ev.usage.completionTokens} " &
                         &"window={w} elapsed={ev.elapsed}")
       inc mid  # next model call (after tool results) is a new message
     of aevRetry:
-      st.push("retry", ev.text)
+      pushPtr(st, "retry", ev.text)
     of aevNotice:
-      st.push("notice", ev.text)
+      pushPtr(st, "notice", ev.text)
     of aevError:
-      st.push("error", ev.text)
+      pushPtr(st, "error", ev.text)
   try:
-    discard st.s.prompt(job.text)
-    st.push("end", "end_turn")
+    discard promptPtr(sPtr, promptText)
+    pushPtr(st, "end", "end_turn")
   except AgentError as e:
-    if e.msg == InterruptedByUserMsg:
-      st.push("end", "cancelled")
+    if isInterruptedMsg(e.msg):
+      pushPtr(st, "end", "cancelled")
     else:
-      st.push("error", e.msg)
-      st.push("end", "error")
+      pushPtr(st, "error", e.msg)
+      pushPtr(st, "end", "error")
   except CatchableError as e:
-    st.push("error", e.msg)
-    st.push("end", "error")
+    pushPtr(st, "error", e.msg)
+    pushPtr(st, "end", "error")
     # A SessionSaveError lands here: an error event and an error end, so
     # a persistence failure is never a successful end_turn.
   finally:
     # Exception-safe reset: busy clears only after the ring is closed out,
     # and never leaks on an unexpected raise above.
-    st.s.onEvent = nil
-    st.busy.store(false)
+    sPtr[].onEvent = nil
+    st[].busy.store(false, moRelease)
 
 proc rpcTurnThread(job: RpcJob) {.thread.} =
   {.cast(gcsafe).}:
@@ -269,11 +286,19 @@ proc startTurn(st: RpcState; text: string): bool =
   ## the caller answers `busy`. A failed spawn gives the flag back, so a
   ## refused-to-start turn never wedges the frontend.
   if st.busy.exchange(true): return false
-  if st.workerStarted: joinThread(st.worker)
+  if st.workerStarted:
+    joinThread(st.worker)
+    st.workerStarted = false
+  var buf: cstring = nil
+  if text.len > 0:
+    buf = cast[cstring](allocShared0(text.len + 1))
+    copyMem(buf, unsafeAddr text[0], text.len)
   try:
-    createThread(st.worker, rpcTurnThread, RpcJob(st: st, text: text))
+    createThread(st.worker, rpcTurnThread,
+                 RpcJob(stPtr: addr st[], textBuf: buf, textLen: text.len))
   except CatchableError:
-    st.busy.store(false)
+    if buf != nil: deallocShared(buf)
+    st.busy.store(false, moRelease)
     raise
   st.workerStarted = true
   true

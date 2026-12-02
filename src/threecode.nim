@@ -299,12 +299,28 @@ proc setupTlsEnv() =
 
 const NotifyMinSeconds = 5.0
 
-proc notifyTurnFinished(messages: JsonNode) {.gcsafe.}
+when defined(macosx):
+  type NotifyJob = object
+    bodyBuf: cstring
+    bodyLen: int
 
-proc notifyTurnFinishedThreaded(messages: JsonNode) {.thread, gcsafe.} =
-  ## See the spawn site in notifyTurnFinished; the thread owns the
-  ## JsonNode handed over by createThread.
-  notifyTurnFinished(messages)
+  var
+    notifyThread: Thread[NotifyJob]
+    notifyThreadStarted = false
+
+  proc notifyTurnFinishedThreaded(job: NotifyJob) {.thread, gcsafe.} =
+    ## Runs the macOS notification helper on a managed worker thread with
+    ## shared-heap body bytes (never sharing ORC JsonNodes or stack
+    ## Thread handles across threads).
+    var body = ""
+    if job.bodyLen > 0 and job.bodyBuf != nil:
+      body = newString(job.bodyLen)
+      copyMem(addr body[0], job.bodyBuf, job.bodyLen)
+    if job.bodyBuf != nil:
+      deallocShared(job.bodyBuf)
+    if body.len > 0:
+      {.cast(gcsafe).}:
+        notify("3code", "Turn finished", body)
 
 proc notifyTurnFinished(messages: JsonNode) {.gcsafe.} =
   let body = turnFinishedBody(messages)
@@ -313,11 +329,20 @@ proc notifyTurnFinished(messages: JsonNode) {.gcsafe.} =
     # The macOS backend compiles and runs a Swift helper on first use; a
     # consent-waiting helper must never park the controller between the
     # turn's end and the rest loop the deferred side effects ride, so the
-    # call fires on a one-shot thread. Linux's dbus path is a fast direct
-    # call and stays synchronous.
+    # call fires on a reusable worker thread. Linux's dbus path is a fast
+    # direct call and stays synchronous.
     {.cast(gcsafe).}:
-      var notifier: Thread[JsonNode]
-      createThread(notifier, notifyTurnFinishedThreaded, messages)
+      if notifyThreadStarted:
+        joinThread(notifyThread)
+        notifyThreadStarted = false
+      let buf = cast[cstring](allocShared0(body.len + 1))
+      copyMem(buf, unsafeAddr body[0], body.len)
+      try:
+        createThread(notifyThread, notifyTurnFinishedThreaded,
+                     NotifyJob(bodyBuf: buf, bodyLen: body.len))
+        notifyThreadStarted = true
+      except CatchableError:
+        deallocShared(buf)
   else:
     {.cast(gcsafe).}:
       notify("3code", "Turn finished", body)
@@ -947,12 +972,6 @@ proc main() =
   # their own handler because the default disposition skips exit procs.
   addExitProc(cleanup)
   when defined(posix):
-    proc signalCleanup(sig: cint) {.noconv.} =
-      cleanup()
-      signal(sig, SIG_DFL)
-      discard posix.raise(sig)
-    signal(SIGTERM, signalCleanup)
-    signal(SIGHUP, signalCleanup)
     # Fatal-signal terminal restore: termios restore plus one write(2)
     # of the mode-reset escapes only - the stdio lock may be held by
     # whichever thread crashed, so buffered output would hang instead of
@@ -966,10 +985,32 @@ proc main() =
       # kitty pop) plus DECSET 2026l, which restoreTerminal balances only
       # on balanced paints - a crash mid-paint would otherwise leave the
       # terminal swallowing output until the next reset.
-      let resetModes = "\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?2004l\x1b[<1u"
-      discard posix.write(1.cint, unsafeAddr resetModes[0], resetModes.len)
+      if isatty(1.cint) != 0:
+        let resetModes = "\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?2004l\x1b[<1u"
+        discard posix.write(1.cint, unsafeAddr resetModes[0], resetModes.len)
       discard posix.raise(sig)
+    # SIGTERM/SIGHUP handler is strictly async-signal-safe: records the
+    # signal atomically and wakes any blocked turn/tool so the main
+    # thread runs cleanup() (draft flush, lock release, wall teardown,
+    # terminal restore) in normal context and re-raises the signal. A
+    # second signal escalates immediately to fatalSignalRestore.
+    proc signalCleanup(sig: cint) {.noconv, gcsafe.} =
+      if recordTermSignal(sig):
+        requestTurnInterruptFromSignal()
+      else:
+        fatalSignalRestore(sig)
+    signal(SIGTERM, signalCleanup)
+    signal(SIGHUP, signalCleanup)
     signals.installFatalHandlers(fatalSignalRestore)
+
+    proc exitIfPendingTermSignal() =
+      let sig = pendingTermSignal()
+      if sig != 0:
+        cleanup()
+        signal(sig, SIG_DFL)
+        discard posix.raise(sig)
+  else:
+    proc exitIfPendingTermSignal() = discard
   editor.completionCallback = proc(ed: minline.LineEditor): seq[string] =
     completionFor(ed.lineText)
   # The bootstrap provider wizard (and every later prompt) reads via the
@@ -1057,8 +1098,8 @@ proc main() =
         # user is at the keyboard asking to edit now, and in goal mode the
         # running turn can be minutes away. The decision over the edited
         # text still runs at the drain.
-        if isGoalEdit(cmd) and inputMessages != nil and inputSession != nil:
-          discard ui.openGoalEditNow(inputMessages[], inputSession[].goalSteps)
+        if isGoalEdit(cmd):
+          discard ui.openGoalEditNow()
         commitQueuedEcho(cmd)
       else:
         let bytes = plainCommandBodyBytes(
@@ -1269,9 +1310,11 @@ proc main() =
   # developer sees the full Nim stack via the unhandled-exception
   # printer instead of the sanitized one-liner.
   proc runTurnWithSafetyNet(): bool =
+    ui.publishGoalEditSnapshot(messages, session.goalSteps)
     let turnStart = epochTime()
     try:
       let interrupted = runTurnsInteractive(prof, messages, session)
+      exitIfPendingTermSignal()
       when defined(macosx):
         debugOut "safetyNet: turn returned interrupted=" & $interrupted &
           " after " & $(epochTime() - turnStart) & "s"
@@ -1483,11 +1526,13 @@ proc main() =
       # messages are stable, so the rebreak provider may read them.
       when defined(macosx):
         debugOut "repl loop: iteration top"
+      ui.publishGoalEditSnapshot(messages, session.goalSteps)
       markReplParked(true)
       var done = false
       var emptySubmit = false
       var line = readInput(editor, done, emptySubmit)
       markReplParked(false)
+      exitIfPendingTermSignal()
       journalAnchorMessagesLen = messages.len
       if done:
         echo ""

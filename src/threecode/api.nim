@@ -749,6 +749,14 @@ proc shutdownCachedStreamFd*() {.gcsafe.} =
       if v != 0:
         discard winlean.shutdown(SocketHandle(v - 1), 2'i32)  # SD_BOTH
 
+proc requestTurnInterruptFromSignal*() {.gcsafe.} =
+  ## Async-signal-safe interrupt entry for POSIX signal handlers
+  ## (SIGINT/SIGTERM/SIGHUP). Touches only atomics and raw syscalls
+  ## (shutdown/kill): zero Nim heap allocations, locks, or stdio calls.
+  setInterrupted(true)
+  shutdownCachedStreamFd()
+  cancelActiveTool()
+
 proc requestTurnInterrupt*(source = "unspecified") {.gcsafe.} =
   ## One cancellation path for signal hooks, buffered prompt keys, and
   ## stream/tool stdin watchers. Setting the flag alone is not enough:
@@ -758,9 +766,7 @@ proc requestTurnInterrupt*(source = "unspecified") {.gcsafe.} =
   ## (visible with -D) naming the watcher/hook that fired, so a spurious
   ## "interrupted by user" on a turn nobody cancelled can be traced.
   debugOut("interrupt flag set", source)
-  setInterrupted(true)
-  shutdownCachedStreamFd()
-  cancelActiveTool()
+  requestTurnInterruptFromSignal()
 
 proc requestQuietShutdown*() {.gcsafe.} =
   ## Wakes a blocked HTTP read because the provider has been quiet too long,
@@ -4365,7 +4371,22 @@ proc clearSigintIdleExit*() {.gcsafe.} =
   ## the turn returns to.
   sigintIdleExitFlag.store(false, moRelease)
 
+var termSignalFlag: Atomic[cint]
+
+proc recordTermSignal*(sig: cint): bool {.gcsafe.} =
+  ## Record a termination signal (SIGTERM/SIGHUP) from signal context.
+  ## Returns true for the first signal so the handler can wake the main
+  ## thread for safe cleanup, and false on a repeat signal so the
+  ## handler can escalate to immediate async-signal-safe teardown.
+  {.cast(gcsafe).}:
+    termSignalFlag.exchange(sig, moAcquireRelease) == 0
+
+proc pendingTermSignal*(): cint {.gcsafe.} =
+  ## Non-zero when SIGTERM/SIGHUP has arrived and the main thread should
+  ## run normal cleanup and re-raise the signal.
+  termSignalFlag.load(moAcquire)
+
 proc installInterruptHook*() =
   setControlCHook(proc() {.noconv.} =
-    requestTurnInterrupt()
+    requestTurnInterruptFromSignal()
     sigintIdleExitFlag.store(true, moRelease))

@@ -1350,13 +1350,6 @@ proc writeConfigFile*(path: string, current: string,
   let cur = normalizedCurrent(current, providers)
   var buf = "[settings]\n"
   buf.add "current = " & quoteVal(cur) & "\n"
-  if activeSearchKeys.len > 0 or activeSearchEngine != "exa":
-    buf.add "\n[search]\n"
-    if activeSearchEngine != "exa":
-      buf.add "engine = " & quoteVal(activeSearchEngine) & "\n"
-    for engine in ["exa", "brave"]:
-      if activeSearchKeys.hasKey(engine) and activeSearchKeys[engine] != "":
-        buf.add engine & "-key = " & quoteVal(activeSearchKeys[engine]) & "\n"
   # Persist the streaming/notify toggles only when off — on is the default,
   # so a user who never changes them keeps a clean config. This also matches
   # the defaults in types.nim. While a directory store overlay supplies a
@@ -1426,6 +1419,13 @@ proc writeConfigFile*(path: string, current: string,
   let wUserAgent = userSettingStr("user_agent", userAgentTemplate, "")
   if wUserAgent != "":
     buf.add "user_agent = " & quoteVal(wUserAgent) & "\n"
+  if activeSearchKeys.len > 0 or activeSearchEngine != "exa":
+    buf.add "\n[search]\n"
+    if activeSearchEngine != "exa":
+      buf.add "engine = " & quoteVal(activeSearchEngine) & "\n"
+    for engine in ["exa", "brave"]:
+      if activeSearchKeys.hasKey(engine) and activeSearchKeys[engine] != "":
+        buf.add engine & "-key = " & quoteVal(activeSearchKeys[engine]) & "\n"
   if activeShortcuts.len > 0:
     buf.add "\n[shortcuts]\n"
     for cmd, spec in activeShortcuts:

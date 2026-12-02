@@ -1080,3 +1080,33 @@ suite "config: [settings] banner_lines":
   test "writer omits the default":
     writeConfigFile(tmp, "", @[])
     check not readFile(tmp).contains("banner_lines")
+
+  test "writer keeps [settings] keys out of [search] when search keys exist":
+    let prevKeys = activeSearchKeys
+    let prevEngine = activeSearchEngine
+    let prevStream = streamingEnabled
+    let prevTone = colorModePref
+    defer:
+      activeSearchKeys = prevKeys
+      activeSearchEngine = prevEngine
+      streamingEnabled = prevStream
+      colorModePref = prevTone
+    activeSearchKeys = initTable[string, string]()
+    activeSearchKeys["exa"] = "exa-test-key"
+    activeSearchEngine = "brave"
+    streamingEnabled = false
+    colorModePref = cmLight
+    bannerLinesSetting = 3
+    writeConfigFile(tmp, "", @[])
+    # Reset globals and reload from disk to prove settings stay under [settings]
+    activeSearchKeys = initTable[string, string]()
+    activeSearchEngine = "exa"
+    streamingEnabled = true
+    colorModePref = cmAuto
+    bannerLinesSetting = 1
+    let (_, _, _, sKeys, sEng, _) = parseConfigFile(tmp)
+    check not streamingEnabled
+    check colorModePref == cmLight
+    check bannerLinesSetting == 3
+    check sEng == "brave"
+    check sKeys.getOrDefault("exa", "") == "exa-test-key"

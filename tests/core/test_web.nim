@@ -183,3 +183,25 @@ suite "web helpers":
       check e.msg == "HTTP 999 fetching " & url
     except RangeDefect:
       fail()
+
+  test "validateWebUrl blocks file://, cloud metadata, DevTools port, and bad ports":
+    for bad in [
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://metadata.google.internal/computeMetadata/v1/",
+      "http://127.0.0.1:9223/json/version",
+      "http://localhost:9223/json/list",
+      "http://example.com:99999/",
+      "http://example.com:0/"
+    ]:
+      expect IOError:
+        discard validateWebUrl(bad)
+    let (u, p) = validateWebUrl("https://example.com/docs")
+    check u.hostname == "example.com"
+    check p == 443'u16
+
+  test "decodeBody rejects oversized gzip payload":
+    let big = zippy.compress("A".repeat(4096))
+    expect IOError:
+      discard decodeBody("gzip", big, maxBytes = 1024)

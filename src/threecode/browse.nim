@@ -28,7 +28,7 @@ import types
 when browserFetchBuild:
   import std/[asyncdispatch, httpclient, json, os, osproc, strutils, times, uri]
   import ws
-  import util
+  import util, web
 
   const
     BrowserPort = 9223
@@ -106,7 +106,8 @@ when browserFetchBuild:
       "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " &
       "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
     ]
-    discard startProcess(bin, args = args, options = {poDaemon})
+    let p = startProcess(bin, args = args, options = {poDaemon})
+    p.close()
     let deadline = getTime() + initDuration(milliseconds = BootWaitMs)
     while getTime() < deadline:
       if browserAlive(): return
@@ -147,8 +148,10 @@ when browserFetchBuild:
 
   proc renderUrl*(url: string): string =
     ## Fetch `url` in a fresh tab of the shared browser and return the
-    ## rendered text. Raises IOError (no browser, boot/step timeout,
-    ## tab-creation failure, page that never renders text).
+    ## rendered text. Raises IOError (blocked URL/scheme, no browser,
+    ## boot/step timeout, tab-creation failure, page that never renders
+    ## text).
+    discard validateWebUrl(url)
     ensureBrowser()
     let client = newHttpClient(timeout = 3000)
     defer: client.close()
@@ -161,8 +164,9 @@ when browserFetchBuild:
     if tabId.len == 0 or wsUrl.len == 0:
       raise newException(IOError, "browser tab response missing id/websocket url")
     let hardDeadline = getTime() + initDuration(milliseconds = FetchBudgetMs)
+    var ws: WebSocket = nil
     try:
-      let ws = runBounded(newWebSocket(wsUrl))
+      ws = runBounded(newWebSocket(wsUrl))
       # /json/new only creates the tab (its ?url= form mangles non-trivial
       # URLs); the navigation itself is the standard Page.navigate call.
       let nav = runBounded(
@@ -170,6 +174,9 @@ when browserFetchBuild:
       let navErr = nav{"error"}{"data"}.getStr
       if navErr.len > 0:
         raise newException(IOError, "navigation failed: " & navErr)
+      let navErrText = nav{"result"}{"errorText"}.getStr
+      if navErrText.len > 0:
+        raise newException(IOError, "navigation failed: " & navErrText)
       var prev = ""
       for i in 2 .. SettleTries + 1:
         if getTime() >= hardDeadline: break
@@ -190,6 +197,8 @@ when browserFetchBuild:
         raise newException(IOError, "page rendered no text (empty body)")
       result = prev
     finally:
+      if ws != nil:
+        try: ws.close() except CatchableError: discard
       # The tab must die with the fetch even when the conversation failed;
       # closing the target also tears the websocket down from Chrome's side.
       try:

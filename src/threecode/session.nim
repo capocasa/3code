@@ -488,16 +488,22 @@ proc publishOwnerInfo(own: LockOwnership; data: string) =
       discard winlean.writeFile(own.handle, data.cstring, int32 data.len,
                                 addr written, nil)
 
+proc closeOwnershipHandle(own: LockOwnership) =
+  ## Drop the retained descriptor/handle without touching the file
+  ## contents (used when refusing a lock held by a live legacy owner so
+  ## we never truncate their PID/session file).
+  when defined(posix):
+    discard posix.close(own.fd)
+  else:
+    discard winlean.closeHandle(own.handle)
+
 proc closeOwnership(own: LockOwnership) =
   ## Erase the owner record, then drop the retained descriptor/handle:
   ## the OS releases its exclusive lock and the persistent file stays
   ## behind, empty of owner text so stale metadata can never read as a
   ## live lock.
   publishOwnerInfo(own, "")
-  when defined(posix):
-    discard posix.close(own.fd)
-  else:
-    discard winlean.closeHandle(own.handle)
+  closeOwnershipHandle(own)
 
 proc restrictLockDir(dir: string) =
   ## Owner-only lock directories in the shared temporary root: nobody
@@ -572,9 +578,10 @@ proc tryAcquireOsOwnership(lockPath, pid, sid, noun: string;
   # check is our own owner record published.
   let legacy = livePidText(lockPath)
   if legacy.len > 0:
-    closeOwnership(own)
+    let legacySession = readOwnerSessionId(lockPath)
+    closeOwnershipHandle(own)
     return LockAttempt(kind: taLegacyHeld, ownerPid: legacy,
-                       ownerSession: readOwnerSessionId(lockPath))
+                       ownerSession: legacySession)
   publishOwnerInfo(own, ownerRecord(pid, sid))
   LockAttempt(kind: taOwned, owned: own)
 

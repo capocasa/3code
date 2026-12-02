@@ -271,13 +271,16 @@ suite "anthropic SSE translation":
     for payload in @[
       """{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":5,"cache_creation_input_tokens":2}}}""",
       """{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}""",
-      """{"type":"content_block_delta","index":0,"delta":{"thinking_delta":{"thinking":"plan"}}}""",
-      """{"type":"content_block_delta","index":0,"delta":{"signature_delta":{"signature":"sig-1"}}}""",
+      """{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"plan"}}""",
+      """{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-1"}}""",
       """{"type":"content_block_stop","index":0}""",
-      """{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_9","name":"bash"}}""",
-      """{"type":"content_block_delta","index":1,"delta":{"input_json_delta":{"partial_json":"{\"command\":"}}}""",
-      """{"type":"content_block_delta","index":1,"delta":{"input_json_delta":{"partial_json":"\"ls\"}"}}}""",
+      """{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}""",
+      """{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"hi"}}""",
       """{"type":"content_block_stop","index":1}""",
+      """{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_9","name":"bash"}}""",
+      """{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"command\":"}}""",
+      """{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"\"ls\"}"}}""",
+      """{"type":"content_block_stop","index":2}""",
       """{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":7,"output_tokens_details":{"thinking_tokens":4}}}""",
       """{"type":"message_stop"}"""
     ]:
@@ -308,7 +311,7 @@ suite "anthropic SSE translation":
       if tcs != nil and tcs.kind == JArray and tcs.len > 0:
         if tcs[0]{"id"}.getStr("") != "": toolStart = tcs[0]
         args &= tcs[0]{"function"}{"arguments"}.getStr("")
-    check sawThink and sawFinish and sawUsage
+    check sawText and sawThink and sawFinish and sawUsage
     check lastUsage != nil
     check lastUsage{"prompt_tokens"}.getInt == 17  # 10+5+2
     check lastUsage{"completion_tokens"}.getInt == 7
@@ -330,8 +333,8 @@ suite "anthropic SSE translation":
     var chunks: seq[string]
     for payload in @[
       """{"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}""",
-      """{"type":"content_block_delta","index":0,"delta":{"thinking_delta":{"thinking":"first"}}}""",
-      """{"type":"content_block_delta","index":0,"delta":{"signature_delta":{"signature":"s1"}}}""",
+      """{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"first"}}""",
+      """{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"s1"}}""",
       """{"type":"content_block_stop","index":0}""",
       """{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"bash"}}""",
       """{"type":"content_block_stop","index":1}""",
