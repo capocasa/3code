@@ -241,6 +241,13 @@ suite "config: new known-good providers":
       if combo.provider == "jarvislabs" and combo.model == "glm-5.3-flash":
         check combo.contextWindow == 1_000_000
 
+  test "ergo rows ride the always-reasons ladder":
+    check knownGoodFamily("bedrock", "global.amazon.ergo-1.0") == "ergo"
+    check knownGoodTags("bedrock", "us.amazon.ergo-1.0") == ("ergo", "1", "0")
+    check knownGoodReasonings("bedrock", "global.amazon.ergo-1.0") ==
+      @["low", "medium", "high"]
+    check knownGoodContextWindow("bedrock", "global.amazon.ergo-1.0") == 1_048_568
+
 suite "config: curatedFor":
   test "returns models for known provider":
     let models = curatedFor("zai")

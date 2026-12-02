@@ -24,7 +24,7 @@ import std/[sequtils, strutils]
 const ModelFamilies* = [
   "gpt-oss", "glm", "qwen", "deepseek", "kimi", "kolibri", "minimax",
   "grok", "gpt", "claude", "mimo", "inkling", "laguna", "hy", "ling",
-  "longcat", "0xalpha", "nemotron", "mistral", "union",
+  "longcat", "0xalpha", "nemotron", "ergo", "mistral", "union",
 ]
   ## Hard list of model families, mirroring the families in
   ## `KnownGoodCombos` and `systemPromptFor`. `gpt-oss` is listed before

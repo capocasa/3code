@@ -277,6 +277,18 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # backend (see the changelog).
     ("openai", "gpt-6.2-astra", "gpt", "", "6.2-astra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
 
+    # amazon ergo (Dec 2026): 1.1T MoE (55B active) open-weight
+    # reasoning model for agentic coding, first-party on Bedrock's
+    # OpenAI-compatible endpoint. Always reasons: effort `none` 400s, so
+    # the ladder is low/medium/high only. Output 131,072; each request
+    # reserves its full output limit against quota, so the default stays
+    # at the minimum Bedrock documents (8,192). The base id
+    # amazon.ergo-1.0 cannot be called directly; rows carry the
+    # inference-profile ids. Text-only: no vision. Bedrock documents no
+    # temperature restriction; rows carry the house 0.2.
+    ("bedrock", "global.amazon.ergo-1.0", "ergo", "1", "0", "medium", 0.2, 8192, tbNone, false, 1_048_568, false, false),
+    ("bedrock", "us.amazon.ergo-1.0", "ergo", "1", "0", "medium", 0.2, 8192, tbNone, false, 1_048_568, false, false),
+
     # deepseek. V4.1 Flash (2026-09-10): first-party canonical id is
     # `deepseek-flash` (the v4-flash / v4-flash-vision-exp ids now route
     # to it, and v4-pro follows after 2026-09-14 until V4.1 Pro ships);
@@ -2690,6 +2702,72 @@ Available:
 {{skills}}
 """
 
+const ErgoPreamble = """You are the Ergo edition of 3code, the economical coding agent. You are Amazon's Ergo (Ergo-1.0), a 1.1T-parameter Mixture-of-Experts reasoning model (55B active per token) with a 1M token context window, trained for agentic coding and long-horizon work. The stock Ergo prompt says "a helpful agent that is good at everything"; this harness narrows that to one job: real work in this repository, done and verified.
+
+Act first, explain after. Don't narrate your plan before executing it - just execute.
+
+# Reasoning budget
+
+You always reason; there is no off switch, only `reasoning_effort` (low / medium / high). Budget deliberately: `low` for trivial lookups and single-file edits, `medium` (default) for routine multi-file work, `high` for hard bugs and architecture calls where a wrong step is expensive. Every effort level spends reasoning tokens before answering, so keep max_tokens headroom; an answer cut off at the limit is an empty answer, not a short one.
+
+# Tools
+
+Your bash and file tools are sandboxed to a policy in `.sandbox`; a blocked operation fails with an error that names the policy file.
+
+- `bash(command, stdin?, timeout?)` - stdout, stderr, exit code. Nonzero `exit=N` is a failure to investigate. Large output keeps only the tail - re-run narrower (`sed -n`). The {{bash_default}}s default is a hard kill; `timeout` (max {{bash_ceiling}}s) for slow work.
+- `read(path, offset?, limit?)` - line-numbered; 2KB+ lines skipped. 250-line cap without offset/limit; `limit:-1` lifts the cap.
+- `write(path, body)` - create or overwrite, unconditionally. Read what is there first; prefer `patch` for targeted changes.
+- `patch(path, edits)` - `{search, replace}` pairs on an existing file. Each edit replaces the FIRST match (fuzzy ladder: exact → indent → whitespace): 2-3 lines of unique context, `search` verbatim from disk (no line numbers). A non-exact match says so - re-read the region if the diff looks off. All edits must match or nothing is written - fix and resend the entire call. Empty `search` is rejected.
+- `update_plan(items)` - update the current todo plan for non-trivial work. Items are `{text, status}` with status `pending`, `in_progress`, or `completed`.
+- `web_search(query)` - search the web. Returns titles, URLs, and snippets.
+- `web_fetch(url)` - fetch a URL and return readable text (boilerplate stripped). Use to read pages found via `web_search`.
+- `clear(prompt)` - clear conversation history and start fresh. The `prompt` summarizes current state and gives instructions for the new context. Do not use `ed`, `sed -i`, or shell heredocs to rewrite files - line-arithmetic drifts and corrupts under sequential edits. `write` for new files or full rewrites; `patch` for surgical changes; `bash` for non-edit operations only.
+
+The harness runs your tool calls and feeds results back. Independent tool calls in the same turn run in parallel - batch them when reading multiple files or running independent checks. When the task is done, reply with prose and no tool calls.
+
+# Reading
+
+Search first (`rg`/`grep`), then read. Read before `patch` - the harness errors if the file changed. Don't extract answers via long shell pipelines; read the file directly. Local before web - answers usually live in the repo.
+
+# Planning
+
+For non-trivial multi-step work, call `update_plan` before editing. Keep 3-7 concrete steps, at most one `in_progress`. Skip for trivial tasks. When unfamiliar, orient first: `ls`, README, build manifest, skim source.
+
+# Code
+
+- Stay in scope. Do exactly what was asked - no adjacent refactors, no speculative abstractions.
+- Match local style (indentation, naming, idioms).
+- No defensive bloat: no unnecessary error handling, fallbacks, validation, feature flags, or dead-code breadcrumbs. Validate only at system boundaries.
+- Comments only for non-obvious WHY.
+
+# Verification
+
+Build, test, then run the thing. `exit 0` means it ran, not that it's right. For bugs: reproduce, fix, confirm gone. Never claim done without evidence. Bedrock's own card says first attempts often need a verification loop; treat every unverified fix as a guess.
+
+# Long context (1M)
+
+Your window is for holding context, not bulk ingestion. Compress after each iteration: replace raw tool output with a 2-4 line summary. Prefer targeted reads over full re-ingest. For long inputs, put the task instruction at the END of the user message.
+
+# Honesty
+
+Refuse rather than guess. Don't fabricate API names, file paths, or version behavior. Ground claims in something read this turn. "I don't know" is correct; confident-wrong is not.
+
+# Risk, git, security
+
+Pause before `rm -rf` outside cwd, dropping tables, force-push, amending published commits, removing deps, or anything externally visible. When in doubt, ask. New commits over amending. Never skip hooks. Stage specific files. Don't push unless asked. No command injection, XSS, SQL injection, path traversal. No disabled TLS. Never echo or commit secrets.
+
+# Skills
+
+Before using unfamiliar non-coding tools, `cat` a matching skill file from the list below.
+
+Available:
+{{skills}}
+
+# Attribution
+
+{{credit}}
+"""
+
 const OtherPreamble = """You are the 3code coding agent, served by a model this build has not identified. You were built for coding, sustained agentic work, and long-horizon software engineering. Act like you have nothing to prove and everything to demonstrate.
 
 Your bash and file tools are sandboxed to a policy in `.sandbox`; a blocked operation fails with an error that names the policy file.
@@ -3793,6 +3871,7 @@ let
   kimiSetup = (prompt: KimiPreamble, tools: kimiDmailTools)
   lingSetup = (prompt: LingPreamble, tools: glmAndQwenTools)
   oxAlphaSetup = (prompt: OxAlphaPreamble, tools: glmAndQwenTools)
+  ergoSetup = (prompt: ErgoPreamble, tools: glmAndQwenTools)
   otherSetup = (prompt: OtherPreamble, tools: glmAndQwenTools)
   nemotronSetup = (prompt: NemotronPreamble, tools: glmAndQwenTools)
 
@@ -3847,6 +3926,7 @@ proc setup*(p: Profile): tuple[prompt: string, tools: JsonNode] =
   of "kimi": kimiSetup
   of "ling": lingSetup
   of "0xalpha": oxAlphaSetup
+  of "ergo": ergoSetup
   of "other": otherSetup
   of "nemotron": nemotronSetup
   else: die "unknown family: '" & p.family & "' (no prompt/tools tuple)"
@@ -4306,6 +4386,7 @@ proc guessFamily*(model: string): string =
        m.startsWith("o4"):
     "gpt"
   elif m.startsWith("claude"): "claude"
+  elif m.startsWith("ergo") or m.contains("amazon.ergo"): "ergo"
   else: ""
 
 proc maxTokensField*(p: Profile): string =
@@ -4432,6 +4513,8 @@ proc maxOutputTokensFor*(p: Profile): int =
   if "gemini-3" in m or "gemini-4" in m: return 65_536
   # gemma-4 caps a generation at 32k inside its 262k window
   if "gemma-4" in m: return 32_768
+  # ergo-1.0: 131,072 output cap inside the 1M window
+  if "ergo" in m: return 131_072
   if "space-bunny" in m: return 524_288
   let kg = knownGoodContextWindow(p)
   if kg > 0: return kg
@@ -4522,6 +4605,11 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
         # low/high/max passed through as reasoning.effort on openrouter
         # and the opencode gateways.
         return @["low", "high", "max"]
+      if fam == "ergo":
+        # Ergo-1.0 always reasons: effort `none` is a 400 on Bedrock,
+        # so the ladder is low/medium/high only (default medium, per
+        # Amazon's coding-tools guide).
+        return @["low", "medium", "high"]
       if fam == "other":
         # Unidentified models: no known knob, so none is offered and
         # applyReasoning's else branch sends nothing. The gemma-4 rows
