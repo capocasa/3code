@@ -131,8 +131,11 @@ suite "ask answers never preload":
     # Ctrl-1 in the kitty keyboard protocol: CSI 49;5u (key '1', ctrl).
     tty.send "\x1b[49;5u"
     tty.expectInHistory "allowed ./vault/out.txt - retrying", 30_000
+    # The sandboxed rerun spawns via CreateProcessWithLogonW, which
+    # Defender/SmartScreen can stall for minutes on a cold runner;
+    # 90s waits failed CI (2026-12).
     tty.expectInHistory("[sandbox ask: sandbox allow " &
-      "./vault/out.txt; command retried]", 90_000)
+      "./vault/out.txt; command retried]", 240_000)
     # The turn ends and the idle prompt comes back WITHOUT the typed
     # answer text preloaded.
     tty.expectIdleCaret(30_000)

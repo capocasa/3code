@@ -187,6 +187,40 @@ def tail(path, n=40):
     return "\n".join(lines[-n:])
 
 
+def failure_excerpt(path, tail_n=40, before=25):
+    """Return failure blocks from earlier in the log plus the tail.
+
+    Multi-test suites like test_tty_functional keep running after a failed
+    test, so dozens of subsequent `[OK]` lines can push the `[FAILED]` block
+    out of a plain 40-line tail.
+    """
+    try:
+        data = open(path, "rb").read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    lines = [re.sub(r"\[[0-9;]*m", "", l) for l in data.splitlines()]
+    if len(lines) <= tail_n:
+        return "\n".join(lines)
+    tail_start = len(lines) - tail_n
+    fail_ranges = []
+    for idx, line in enumerate(lines[:tail_start]):
+        if "[FAILED]" in line or "Unhandled exception:" in line:
+            lo = max(0, idx - before)
+            hi = min(tail_start, idx + 3)
+            if fail_ranges and lo <= fail_ranges[-1][1]:
+                fail_ranges[-1] = (fail_ranges[-1][0], max(fail_ranges[-1][1], hi))
+            else:
+                fail_ranges.append((lo, hi))
+    parts = []
+    for lo, hi in fail_ranges:
+        parts.append(f"... lines {lo + 1}..{hi} ...")
+        parts.extend(lines[lo:hi])
+    if fail_ranges:
+        parts.append(f"... tail (last {tail_n} lines) ...")
+    parts.extend(lines[tail_start:])
+    return "\n".join(parts)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-j", "--jobs", type=int,
@@ -338,7 +372,7 @@ def main():
             run_failed.append((stem, rc))
             print(f"[run {i}/{len(selected)}] FAIL {stem} (rc={rc}, "
                   f"{dur:.1f}s)", flush=True)
-            print(tail(log), flush=True)
+            print(failure_excerpt(log), flush=True)
 
     print(f"parallel_tty: {which}{len(selected) - len(run_failed)}/{len(selected)} "
           f"passed, {len(skipped)} disabled, {len(tier_skipped)} "
