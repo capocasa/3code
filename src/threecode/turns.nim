@@ -726,18 +726,18 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
   ## executes, so nothing partial hits the disk and a declined root
   ## fails only its own ops in the per-op denial below. The question
   ## rides the same live tool viewport bash uses (tool banner under the
-  ## `?` symbol, ask lines, the countdown ticking on the last one), so
+  ## sandbox icon, ask lines, the countdown ticking on the last one), so
   ## the editor stays live for the `:a`/`:d` answer; the fold at the
   ## tool-item commit replaces the card, and the marker (plus the
   ## sandbox item the answer commits) is the durable record.
   # A nonzero idx keeps the snapshot out of the live-follow banner-only
   # paint (followIdx is 0 at rest), which would drop the ask card's rows.
   var view = initStreamingView(StreamMaxLines, idx, bannerFor(act))
-  view.setSymbol("?")
+  view.setSymbol(display.SandboxChangeIcon)
 
   proc renderView() =
     pushAnimViewport(view.banner, view.buf, view.exitCode, view.idx,
-                     view.maxLines, icon = "?")
+                     view.maxLines, icon = display.SandboxChangeIcon)
     requestViewportPaint()
 
   proc renderLine(line: string) =
@@ -860,9 +860,13 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         streamedOutputShown[] = true
         takeLine(line)
       result = runActionStreaming(act, cache, onLine)
-      # Sandbox ask gate: a failed command that smells like an EACCES
+      # Sandbox ask gate: a command whose output smells like an EACCES
       # from the sandbox, whose denied target is covered by an `ask`
       # rule (not a hard deny), can be redeemed by the user once. The
+      # exit code is deliberately not an entry condition: a piped
+      # command (`fenced-prog ... | tail`) reports the last leg's code,
+      # so a real denial can arrive wrapped in a zero exit and the
+      # denial-shape + ask-coverage scrape below is the honest signal. The
       # question line rides the tool viewport with its deadline ticking
       # down; the answer is the submitted `:a`/`:d` the command hook
       # posts to the gate (typing is never diverted). On allow the
@@ -871,7 +875,6 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       # rule is persisted and the denial stands, the result going back
       # to the model unretried.
       block askGate:
-        if result.code == 0: break askGate
         if not sandboxEnabled or not sandbox.active: break askGate
         if not sandbox.denialShaped(result.output): break askGate
         if not askGateAvailable(): break askGate
@@ -881,7 +884,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         # headline is this viewport's command banner and the streamed
         # denial lines drop, so the question block is all the user
         # sees while it waits.
-        view.setSymbol("?")
+        view.setSymbol(display.SandboxChangeIcon)
         view.buf = @[]
         view.total = 0
         renderView()
