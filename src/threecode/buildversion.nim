@@ -19,8 +19,9 @@ proc buildToplevel(): string {.compileTime.} =
   currentSourcePath().parentDir.parentDir.parentDir
 
 proc nimbleVersion(): string {.compileTime.} =
-  let nimblePath = buildToplevel() / "threecode.nimble"
-  let data = staticRead(nimblePath)
+  # Relative to this file so staticRead uses the host's path separator
+  # when cross-compiling (e.g. Linux -> Windows with -d:mingw).
+  let data = staticRead("../../threecode.nimble")
   for line in data.splitLines():
     let s = line.strip()
     let open = s.find('"')

@@ -154,7 +154,7 @@ proc repoPolicyPath*(projectDir: string): string =
   store
 
 proc systemPolicyPath*(): string =
-  getConfigDir() / "3code" / UserPolicyFile
+  userConfigRoot() / UserPolicyFile
 
 # defaultPolicyText stays off this list deliberately: the module's
 # own proc is visible to importers anyway, and re-exporting the name
@@ -793,6 +793,11 @@ proc resolveRawPath*(p: string): string =
           return abs.normalizedPath
       else:
         return abs.normalizedPath
+    elif rest.startsWith("\\"):
+      # Drive-relative / POSIX-shaped root (`\` or `\etc\hosts`, including
+      # the universal policy root `ask /` / `deny /`). Keep the leading `\`.
+      root = "\\"
+      rest = rest[1 .. ^1]
     var stack: seq[string] = @[]
     var pending: seq[string] = @[]
     let initParts = rest.split('\\')
@@ -1442,11 +1447,16 @@ proc pathMentionedIn*(path, text: string): bool =
   let r = resolveRawPath(path)
   if r.len == 0: return false
   if r in text: return true
+  when defined(windows):
+    if r.replace('\\', '/') in text: return true
   let d = askPathDisplay(path)
   if d.len > 0 and d in text: return true
   let cwd = getCurrentDir()
-  if r.startsWith(cwd & DirSep) and r[cwd.len + 1 ..^ 1] in text:
-    return true
+  if r.startsWith(cwd & DirSep):
+    let rel = r[cwd.len + 1 ..^ 1]
+    if rel in text: return true
+    when defined(windows):
+      if rel.replace('\\', '/') in text: return true
   false
 
 proc pathExistsOnHost*(path: string): bool =

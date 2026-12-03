@@ -219,7 +219,7 @@ suite "single active policy file":
         setCurrentDir(oldCwd)
       # The repo file starts from the user's baseline, then the new rule.
       let text = readFile(repoFile)
-      check text.contains("allow " & opt.replace(DirSep, '/'))
+      check text.contains("allow " & opt)
       check text.contains("readonly " & varDir.replace(DirSep, '/'))
       # The user file is untouched by the repo edit.
       check readFile(userFile) == "deny /\nallow " & opt & "\n"
@@ -272,7 +272,7 @@ suite "single active policy file":
       setCurrentDir(oldCwd)
     check readFile(repoFile) ==
       "ask " & opt.replace(DirSep, '/') & "\n" &
-      "allow " & varDir.replace(DirSep, '/') & "\n" &
+      "allow " & varDir & "\n" &
       "allow ./\n"
 
   test "appendRule matches a rule written in another spelling":
@@ -293,7 +293,7 @@ suite "single active policy file":
     finally:
       setCurrentDir(oldCwd)
     check readFile(repoFile) ==
-      "allow ./\ndeny ./foo\ndeny " & varDir.replace(DirSep, '/') & "\n"
+      "allow ./\ndeny ./foo\ndeny " & varDir & "\n"
 
   test "appendRule collapses stacked duplicates for one target":
     # Files edited by the old strip-and-append behavior can carry two
@@ -392,7 +392,10 @@ suite "single active policy file":
     writeFile(edited, "deny " & opt & "\nallow ./\n")
     let repoFile = repoPolicyPath(projDir)
     writeFile(repoFile, "deny " & opt & "\nallow " & varDir & "\n")
-    putEnv("VISUAL", "cp " & quoteShell(edited))
+    when defined(windows):
+      putEnv("VISUAL", "copy /y " & quoteShell(edited))
+    else:
+      putEnv("VISUAL", "cp " & quoteShell(edited))
     var messages = %* []
     var session = Session()
     var prof = Profile()
@@ -406,11 +409,11 @@ suite "single active policy file":
         check r.ok
         # The item IS the receipt: icon and the diff. The existing
         # deny for the same target flips in place to ask.
-        check r.body == "▤ -deny " & opt.replace(DirSep, '/') &
+        check r.body == "▤ -deny " & opt &
           "\r\n  +ask " & opt.replace(DirSep, '/') & "\r\n"
         check readFile(repoFile) ==
           "ask " & opt.replace(DirSep, '/') & "\n" &
-          "allow " & varDir.replace(DirSep, '/') & "\n"
+          "allow " & varDir & "\n"
       block editVerb:
         let r = handleCommandResult(":sandbox edit", messages, session,
                                     prof, editor)
@@ -420,7 +423,7 @@ suite "single active policy file":
         # is the whole receipt.
         check r.body.contains("-ask " & opt.replace(DirSep, '/'))
         check r.body.contains("-allow " & varDir)
-        check r.body.contains("+deny " & opt.replace(DirSep, '/'))
+        check r.body.contains("+deny " & opt)
         check r.body.contains("+allow ./")
         check readFile(repoFile) == "deny " & opt & "\nallow ./\n"
     finally:
