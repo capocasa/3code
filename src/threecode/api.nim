@@ -2838,6 +2838,13 @@ proc applyGenerationDefaults*(p: Profile, body: JsonNode) =
   if p.family == "gemini" and p.params.temperature.isNone and
      body.hasKey("temperature"):
     body.delete("temperature")
+  # Amazon ergo on bedrock always reasons and accepts 'temperature'
+  # only with the value 1 (live 400: "Invalid value: 0.2"), despite the
+  # docs saying no restriction. Omit so the server default applies,
+  # unless the user explicitly configured one (same rule as kimicode).
+  if p.family == "ergo" and p.params.temperature.isNone and
+     body.hasKey("temperature"):
+    body.delete("temperature")
 
 proc applyDeepseekReasoning(p: Profile, body: JsonNode) =
   ## DeepSeek's reasoning surface differs by serving stack. The

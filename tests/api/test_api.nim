@@ -168,6 +168,16 @@ suite "api request shaping":
     check body{"temperature"}.getFloat == 0.6
     check body{"max_tokens"}.getInt == 8192
 
+  test "bedrock ergo omits temperature (server rejects != 1)":
+    var body = %*{"stream": true}
+    let p = Profile(name: "bedrock.us.amazon.ergo-1.0", family: "ergo",
+                    model: "us.amazon.ergo-1.0")
+
+    applyGenerationDefaults(p, body)
+
+    check "temperature" notin body
+    check body{"max_tokens"}.getInt == 8192
+
   test "kimicode k3 omits temperature (server rejects != 1.0)":
     var body = %*{"stream": true}
     let p = Profile(name: "kimicode.k3", family: "kimi", model: "k3")
