@@ -533,7 +533,7 @@ The daily keys:
 | Ctrl+Arrow | move by word |
 | Ctrl+R / Ctrl+S | search history as you type |
 | Ctrl+9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; needs a kitty-protocol terminal, see below) |
-| Ctrl+5 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; kitty-protocol terminals) |
+| Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 is bound to the same command; kitty-protocol terminals) |
 | Alt+E | edit the input in $VISUAL/$EDITOR |
 | Ctrl+C or Esc | cancel the running request (a typed draft survives and returns prefilled); at the idle prompt clear the input, or cancel when it is empty |
 | Ctrl+D | exit |
@@ -666,10 +666,11 @@ distinctly only when it speaks the kitty keyboard protocol (kitty,
 ghostty, foot, WezTerm, recent xterm). Elsewhere the terminal folds
 Ctrl+digit into the digit itself and the press types a 9 — the `:retry`
 command remains the spelling that works everywhere. `expand-shell`
-does the same on Ctrl+5: while a bash tool streams it toggles the live
-viewport between its capped 8-line tail and an expanded tail a bit less
-than the terminal height; with a follow (`:show`) running it collapses
-the follow first. Inert when nothing is streaming.
+does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool
+streams it toggles the live viewport between its capped 8-line tail and
+an expanded tail a bit less than the terminal height; with a follow
+(`:show`) running it collapses the follow first. Inert when nothing is
+streaming.
 
 Keys joined by `>` form a chord: pressed in sequence, they run the
 command once. The default `edit-in-editor` binding is exactly that:
@@ -729,16 +730,19 @@ Each conversation event gets a one-character marker or banner icon:
 
 Tool output below the banner is dimmed to keep the model's prose the
 loudest thing on screen. Long output is elided in the middle (`... N lines
-omitted · T7.log ↗`); `:show N` prints the whole capture, `:log` lists
-every tool call of the session. A multiline bash command shows its first
+omitted · ctrl+8 or :show to expand`); `:show` prints the whole capture
+of the latest call as a fresh scrollback block, `:show N` picks call N,
+and a negative N counts back from the latest (`:show -1` is the call
+before it, `:show -2` the one before that); `:log` lists every tool call
+of the session. A multiline bash command shows its first
 line(s) in the banner (`banner_lines` in the config widens that, default
 1) and collapses the rest into a linked `… +N lines · T7.cmd ↗` tail row;
 `:cmd N` prints the whole command, `:cmd N edit` opens it in
 $VISUAL/$EDITOR. While tool call N is still running, the same `:show N`
-(or a ctrl+5 press, rebindable as `expand-shell`) follows its output
+(or a ctrl+8 press, rebindable as `expand-shell`) follows its output
 live: the held lines flush into scrollback and every new line lands as
 it arrives; `:unshow` returns to the capped viewport, and the fold pins
-only the banner plus the dump link. ctrl+5 without an active follow
+only the banner plus the dump link. ctrl+8 without an active follow
 toggles the running viewport between its capped tail and an expanded
 near-full-terminal tail instead; a second press collapses it.
 The whole elision row is a terminal hyperlink (OSC 8) over a dump of the full output in

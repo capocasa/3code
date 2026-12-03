@@ -32,8 +32,11 @@ proc initStreamingView*(maxLines = StreamMaxLines, idx = 0;
 
 proc omittedLine(v: StreamingView): string =
   let hidden = max(0, v.total - (v.maxLines - 1))
+  # The two expanders named: ctrl+8 (`expand-shell`) opens the running
+  # viewport to near terminal height, `:show` follows the call live. No
+  # tool index (`:!` pass) means neither applies, so no hint is offered.
   let show =
-    if v.idx > 0: " :show " & $v.idx & " for full"
+    if v.idx > 0: " · ctrl+8 or :show to expand"
     else: ""
   &"... {hidden} line" & (if hidden == 1: "" else: "s") &
     " omitted" & show

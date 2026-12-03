@@ -478,8 +478,9 @@ var
   frameModelLock: Lock
   frameModelShared: FrameModel
   liveExpanded: Atomic[bool]
-  ## Ctrl+5 expansion of the running live shell viewport. Dies with the
-  ## call: `clearAnimViewport` clears it at the fold.
+  ## Ctrl+8 (`expand-shell`) expansion of the running live shell
+  ## viewport. Dies with the call: `clearAnimViewport` clears it at the
+  ## fold.
 frameModelLock.initLock()
 
 proc setFrameModel*(m: FrameModel) {.gcsafe.} =
@@ -1316,7 +1317,7 @@ proc expandedViewportMaxLines(): int {.gcsafe.} =
 
 proc effectiveViewportMaxLines(capped: int): int {.gcsafe.} =
   ## The output-line cap the running viewport paints with: `capped` (the
-  ## snapshot's cap), or the near-full-terminal tail while Ctrl+5
+  ## snapshot's cap), or the near-full-terminal tail while the Ctrl+8
   ## expansion is on. Following paints banner-only, so the expansion
   ## never shows there.
   {.cast(gcsafe).}:
@@ -1326,9 +1327,10 @@ proc effectiveViewportMaxLines(capped: int): int {.gcsafe.} =
       if h > capped: result = h
 
 proc toggleLiveShellExpand*() {.gcsafe.} =
-  ## Ctrl+5: the mouseless expand of the ongoing live shell. Following
-  ## (`:show`) collapses first; otherwise the running viewport toggles
-  ## between its capped tail and the near-full-terminal tail.
+  ## Ctrl+8 (`expand-shell`): the mouseless expand of the ongoing live
+  ## shell. Following (`:show`) collapses first; otherwise the running
+  ## viewport toggles between its capped tail and the near-full-terminal
+  ## tail.
   {.cast(gcsafe).}:
     if followIdx.load(moAcquire) > 0:
       discard stopFollowRunning()
@@ -3038,7 +3040,7 @@ proc inputThreadProc() {.thread.} =
           ed.clearLine()
         queueEmptySubmit()
     minline.CommandProcs["retry"] = retryKey
-    # Ctrl+5 (`expand-shell` in DefaultShortcuts, rebindable via
+    # Ctrl+8 (`expand-shell` in DefaultShortcuts, Ctrl5 bound too,
     # [shortcuts]): expand/collapse the ongoing live shell viewport.
     # Inert while a modal wizard owns the keys.
     let expandShellKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =

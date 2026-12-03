@@ -564,6 +564,18 @@ suite "display: truncated tool output expansion":
     check fileExists(dump)
     check readFile(dump) == output
 
+  test ":show counts a negative index back from the latest call":
+    var toolLog: seq[ToolRecord]
+    for i in 1 .. 3:
+      toolLog.add ToolRecord(banner: "cmd " & $i, output: "out " & $i & "\n",
+                             code: 0, kind: akBash)
+    check "── T3  cmd 3" in captureShow("", toolLog)    # bare: the latest
+    check "── T2  cmd 2" in captureShow("-1", toolLog)  # the call before it
+    check "── T1  cmd 1" in captureShow("-2", toolLog)
+    check "out 2" in captureShow("-1", toolLog)         # the whole body
+    check "is past T1" in captureShow("-3", toolLog)     # nothing older
+    check "not a number" in captureShow("x", toolLog)
+
   test "bash omitted hint links its dump":
     var lines: seq[string]
     for i in 1..12: lines.add "out" & align($i, 2)
