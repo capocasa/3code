@@ -630,7 +630,8 @@ proc askGateDecide(deniedPath: string; cmd: string;
     "Ctrl-4  :d      deny " & shown & "  (auto-deny in " & $remainS & "s)"
   renderLine("")
   renderLine("Ctrl-1  :a      allow " & shown)
-  renderLine("Ctrl-2  :f      allow " & dirShown)
+  if dirShown != shown:
+    renderLine("Ctrl-2  :f      allow " & dirShown)
   renderLine(askLine(askTimeoutMs() div 1000))
   if armed and onAskNotification != nil:
     onAskNotification(shown)
