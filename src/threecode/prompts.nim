@@ -285,7 +285,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # at the minimum Bedrock documents (8,192). The base id
     # amazon.ergo-1.0 cannot be called directly; rows carry the
     # inference-profile ids. Text-only: no vision. Bedrock documents no
-    # temperature restriction; rows carry the house 0.2.
+    # temperature restriction; live requests 400 on anything but 1, so
+    # applyGenerationDefaults omits temperature for the family (a
+    # user-set [params] temperature still rides through).
     ("bedrock", "global.amazon.ergo-1.0", "ergo", "1", "0", "medium", 0.2, 8192, tbNone, false, 1_048_568, false, false),
     ("bedrock", "us.amazon.ergo-1.0", "ergo", "1", "0", "medium", 0.2, 8192, tbNone, false, 1_048_568, false, false),
 
