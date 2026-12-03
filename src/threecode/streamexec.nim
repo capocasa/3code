@@ -766,8 +766,79 @@ proc localFileSig(path: string): (Time, int) =
   try: (getLastModificationTime(path), getFileSize(path).int)
   except CatchableError: (Time(), 0)
 
+when sandbox.DenyShimOnLinux:
+  proc collectDenyLog(denyDir: string): seq[sandbox.DenyEvent] =
+    ## The deny shim's reports from `<denyDir>/deny.log`, parsed into
+    ## structured events. Read by the unsandboxed parent after the child
+    ## exits, so a child that hid its stderr (`2>/dev/null`, DEVNULL in a
+    ## subprocess) still leaves the denials on record.
+    let logFile = denyDir / "deny.log"
+    if not fileExists(logFile): return @[]
+    for line in readFile(logFile).splitLines():
+      let (ok, ev) = sandbox.parseShimDenyLine(line)
+      if ok: result.add ev
+
+when defined(macosx):
+  proc seatbeltDenyEvents(startTs: string): seq[sandbox.DenyEvent] =
+    ## Seatbelt denials since `startTs`, read from the unified log
+    ## (`log show --style compact`). Drains the pipe incrementally under
+    ## a 2s wall-clock deadline so a verbose log can neither deadlock
+    ## the pipe buffer nor stall the turn.
+    const
+      query = "sender == \"Sandbox\" AND eventMessage CONTAINS \"deny(\""
+      MaxLogBytes = 262_144
+    try:
+      let p = startProcess("/usr/bin/log",
+        args = ["show", "--start", startTs, "--predicate", query,
+                "--style", "compact"],
+        options = {poUsePath, poStdErrToStdOut})
+      try:
+        let fd = cint(p.outputHandle)
+        let deadline = epochTime() + 2.0
+        var text = ""
+        var timedOut = false
+        var buf: array[4096, char]
+        while true:
+          let remMs = int((deadline - epochTime()) * 1000.0)
+          if remMs <= 0:
+            timedOut = true
+            break
+          var pfd: TPollfd
+          pfd.fd = fd
+          pfd.events = POLLIN
+          let r = poll(addr pfd, 1.Tnfds, cint(min(remMs, 200)))
+          if r < 0:
+            if errno == EINTR: continue
+            break
+          if r == 0:
+            continue
+          if (pfd.revents and POLLIN) != 0:
+            let n = posix.read(fd, addr buf[0], buf.len)
+            if n <= 0: break
+            if text.len < MaxLogBytes:
+              let keep = min(n.int, MaxLogBytes - text.len)
+              let base = text.len
+              text.setLen(base + keep)
+              copyMem(addr text[base], addr buf[0], keep)
+          elif (pfd.revents and (POLLHUP or POLLERR or POLLNVAL)) != 0:
+            break
+        if timedOut:
+          p.kill()
+          discard p.waitForExit()
+          return @[]
+        discard p.waitForExit()
+        for line in text.splitLines():
+          let (ok, ev) = sandbox.parseSeatbeltDenyLine(line)
+          if ok: result.add ev
+      finally:
+        p.close()
+    except CatchableError:
+      discard
+
 proc runStreamingBash*(act: Action, cache: ReadCache,
-                       onLine: proc(line: string) = nil):
+                       onLine: proc(line: string) = nil,
+                       denyEvents: ptr seq[sandbox.DenyEvent] = nil,
+                       unclippedOut: ptr string = nil):
     tuple[rawOut: string, code: int, cap: int] =
   # When the OS sandbox backend is unavailable, bash runs unconfined
   # here; that is announced once at startup (see main), not refused.
@@ -784,6 +855,16 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
   createDir(tmp)
   let scriptPath = tmp / "cmd.sh"
   let stdinPath = tmp / "stdin"
+  # Linux deny shim bookkeeping: the shim appends to `<denyDir>/deny.log`
+  # (derived from its own loaded path, no env var); the dir is handed
+  # to box through the --config file's [deny] section.
+  when sandbox.DenyShimOnLinux:
+    let denyDir = tmp / "deny"
+    createDir(denyDir)
+    writeFile(denyDir / "deny.log", "")
+  var collectedEvents: seq[sandbox.DenyEvent]
+  when defined(macosx):
+    var macStartTs = ""
 
   let script = """export PAGER=cat GIT_PAGER=cat PSQL_PAGER=cat MYSQL_PAGER=cat
 export LESS= TERM=dumb CI=1 NO_COLOR=1 GIT_TERMINAL_PROMPT=0
@@ -850,13 +931,17 @@ export DEBIAN_FRONTEND=noninteractive
           sandbox.moveWallSock(tmp)
           let proxied = sandbox.ensureWallProxy(getCurrentDir())
           var wallConf = ""
+          var denyDirForConf = ""
+          when sandbox.DenyShimOnLinux:
+            denyDirForConf = denyDir
           if proxied:
             # box args: swap the --ro tmp for a writable tmp so the
             # bridge can connect() the unix socket inside the netns.
             # The wall coordinates reach the box child and the ssh
             # ProxyCommand through the [wall] config file, not env vars.
             wallConf = sandbox.writeWallConf(tmp, $int(sandbox.wallProxyPort()),
-                                             sandbox.proxySockPath())
+                                             sandbox.proxySockPath(),
+                                             denyDir = denyDirForConf)
             args = @[]
             args.add "sandbox"
             args.add ["--config", wallConf]
@@ -878,6 +963,13 @@ export DEBIAN_FRONTEND=noninteractive
           else:
             env = newStringTable()
             for k, v in envPairs(): env[k] = v
+            when sandbox.DenyShimOnLinux:
+              # No wall: still hand box the [deny] section so the shim
+              # runs. `--ro tmp` stays: box grants write to the deny
+              # dir alone.
+              wallConf = sandbox.writeWallConf(tmp, "", "", denyDir = denyDir)
+              args.insert("--config", 1)
+              args.insert(wallConf, 2)
           # ssh ignores the proxy env vars; give the child an ssh that
           # tunnels through the wall when proxied, and in any case the
           # -F config that repairs the pw_dir defaults uid 65534
@@ -896,6 +988,7 @@ export DEBIAN_FRONTEND=noninteractive
             env = newStringTable()
             for k, v in envPairs(): env[k] = v
           env["TMPDIR"] = "/tmp"
+          macStartTs = (now() - initDuration(seconds = 1)).format("yyyy-MM-dd HH:mm:ss")
         startProcess(sandbox.procboxExe, args = args, env = env,
                      options = {poStdErrToStdOut, poUsePath})
       else:
@@ -1071,6 +1164,8 @@ export DEBIAN_FRONTEND=noninteractive
               feedLineChar(accIn, ch)
           emitFinalPartial(rawIn, accIn, onLine, partialShownIn,
                            partialTextIn, suppressIn)
+          if denyEvents != nil: denyEvents[] = collectedEvents
+          if unclippedOut != nil: unclippedOut[] = rawIn
           try: removeDir(tmp) except CatchableError: discard
           if cancelledIn:
             if rawIn.len > 0 and not rawIn.endsWith("\n"):
@@ -1081,11 +1176,15 @@ export DEBIAN_FRONTEND=noninteractive
             if rawIn.len > 0 and not rawIn.endsWith("\n"):
               rawIn.add "\n"
             return (rawIn, 124, cap)
-          if inProcCode != 0 and sandboxEnabled and sandbox.active and
-              sandbox.denialShaped(rawIn):
-            if rawIn.len > 0 and not rawIn.endsWith("\n"):
-              rawIn.add "\n"
-            rawIn.add SandboxDenyHint
+          if inProcCode != 0 and sandboxEnabled and sandbox.active:
+            let semExit = semanticExitNote(cmd, inProcCode, rawIn).len > 0
+            let v = sandbox.detectAskNecessity(cmd, rawIn, inProcCode,
+                                               collectedEvents,
+                                               semanticExit = semExit)
+            if v.kind == avAsk or v.hardDenied:
+              if rawIn.len > 0 and not rawIn.endsWith("\n"):
+                rawIn.add "\n"
+              rawIn.add SandboxDenyHint
           return (rawIn, inProcCode, cap)
         else:
           if sandboxEnabled and sandboxWallWarn and not wallWarnShown and
@@ -1125,6 +1224,16 @@ export DEBIAN_FRONTEND=noninteractive
     timedOut = stopToolTimeoutWatcher()
     code = p.waitForExit()
     p.close()
+    if sandboxEnabled and sandbox.active and not cancelled and not timedOut:
+      when sandbox.DenyShimOnLinux:
+        collectedEvents = collectDenyLog(denyDir)
+      when defined(macosx):
+        if sandbox.procboxExe.len > 0 and
+            (code != 0 or (not sandbox.denialShaped(rawOut) and
+              ('|' in cmd or ';' in cmd or "2>" in cmd or "||" in cmd))):
+          collectedEvents = seatbeltDenyEvents(macStartTs)
+    if denyEvents != nil: denyEvents[] = collectedEvents
+    if unclippedOut != nil: unclippedOut[] = rawOut
     try: removeDir(tmp) except CatchableError: discard
 
   if cancelled:
@@ -1147,10 +1256,13 @@ export DEBIAN_FRONTEND=noninteractive
   # not referenced: it exists only after an edit and may live outside
   # the cwd entirely, so a pointer sends the model hunting for a file
   # that is not there.
-  if code != 0 and sandboxEnabled and sandbox.active and
-      sandbox.denialShaped(rawOut):
-    if rawOut.len > 0 and not rawOut.endsWith("\n"):
-      rawOut.add "\n"
-    rawOut.add SandboxDenyHint
+  if code != 0 and sandboxEnabled and sandbox.active:
+    let semExit = semanticExitNote(cmd, code, rawOut).len > 0
+    let v = sandbox.detectAskNecessity(cmd, rawOut, code, collectedEvents,
+                                       semanticExit = semExit)
+    if v.kind == avAsk or v.hardDenied:
+      if rawOut.len > 0 and not rawOut.endsWith("\n"):
+        rawOut.add "\n"
+      rawOut.add SandboxDenyHint
 
   return (rawOut, code, cap)

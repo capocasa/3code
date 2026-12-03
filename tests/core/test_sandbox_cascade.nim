@@ -87,67 +87,58 @@ suite "single active policy file":
   test "default text keeps development working":
     # The dev-home rules exist because the tools are fatal without
     # them: git aborts every command when ~/.gitconfig exists but is
-    # unreadable (community report: "the sandbox blocks git"), cargo
-    # likewise on ~/.cargo/config.toml, and the mainstream builds write
-    # their dep caches under $HOME. Lock the resolved behaviour in so
-    # a default-policy trim has to notice.
+    # unreadable (community report: "the sandbox blocks git"), and
+    # the file tools need /usr/bin/env and the shells to read
+    # projects. Everything else under $HOME - toolchain caches and
+    # binaries included - rides the `ask /` floor: closed, grantable
+    # on one key. Lock the resolved behaviour in so a default-policy
+    # edit has to notice.
     let s = parsePolicy(defaultPolicyText(), proj)
     let h = getHomeDir()
     when defined(windows):
       # HOME is the per-run tmp for the bash child, so VCS user config
       # is seeded as a file copy instead of granted by rule.
-      check s.checkPath(h / "go") == akWritable
-      check s.checkPath(h / ".npm") == akWritable
-      check s.checkPath(h / ".cargo" / "registry") == akWritable
-      check s.checkPath(h / ".nimble") == akWritable
-      check s.checkPath(h / ".choosenim") == akReadOnly
-      check s.checkPath(h / "AppData" / "Local" / "npm-cache") == akWritable
-      check s.checkPath(h / "AppData" / "Local" / "zig") == akWritable
-      # Not defaulted: ruby and java live in the manual's recipes.
-      # The ask floor closes them, grantable on one key.
-      check s.checkPath(h / ".gem" / "ruby") == akAsk
-      check s.checkPath(h / ".m2" / "repository") == akAsk
-      check s.checkPath(h / ".cargo" / "credentials") == akAsk
+      check s.checkPath(h / "AppData" / "Local" / "Temp") == akWritable
+      check s.checkPath(h / "AppData" / "Local" / "npm-cache") == akAsk
     else:
       check s.checkPath(h / ".gitconfig") == akReadOnly
       check s.checkPath(h / ".config" / "git") == akReadOnly
       check s.checkPath(h / ".hgrc") == akReadOnly
-      check s.checkPath(h / "go" / "pkg" / "mod") == akWritable
+      check s.checkPath(h / ".config" / "hg") == akReadOnly
+      check s.checkPath(h / ".local" / "bin") == akReadOnly
       check s.checkPath(h / ".cache" / "go-build") == akWritable
-      check s.checkPath(h / ".cache" / "zig") == akWritable
-      check s.checkPath(h / ".npm" / "_cacache") == akWritable
-      check s.checkPath(h / ".cargo" / "registry") == akWritable
-      check s.checkPath(h / ".cargo" / "bin" / "cargo") == akReadOnly
-      check s.checkPath(h / ".rustup" / "toolchains") == akReadOnly
-      check s.checkPath(h / ".nimble" / "pkgs2") == akWritable
-      check s.checkPath(h / ".choosenim" / "toolchains") == akReadOnly
-      check s.checkPath(h / ".local" / "share" / "uv" / "python") == akReadOnly
+      check s.checkPath("/tmp") == akWritable
+      check s.checkPath("/var/tmp") == akWritable
+      when defined(macosx):
+        check s.checkPath(h / "Library" / "Caches") == akWritable
+      else:
+        check s.checkPath(h / "Library" / "Caches") == akAsk
       # System binaries are readable to the file tools (the gate sees
       # only this table, not the sandwall baseline the bash fence
       # auto-grants).
       check s.checkPath("/usr/bin/env") == akReadOnly
       check s.checkPath("/bin/sh") == akReadOnly
-      # Not defaulted: ruby and java live in the manual's recipes.
-      # The ask floor closes them, grantable on one key.
-      check s.checkPath(h / ".gem" / "ruby") == akAsk
-      check s.checkPath(h / ".bundle" / "cache") == akAsk
-      check s.checkPath(h / ".m2" / "repository") == akAsk
-      # Token-bearing dotfiles stay fenced: ask, not silent deny.
-      check s.checkPath(h / ".npmrc") == akAsk
-      check s.checkPath(h / ".cargo" / "credentials") == akAsk
-      check s.checkPath(h / ".git-credentials") == akAsk
-    # ~/.ssh is read-only on every OS: pub keys and common config
-    # readable, every OpenSSH default private-identity name denied on
-    # top (a .pub sibling is a different path, never covered by the
-    # key's deny).
-    check s.checkPath(h / ".ssh") == akReadOnly
+    # Toolchain homes are not pre-granted: `ask /` handles them on
+    # demand (they used to be allow/readonly lines here).
+    for p in [h / "go" / "pkg" / "mod", h / ".cargo" / "registry",
+              h / ".cargo" / "bin" / "cargo", h / ".rustup" / "toolchains",
+              h / ".nimble" / "pkgs2", h / ".choosenim" / "toolchains",
+              h / ".npm" / "_cacache", h / "AppData" / "Local" / "zig"]:
+      check s.checkPath(p) == akAsk
+    # Token-bearing dotfiles stay fenced: ask, not silent deny.
+    check s.checkPath(h / ".npmrc") == akAsk
+    check s.checkPath(h / ".cargo" / "credentials") == akAsk
+    check s.checkPath(h / ".git-credentials") == akAsk
+    # ~/.ssh opens only config and known_hosts (on every OS): ssh
+    # keeps resolving hosts and identities. Everything else under it
+    # - the OpenSSH default identities and a freely named key alike -
+    # is ask, never silently denied and never readable.
+    check s.checkPath(h / ".ssh") == akAsk
     check s.checkPath(h / ".ssh" / "config") == akReadOnly
     check s.checkPath(h / ".ssh" / "known_hosts") == akReadOnly
-    check s.checkPath(h / ".ssh" / "id_ed25519.pub") == akReadOnly
-    for key in ["identity", "id_dsa", "id_ecdsa", "id_ecdsa_sk",
-                "id_ed25519", "id_ed25519_sk", "id_rsa", "id_xmss"]:
-      check s.checkPath(h / ".ssh" / key) == akDeny
-      check s.checkPath(h / ".ssh" / (key & ".pub")) == akReadOnly
+    check s.checkPath(h / ".ssh" / "id_ed25519") == akAsk
+    check s.checkPath(h / ".ssh" / "work_key") == akAsk
+    check s.checkPath(h / ".ssh" / "id_ed25519.pub") == akAsk
     # Project dir stays writable on every OS.
     check s.checkPath(proj) == akWritable
 

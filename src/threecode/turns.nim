@@ -788,6 +788,14 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
   if markers.len > 0:
     result.output.add "[sandbox ask: " & markers.join("]\n[sandbox ask: ") & "]"
 
+const MaxBashAskRetries = 3
+  ## Upper bound on the ask-retry loop: each grant lets the command run
+  ## again and may surface the next ask path, each asked once.
+
+var notifiedOptionalPaths: seq[string]
+  ## Display paths of optional-read notices already shown; one notice
+  ## per path per session, never a prompt.
+
 proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
                           idx: int; streamedOutputShown: ptr bool):
     tuple[output: string, code: int, diff: string] =
@@ -866,27 +874,56 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       let onLine = proc(line: string) =
         streamedOutputShown[] = true
         takeLine(line)
-      result = runActionStreaming(act, cache, onLine)
-      # Sandbox ask gate: a command whose output smells like an EACCES
-      # from the sandbox, whose denied target is covered by an `ask`
-      # rule (not a hard deny), can be redeemed by the user once. The
-      # exit code is deliberately not an entry condition: a piped
-      # command (`fenced-prog ... | tail`) reports the last leg's code,
-      # so a real denial can arrive wrapped in a zero exit and the
-      # denial-shape + ask-coverage scrape below is the honest signal. The
-      # question line rides the tool viewport with its deadline ticking
-      # down; the answer is the submitted `:a`/`:d` the command hook
-      # posts to the gate (typing is never diverted). On allow the
-      # denied path lands in the active policy file as `allow` and the
-      # command is retried once; on deny or a timeout an explicit deny
-      # rule is persisted and the denial stands, the result going back
-      # to the model unretried.
-      block askGate:
-        if not sandboxEnabled or not sandbox.active: break askGate
-        if not sandbox.denialShaped(result.output): break askGate
-        if not askGateAvailable(): break askGate
-        let deniedPath = sandbox.deniedAskPath(act.body, result.output)
-        if deniedPath.len == 0: break askGate
+      var events: seq[sandbox.DenyEvent]
+      var fullOut = ""
+      result = runActionStreaming(act, cache, onLine,
+                                  denyEvents = addr events,
+                                  unclippedOut = addr fullOut)
+      # Sandbox ask gate: a command denied by the sandbox on an
+      # `ask`-covered path (not a hard deny) can be redeemed by the
+      # user, one path at a time. The verdict comes from the structured
+      # deny report (the shim's log on Linux, Seatbelt's log on macOS)
+      # ranked against what the command and its output corroborate, with
+      # the stderr wording as fallback. The exit code is not an entry
+      # condition: a piped command (`fenced-prog ... | tail`) reports the
+      # last leg's code, so a real denial can arrive wrapped in a zero
+      # exit. A zero exit with only an uncorroborated read is a notice,
+      # not a question. The question line rides the tool viewport with
+      # its deadline ticking down; the answer is the submitted `:a`/`:d`
+      # the command hook posts to the gate (typing is never diverted).
+      # On allow the denied path lands in the active policy file as
+      # `allow` and the command is retried; a retry may hit the next
+      # ask path, so the loop runs until a grant stops changing
+      # anything (bounded, each path once). On deny or a timeout an
+      # explicit deny rule is persisted and the denial stands, the
+      # result going back to the model unretried.
+      var markers: seq[string]
+      # Canonical paths already asked for in this run, so a grant that
+      # did not lift the fence cannot loop the same question.
+      var seenAskPaths: seq[string]
+      for attempt in 0 ..< MaxBashAskRetries:
+        if not sandboxEnabled or not sandbox.active: break
+        let semExit = semanticExitNote(act.body, result.code, fullOut).len > 0
+        let verdict = sandbox.detectAskNecessity(act.body, fullOut,
+                                                 result.code, events,
+                                                 semanticExit = semExit)
+        if verdict.kind == avOptionalNotice:
+          # The read was skipped, the command did not need it: tell the
+          # human in scrollback only; the model's output stays as is,
+          # so no tokens are spent on a non-problem.
+          let shown = sandbox.askPathDisplay(verdict.path)
+          if shown.len > 0 and shown notin notifiedOptionalPaths:
+            notifiedOptionalPaths.add shown
+            commitTranscriptBytes(display.SandboxChangeIcon &
+              " sandbox skipped " & shown &
+              " (:sandbox readonly " & shown & ")\r\n", true)
+            renderView()
+          break
+        if verdict.kind != avAsk or not askGateAvailable(): break
+        let deniedPath = verdict.path
+        let canon = sandbox.askCanonical(deniedPath)
+        if canon.len == 0 or canon in seenAskPaths: break
+        seenAskPaths.add canon
         # The ask card replaces the failed run's picture: the `?`
         # headline is this viewport's command banner and the streamed
         # denial lines drop, so the question block is all the user
@@ -904,13 +941,21 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
             if view.buf.len > 0: view.buf[^1] = line
             renderView(),
           proc(): tuple[output: string, code: int, diff: string] =
-            runActionStreaming(act, cache, onLine),
+            events.setLen(0)
+            fullOut.setLen(0)
+            runActionStreaming(act, cache, onLine, denyEvents = addr events,
+                               unclippedOut = addr fullOut),
           "command")
-        if not gate.fired: break askGate
+        if not gate.fired: break
+        markers.add gate.marker
         if gate.granted: result = gate.result
+        else: break
+      if markers.len > 0:
         if result.output.len > 0 and not result.output.endsWith("\n"):
           result.output.add "\n"
-        result.output.add "[sandbox ask: " & gate.marker & "]"
+        for i, m in markers:
+          if i > 0: result.output.add "\n"
+          result.output.add "[sandbox ask: " & m & "]"
       setCommandStatusActive(false)
       view.setExitCode(result.code)
       renderView()

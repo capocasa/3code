@@ -77,12 +77,14 @@ proc num*(key: string; default: int): int {.gcsafe.} =
   except ValueError: default
 
 proc loadWallConf*(path: string): bool {.gcsafe.} =
-  ## Read the internal `[wall]` config file (`port`, `sock`) the
-  ## sandbox parent writes for the `sandbox restrict` and
-  ## `wall connect` children. Returns false when the file is missing
-  ## or unreadable — standalone box use runs without a proxy, the
+  ## Read the internal config file the sandbox parent writes for the
+  ## `sandbox restrict` and `wall connect` children: `[wall]` carries
+  ## `port` and `sock`, `[deny]` the directory the deny shim logs to
+  ## (`dir`). Returns false when the file is missing or unreadable:
+  ## standalone box use runs without a proxy and without the shim, the
   ## fail-closed default.
   var p: CfgParser
+  var section = ""
   let s = newFileStream(path, fmRead)
   if s == nil: return false
   try:
@@ -92,10 +94,13 @@ proc loadWallConf*(path: string): bool {.gcsafe.} =
       case e.kind
       of cfgEof: break
       of cfgSectionStart:
-        if e.section != "wall": break
+        section = e.section
       of cfgKeyValuePair, cfgOption:
-        if e.key == "port": put("wall_port", e.value.strip)
-        if e.key == "sock": put("wall_sock", e.value.strip)
+        if section == "wall":
+          if e.key == "port": put("wall_port", e.value.strip)
+          if e.key == "sock": put("wall_sock", e.value.strip)
+        elif section == "deny":
+          if e.key == "dir": put("deny_dir", e.value.strip)
       else: discard
     result = true
   except CatchableError:

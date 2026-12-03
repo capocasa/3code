@@ -61,11 +61,50 @@ import dirsettings
 import config
 import terminal
 from shell import bashMutationPath
+from std/hashes import hash
 
 export sandwall.AccessKind, sandwall.Rule,
        sandwall.RuleKind, sandwall.parsePolicy, sandwall.checkPath,
        sandwall.renderPolicy, sandwall.resolve,
        sandwall.Resolved
+
+const embeddedDenyShimPath {.strdefine.}: string = ""
+  ## Build-time path to the compiled deny shim (config.nims builds it
+  ## and bakes it in); empty on Windows and when the build was skipped.
+
+const DenyShimOnLinux* = defined(linux) and not defined(android)
+  ## The preload shim is a Linux instrument only: macOS reads the
+  ## Seatbelt log instead, Windows has no preload hook, and Termux
+  ## cannot carry a glibc .so.
+
+const embeddedDenyShim* =
+  when DenyShimOnLinux and embeddedDenyShimPath.len > 0:
+    staticRead(embeddedDenyShimPath)
+  else: ""
+
+proc materializeDenyShim*(dir, content: string): string =
+  ## Write the embedded shim into `dir` under a content-derived name
+  ## (first use only) and return the path, "" when the write fails.
+  ## Same staging discipline as materializeCa: temp plus rename, so a
+  ## concurrent box never sees a torn library, and the hash in the name
+  ## keeps a rotated shim from colliding with the one already on disk.
+  let p = dir / ("denyshim-" & $hash(content) & ".so")
+  if fileExists(p): return p
+  try:
+    createDir(dir)
+    let tmp = p & "." & $getCurrentProcessId() & ".tmp"
+    writeFile(tmp, content)
+    moveFile(tmp, p)
+  except CatchableError:
+    if not fileExists(p): return ""
+  p
+
+proc denyShimFile*(): string =
+  ## Extracted deny shim path for LD_PRELOAD/DYLD_INSERT_LIBRARIES, or
+  ## "" (no injection) off Linux or when nothing was embedded.
+  when DenyShimOnLinux and embeddedDenyShim.len > 0:
+    materializeDenyShim(userDataRoot(), embeddedDenyShim)
+  else: ""
 
 const
   PolicyFile* = ".sandbox"
@@ -81,12 +120,14 @@ type Policy* = seq[Rule]
 proc defaultPolicyText*(): string =
   ## The shipped default policy, held in `threecode/defaults` as one
   ## inspectable literal block per OS: temp dirs and the project dir
-  ## writable, the dev caches and toolchain homes the covered builds
-  ## need, VCS user config readable (git and cargo are *fatal* on an
-  ## unreadable config file), network open on POSIX. `ask /` floors
-  ## the rest of $HOME - token files (~/.npmrc, ~/.cargo/credentials,
-  ## ~/.git-credentials) and the ~/.ssh private keys stay closed, but
-  ## a blocked path offers the ask gate's one-key grant instead of a
+  ## writable, ~/.cache writable, VCS user config and the system
+  ## binary dirs readable (git is *fatal* on an unreadable config
+  ## file, the file tools need the shells), only ~/.ssh/config and
+  ## ~/.ssh/known_hosts open under ~/.ssh. `ask /` floors everything
+  ## else, toolchain caches and binaries included: token files
+  ## (~/.npmrc, ~/.cargo/credentials, ~/.git-credentials) and the
+  ## ~/.ssh private keys, default-named or not, stay closed, but a
+  ## blocked path offers the ask gate's one-key grant instead of a
   ## silent denial. Windows ships no
   ## VCS config rules: streamexec seeds the bash child's redirected
   ## HOME with a gitconfig copy instead, because the child runs as a
@@ -324,15 +365,22 @@ proc cfgString(s: string): string =
   ## back as "C" (seen on beck).
   "\"" & s.replace("\\", "\\\\").replace("\"", "\\\"") & "\""
 
-proc writeWallConf*(dir, port, sockPath: string): string =
-    ## Write the internal `[wall]` config file (`port`, `sock`) the
-    ## sandbox parent hands to its `sandbox restrict` / `wall connect`
-    ## children instead of environment handoffs. Lives in the
-    ## bash launch's temp dir, which the fenced child can read.
+proc writeWallConf*(dir, port, sockPath: string; denyDir = ""): string =
+    ## Write the internal config file (`[wall]` with `port`/`sock`,
+    ## `[deny]` with the deny shim's log directory) the sandbox parent
+    ## hands to its `sandbox restrict` / `wall connect` children instead
+    ## of environment handoffs. Lives in the bash launch's temp dir,
+    ## which the fenced child can read. No 3code environment variable
+    ## crosses into the child: the box reads `[deny] dir` from this
+    ## file and the shim derives its log from its own loaded path.
     let path = dir / "wall.conf"
-    var text = "[wall]\nport = " & port & "\n"
-    if sockPath.len > 0:
-      text.add "sock = " & sockPath.cfgString & "\n"
+    var text = ""
+    if port.len > 0 or sockPath.len > 0:
+      text.add "[wall]\nport = " & port & "\n"
+      if sockPath.len > 0:
+        text.add "sock = " & sockPath.cfgString & "\n"
+    if denyDir.len > 0:
+      text.add "[deny]\ndir = " & denyDir.cfgString & "\n"
     writeFile(path, text)
     path
 
@@ -1134,32 +1182,155 @@ proc pathLike(s: string): bool =
   ## The bare `.` and `..` spellings count: `ls` in a fenced cwd fails
   ## with "cannot open directory '.': Permission denied", and under the
   ## `ask /` default floor the cwd itself is the ask-covered target.
+  ## Backslash paths (`C:\...`, `vault\k.txt`) count so native Windows
+  ## tools match alongside POSIX ones.
   (s.len > 1 and (s[0] == '/' or s[0] == '~' or s[0] == '.' or
-    '/' in s)) or s == "." or s == ".."
+    '/' in s or '\\' in s)) or s == "." or s == ".."
+
+const denialPhrases =
+  ["permission denied", "operation not permitted", "access is denied",
+   "read-only file system"]
 
 proc denialShaped*(s: string): bool =
   ## Whether `s` contains a line shaped like a sandbox denial. The
-  ## fenced child prints three shapes across the backends: POSIX
-  ## EACCES/EPERM ("Permission denied", "Operation not permitted") and
-  ## the Windows ACL denial ("Access is denied", cmd.exe and native
-  ## tools; the msys bash maps the same error to "Permission denied").
-  ## Used by the bash ask gate, the ask-path scraper, and the deny-hint
-  ## appenders so they all agree on what a denial looks like.
-  "Permission denied" in s or "Operation not permitted" in s or
-    "Access is denied" in s
+  ## fenced child prints these shapes across the backends and runtimes:
+  ## POSIX EACCES/EPERM/EROFS ("Permission denied", "Operation not
+  ## permitted", "Read-only file system" - Go and Node spell the
+  ## errno, Java prints AccessDeniedException), and the Windows ACL
+  ## denial ("Access is denied", cmd.exe and native tools; the msys
+  ## bash maps the same error to "Permission denied"). Case-insensitive
+  ## because every runtime capitalizes differently. Used by the bash
+  ## ask gate, the ask-path scraper, and the deny-hint appenders so
+  ## they all agree on what a denial looks like.
+  let lo = s.toLowerAscii
+  for phrase in denialPhrases:
+    if phrase in lo: return true
+  "eacces" in lo or "eperm" in lo or "accessdeniedexception" in lo
 
-const denialPhrases =
-  ["Permission denied", "Operation not permitted", "Access is denied"]
+const ShimDenyMarker* = "3code sandbox deny: "
+  ## One canonical line per sandboxed path denial, appended by the deny
+  ## shim (sandbox_denyshim.c) to `<denyDir>/deny.log` (Linux), or
+  ## parsed by the parent from the Seatbelt unified log (macOS):
+  ## `<marker><W|X|R|M> <call> <path>: <errstr>`. The shim's
+  ## per-process cap closes with a `further reports suppressed` line.
+  ## Legacy shim lines carry no operation letter and default to a read.
+
+type
+  DenyOpKind* = enum
+    doMeta, doRead, doWrite, doExec
+
+  DenyEvent* = object
+    op*: DenyOpKind
+    call*: string
+    path*: string
+    err*: string
+
+  AskVerdictKind* = enum
+    avNone, avAsk, avOptionalNotice
+
+  AskVerdict* = object
+    kind*: AskVerdictKind
+    path*: string
+    hardDenied*: bool
+      ## True when a real denial hit a hard-deny or readonly rule: no
+      ## ask can redeem it, and the SandboxDenyHint should still point
+      ## at the policy.
+
+proc parseShimDenyLine*(line: string): tuple[ok: bool, ev: DenyEvent] =
+  ## Parse a deny shim line. Current shape:
+  ## `<marker><W|X|R|M> <call> <path>: <err>`; the legacy shape
+  ## `<marker><call> <path>: <err>` (no operation letter) reads as a
+  ## read. The path runs to the last `": "`, so paths with spaces and
+  ## colons survive. The cap's suppression line and anything else under
+  ## the marker is not an event.
+  if not line.startsWith(ShimDenyMarker): return
+  var rest = line[ShimDenyMarker.len ..^ 1].strip(leading = false)
+  if rest.startsWith("further reports suppressed"): return
+  var ev: DenyEvent
+  if rest.len > 2 and rest[1] == ' ' and rest[0] in {'W', 'X', 'R', 'M'}:
+    ev.op = case rest[0]
+      of 'W': doWrite
+      of 'X': doExec
+      of 'R': doRead
+      else: doMeta
+    rest = rest[2 ..^ 1]
+  else:
+    ev.op = doRead
+  let sp = rest.find(' ')
+  if sp < 1: return
+  ev.call = rest[0 ..< sp]
+  let tail = rest[sp + 1 ..^ 1]
+  let ci = tail.rfind(": ")
+  if ci <= 0: return
+  ev.path = tail[0 ..< ci]
+  if ev.path.len == 0 or ev.path[^1] == ':': return
+  ev.err = tail[ci + 2 ..^ 1]
+  (true, ev)
+
+proc shimDenyPath*(line: string): string =
+  ## The denied path in a shim marker line, "" when the line is not an
+  ## event. Shape: <marker><op> <call> <path>: <errstr>.
+  let (ok, ev) = parseShimDenyLine(line)
+  if ok: ev.path else: ""
+
+proc shimDenialPresent*(s: string): bool =
+  ## Whether `s` carries at least one shim marker line.
+  ShimDenyMarker in s
+
+proc denialDetected*(s: string): bool =
+  ## The ask gate's smell test: a shim marker line, or wording shaped
+  ## like a denial. The phrase shapes matter on every platform: Windows
+  ## and macOS have no shim line in the output, and on Linux a static
+  ## binary the preload cannot interpose prints only strerror text.
+  shimDenialPresent(s) or denialShaped(s)
+
+proc parseSeatbeltDenyLine*(line: string): tuple[ok: bool, ev: DenyEvent] =
+  ## Parse a macOS Seatbelt denial from `log show --style compact`
+  ## output: `... Sandbox: cat(123) deny(1) file-read-data /path`.
+  ## Operations outside the file and exec families (mach-lookup,
+  ## sysctl-read, network-*) are not path asks, and the system paths
+  ## SIP and the OS itself probe constantly are noise on every macOS
+  ## run.
+  let at = line.find("Sandbox: ")
+  if at < 0: return
+  var rest = line[at + "Sandbox: ".len ..^ 1]
+  let d = rest.find("deny(")
+  if d < 0: return
+  rest = rest[d + "deny(".len ..^ 1]
+  let close = rest.find(')')
+  if close < 0: return
+  for c in rest[0 ..< close]:
+    if c notin Digits: return
+  rest = rest[close + 1 ..^ 1].strip()
+  if rest.len == 0: return
+  let sp = rest.find(' ')
+  let op = if sp < 0: rest else: rest[0 ..< sp]
+  var path = if sp < 0: "" else: rest[sp + 1 ..^ 1].strip()
+  var ev: DenyEvent
+  if op.startsWith("file-write"): ev.op = doWrite
+  elif op.startsWith("process-exec"): ev.op = doExec
+  elif op == "file-read-metadata" or op == "file-read-xattr":
+    ev.op = doMeta
+  elif op.startsWith("file-read"): ev.op = doRead
+  else: return
+  ev.call = op
+  ev.path = path
+  if path.len == 0 or path[0] != '/': return
+  for noise in ["/System/", "/Library/Preferences/", "/private/var/db/", "/dev/"]:
+    if path.startsWith(noise): return
+  ev.err = "Operation not permitted"
+  (true, ev)
 
 proc pathBeforePhrase(line, phrase: string): string =
   ## The denied path an error line names, extracted by anchoring on the
   ## denial phrase and taking what sits directly before it, quote-aware
-  ## (`prog: cannot touch '/a b/x': Permission denied`). Anchoring is
+  ## (`prog: cannot touch '/a b/x': Permission denied`); the phrase
+  ## matches case-insensitively. Anchoring is
   ## what keeps reporter prefixes out: a bash wrapper line like
   ## `cmd.sh: line 4: /x: Permission denied` also contains earlier
   ## path-shaped tokens (the wrapper's own path) that a whole-line scan
   ## would rank first even though they are not what was denied.
-  let idx = line.find(phrase)
+  let idx = line.toLowerAscii.find(phrase)
   if idx <= 0: return ""
   var s = strip(line[0 ..< idx])
   while s.len > 0 and s[^1] in {':', ' ', '\t'}:
@@ -1175,13 +1346,18 @@ proc pathBeforePhrase(line, phrase: string): string =
 
 proc deniedAskPath*(cmd, rawOut: string): string =
   ## The path whose sandbox denial failed a bash command, when that path
-  ## is ask-covered. The parsed mutation target (shell.bashMutationPath)
-  ## wins: it is static and quote-aware. Otherwise error lines are
+  ## is ask-covered. Structured shim marker lines win first wherever
+  ## present; next is the parsed mutation target (shell.bashMutationPath,
+  ## static and quote-aware). Otherwise error lines are
   ## scraped for path-shaped tokens (`touch: cannot touch '/x':
   ## Permission denied`, `tee: /x: Permission denied`, `sh: 1: cannot
   ## create /x: Permission denied`, plus the Windows `Access is denied`
-  ## shape). "" when nothing ask-covered turns
-  ## up, which includes every hard-deny denial.
+  ## shape), on every platform: Windows has no shim and a static
+  ## Linux binary escapes the preload. "" when nothing ask-covered
+  ## turns up, which includes every hard-deny denial.
+  for line in rawOut.splitLines():
+    let t = shimDenyPath(line)
+    if t.len > 0 and pathLike(t) and askCoveredPath(t): return t
   let mut = bashMutationPath(cmd)
   if mut.len > 0 and askCoveredPath(mut): return mut
   # Phrase-anchored extraction first: the token before the denial
@@ -1217,6 +1393,159 @@ proc deniedAskPath*(cmd, rawOut: string): string =
       if not pathLike(t): continue
       if askCoveredPath(t): return t
   ""
+
+const noStrerrorPrefixes =
+  ["cannot open: ", "cannot open file: ", "failed to open: ", "unable to open: "]
+    ## Failure prefixes that name the path without a strerror (Nim's
+    ## readFile raises "cannot open: <path> [IOError]"), matched
+    ## case-insensitively.
+
+proc cleanPathToken*(t: string): string =
+  ## A path token scraped from an error line: the Nim `[IOError]`
+  ## suffix, wrapping quotes and trailing separators removed. The
+  ## token may contain spaces (an unquoted path), so the caller takes
+  ## the whole remainder of the line.
+  var t = t.strip
+  let br = t.find('[')
+  if br > 0: t = t[0 ..< br].strip
+  if t.len >= 2 and t[0] in {'\'', '"'} and t[^1] == t[0]:
+    t = t[1 ..< ^1]
+  while t.len > 1 and t[^1] in {':', ','}:
+    t.setLen(t.len - 1)
+  t
+
+proc extractNoStrerrorAskPath*(rawOut: string): string =
+  ## The ask-covered path behind a strerror-less open failure (Nim's
+  ## `cannot open: <path> [IOError]`), for the platforms and binaries
+  ## where no shim ran (Windows, static executables). The parent checks
+  ## from outside the fence that the path really exists: a missing
+  ## file is a genuine ENOENT the ask gate must not redeem.
+  for line in rawOut.splitLines():
+    let lo = line.toLowerAscii
+    for pfx in noStrerrorPrefixes:
+      let i = lo.find(pfx)
+      if i < 0: continue
+      var p = cleanPathToken(line[i + pfx.len ..^ 1])
+      if p.len == 0 or not pathLike(p): continue
+      if not askCoveredPath(p): continue
+      let resolved = resolveRawPath(p)
+      if resolved.len > 0 and (fileExists(resolved) or dirExists(resolved)):
+        return p
+  ""
+
+proc pathMentionedIn*(path, text: string): bool =
+  ## Whether `text` (command or output) names `path` in any of its
+  ## spellings: as given, canonical, display-contracted (`./x`,
+  ## `~/y`), or relative to the cwd.
+  if path.len == 0 or text.len == 0: return false
+  if path in text: return true
+  let r = resolveRawPath(path)
+  if r.len == 0: return false
+  if r in text: return true
+  let d = askPathDisplay(path)
+  if d.len > 0 and d in text: return true
+  let cwd = getCurrentDir()
+  if r.startsWith(cwd & DirSep) and r[cwd.len + 1 ..^ 1] in text:
+    return true
+  false
+
+proc pathExistsOnHost*(path: string): bool =
+  ## Whether `path` exists as seen from the unsandboxed parent. A
+  ## read or metadata probe of something that does not exist is a
+  ## phantom (Seatbelt logs the OS's own misses), not an ask.
+  let r = resolveRawPath(path)
+  r.len > 0 and (fileExists(r) or dirExists(r))
+
+proc hardDeniedEvent*(e: DenyEvent): bool =
+  ## Whether `e` hit a rule no grant can lift: a write or exec on a
+  ## hard-deny or read-only path, a read on a hard-deny path.
+  if e.op == doMeta: return false
+  let r = resolveRawPath(e.path)
+  if r.len == 0: return false
+  let access = canonicalRules(current).checkPath(r)
+  access == akDeny or (access == akReadOnly and e.op in {doWrite, doExec})
+
+const opRank: array[DenyOpKind, int] = [0, 1, 2, 2]
+  ## Within one tier a write/exec outranks a read, which outranks a
+  ## metadata probe.
+
+proc detectAskNecessity*(cmd, rawOut: string; code: int;
+    events: openArray[DenyEvent]; semanticExit = false): AskVerdict =
+  ## Whether a finished sandboxed bash command needs the user's ask
+  ## to proceed, and for which path. Structured deny events (the shim's
+  ## log, Seatbelt's log) are ranked into tiers by how well the command
+  ## corroborates them:
+  ## 1. the path appears in the output (a stderr line named it);
+  ## 2. the path appears in the command, or is its parsed mutation
+  ##    target;
+  ## 3. a write or exec was denied (the command could not have been
+  ##    trying to do nothing);
+  ## 4. a read of an existing ask-covered file, uncorroborated.
+  ## Phantom probes of nonexistent paths are dropped first, and a
+  ## denial that hit a hard rule instead of an ask is reported as
+  ## `hardDenied` for the policy hint.
+  ##
+  ## A failing command asks for its best tier. A successful one (exit
+  ## 0, or a failure the caller classified as semantic, like ripgrep's
+  ## no-match) only asks when the denial is visible (tiers 1 and 2, or
+  ## denial wording); an uncorroborated read becomes a non-blocking
+  ## `avOptionalNotice`, never a prompt. With no events, denial wording
+  ## and strerror-less open failures are scraped as a fallback.
+  if not active or not sandboxEnabled: return
+  var hardDenied = false
+  var askEvents: seq[DenyEvent]
+  for e in events:
+    if e.path.len == 0: continue
+    # Device nodes are the fence's own business (a shell probing
+    # /dev/tty is not a path the user could meaningfully grant).
+    if e.path.startsWith("/dev/"): continue
+    if e.op in {doMeta, doRead} and not pathExistsOnHost(e.path): continue
+    if askCoveredPath(e.path):
+      askEvents.add e
+    elif hardDeniedEvent(e) and
+        (code != 0 or pathMentionedIn(e.path, rawOut) or
+         pathMentionedIn(e.path, cmd)):
+      hardDenied = true
+
+  var best: array[1 .. 4, DenyEvent]
+  var hasTier: array[1 .. 4, bool]
+  let mut = bashMutationPath(cmd)
+  for e in askEvents:
+    let tier = if pathMentionedIn(e.path, rawOut): 1
+      elif pathMentionedIn(e.path, cmd) or
+           (mut.len > 0 and resolveRawPath(mut) == resolveRawPath(e.path)): 2
+      elif e.op in {doWrite, doExec}: 3
+      elif e.op == doRead: 4
+      else: 0
+    if tier == 0: continue
+    if not hasTier[tier] or opRank[e.op] >= opRank[best[tier].op]:
+      best[tier] = e
+      hasTier[tier] = true
+
+  template askPath(e: DenyEvent): AskVerdict =
+    AskVerdict(kind: avAsk, path: e.path, hardDenied: hardDenied)
+
+  if code == 0 or semanticExit:
+    if hasTier[1]: return askPath(best[1])
+    if hasTier[2]: return askPath(best[2])
+    if denialShaped(rawOut):
+      let p = deniedAskPath(cmd, rawOut)
+      if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
+      hardDenied = true
+    if hasTier[4]:
+      return AskVerdict(kind: avOptionalNotice, path: best[4].path,
+                        hardDenied: hardDenied)
+    return AskVerdict(hardDenied: hardDenied)
+
+  for tier in 1 .. 4:
+    if hasTier[tier]: return askPath(best[tier])
+  if denialShaped(rawOut):
+    let p = deniedAskPath(cmd, rawOut)
+    if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
+    return AskVerdict(hardDenied: true)
+  let p = extractNoStrerrorAskPath(rawOut)
+  if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
+  AskVerdict(hardDenied: hardDenied)
 
 proc grantAskAccess*(target: string; access: AccessKind): bool =
   ## Persist `<verb> <target>` into the active policy file and reload, so
