@@ -400,8 +400,9 @@ proc parseV4APatch*(text: string): seq[V4AOp] =
       inc i
 
 proc runActionStreaming*(act: Action, cache: ReadCache = nil,
-    onLine: proc(line: string) = nil, vision = false, visionDir = ""):
-    tuple[output: string, code: int, diff: string]
+    onLine: proc(line: string) = nil, vision = false, visionDir = "",
+    denyEvents: ptr seq[sandbox.DenyEvent] = nil,
+    unclippedOut: ptr string = nil): tuple[output: string, code: int, diff: string]
 
 proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
     visionDir = ""): tuple[output: string, code: int, diff: string] =
@@ -772,49 +773,18 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
   of akError:
     return (act.body, 1, "")
 
-proc semanticExitNote*(cmd: string, code: int, body: string): string =
-  ## Non-error interpretation of exit codes that weak models read as
-  ## failures and panic-retry. grep/find/diff/test exit 1 on "no match" /
-  ## "condition false" / "files differ" by POSIX design; `test`/`[` exit 1
-  ## means the tested condition is false. Returning a one-line verdict
-  ## (zcode-style) keeps the model from re-running the same command or
-  ## switching strategies over a successful lookup. Empty for codes we
-  ## can't interpret — the raw failure path is untouched.
-  if code != 1: return ""
-  let first = cmd.strip.splitLines[0].strip
-  # Shell pipelines report the LAST command's status, so qualify on the
-  # final segment after the last pipe/&&/|| — that's whose exit 1 this is.
-  var seg = first
-  for sep in ["|", "&&", ";"]:
-    let i = seg.rfind(sep)
-    if i >= 0: seg = seg[i + sep.len ..^ 1].strip
-  let words = seg.split(Whitespace)
-  if words.len == 0: return ""
-  # Strip a leading sudo/env/nohup prefix to find the real program.
-  var wi = 0
-  while wi < words.len and words[wi] in ["sudo", "env", "nohup"]: inc wi
-  if wi >= words.len: return ""
-  let pw = words[wi].split("/")[^1]
-  case pw
-  of "grep", "egrep", "fgrep", "rg":
-    if body.strip.len == 0:
-      "[exit 1: no matches — this is a normal grep/rg result, not an error]"
-    else:
-      "[exit 1: matches found but a pattern/test in the command failed]"
-  of "find":
-    "[exit 1: some traversed directories were inaccessible; results above are what was reachable]"
-  of "diff":
-    "[exit 1: files differ — that is diff's success signal, not an error]"
-  of "test", "[", "[[":
-    "[exit 1: condition is false]"
-  else:
-    ""
+export shell.semanticExitNote
 
 proc runActionStreaming*(act: Action, cache: ReadCache = nil,
-    onLine: proc(line: string) = nil, vision = false, visionDir = ""):
-    tuple[output: string, code: int, diff: string] =
+    onLine: proc(line: string) = nil, vision = false, visionDir = "",
+    denyEvents: ptr seq[sandbox.DenyEvent] = nil,
+    unclippedOut: ptr string = nil): tuple[output: string, code: int, diff: string] =
   ## Like `runAction` but streams bash stdout line-by-line via `onLine`.
   ## Non-bash actions delegate to `runAction` (no streaming needed).
+  ## `denyEvents` receives the structured sandbox denials of the run
+  ## and `unclippedOut` the raw, unclipped output: both feed the ask
+  ## gate in the turn loop, which needs more than the clipped,
+  ## post-processed `output`.
   if act.kind != akBash:
     return runAction(act, cache, vision, visionDir)
   let cmd = act.body.strip
@@ -829,7 +799,8 @@ proc runActionStreaming*(act: Action, cache: ReadCache = nil,
     else: ""
   let beforeExists = mutPath != "" and mutPath != "." and
                        fileExists(resolvePath(mutPath))
-  let (rawOut, code, cap) = runStreamingBash(act, cache, onLine)
+  let (rawOut, code, cap) = runStreamingBash(act, cache, onLine,
+                                            denyEvents, unclippedOut)
   # Cache early-return paths: runStreamingBash returns the error body
   # directly with code != 0 (or 0 for unchanged-read). Detect and
   # short-circuit.

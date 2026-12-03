@@ -276,3 +276,185 @@ suite "ask answers never ride the draft":
     for notAns in ["", "hello", ":a ./x", ":sandbox allow ./x",
                    ":model", "explain :a"]:
       check not isAskAnswerLine(notAns)
+
+suite "shim deny line":
+  test "operation letter, call, path and error parse":
+    let (ok, ev) = sandbox.parseShimDenyLine(
+      "3code sandbox deny: W openat /home/u/a b/c.txt: Permission denied")
+    check ok
+    check ev.op == doWrite
+    check ev.call == "openat"
+    check ev.path == "/home/u/a b/c.txt"
+    check ev.err == "Permission denied"
+    let (okX, ex) = sandbox.parseShimDenyLine(
+      "3code sandbox deny: X execve /bin/tool: Operation not permitted")
+    check okX and ex.op == doExec and ex.path == "/bin/tool"
+    let (okM, em) = sandbox.parseShimDenyLine(
+      "3code sandbox deny: M stat /etc/shadow: Permission denied")
+    check okM and em.op == doMeta
+    check sandbox.shimDenyPath(
+      "3code sandbox deny: R fopen /x:y/zed: Read-only file system") == "/x:y/zed"
+
+  test "legacy line without the letter reads as a read":
+    let (ok, ev) = sandbox.parseShimDenyLine(
+      "3code sandbox deny: fopen /home/u/.ssh/id_ed25519: Permission denied")
+    check ok
+    check ev.op == doRead
+    check ev.call == "fopen"
+
+  test "suppression line and junk under the marker are not events":
+    check not sandbox.parseShimDenyLine(
+      "3code sandbox deny: further reports suppressed")[0]
+    check not sandbox.parseShimDenyLine("3code sandbox deny: ")[0]
+    check not sandbox.parseShimDenyLine("cat: /x: Permission denied")[0]
+    check not sandbox.parseShimDenyLine("3code sandbox deny: R open : x")[0]
+
+suite "seatbelt deny line":
+  const compactPrefix =
+    "2025-05-01 10:00:00.123 Df cat[100:200] [com.apple.security: Sandbox] "
+
+  test "file and exec operations map to kinds":
+    let (r, er) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: cat(100) deny(1) file-read-data /Users/u/p/vault/k.txt")
+    check r and er.op == doRead and er.path == "/Users/u/p/vault/k.txt"
+    let (w, ew) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: sh(1) deny(2) file-write-create /Users/u/p/vault/o.txt")
+    check w and ew.op == doWrite
+    let (x, ex) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: bash(1) deny(1) process-exec /Users/u/p/tool")
+    check x and ex.op == doExec
+    let (m, em) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: cat(1) deny(1) file-read-metadata /Users/u/p/vault")
+    check m and em.op == doMeta
+
+  test "non-file operations and system noise are ignored":
+    check not sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: x(1) deny(1) mach-lookup com.apple.xpc")[0]
+    check not sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: x(1) deny(1) sysctl-read kern.boottime")[0]
+    check not sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: x(1) deny(1) file-read-data /System/Library/foo")[0]
+    check not sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: x(1) deny(1) file-read-data /private/var/db/x")[0]
+    check not sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: x(1) deny(1) file-read-data relative/x")[0]
+    check not sandbox.parseSeatbeltDenyLine("nothing here")[0]
+
+suite "ask necessity":
+  test "case-insensitive denial shapes":
+    for s in ["open /x: permission denied", "EACCES: permission denied, open '/x'",
+              "java.nio.file.AccessDeniedException: /x",
+              "mv: /x: Read-only file system", "cat: /x: Operation Not Permitted",
+              "EPERM: operation not permitted"]:
+      check sandbox.denialShaped(s)
+    check not sandbox.denialShaped("rg: no matches")
+    check sandbox.denialDetected("3code sandbox deny: R open /x: x")
+
+  test "successful run with an uncorroborated read is a notice, not a prompt":
+    let (base, proj) = newFixture("notice")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let v = sandbox.detectAskNecessity("echo hi", "hi\n", 0,
+        @[sandbox.DenyEvent(op: doRead, call: "fopen",
+                           path: proj / "vault" / "k.txt")])
+      check v.kind == avOptionalNotice
+      check v.path == proj / "vault" / "k.txt"
+      check not v.hardDenied
+
+  test "successful run with a probe of a missing file asks nothing":
+    let (base, proj) = newFixture("phantom")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let v = sandbox.detectAskNecessity("echo hi", "hi\n", 0,
+        @[sandbox.DenyEvent(op: doRead, call: "stat",
+                           path: proj / "vault" / "missing.txt")])
+      check v.kind == avNone
+
+  test "successful piped denial asks when the command names the path":
+    let (base, proj) = newFixture("piped")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let ev = sandbox.DenyEvent(op: doRead, call: "open",
+                                 path: proj / "vault" / "k.txt")
+      let v = sandbox.detectAskNecessity("cat vault/k.txt | wc -l", "0\n", 0, @[ev])
+      check v.kind == avAsk
+      check v.path == ev.path
+      # named in the output: tier one
+      let v2 = sandbox.detectAskNecessity("sh -c x",
+        "cat: ./vault/k.txt: Permission denied\n", 0, @[ev])
+      check v2.kind == avAsk
+      check v2.path == ev.path
+
+  test "semantic exit with a startup probe does not ask":
+    let (base, proj) = newFixture("semantic")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let v = sandbox.detectAskNecessity("rg foo", "", 1,
+        @[sandbox.DenyEvent(op: doRead, call: "stat",
+                           path: proj / "vault" / "k.txt")],
+        semanticExit = true)
+      check v.kind in {avOptionalNotice, avNone}
+      check v.kind != avAsk
+
+  test "startup probe then a failing read: the mentioned target wins":
+    let (base, proj) = newFixture("probe")
+    defer: removeDir(base)
+    withPolicy(proj):
+      writeFile(proj / "vault" / "t.txt", "t")
+      let v = sandbox.detectAskNecessity("nim r t.nim",
+        "cannot open: ./vault/t.txt\n", 1,
+        @[sandbox.DenyEvent(op: doRead, call: "stat",
+                           path: proj / "vault" / "k.txt"),
+          sandbox.DenyEvent(op: doRead, call: "fopen",
+                           path: proj / "vault" / "t.txt")])
+      check v.kind == avAsk
+      check v.path == proj / "vault" / "t.txt"
+
+  test "structured read beats the parsed redirect target":
+    let (base, proj) = newFixture("redirect")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let ev = sandbox.DenyEvent(op: doRead, call: "open",
+                                 path: proj / "vault" / "k.txt")
+      let v = sandbox.detectAskNecessity("cat vault/k.txt > vault/out.txt", "", 1, @[ev])
+      check v.kind == avAsk
+      check v.path == ev.path
+
+  test "uncorroborated metadata probe alone asks nothing":
+    let (base, proj) = newFixture("meta")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let v = sandbox.detectAskNecessity("ls", "", 1,
+        @[sandbox.DenyEvent(op: doMeta, call: "statx", path: proj / "vault")])
+      check v.kind == avNone
+      check not v.hardDenied
+
+  test "hard deny is reported, not asked":
+    let (base, proj) = newFixture("hard")
+    defer: removeDir(base)
+    withPolicy(proj):
+      writeFile(proj / "locked" / "f.txt", "f")
+      let v = sandbox.detectAskNecessity("echo x > locked/out.txt", "", 1,
+        @[sandbox.DenyEvent(op: doWrite, call: "openat",
+                           path: proj / "locked" / "out.txt")])
+      check v.kind == avNone
+      check v.hardDenied
+
+  test "strerror-less open failure needs a path that exists":
+    let (base, proj) = newFixture("nostr")
+    defer: removeDir(base)
+    withPolicy(proj):
+      check sandbox.extractNoStrerrorAskPath(
+        "cannot open: ./vault/k.txt [IOError]\n") == "./vault/k.txt"
+      check sandbox.extractNoStrerrorAskPath(
+        "cannot open: ./vault/missing.txt [IOError]\n") == ""
+      check sandbox.extractNoStrerrorAskPath(
+        "Failed to open: '" & proj / "vault" / "k.txt" & "'\n") ==
+        proj / "vault" / "k.txt"
+      let v = sandbox.detectAskNecessity("nim r t.nim",
+        "cannot open: ./vault/k.txt [IOError]\n", 1, @[])
+      check v.kind == avAsk
+      check v.path == "./vault/k.txt"
+      let none = sandbox.detectAskNecessity("nim r t.nim",
+        "cannot open: ./vault/missing.txt [IOError]\n", 1, @[])
+      check none.kind == avNone

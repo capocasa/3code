@@ -593,12 +593,16 @@ when defined(linux):
 proc boxRestrict(args: seq[string]): int =
   ## Parse the `box restrict` args and confine-then-exec. Returns the
   ## process exit code.
+  when defined(linux) and not defined(android):
+    var shimInject = ""
+      ## The LD_PRELOAD path staged for this run (denyDir/shim.so), ""
+      ## when the parent asked for no shim.
   let (a, err) = parseBoxArgs(args)
   if err.len > 0:
     stderr.writeLine(usage)
     stderr.writeLine("\nError: " & err)
     return 2
-  let (writable, readOnly, denied, maskRo, fence) = resolvePolicy(a)
+  var (writable, readOnly, denied, maskRo, fence) = resolvePolicy(a)
   if writable.len == 0 and a.policies.len == 0:
     stderr.writeLine(usage)
     stderr.writeLine("\nError: no writable paths given")
@@ -619,6 +623,46 @@ proc boxRestrict(args: seq[string]): int =
   # the in-process caller fills the same store directly. Standalone box
   # with host rules but no wall config fences with no egress at all -
   # correct fail-closed behaviour.
+  # Extract the deny shim before restrict(): the extraction writes into
+  # the user data dir, which the fence may deny reading, let alone
+  # writing. "" (off Linux, failed extraction, nothing embedded) means
+  # no injection and detection degrades to whatever the child itself
+  # prints. The shim is only injected when the parent asked for it
+  # with a `[deny] dir` in the config (the directory the shim logs
+  # into, derived from its own loaded path); a standalone `sandbox
+  # restrict` runs clean.
+  when defined(linux) and not defined(android):
+    let denyDir = runtime.get("deny_dir")
+    var shimLink = ""
+    if denyDir.len > 0 and dirExists(denyDir):
+      let denyShim = sandbox.denyShimFile()
+      # The parent read-only fs may mask the shim's own home, or the
+      # user data dir may itself be unwritable: then place a copy next
+      # to the log inside denyDir (readable/executable). Otherwise a
+      # symlink keeps one copy on disk and the original stays readable.
+      var shimMasked = false
+      if denyShim.len > 0:
+        for d in denied:
+          if isPathUnder(denyShim, d):
+            shimMasked = true
+            break
+      if denyShim.len > 0 or sandbox.embeddedDenyShim.len > 0:
+        shimLink = denyDir / "shim.so"
+        try:
+          if fileExists(shimLink) or symlinkExists(shimLink): removeFile(shimLink)
+          if denyShim.len == 0:
+            writeFile(shimLink, sandbox.embeddedDenyShim)
+            setFilePermissions(shimLink, {fpUserRead, fpUserExec})
+          elif shimMasked:
+            copyFile(denyShim, shimLink)
+            setFilePermissions(shimLink, {fpUserRead, fpUserExec})
+          else:
+            createSymlink(denyShim, shimLink)
+            readOnly.add denyShim
+          writable.add denyDir
+        except CatchableError:
+          shimLink = ""
+    shimInject = shimLink
   let wallPort = try: uint16(parseInt(runtime.get("wall_port")))
                  except ValueError: 0'u16
   let wallSock = runtime.get("wall_sock")
@@ -684,6 +728,14 @@ proc boxRestrict(args: seq[string]): int =
     else:
       restrict(writable, read = readOnly, denied = denied,
                fenceNet = fence, proxyPort = wallPort)
+    when defined(linux) and not defined(android):
+      # LD_PRELOAD is the only handoff to the child; the log path is
+      # the shim's own to derive. Append so a host preload survives.
+      if shimInject.len > 0 and (fileExists(shimInject) or
+                                 symlinkExists(shimInject)):
+        let cur = getEnv("LD_PRELOAD")
+        putEnv("LD_PRELOAD",
+          if cur.len > 0: cur & ":" & shimInject else: shimInject)
     try:
       exec(a.cmd)
     except CatchableError as e:

@@ -42,6 +42,29 @@ when defined(staticSsl):
     switch("passL", "-lcrypt32")
     switch("passL", "-ladvapi32")
 
+when defined(linux) and not defined(android):
+  # Sandbox deny shim: a tiny LD_PRELOAD library interposed into the
+  # sandboxed command (see src/threecode/sandbox_denyshim.c). Built at
+  # compile time and embedded via staticRead, following the
+  # embeddedCaCert pattern. staticRead resolves the define relative to
+  # sandbox.nim (src/threecode), hence the ../../ prefix. Linux only:
+  # macOS reads Seatbelt's log instead, Windows has no preload, and an
+  # Android cross-build on x86_64 must not embed a glibc .so.
+  let shimRoot = currentSourcePath().parentDir
+  let shimDir = shimRoot / "build" / "denyshim"
+  let shimFile = "libthreecode_denyshim.so"
+  let shimOut = shimDir / shimFile
+  let shimSrc = shimRoot / "src" / "threecode" / "sandbox_denyshim.c"
+  # Nim's own C compiler choice is not exposed to nimscript; the shim
+  # only needs any C99 compiler, so honor CC like make does. Compile
+  # via a temp name and rename, and skip when up to date: parallel
+  # test builds would otherwise race and truncate the shared output.
+  let ccExe = getEnv("CC", "cc")
+  exec("sh -c 'mkdir -p \"$1\" && if [ ! -f \"$2\" ] || [ \"$3\" -nt \"$2\" ]; then tmp=\"$2.$$\"; \"$4\" -O2 -fPIC -shared -o \"$tmp\" \"$3\" -ldl && mv -f \"$tmp\" \"$2\"; fi' _ " &
+    quoteShell(shimDir) & " " & quoteShell(shimOut) & " " &
+    quoteShell(shimSrc) & " " & quoteShell(ccExe))
+  switch("define", "embeddedDenyShimPath=../../build/denyshim/" & shimFile)
+
 # Plain http is accepted for local/LAN hosts (see util.plainHttpHost);
 # non-local HTTP stays forbidden so keys never cross a public network in
 # cleartext. Historical define name kept for the transport tests.

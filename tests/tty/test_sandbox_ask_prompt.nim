@@ -304,6 +304,75 @@ suite "sandbox ask prompt":
     else:
       skip()
 
+  test "silent read denial triggers the card through the deny log":
+    # `cat vault/k.txt 2>/dev/null` prints nothing and the fenced
+    # stderr carries no phrase to scrape: the only signal is the deny
+    # shim's structured report (Linux) or Seatbelt log (macOS), read by
+    # the parent after the child exits. The card must still appear, and
+    # the grant must carry the retry through.
+    when (defined(linux) and not defined(android)) or defined(macosx):
+      if bashSandboxWorks():
+        let root = newFixture("silent")
+        defer: removeDir(root)
+        writeFile(root / "run" / "vault" / "k.txt", "secret\n")
+        writeConfiguredProvider(root)
+        let tty = startAskSession(root, 20_000)
+        defer: tty.close()
+
+        tty.expect "\u276f"
+        runShellCmd(tty, "cat vault/k.txt 2>/dev/null")
+
+        tty.expectInHistory "Ctrl-1  :a      allow ./vault/k.txt", 30_000
+        tty.answerAsk ":a"
+        tty.expectInHistory "allowed ./vault - retrying", 30_000
+        tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]", 60_000
+        tty.expectInHistory "secret", 30_000
+        check policyLines(root) ==
+          @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
+        tty.expect "\u276f"
+        echo "  PASS: silent read denial asks through the deny log"
+
+      else:
+        skip()
+    else:
+      skip()
+
+  test "two ask paths in one command ask sequentially":
+    # `cat a && cat b` with both files under their own ask rule: the
+    # first denial asks, the grant retries, the retry hits the second
+    # path, asks again, and the second grant completes the original
+    # command - one command, two questions, no model turn between.
+    if bashSandboxWorks():
+      let root = newFixture("twopaths")
+      defer: removeDir(root)
+      createDir(root / "run" / "vault2")
+      writeFile(root / "run" / ".sandbox",
+        "deny /\nallow ./\nask ./vault\nask ./vault2\ndeny ./locked\n")
+      writeFile(root / "run" / "vault" / "k.txt", "one\n")
+      writeFile(root / "run" / "vault2" / "k2.txt", "two\n")
+      writeConfiguredProvider(root)
+      let tty = startAskSession(root, 20_000)
+      defer: tty.close()
+
+      tty.expect "\u276f"
+      runShellCmd(tty, "cat vault/k.txt && cat vault2/k2.txt")
+
+      tty.expectInHistory "Ctrl-1  :a      allow ./vault/k.txt", 30_000
+      tty.answerAsk ":a"
+      tty.expectInHistory "allowed ./vault - retrying", 30_000
+      tty.expectInHistory "Ctrl-1  :a      allow ./vault2/k2.txt", 60_000
+      tty.answerAsk ":a"
+      tty.expectInHistory "allowed ./vault2 - retrying", 30_000
+      tty.expectInHistory "two", 60_000
+      check policyLines(root) ==
+        @["deny /", "allow ./", "deny ./locked", "allow ./vault",
+          "allow ./vault2"]
+      tty.expect "\u276f"
+      echo "  PASS: two ask paths ask sequentially"
+
+    else:
+      skip()
+
   test ":d denies and persists the denial":
     if bashSandboxWorks():
       let root = newFixture("deny")
