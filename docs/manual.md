@@ -534,6 +534,7 @@ The daily keys:
 | Ctrl+R / Ctrl+S | search history as you type |
 | Ctrl+9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; needs a kitty-protocol terminal, see below) |
 | Ctrl+5 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; kitty-protocol terminals) |
+| Ctrl+6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`; kitty-protocol terminals) |
 | Alt+E | edit the input in $VISUAL/$EDITOR |
 | Ctrl+C or Esc | cancel the running request (a typed draft survives and returns prefilled); at the idle prompt clear the input, or cancel when it is empty |
 | Ctrl+D | exit |
@@ -656,7 +657,7 @@ The commands: `cancel`, `clear`, `quit-if-empty`, `home`, `end`, `left`,
 `history-begin`, `history-end`, `set-mark`, `exchange-point-and-mark`,
 `quoted-insert`, `char-search`, `char-search-backward`,
 `delete-horizontal-space`, `tab-insert`, `retry`, `expand-shell`,
-`vi-mode`.
+`show-last`, `vi-mode`.
 
 `retry` is the `:retry` command as a key: it queues the same empty
 submit Enter on an empty prompt produces, so a fresh request goes out
@@ -669,7 +670,10 @@ command remains the spelling that works everywhere. `expand-shell`
 does the same on Ctrl+5: while a bash tool streams it toggles the live
 viewport between its capped 8-line tail and an expanded tail a bit less
 than the terminal height; with a follow (`:show`) running it collapses
-the follow first. Inert when nothing is streaming.
+the follow first. Inert when nothing is streaming. `show-last` does the
+same on Ctrl+6: `:show` as a key, the latest tool call printed in full
+(followed live while it still runs). A draft in the editor goes to history
+first (Up recalls it).
 
 Keys joined by `>` form a chord: pressed in sequence, they run the
 command once. The default `edit-in-editor` binding is exactly that:
@@ -728,20 +732,24 @@ Each conversation event gets a one-character marker or banner icon:
 | `✕` | error, or a tool 3code does not know |
 
 Tool output below the banner is dimmed to keep the model's prose the
-loudest thing on screen. Long output is elided in the middle (`... N lines
-omitted · T7.log ↗`); `:show N` prints the whole capture, `:log` lists
-every tool call of the session. A multiline bash command shows its first
+loudest thing on screen. Long shell output is elided in the middle
+(`... N lines omitted. :s or Ctrl-6 to expand`); `:show N` (alias `:s`)
+prints the whole capture inline, `:log` lists every tool call of the
+session. A multiline bash command shows its first
 line(s) in the banner (`banner_lines` in the config widens that, default
 1) and collapses the rest into a linked `… +N lines · T7.cmd ↗` tail row;
 `:cmd N` prints the whole command, `:cmd N edit` opens it in
 $VISUAL/$EDITOR. While tool call N is still running, the same `:show N`
-(or a ctrl+5 press, rebindable as `expand-shell`) follows its output
-live: the held lines flush into scrollback and every new line lands as
-it arrives; `:unshow` returns to the capped viewport, and the fold pins
-only the banner plus the dump link. ctrl+5 without an active follow
-toggles the running viewport between its capped tail and an expanded
-near-full-terminal tail instead; a second press collapses it.
-The whole elision row is a terminal hyperlink (OSC 8) over a dump of the full output in
+(or a ctrl+6 press, rebindable as `show-last`) follows its output live:
+the held lines flush into scrollback and every new line lands as it
+arrives; `:unshow` returns to the capped viewport, and the fold pins
+only the banner plus the dump link. ctrl+5 (rebindable as `expand-shell`)
+without an active follow toggles the running viewport between its capped
+tail and an expanded near-full-terminal tail instead; a second press
+collapses it. ctrl+6 at idle rides the typed-command path, so the echo
+reads `❯ :show`.
+The read and diff elision rows are terminal hyperlinks (OSC 8) over a
+dump of the full output in
 `$TMPDIR/3code_out_<pid>/T<N>.log(.diff)`, so terminals that support links
 open it in the `file:` handler (e.g. `$VISUAL`) on a click; the visible
 file name keeps the row honest where links are unsupported, and the dumps

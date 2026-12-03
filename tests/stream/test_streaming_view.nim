@@ -12,7 +12,7 @@ suite "streaming view scroll area":
 
     let rows = v.viewportRows()
     check rows[0] == "$ cmd"
-    check "2 lines omitted :show 12 for full" in rows[1]
+    check "2 lines omitted. :s or Ctrl-6 to expand" in rows[1]
     check rows[2].strip == "three"
     check rows[3].strip == "four"
     check "one" notin rows.join("\n")
@@ -24,7 +24,7 @@ suite "streaming view scroll area":
 
     let rows = v.viewportRows()
     check rows[0] == "$ cmd"
-    check "2 lines omitted :show 1234 for full" in rows[1]
+    check "2 lines omitted. :s or Ctrl-6 to expand" in rows[1]
     for i in 3 .. 9:
       check rows[i - 1].strip == "line " & $i
     check "line 1" notin rows.join("\n")
@@ -52,6 +52,6 @@ suite "streaming view scroll area":
     v.addLine(long)
     v.addLine(long)
     let rows = v.viewportRows()
-    check "2 lines omitted :show 7 for full" in rows[1]
+    check "2 lines omitted. :s or Ctrl-6 to expand" in rows[1]
     check rows[2].strip.startsWith("xxx")
     check rows.len == 4

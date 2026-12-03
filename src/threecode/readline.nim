@@ -99,6 +99,10 @@ const ReadlineShortcuts* = {
     # the terminal height. Same kitty-only story as Ctrl9; the app
     # installs the handler.
     "expand-shell": "Ctrl5",
+    # `:show` as a key: the latest tool call expanded inline (followed
+    # live while it still runs). Same kitty-only story; the app installs
+    # the handler.
+    "show-last": "Ctrl6",
     # Sandbox ask answers, armed only while an ask waits (the handlers
     # gate on the ask gate): fire the matching typed command. Distinct
     # keys only on kitty-protocol terminals; legacy terminals fold

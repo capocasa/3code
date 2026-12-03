@@ -2628,6 +2628,57 @@ proc editBufferInExternalEditor(ed: var minline.LineEditor) =
     ed.line.position = text.len
   minline.fullRedraw(ed)
 
+proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
+  ## Hand the editor's line to the controller as an idle submit, exactly
+  ## as Enter does: recorded in history, pushed as a line event with its
+  ## row count, the input thread parked until the controller drains it.
+  ## Input-thread context (the editor's own submit hook, `show-last`).
+  {.cast(gcsafe).}:
+    # Record before the push: once the event is visible the controller's
+    # echo commit may clear the editor concurrently with readLineWith's
+    # own later historyAdd. The later add dedupes (same text) or no-ops
+    # (the buffer is clear by then), so this never double-records.
+    ed.historyAdd()
+    let rows = minline.totalRows(ed.line.text, ed.promptW,
+                                 ed.contPromptW, max(2, ed.width))
+    pushInputEvent(InputEvent(kind: ieLine, text: ed.line.text,
+                               echoRows: rows))
+    ed.line.position = ed.line.text.len
+    # Park the input thread so keystrokes don't append to the uncleared
+    # editor before the controller drains this event.
+    inputIdleLinePending.store(true, moRelease)
+    # A command can block on the sandbox ask gate (an idle `:!`), and the
+    # answer is a submitted `:a`/`:d`: the buffer must be empty the
+    # moment typing resumes, or the answer lands appended to the command
+    # text and never matches. Drop only the text: the row model stays for
+    # the controller's echo commit walk-up over the rows the terminal
+    # still shows.
+    if startsWithCommandPrefix(ed.line.text):
+      ed.line.text = ""
+      ed.line.position = 0
+
+proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
+  ## Ctrl+6: `:show` as a key. Mid-turn the command hook runs it inline
+  ## (the running call is followed live), at idle the command rides the
+  ## typed-line path, so the echo names what ran. A draft in the editor
+  ## goes to history first (Up recalls it): the submit clears the editor
+  ## either way, and a stashed prefill would only resurface at the next
+  ## prompt reset.
+  {.cast(gcsafe).}:
+    if ed.line.text.len > 0:
+      ed.historyAdd()
+      ed.clearLine()
+      # Repaint the emptied rows now: the commit that follows walks up
+      # over what the terminal shows, and a multi-row draft still shows.
+      minline.fullRedraw(ed)
+    if inputTurnActive.load(moAcquire):
+      if activeCommandHook != nil:
+        activeCommandHook(":show")
+      return
+    ed.line.text = ":show"
+    ed.line.position = ed.line.text.len
+    submitIdleLine(ed)
+
 proc inputThreadProc() {.thread.} =
   ## Runs readline for the UI lifetime. Completed text is queued for the
   ## controller; during active turns the same editor keeps accepting buffered
@@ -2984,29 +3035,7 @@ proc inputThreadProc() {.thread.} =
           pushInputEvent(InputEvent(kind: ieLine, text: ed.line.text))
           commitQueuedEcho(ed.line.text)
         else:
-          # Record before the push for the same reason as commands above:
-          # once the event is visible the controller's echo commit may
-          # clear the editor concurrently with readLineWith's own later
-          # historyAdd. The later add dedupes (same text) or no-ops (the
-          # buffer is clear by then), so this never double-records.
-          ed.historyAdd()
-          let rows = minline.totalRows(ed.line.text, ed.promptW,
-                                       ed.contPromptW, max(2, ed.width))
-          pushInputEvent(InputEvent(kind: ieLine, text: ed.line.text,
-                                     echoRows: rows))
-          ed.line.position = ed.line.text.len
-          # Park the input thread so keystrokes don't append to the
-          # uncleared editor before the controller drains this event.
-          inputIdleLinePending.store(true, moRelease)
-          # A command can block on the sandbox ask gate (an idle `:!`),
-          # and the answer is a submitted `:a`/`:d`: the buffer must be
-          # empty the moment typing resumes, or the answer lands appended
-          # to the command text and never matches. Drop only the text:
-          # the row model stays for the controller's echo commit walk-up
-          # over the rows the terminal still shows.
-          if startsWithCommandPrefix(ed.line.text):
-            ed.line.text = ""
-            ed.line.position = 0
+          submitIdleLine(ed)
       elif not hasText and not modal and not turnActive and
           allowEmptyPromptEnabled:
         # Empty Enter at the idle prompt: an empty submit, queued and parked
@@ -3046,6 +3075,13 @@ proc inputThreadProc() {.thread.} =
         if inputModalActive.load(moAcquire): return
         toggleLiveShellExpand()
     minline.CommandProcs["expand-shell"] = expandShellKey
+    # Ctrl+6 (`show-last` in DefaultShortcuts, rebindable via
+    # [shortcuts]): `:show` as a key, the latest tool call expanded inline.
+    # Inert while a modal wizard owns the keys.
+    minline.CommandProcs["show-last"] = proc(ed: var minline.LineEditor) =
+      {.cast(gcsafe).}:
+        if inputModalActive.load(moAcquire): return
+        showLastKey(ed)
     # Ctrl+1 / Ctrl+2 / Ctrl+4 (kitty-protocol terminals; `allow`,
     # `allow-dir`, `deny` in DefaultShortcuts, rebindable via
     # [shortcuts]): the card's three answers as keys. Armed only while

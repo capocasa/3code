@@ -564,15 +564,15 @@ suite "display: truncated tool output expansion":
     check fileExists(dump)
     check readFile(dump) == output
 
-  test "bash omitted hint links its dump":
+  test "bash omitted hint names the expand keys, dumps nothing":
     var lines: seq[string]
     for i in 1..12: lines.add "out" & align($i, 2)
     let output = lines.join("\n") & "\n"
     let bytes = toolResultBytes(akBash, output, 0, 3)
-    check "... 5 lines omitted · T3.log ↗" in bytes
-    let dump = toolOutDir() / "T3.log"
-    check fileExists(dump)
-    check readFile(dump) == output
+    check "... 5 lines omitted. :s or Ctrl-6 to expand" in bytes
+    check "T3.log" notin bytes
+    check "file://" notin bytes
+    check not fileExists(toolOutDir() / "T3.log")
 
   test "diff hint links a .diff dump":
     var lines: seq[string]

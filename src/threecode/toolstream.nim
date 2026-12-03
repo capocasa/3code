@@ -3,7 +3,7 @@
 ## The live viewport is semantic state: command banner, streamed lines, cutoff
 ## policy, and final exit code. Terminal placement belongs to engine.
 
-import std/[strformat, terminal]
+import std/[terminal]
 import util
 
 const
@@ -31,12 +31,7 @@ proc initStreamingView*(maxLines = StreamMaxLines, idx = 0;
                 exitCode: -1, symbol: "$", buf: @[])
 
 proc omittedLine(v: StreamingView): string =
-  let hidden = max(0, v.total - (v.maxLines - 1))
-  let show =
-    if v.idx > 0: " :show " & $v.idx & " for full"
-    else: ""
-  &"... {hidden} line" & (if hidden == 1: "" else: "s") &
-    " omitted" & show
+  omittedRowText(max(0, v.total - (v.maxLines - 1)))
 
 proc commandIcon(v: StreamingView): string =
   if v.exitCode > 0: "Ø" else: v.symbol

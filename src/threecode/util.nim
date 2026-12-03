@@ -939,6 +939,13 @@ proc osc8Link*(url, text: string): string =
   ## render `text` unchanged.
   "\x1b]8;;" & url & "\x1b\\" & text & "\x1b]8;;\x1b\\"
 
+func omittedRowText*(hidden: int): string =
+  ## The elision row of a truncated bash fold, live viewport and
+  ## transcript alike: how many lines the middle lost and the two ways to
+  ## get them back (`:s`, the `show-last` key).
+  "... " & $hidden & " line" & (if hidden == 1: "" else: "s") &
+    " omitted. :s or Ctrl-6 to expand"
+
 proc fileUrl*(path: string): string =
   ## Percent-encoded `file://` URL for an absolute path (byte-wise, so
   ## non-ASCII tmp paths stay valid URLs).

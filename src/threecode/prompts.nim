@@ -4085,7 +4085,9 @@ commands:
                       satisfaction check
 """ & CyberHelp & """  :prompt             show the active system prompt
   :show [N]           follow tool call N live while it runs (default: the
-                      running call, else the last); dump full output when done
+                      running call, else the last); print its full output
+                      inline when done
+  :s                  same as :show
   :unshow             stop the live follow started by :show
   :cmd [N]            show the full command of bash tool call N (default: last)
   :cmd N edit         open that command in $VISUAL/$EDITOR (view it externally)
@@ -4181,6 +4183,9 @@ input:
   ctrl+5        expand/collapse the ongoing live shell output to a bit
                 less than the terminal height (kitty-protocol terminals;
                 elsewhere ctrl+5 types a digit and :show N remains)
+  ctrl+6        :show as a key: the latest tool call, full output inline
+                (kitty-protocol terminals; elsewhere ctrl+6 types a digit
+                and :show remains)
   ctrl+9        retry immediately: cuts a backoff wait and resets its
                 timer (kitty-protocol terminals; elsewhere ctrl+9 types
                 a digit and the :retry command remains)

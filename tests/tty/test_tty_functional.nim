@@ -3684,7 +3684,7 @@ max-tokens = "8192"
       tty.drain(200)
       check tty.rowContaining("lines omitted") >= 0
       tty.expectInHistory "expand-done"
-      tty.expectInHistory "T4.log ↗"
+      tty.expectInHistory "lines omitted. :s or Ctrl-6 to expand"
       tty.expectInHistory "$ printf 'expand-1"
       # A long bash command wraps to fill the terminal width instead of being
       # clipped at a fixed column. The full command is present in scrollback,
@@ -3727,6 +3727,21 @@ max-tokens = "8192"
                      except CatchableError: ""
       require captured == "echo ml-one\necho ml-two\necho ml-three" &
                           "\necho ml-four\necho ml-five"
+      tty.drain(200)
+      # ctrl+6 (`show-last`, kitty reports it as CSI 54;6u) is `:show` as
+      # a key: the latest call, full output inline, echoed like the typed
+      # command so the transcript names what ran. `:s` is :show's alias
+      # and takes the same explicit index; the elided head of T3 shows.
+      tty.send("\x1b[54;6u")
+      tty.expectInHistory "❯ :show"
+      tty.expectInHistory "── T6  echo ml-one"
+      tty.expectInHistory "ml-five"
+      tty.send ":s 3"
+      tty.expect ":s 3"
+      tty.send "\n"
+      tty.expectInHistory "❯ :s 3"
+      tty.expectInHistory "── T3  printf 'scroll-1"
+      tty.expectInHistory "scroll-5"
       tty.drain(200)
       tty.expectFinalFrameArtifact(
         BashToolVisualTestFrames,

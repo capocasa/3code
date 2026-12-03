@@ -358,16 +358,16 @@ proc wrappedSubtleBytes(body: string; widthPad = 3): string =
       result.add GreyFg & "  " & chunk & Reset & "\r\n"
 
 proc hiddenHintBytes(hidden: int; idx: int; body: string; note: string;
-                     lead = "… "; ext = "log"): string =
-  ## The "… N lines <note> · T7.log ↗" row — as short as the hint gets
-  ## while still naming where the full text went. The untruncated output
-  ## is dumped to a temp file and the whole visible text becomes an OSC 8
-  ## `file://` hyperlink over it, so a click expands what the scrollback
-  ## elided (a click opens it in the terminal's `file:` handler,
-  ## $VISUAL where configured). The visible file name keeps the row
-  ## honest where OSC 8 is unsupported. Without a usable dump the plain
-  ## `:show` hint stands.
-  let vis = lead & $hidden & " line" & (if hidden == 1: "" else: "s") & note
+                     ext = "log"): string =
+  ## The "… N lines <note> · T7.log ↗" row of a read or diff fold — as
+  ## short as the hint gets while still naming where the full text went.
+  ## The untruncated output is dumped to a temp file and the whole visible
+  ## text becomes an OSC 8 `file://` hyperlink over it, so a click expands
+  ## what the scrollback elided (a click opens it in the terminal's
+  ## `file:` handler, $VISUAL where configured). The visible file name
+  ## keeps the row honest where OSC 8 is unsupported. Without a usable
+  ## dump the plain `:show` hint stands.
+  let vis = "… " & $hidden & " line" & (if hidden == 1: "" else: "s") & note
   let url = dumpToolOutput(idx, body, ext)
   let text =
     if url.len > 0:
@@ -912,7 +912,7 @@ proc toolResultBytes*(kind: ActionKind; res: string; code: int; idx: int;
     else:
       let tailLen = max(0, StreamMaxLines - 1)
       let hidden = lines.len - tailLen
-      result.add hiddenHintBytes(hidden, idx, res, " omitted", lead = "... ")
+      result.add GreyFg & "  " & omittedRowText(hidden) & Reset & "\r\n"
       for i in lines.len - tailLen ..< lines.len:
         result.add wrappedSubtleBytes(lines[i])
   elif kind == akRead and isImageReceipt(res):
