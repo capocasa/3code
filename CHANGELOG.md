@@ -2,6 +2,11 @@ Changelog
 
 Unreleased
 
+- **The ask card drops a redundant row.** When the denied path is itself
+  a directory, the `Ctrl-2 :f` row named the same path as `Ctrl-1 :a`;
+  the card now shows only the allow, deny, and countdown rows.
+  (`src/threecode/turns.nim`)
+
 - **GLM-5.4 is on the OpenCode Go gateway.** New known-good combo
   `opencodego.glm-5.4` (1M window, vision, think-back all turns);
   reasoning rides top-level `reasoning_effort` on the zen gateways and
