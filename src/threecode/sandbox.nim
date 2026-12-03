@@ -13,15 +13,15 @@
 ## wall-proxy section below). See sandwall's rules module for the full
 ## grammar.
 ##
-## There is exactly one active policy file, never a cascade: the repo
-## file `.sandbox` when it exists, else the user file
+## There is exactly one active policy file: the nearest ancestor's
+## `.3code/sandbox` (or legacy `.sandbox`), else the user file
 ## `~/.config/3code/sandbox` when the user wrote one, else the
-## built-in default in memory. 3code never creates the user file, so a
-## user who never configured anything always gets the current shipped
-## default, not whatever default a long-ago first run froze to disk. A
-## `:sandbox allow|readonly|deny` edit materializes the repo file from
-## the effective policy text, so project rules start from the user's
-## baseline instead of from scratch.
+## built-in default in memory. 3code never creates or edits the user
+## file or an ancestor's policy file: any policy edit (`:sandbox
+## allow|readonly|deny|ask|clear|edit`, or accepting/denying an ask)
+## materializes the current directory's `.3code/sandbox` from the
+## active policy text first, so project rules start from the inherited
+## baseline and only apply to the current directory.
 ##
 ## Every policy file path the ancestor cascade can ever load — each
 ## ancestor's store slot `<dir>/.3code/sandbox` and legacy
@@ -173,6 +173,7 @@ var
   procboxExe*: string = ""
     ## Path to the binary to exec for `sandbox restrict` (this one).
   lastMtime: Time
+  lastPolicyPath: string
   hiddenRules*: seq[Rule] = @[]
     ## Implicit guard rules appended after every parse: enforced by
     ## checkPath and the box backends, hidden from renderPolicy.
@@ -701,22 +702,26 @@ proc guardRules*(projectDir: string): seq[Rule] =
                   path: privateSessionDir())
 
 proc loadPolicy*(projectDir: string): Policy =
-  ## Load the active policy file and remember its mtime for
+  ## Load the active policy file and remember its path and mtime for
   ## reloadIfChanged. Guard rules (`hiddenRules`) are appended last so
   ## no rule in the file can weaken them.
-  lastMtime = mtimeOf(activePolicyPath(projectDir))
+  let p = activePolicyPath(projectDir)
+  lastPolicyPath = p
+  lastMtime = mtimeOf(p)
   result = sandwall.parsePolicy(readPolicyText(projectDir),
                                activePolicyRoot(projectDir))
   result.add hiddenRules
 
 proc reloadIfChanged*(projectDir: string): bool =
-  ## Re-load the policy when the active file changed on disk since the
-  ## last load. Returns true when a reload happened. Called before
-  ## every restricted operation so a mid-session policy edit takes
-  ## effect on the next tool call.
+  ## Re-load the policy when the active file path or mtime changed on
+  ## disk since the last load. Returns true when a reload happened.
+  ## Called before every restricted operation so a mid-session policy
+  ## edit (or newly created local `.3code/sandbox`) takes effect on the
+  ## next tool call.
   if not active: return false
-  let now = mtimeOf(activePolicyPath(projectDir))
-  if now == lastMtime: return false
+  let p = activePolicyPath(projectDir)
+  let now = mtimeOf(p)
+  if p == lastPolicyPath and now == lastMtime: return false
   current = loadPolicy(projectDir)
   when defined(posix):
     syncWallProxyPolicy(projectDir)
@@ -751,7 +756,8 @@ proc policyHint*(): string =
   ## sandbox denial messages so a blocked tool call points at the
   ## unrendered policy instead of dumping a (possibly long) rule list
   ## into the conversation.
-  "policy: " & activePolicyPath(getCurrentDir())
+  let f = activePolicyPath(getCurrentDir())
+  "policy: " & (if fileExists(f): f else: "built-in default")
 
 proc sandboxPathInCwd*(): string =
   ## The repo-level policy file for the current working directory.
@@ -943,10 +949,14 @@ proc checkRawPath*(path: string; needsWrite: bool): tuple[allowed: bool, reason:
     (false, util.SandboxChangeIcon & " " & shown & " is denied by the policy (" & policyHint() & ")")
 
 proc ensureRepoPolicy*(dir: string): bool =
-  ## Materialize `dir/.sandbox` from the effective policy text (the
-  ## user file when one exists, else the built-in default). Runs
-  ## before the first `:sandbox allow|readonly|deny` edit so project
-  ## rules start from the user's baseline, not from scratch.
+  ## Materialize `dir`'s policy file (`<dir>/.3code/sandbox`, or the
+  ## `dirconfig = "user"` store slot; keeping a legacy `dir/.sandbox`
+  ## when one already exists) from the effective policy text (the
+  ## nearest ancestor policy, else the user file when one exists, else
+  ## the built-in default). Runs before the first policy edit
+  ## (`:sandbox allow|readonly|deny|ask|clear|edit`, or accepting/denying
+  ## an ask) so project rules start from the inherited baseline instead
+  ## of modifying an ancestor or user policy file.
   let path = repoPolicyPath(dir)
   if fileExists(path): return true
   try:
@@ -1005,17 +1015,19 @@ proc upsertRule(text, target, verb: string; projectDir: string): string =
   if not replaced:
     result.add verb & (if target.len > 0: " " & target else: "") & "\n"
 
+proc policyLinesFromText(text: string): seq[string] =
+  result = text.splitLines()
+  while result.len > 0 and result[^1].strip.len == 0:
+    result.setLen(result.len - 1)
+
 proc policyLinesOf(f: string): seq[string] =
   ## The policy file's lines, trailing blank dropped: every writer
   ## terminates with a newline, so splitLines yields a phantom empty
   ## tail that would round-trip into the diff as a removed blank.
-  result =
-    try:
-      if fileExists(f): readFile(f).splitLines() else: @[]
-    except CatchableError:
-      @[]
-  while result.len > 0 and result[^1].strip.len == 0:
-    result.setLen(result.len - 1)
+  try:
+    if fileExists(f): policyLinesFromText(readFile(f)) else: @[]
+  except CatchableError:
+    @[]
 
 var lastRuleDiff*: tuple[removed, added: seq[string]] = (@[], @[])
   ## The most recent policy edit, as diff rows for the scrollback item
@@ -1069,37 +1081,52 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind): bool =
     return false
   noteRuleChange(before, policyLinesOf(sandboxFile))
   current = loadPolicy(getCurrentDir())
+  when defined(posix):
+    syncWallProxyPolicy(getCurrentDir())
   true
 
 proc removeRule*(sandboxFile, argPath: string): bool =
   ## Drop every rule line whose target matches `argPath` exactly (same
   ## identity `upsertRule` matches on: paths compare normalized, hosts
   ## on host:port), regardless of its verb - the rule is gone, not
-  ## flipped to anything. Used by `:sandbox clear`. Reloads so the
-  ## removal is live for the next check; the diff lands in
-  ## `lastRuleDiff`. False when the file has no matching rule.
-  if not fileExists(sandboxFile): return false
-  let key = targetKey(argPath, getCurrentDir())
+  ## flipped to anything. Used by `:sandbox clear`. When `sandboxFile`
+  ## is the cwd's slot and does not exist yet, checks the effective
+  ## cascaded policy and materializes the cwd file only when a matching
+  ## rule is actually removed (never mutating an ancestor or user file).
+  ## Reloads so the removal is live for the next check; the diff lands
+  ## in `lastRuleDiff`. False when no matching rule exists.
+  let cwd = getCurrentDir()
+  let lines =
+    if fileExists(sandboxFile):
+      policyLinesOf(sandboxFile)
+    elif sandboxFile == repoPolicyPath(cwd):
+      policyLinesFromText(readPolicyText(cwd))
+    else:
+      return false
+  let key = targetKey(argPath, cwd)
   var kept: seq[string]
   var removed: seq[string]
-  for line in policyLinesOf(sandboxFile):
+  for line in lines:
     let stripped = line.strip
     if stripped.len == 0 or stripped[0] == '#':
       kept.add line
       continue
     let sp = stripped.find(Whitespace)
     let target = if sp < 0: "" else: stripped[sp+1 .. ^1].strip
-    if target.len > 0 and targetKey(target, getCurrentDir()) == key:
+    if target.len > 0 and targetKey(target, cwd) == key:
       removed.add line
     else:
       kept.add line
   if removed.len == 0: return false
   try:
+    createDir(sandboxFile.parentDir)
     writeFile(sandboxFile, kept.join("\n") & "\n")
   except CatchableError:
     return false
   noteRuleChange(removed, @[])
-  current = loadPolicy(getCurrentDir())
+  current = loadPolicy(cwd)
+  when defined(posix):
+    syncWallProxyPolicy(cwd)
   true
 
 # ------------------------------------------------------------- ask gate
@@ -1571,23 +1598,26 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   AskVerdict(hardDenied: hardDenied)
 
 proc grantAskAccess*(target: string; access: AccessKind): bool =
-  ## Persist `<verb> <target>` into the active policy file and reload, so
-  ## the grant outlives the session and the retried bash child (which
-  ## re-reads the file at launch) enforces it. When the ask rule that
-  ## caused the denial names the granted target exactly, that rule
-  ## flips to the new access in its own line position - rewriting what
-  ## the user wrote, not re-stacking it. Any other covering rule keeps
-  ## its meaning, so the new rule appends at the end, where
-  ## last-match-wins puts it above the ask rule that denied the path.
-  ## With no policy file anywhere the active rules are the built-in
-  ## default text (readPolicyText), whose `ask /` floor is exactly what
-  ## fires the gate - so the grant first materializes the repo file
-  ## from that effective text, giving the rule a home the cascade
-  ## reads. False means "no write, treat as denied".
-  var f = activePolicyPath(getCurrentDir())
+  ## Persist `<verb> <target>` into the current directory's policy file
+  ## and reload, so the grant outlives the session and the retried bash
+  ## child (which re-reads the file at launch) enforces it. Accepting or
+  ## denying an ask is a sandbox edit for the current directory: when
+  ## cwd has no policy file yet (even if an ancestor policy or the user
+  ## file `~/.config/3code/sandbox` exists), materialize cwd's
+  ## `.3code/sandbox` as a copy of the active cascaded policy (or the
+  ## built-in default) first, so the change only applies to cwd and
+  ## never mutates an ancestor or user/system policy file.
+  ##
+  ## When the ask rule that caused the denial names the granted target
+  ## exactly, that rule flips to the new access in its own line position
+  ## - rewriting what the user wrote, not re-stacking it. Any other
+  ## covering rule keeps its meaning, so the new rule appends at the
+  ## end, where last-match-wins puts it above the ask rule that denied
+  ## the path. False means "no write, treat as denied".
+  let cwd = getCurrentDir()
+  let f = repoPolicyPath(cwd)
   if not fileExists(f):
-    if not ensureRepoPolicy(getCurrentDir()): return false
-    f = repoPolicyPath(getCurrentDir())
+    if not ensureRepoPolicy(cwd): return false
   let resolved = resolveRawPath(target)
   let root = if resolved.len > 0: askRuleRoot(resolved) else: ""
   let exact = resolved.len > 0 and root == resolved
@@ -1608,16 +1638,16 @@ proc grantAskAccess*(target: string; access: AccessKind): bool =
   let before = policyLinesOf(f)
   result =
     if exact: appendRule(f, target, access)
-    else: sandwall.appendRule(f, grantPath, access, getCurrentDir())
+    else: sandwall.appendRule(f, grantPath, access, cwd)
   if result:
     # The path the rule actually landed on: a widened grant names the
     # ask root, and the receipt/marker must match the file, not the
     # answer's literal target.
     lastGrantDisplay = askPathDisplay(if exact: target else: grantPath)
     noteRuleChange(before, policyLinesOf(f))
-    current = loadPolicy(getCurrentDir())
+    current = loadPolicy(cwd)
     when defined(posix):
-      syncWallProxyPolicy(getCurrentDir())
+      syncWallProxyPolicy(cwd)
 
 proc grantAskAllow*(target: string): bool =
   ## `grantAskAccess` for the allow answer: the denied path (or its
@@ -1653,6 +1683,8 @@ proc editPolicy*(sandboxFile: string): string =
   if code != 0:
     return "error: editor exited with status " & $code
   current = loadPolicy(getCurrentDir())
+  when defined(posix):
+    syncWallProxyPolicy(getCurrentDir())
   noteRuleChange(before, policyLinesOf(sandboxFile))
   "sandbox updated: edited " & sandboxFile
 

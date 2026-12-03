@@ -827,3 +827,32 @@ suite "sandbox ask prompt":
 
     else:
       skip()
+
+  test "accepting an ask materializes local .3code/sandbox without editing ancestor policy":
+    let root = newFixture("tool_anc_materialize")
+    defer: removeDir(root)
+    removeFile(root / "run" / ".sandbox")
+    createDir(root / ".3code")
+    let parentPol = root / ".3code" / "sandbox"
+    let parentText = "ask /\nallow ./\nask ./run/vault\n"
+    writeFile(parentPol, parentText)
+    writeConfiguredProvider(root)
+    writeTurnResponses(root, "vault/out.txt", "granted\n")
+    let tty = startAskSession(root, 20_000,
+                              responses = root / "run" / "stub_responses.json")
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    tty.send "save it\n"
+    tty.expectInHistory "Ctrl-1  :a      allow ./vault/out.txt", 30_000
+    tty.answerAsk ":a"
+    check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
+    let localPol = root / "run" / ".3code" / "sandbox"
+    check fileExists(localPol)
+    let localText = readFile(localPol)
+    check "ask /" in localText
+    check "allow ./vault" in localText
+    check readFile(parentPol) == parentText
+    tty.expectInHistory "saved"
+    tty.expect "\u276f"
+    echo "  PASS: ask accept materializes local .3code/sandbox from ancestor"
