@@ -2,11 +2,12 @@
 """Build the tty tests in parallel, then run them one at a time.
 
 With --shard i/n the tests are split into n duration-balanced subsets
-(longest-processing-time over tests/tools/tty_times.txt) and only subset i
-is built and run; CI runs the subsets as separate jobs, so each runner
-still runs one PTY test at a time while the whole category takes a third
-of the wall time. Every test of the selection lands in exactly one shard,
-so a shard run proves what a full run proves for its subset.
+(longest-processing-time over tests/tools/tty_times.txt, plus each
+shard's compile cost) and only subset i is built and run; CI runs the
+subsets as separate jobs, so each runner still runs one PTY test at a
+time while the whole category takes a fraction of the wall time. Every
+test of the selection lands in exactly one shard, so a shard run proves
+what a full run proves for its subset.
 
 `testament cat tty` compiles and runs each of the 55 tty files sequentially:
 one full source compile per file, then the test. The tty tests are
@@ -23,7 +24,8 @@ too (git-bash): the per-test kill is the process there, not its group.
 Usage: parallel_tty.py [-j N] [--timeout SECS] [--build-only] [--list]
                   [--soak | --no-soak] [--shard i/n]
   -j N             compile workers (default: min(4, max(1, cpu_count - 1)))
-  --timeout S      per-test run cap, 0 = off (default 720)
+  --timeout S      per-test run cap, 0 = off (default 720); a failed test
+                  runs once more and is reported FLAKY if that passes
   --build-only     compile and stop
   --list           print the selected files and exit
   --soak           run only the soak tests in tests/tools/tty_soak.txt
@@ -50,6 +52,9 @@ TIMES_LIST = os.path.join(ROOT, "tests", "tools", "tty_times.txt")
 # A stem missing from tty_times.txt: near the suite median, so an unknown
 # test neither starves a shard nor lands all of them on one.
 UNKNOWN_SECS = 3.0
+# A test binary's compile (~10s) as its share of the compile pool's wall
+# time: the pool runs 4 workers on the 4-core runner.
+COMPILE_TEST_SECS = 2.5
 # Binary variants the tty tests build through stub_helpers.binaryPath. The
 # tag is Nim's `$secureHash(defines)` (sha1, first 16 hex chars, lowercase).
 BINARY_VARIANTS = [
@@ -89,20 +94,42 @@ def read_times(path):
     return times
 
 
+def variants_of(path):
+    """The BINARY_VARIANTS a single test builds (see needed_variants)."""
+    return {v[3] for v in needed_variants([path])}
+
+
+def variant_secs(kind):
+    # The release stub is the long pole of a shard's compile phase on the
+    # 4-core runner (78s against ~36s for the others).
+    return 78.0 if kind == "release" else 36.0
+
+
 def shard_of(paths, index, count):
     """Subset `index` (1-based) of `count` duration-balanced subsets.
 
     Longest-processing-time: walk the tests from slowest to fastest and
     append each to the shard with the least load so far. Deterministic, so
     the same selection always splits the same way.
+
+    A shard's load is its run time plus its compile phase: every test
+    binary is a share of the compile pool, and the first test of a shard
+    that needs a stub variant pays that variant's whole build. Run time
+    alone split 55 tests into three equal 246s shards whose jobs ran
+    4:35, 4:43 and 5:50: the slow one carried four stub variants.
     """
     times = read_times(TIMES_LIST)
     loads = [0.0] * count
     shards = [[] for _ in range(count)]
-    for path in sorted(paths, key=lambda p: -times.get(os.path.basename(p)[:-4],
-                                                       UNKNOWN_SECS)):
+    built = [set() for _ in range(count)]
+    secs = lambda p: times.get(os.path.basename(p)[:-4], UNKNOWN_SECS)
+    for path in sorted(paths, key=lambda p: (-secs(p), p)):
         i = min(range(count), key=lambda k: (loads[k], k))
-        loads[i] += times.get(os.path.basename(path)[:-4], UNKNOWN_SECS)
+        compile_secs = COMPILE_TEST_SECS
+        for kind in variants_of(path) - built[i]:
+            built[i].add(kind)
+            compile_secs += variant_secs(kind)
+        loads[i] += secs(path) + compile_secs
         shards[i].append(path)
     return sorted(shards[index - 1])
 
@@ -238,7 +265,10 @@ def failure_excerpt(path, tail_n=40, before=25):
     tail_start = len(lines) - tail_n
     fail_ranges = []
     for idx, line in enumerate(lines[:tail_start]):
-        if "[FAILED]" in line or "Unhandled exception:" in line:
+        # "FAIL: " catches the iteration-style suites (test_submit_race_
+        # real_stream) that report a failed iteration without a unittest block.
+        if "[FAILED]" in line or "Unhandled exception:" in line or \
+                line.startswith("FAIL: "):
             lo = max(0, idx - before)
             hi = min(tail_start, idx + 3)
             if fail_ranges and lo <= fail_ranges[-1][1]:
@@ -315,6 +345,7 @@ def main():
             print(f"SKIP {f} ({why})")
         return 0
 
+    flaky = []
     logdir = os.path.join(ROOT, "build", "parallel_tty_logs")
     os.makedirs(logdir, exist_ok=True)
     which = f"shard {shard[0]}/{shard[1]}, " if shard else ""
@@ -403,15 +434,35 @@ def main():
         if rc == 0:
             print(f"[run {i}/{len(selected)}] PASS {stem} ({dur:.1f}s)",
                   flush=True)
+            continue
+        # One retry, labeled: a PTY test's frame geometry depends on when
+        # the child's paints land relative to the harness's drains, and on
+        # a loaded runner a long suite (test_tty_functional) trips that
+        # race in one of its 59 scenarios every few runs (runs 46901878253,
+        # 46933100627, 46992029310) while passing alone. The first failure
+        # is printed in full above the retry so the flake stays visible;
+        # the verdict is the retry's.
+        first_log = log
+        print(f"[run {i}/{len(selected)}] FAIL {stem} (rc={rc}, "
+              f"{dur:.1f}s); retrying once", flush=True)
+        print(failure_excerpt(first_log), flush=True)
+        log = os.path.join(logdir, stem + ".retry.run.log")
+        rc, dur, log = run_one(binary, args.timeout, log)
+        if rc == 0:
+            flaky.append(stem)
+            print(f"[run {i}/{len(selected)}] PASS {stem} on retry "
+                  f"({dur:.1f}s, FLAKY)", flush=True)
         else:
             run_failed.append((stem, rc))
             print(f"[run {i}/{len(selected)}] FAIL {stem} (rc={rc}, "
-                  f"{dur:.1f}s)", flush=True)
+                  f"{dur:.1f}s) on retry", flush=True)
             print(failure_excerpt(log), flush=True)
 
     print(f"parallel_tty: {which}{len(selected) - len(run_failed)}/{len(selected)} "
           f"passed, {len(skipped)} disabled, {len(tier_skipped)} "
-          f"other-tier, {len(failed)} build failures", flush=True)
+          f"other-tier, {len(failed)} build failures" +
+          (f", {len(flaky)} flaky (passed on retry): {' '.join(flaky)}"
+           if flaky else ""), flush=True)
     if failed:
         print("build failures:", flush=True)
         for kind, name, _ in failed:

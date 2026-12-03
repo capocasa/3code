@@ -9,6 +9,8 @@
 ## no compensating removal: it must walk up exactly one row.
 
 import std/[os, strutils, times, unittest]
+when not defined(windows):
+  import std/posix
 import threecode/[fatprompt, terminal as termui]
 import ttty/grid
 
@@ -35,7 +37,9 @@ suite "ticker cleanup":
   when not defined(windows):
     test "spinner cleanup walks up exactly one row (no ticker over-erase)":
       let outPath = getTempDir() / ("3code_ticker_out_" & $getCurrentProcessId())
-      let savedFd = getOsFileHandle(stdout)
+      stdout.flushFile
+      let origFd = posix.dup(getOsFileHandle(stdout))
+      doAssert origFd >= 0
       doAssert reopen(stdout, outPath, fmWrite)
       try:
         startSpinner("test")
@@ -43,11 +47,12 @@ suite "ticker cleanup":
         stopSpinner(clearLiveFooter = false)
         stdout.flushFile
       finally:
-        # Restore stdout to its original OS file handle. The earlier form
-        # (`stdout = f`) reassigns the File variable, which on Windows/MinGW
-        # expands to a non-lvalue C macro and fails to compile, so the
-        # whole test (and the Windows CI job) could not build at all.
-        discard open(stdout, savedFd, fmWrite)
+        # Restore fd 1 to the duplicated original handle so subsequent
+        # output (including later modules in a folded binary) returns to
+        # the real stdout rather than writing to the unlinked temp file.
+        stdout.flushFile
+        discard posix.dup2(origFd, getOsFileHandle(stdout))
+        discard posix.close(origFd)
 
       let raw = readFile(outPath)
       removeFile(outPath)

@@ -21,6 +21,11 @@ concurrency:
 
 jobs:
   build:
+    # Binary build + packaging on main and tags only, as linux-amd64.yml;
+    # on branches the sandbox matrix runs in the core-1 test shard (a
+    # tenth macOS job here queued past the 15-minute acquisition limit
+    # while the test shards took the runners, run 46929886657).
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     # Pinned label (macos-latest rolls to new macOS releases); the image
     # still receives weekly tool updates under the label, recorded in the
     # artifact's BUILD_INFO.
@@ -49,7 +54,7 @@ jobs:
           path: /Users/runner/nim-toolchain
           # Version-first and hash-free (see linux-arm64.yml): never a
           # prefix of a legacy hashed key, no restore-keys.
-          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}
+          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}-slim2
 
       - uses: jiro4989/setup-nim-action@v2
         if: steps.cache-nim.outputs.cache-hit != 'true'
@@ -61,6 +66,21 @@ jobs:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           parent-nim-install-directory: $HOME
           nim-install-directory: nim-toolchain
+
+      - name: Slim the toolchain before it is cached
+        # The action builds Nim from source: the boot's C objects
+        # (csources/bin), koch boot's generated C, the koch nimcache and
+        # the compiler's git clone are most of a 2.8G tree: the cache went
+        # from 352MB (a 25s restore in every macOS job) to 39MB, in line
+        # with the Linux prebuilt toolchain's 41MB.
+        if: steps.cache-nim.outputs.cache-hit != 'true'
+        run: |
+          # c_code is koch boot's generated C (2.6G on disk), nimcache the
+          # koch/tools compile cache, .git the compiler's clone.
+          rm -rf "$HOME"/nim-toolchain/c_code "$HOME"/nim-toolchain/nimcache \
+            "$HOME"/nim-toolchain/.git
+          rm -f "$HOME"/nim-toolchain/csources/bin/*
+          du -sh "$HOME"/nim-toolchain
 
       - name: Add Nim to PATH on cache hit
         if: steps.cache-nim.outputs.cache-hit == 'true'
@@ -393,26 +413,46 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Two shards per half, not three: macOS runners are scarce (a
-        # six-job matrix sat 16 min in the queue for the fifth job), so
-        # the per-job setup (~2.5 min) is paid four times, not six. The tty
-        # shards carry the four stress tests too, so their cap is
-        # 1500.
+        # Four core and five tty shards, as linux-amd64.yml. Three core
+        # shards ran 4:08-4:51 on this 3-core runner and core-2 crossed
+        # the line at 5:52 in run 47016028823; four keep the core jobs
+        # at 2:29-3:13. The cost is a ninth job: when GitHub hands this
+        # repo only one or two macOS runners, a job queued past its
+        # 15-minute acquisition limit is killed (six of nine were, in run
+        # 46914364946); with the four-plus runners granted in every run
+        # since, nine start within the window.
         include:
           - suite: core-1
             tty_shard: none
-            core_shard: 1/2
+            core_shard: 1/4
             cap: 1200
           - suite: core-2
             tty_shard: none
-            core_shard: 2/2
+            core_shard: 2/4
+            cap: 1200
+          - suite: core-3
+            tty_shard: none
+            core_shard: 3/4
+            cap: 1200
+          - suite: core-4
+            tty_shard: none
+            core_shard: 4/4
             cap: 1200
           - suite: tty-1
-            tty_shard: 1/2
-            cap: 1500
+            tty_shard: 1/5
+            cap: 900
           - suite: tty-2
-            tty_shard: 2/2
-            cap: 1500
+            tty_shard: 2/5
+            cap: 900
+          - suite: tty-3
+            tty_shard: 3/5
+            cap: 900
+          - suite: tty-4
+            tty_shard: 4/5
+            cap: 900
+          - suite: tty-5
+            tty_shard: 5/5
+            cap: 900
     name: test (${{ matrix.suite }})
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -432,7 +472,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /Users/runner/nim-toolchain
-          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}
+          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}-slim2
 
       - uses: jiro4989/setup-nim-action@v2
         if: steps.cache-nim.outputs.cache-hit != 'true'
@@ -441,6 +481,21 @@ jobs:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           parent-nim-install-directory: $HOME
           nim-install-directory: nim-toolchain
+
+      - name: Slim the toolchain before it is cached
+        # The action builds Nim from source: the boot's C objects
+        # (csources/bin), koch boot's generated C, the koch nimcache and
+        # the compiler's git clone are most of a 2.8G tree: the cache went
+        # from 352MB (a 25s restore in every macOS job) to 39MB, in line
+        # with the Linux prebuilt toolchain's 41MB.
+        if: steps.cache-nim.outputs.cache-hit != 'true'
+        run: |
+          # c_code is koch boot's generated C (2.6G on disk), nimcache the
+          # koch/tools compile cache, .git the compiler's clone.
+          rm -rf "$HOME"/nim-toolchain/c_code "$HOME"/nim-toolchain/nimcache \
+            "$HOME"/nim-toolchain/.git
+          rm -f "$HOME"/nim-toolchain/csources/bin/*
+          du -sh "$HOME"/nim-toolchain
 
       - name: Add Nim to PATH on cache hit
         if: steps.cache-nim.outputs.cache-hit == 'true'
@@ -487,6 +542,27 @@ jobs:
           } > nimble.paths
           cat nimble.paths
 
+      - name: Restore tty stub binaries cache
+        # The two stub 3code variants every tty shard compiles (default and
+        # fastStubRetries; the names carry Nim's hash of the defines) are
+        # 36-63s of each shard's compile phase, rebuilt from identical
+        # sources whenever a push touches only tests. Keyed on the sources
+        # they are built from.
+        if: matrix.tty_shard != 'none'
+        id: cache-stubs
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/3code_stub_660b33d9ec263e99
+            build/3code_stub_601b442af4130ff3
+          key: tty-stubs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**', 'tests/testdata/stub/**', 'config.nims', 'nimble.lock') }}
+
+      - name: Keep restored stubs newer than the checkout
+        # checkout dates every source file to now; parallel_tty.py and
+        # build_binary.sh decide "up to date" by mtime.
+        if: matrix.tty_shard != 'none' && steps.cache-stubs.outputs.cache-hit == 'true'
+        run: touch build/3code_stub_660b33d9ec263e99 build/3code_stub_601b442af4130ff3
+
       - name: Run tests
         # OPENSSL_STATIC + build/test-nimflags make the test-built 3code
         # statically linked too, so spawned test children need no dylibs
@@ -504,9 +580,114 @@ jobs:
         run: >-
           mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags &&
           PER_TEST_SECS=720 sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        timeout-minutes: 30
+        # 5-min attribution window above the 1200s core watchdog.
+        timeout-minutes: 25
 
   # Deploy only once build AND all test shards are green, matching linux-*.yml.
+      - name: Verify sandbox matrix (seatbelt + wall proxy)
+        # The build job's check, on the binary ci_tests.sh built for this
+        # shard (same sources and sandbox code; the release build is
+        # checked on main and tags).
+        if: matrix.suite == 'core-1' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch'
+        # End-to-end enforcement check of the shipped binary, mirroring
+        # the manual stefani VM verification: the wall proxy fences
+        # egress behind an allowlist, the box subprocess applies the
+        # Seatbelt profile, and the policy's path denies punch through.
+        run: |
+          set -e
+          BIN="$PWD/3code"
+          SB="$(mktemp -d)/sb"
+          mkdir -p "$SB/subdir"
+          cd "$SB"
+          fail() { echo "SANDBOX MATRIX FAIL: $1" >&2; exit 1; }
+
+          # 1. fenced network: allowlist proxy lets google.com through
+          printf 'allow\ndeny ./subdir\nallow *\ndeny 1.1.1.1\n' > .sandbox
+          "$BIN" wall proxy --policy .sandbox --port 0 > /tmp/wallport.txt 2>&1 &
+          WALL_PID=$!
+          sleep 2
+          PORT=$(awk '{print $2}' /tmp/wallport.txt)
+          [ -n "$PORT" ] || fail "wall proxy did not start"
+          printf '[wall]\nport = %s\n' "$PORT" > wall.conf
+          export http_proxy="http://127.0.0.1:$PORT" https_proxy="http://127.0.0.1:$PORT"
+
+          code=$("$BIN" sandbox --config wall.conf --policy .sandbox restrict -- curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://www.google.com) \
+            || fail "curl google.com through the wall proxy"
+          [ "$code" = 200 ] || fail "google.com expected 200, got $code"
+
+          # 2. denied host: the proxy must refuse 1.1.1.1. For a plain
+          # http:// URL the 403 arrives as a regular response, so curl
+          # exits 0; only the status code tells the deny.
+          out=$("$BIN" sandbox --config wall.conf --policy .sandbox restrict -- curl -sS -o /dev/null -w '%{http_code}' --max-time 20 http://1.1.1.1) \
+            || fail "curl 1.1.1.1 through the wall proxy errored"
+          [ "$out" = 403 ] || fail "1.1.1.1 expected 403, got $out"
+
+          # 3. writable root: bash write into the project dir works
+          "$BIN" sandbox --policy .sandbox restrict -- sh -c 'echo hi > ok.txt' \
+            || fail "write to the project root was denied"
+          [ "$(cat ok.txt)" = hi ] || fail "project-root write produced wrong content"
+
+          # 4. denied subdir: bash write under ./subdir must fail
+          if "$BIN" sandbox --policy .sandbox restrict -- sh -c 'echo bad > subdir/bad.txt' 2>/dev/null; then
+            fail "write into ./subdir was allowed"
+          fi
+          [ ! -e subdir/bad.txt ] || fail "./subdir/bad.txt exists despite the deny"
+
+          kill "$WALL_PID" 2>/dev/null || true
+          unset http_proxy https_proxy
+
+          # 5. open network: a policy without host rules must not block
+          # sockets (the (deny default) baseline covers network-* too;
+          # regression check for the bare (allow network-*) fix)
+          printf 'allow\ndeny ./subdir\n' > .sandbox
+          code=$("$BIN" sandbox --policy .sandbox restrict -- curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://www.google.com) \
+            || fail "open-network curl google.com"
+          [ "$code" = 200 ] || fail "open-network google.com expected 200, got $code"
+
+          # 6. JVM under the seatbelt profile (issue #66): java needs
+          # operations no path rule can reach - the kernel classifies the
+          # JVM's kern.grade_cputype startup read as a sysctl-write, and
+          # its getpwuid user lookup goes through opendirectoryd's mach
+          # service. Both ride the sandwall profile, so a plain policy
+          # with zero java-specific rules must compile and run hello
+          # world (JDK from the setup-java step above).
+          command -v javac >/dev/null || fail "macos image no longer ships javac"
+          # printf, not a heredoc: a column-1 heredoc body (or its
+          # terminator) breaks out of the YAML block scalar and
+          # invalidates the whole workflow file - push runs then fail
+          # "workflow file issue" and workflow_dispatch 422s (exactly
+          # what run 38571243045 showed until this fix).
+          printf '%s\n' \
+            'public class Hello {' \
+            '  public static void main(String[] args) {' \
+            '    System.out.println("jvm-ok");' \
+            '  }' \
+            '}' > Hello.java
+          javac -version || fail "javac broken outside the sandbox"
+          # The JDK grant is toolchain-location bookkeeping, not a
+          # java-specific sandbox rule: the #66 profile work (sysctl,
+          # opendirectoryd) is unconditional. Exec follows the readable
+          # set, and setup-java's JDK lives under hostedtoolcache,
+          # outside the baseline (/usr, /Library, ...); a dev mac with
+          # java under /Library needs no grant.
+          # Bare `allow` = the project dir writable (the JVM needs cwd
+          # readable to bootstrap user.dir).
+          printf 'allow\nreadonly %s\n' "$JAVA_HOME" > .sandbox-java
+          "$BIN" sandbox --policy .sandbox-java restrict -- javac Hello.java \
+            || fail "javac under the sandbox"
+          out=$("$BIN" sandbox --policy .sandbox-java restrict -- java Hello) \
+            || fail "java under the sandbox"
+          [ "$out" = "jvm-ok" ] || fail "sandboxed java printed '$out'"
+          # gh #64 verbatim: the JVM's os::get_temp_directory() ->
+          # confstr resolves through the com.apple.bsd.dirhelper mach
+          # service; without the profile's allow the bootstrap lookup
+          # EPERMs and java hangs on mach_msg before main (the
+          # `-version` path hits the same startup sequence).
+          "$BIN" sandbox --policy .sandbox-java restrict -- java -version \
+            || fail "java -version under the sandbox (gh #64 dirhelper)"
+
+          echo "sandbox matrix: all checks passed"
+
   deploy:
     needs: [build, test]
     if: github.ref == 'refs/heads/main'

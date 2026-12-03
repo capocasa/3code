@@ -57,7 +57,8 @@ PER_TEST_SECS=${PER_TEST_SECS:-720}
 LOG=$(mktemp "${TMPDIR:-/tmp}/3code_testament.XXXXXXXX") || exit 1
 SNAP=$(mktemp "${TMPDIR:-/tmp}/3code_watch.XXXXXXXX") || exit 1
 FAILS=$(mktemp "${TMPDIR:-/tmp}/3code_fails.XXXXXXXX") || exit 1
-cleanup() { rm -f "$LOG" "$SNAP" "$FAILS"; }
+CFGLOG=$(mktemp "${TMPDIR:-/tmp}/3code_config.XXXXXXXX") || exit 1
+cleanup() { rm -f "$LOG" "$SNAP" "$FAILS" "$CFGLOG"; }
 trap cleanup EXIT
 
 snapshot() {
@@ -183,11 +184,17 @@ run_testament() {
     # shard into one fold_groups.py invocation so their compiles run in
     # parallel across its worker pool.
     core_groups=''
+    config_pid=''
     for u in $units; do
       case $u in
         config)
+          # The config fold runs alongside the core groups' compiles: its
+          # ~60s of compile-and-run used to sit in front of them, and the
+          # core shards are the ones closest to the 5-minute line on a
+          # 3-core runner. One process against the group pool's compiles.
           python3 tests/tools/fold_category.py config \
-            --timeout "${PER_TEST_SECS:-720}" || rc_all=1 ;;
+            --timeout "${PER_TEST_SECS:-720}" >"$CFGLOG" 2>&1 &
+          config_pid=$! ;;
         core:*)
           if [ -n "$core_groups" ]; then
             core_groups="$core_groups,${u#core:}"
@@ -199,6 +206,10 @@ run_testament() {
     if [ -n "$core_groups" ]; then
       python3 tests/tools/fold_groups.py core --only "$core_groups" \
         --timeout "${PER_TEST_SECS:-720}" || rc_all=1
+    fi
+    if [ -n "$config_pid" ]; then
+      wait "$config_pid" || rc_all=1
+      cat "$CFGLOG"
     fi
     if [ -n "$files" ]; then
       # Word-splitting is intentional: test paths contain no spaces.
@@ -271,9 +282,14 @@ print_failures() {
   # plus its 40-line tail, up to the next runner line. Without this shape
   # a failing batch file's diagnosis (its own error output) never leaves
   # the runner - the arm64 sandbox failures were unactionable exactly so.
+  # Same for fold_groups.py: a group that exits nonzero prints its whole
+  # run log right after the FAIL: line (the arm64 session fold's rc=1 with
+  # 0 failed tests named nothing else).
   sed 's/\x1b\[[0-9;]*m//g' "$LOG" | awk '
     /^\[[0-9]+\/[0-9]+\] FAIL / { inpar = 1 }
     /^\[[0-9]+\/[0-9]+\] PASS / { inpar = 0 }
+    /^(PASS|FAIL): fold_/    { inpar = ($1 == "FAIL:") }
+    /^fold_groups: /         { inpar = 0 }
     inpar                       { print; next }
     /^diff --git .*diffStrings_/ { indiff = 1 }
     indiff                     { print; if ($0 == "" && NR > 1) indiff = 0; next }
