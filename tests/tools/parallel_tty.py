@@ -265,7 +265,10 @@ def failure_excerpt(path, tail_n=40, before=25):
     tail_start = len(lines) - tail_n
     fail_ranges = []
     for idx, line in enumerate(lines[:tail_start]):
-        if "[FAILED]" in line or "Unhandled exception:" in line:
+        # "FAIL: " catches the iteration-style suites (test_submit_race_
+        # real_stream) that report a failed iteration without a unittest block.
+        if "[FAILED]" in line or "Unhandled exception:" in line or \
+                line.startswith("FAIL: "):
             lo = max(0, idx - before)
             hi = min(tail_start, idx + 3)
             if fail_ranges and lo <= fail_ranges[-1][1]:
