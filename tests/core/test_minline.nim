@@ -1894,6 +1894,27 @@ suite "minline editor: kitty keyboard protocol":
     minline.CommandProcs.del("retry")
     minline.CommandProcsAll.del("retry")
 
+  test "CSI u ctrl+8 and ctrl+5 both run expand-shell":
+    # CSI 56;5 u (ctrl+8) and CSI 53;5 u (ctrl+5): `expand-shell` is bound
+    # to both, so a terminal that reports either digit expands the live
+    # shell viewport. Nothing installed yet: the press is inert and the
+    # typed line survives.
+    var fires = 0
+    let expandShellKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      inc fires
+    minline.CommandProcs["expand-shell"] = expandShellKey
+    minline.CommandProcsAll["expand-shell"] = expandShellKey
+    var ed = initEditor()
+    let d = newDriver()
+    d.push @[27, 91, 53, 54, 59, 53, 117]   # ctrl+8
+    d.push @[27, 91, 53, 51, 59, 53, 117]   # ctrl+5
+    d.pushString "ok"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "ok"
+    check fires == 2
+    minline.CommandProcs.del("expand-shell")
+    minline.CommandProcsAll.del("expand-shell")
+
 # ---------------- Driver: selection ----------------
 
 const

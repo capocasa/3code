@@ -2,6 +2,17 @@ Changelog
 
 Unreleased
 
+- **The elision hint names the expanders.** The truncated live shell tail
+  reads `... N lines omitted · ctrl+8 or :show to expand`: ctrl+8 (ctrl+5
+  stays bound to the same `expand-shell` command) opens the running
+  viewport to a bit less than the terminal height, and `:show` follows
+  the call live. `:show` also takes a negative index for a finished
+  call's full output - `:show` is the latest, `:show -1` the call before
+  it, `:show -2` the one before that - and prints the whole capture into
+  scrollback, uncapped.
+  (`src/threecode/toolstream.nim`, `src/threecode/display.nim`,
+  `src/threecode/readline.nim`)
+
 - **The ask card drops a redundant row.** When the denied path is itself
   a directory, the `Ctrl-2 :f` row named the same path as `Ctrl-1 :a`;
   the card now shows only the allow, deny, and countdown rows.

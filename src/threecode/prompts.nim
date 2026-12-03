@@ -4076,8 +4076,10 @@ commands:
   :goal!              cancel the active goal; interrupt only skips one
                       satisfaction check
 """ & CyberHelp & """  :prompt             show the active system prompt
-  :show [N]           follow tool call N live while it runs (default: the
-                      running call, else the last); dump full output when done
+  :show [N]           dump tool call N's full output into scrollback (default:
+                      the running call, else the last; a negative N counts back
+                      from the last, so -1 is the call before it); while N is
+                      still running, follow it live instead
   :unshow             stop the live follow started by :show
   :cmd [N]            show the full command of bash tool call N (default: last)
   :cmd N edit         open that command in $VISUAL/$EDITOR (view it externally)
@@ -4170,9 +4172,10 @@ input:
   ctrl+@        set the mark (alt+space too; bind exchange-point-and-mark)
   up / down     visual-row up/down inside the buffer; on the top/bottom row recalls history
   ctrl+r / s    incremental history search (enter submits, esc accepts, ctrl+g aborts)
-  ctrl+5        expand/collapse the ongoing live shell output to a bit
-                less than the terminal height (kitty-protocol terminals;
-                elsewhere ctrl+5 types a digit and :show N remains)
+  ctrl+8        expand/collapse the ongoing live shell output to a bit
+                less than the terminal height (also ctrl+5; on
+                kitty-protocol terminals - elsewhere ctrl+8 types a
+                digit and :show remains)
   ctrl+9        retry immediately: cuts a backoff wait and resets its
                 timer (kitty-protocol terminals; elsewhere ctrl+9 types
                 a digit and the :retry command remains)

@@ -373,7 +373,7 @@ proc hiddenHintBytes(hidden: int; idx: int; body: string; note: string;
     if url.len > 0:
       vis & " · " & &"T{idx}.{ext}" & " ↗"
     elif idx > 0:
-      vis & " · :show " & $idx & " for full"
+      vis & " · :show " & $idx & " to expand"
     else:
       vis
   result = GreyFg & "  " &
@@ -1323,12 +1323,18 @@ proc showToolS*(arg: string, toolLog: seq[ToolRecord]): string =
   ## String form of the `:show` body (same byte builders as the live path).
   if toolLog.len == 0:
     return hintLnS("no tool calls yet")
-  var n = toolLog.len
+  var asked = toolLog.len
   if arg != "":
-    try: n = parseInt(arg)
+    try: asked = parseInt(arg)
     except ValueError:
       return errLnS("show: not a number: " & arg)
-  if n < 1 or n > toolLog.len:
+  # A negative N counts back from the latest call: bare `:show` names the
+  # latest, `-1` the call before it, `-2` the one before that.
+  let n = if asked < 0: toolLog.len + asked else: asked
+  if n < 1:
+    return errLnS(if asked < 0: &"show: {asked} is past T1"
+                  else: &"show: T{asked} out of range (1..{toolLog.len})")
+  if n > toolLog.len:
     return errLnS(&"show: T{n} out of range (1..{toolLog.len})")
   let rec = toolLog[n-1]
   result = &"── T{n}  " & rec.banner & "\r\n"

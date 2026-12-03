@@ -324,3 +324,56 @@ suite ":retry command":
     check r.recognized and r.ok
     check "patient retry" in r.body
     check pollInputEvent().kind == ieNone
+
+suite ":show indices":
+  # The REPL path, not just the renderer: `:show` names the latest call by
+  # default, `:show N` names call N, and a negative N counts back from the
+  # latest (`-1` is the call before it). Every form prints that call's whole
+  # capture, so the elided middle lands in scrollback.
+  var messages = %* []
+  var session = Session()
+  var prof = Profile()
+  var editor: LineEditor
+
+  setup:
+    # A log long enough to hold the T132 of the goal report.
+    session = Session()
+    for i in 1 .. 200:
+      session.toolLog.add ToolRecord(
+        banner: "cmd " & $i,
+        output: "out" & $i & "\n" & "middle" & $i & "\nlast" & $i & "\n",
+        code: 0, kind: akBash)
+
+  test "bare :show names the latest call":
+    let r = handleCommandResult(":show", messages, session, prof, editor)
+    check r.recognized
+    check "── T200" in r.body
+    check "out200" in r.body            # the whole capture follows
+    check "omitted" notin r.body
+
+  test ":show N names call N":
+    let r = handleCommandResult(":show 132", messages, session, prof, editor)
+    check "── T132" in r.body
+    check "middle132" in r.body
+    check "middle131" notin r.body
+
+  test "negative indices count back from the latest":
+    let minus1 = handleCommandResult(":show -1", messages, session, prof,
+                                     editor)
+    check "── T199" in minus1.body
+    check "middle199" in minus1.body
+    let minus2 = handleCommandResult(":show -2", messages, session, prof,
+                                     editor)
+    check "── T198" in minus2.body
+    check "middle198" in minus2.body
+
+  test "indices past either end report an error, nothing printed":
+    let tooOld = handleCommandResult(":show -200", messages, session, prof,
+                                     editor)
+    check "is past T1" in tooOld.body
+    check "── T" notin tooOld.body
+    let tooNew = handleCommandResult(":show 201", messages, session, prof,
+                                     editor)
+    check "out of range" in tooNew.body
+    check "not a number" in handleCommandResult(":show x", messages, session,
+                                                 prof, editor).body
