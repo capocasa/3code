@@ -12,7 +12,12 @@ import stub_helpers
 proc newFixture(name: string): string =
   result = getTempDir() / "3code_tty_fixture" / (name & "_" & $getCurrentProcessId())
   if dirExists(result): removeDir(result)
-  createDir(result); createDir(result / "data"); createDir(result / "run")
+  createDir(result)
+  # Canonical spelling: on macOS /var is a symlink to /private/var, and
+  # the child's getCurrentDir() resolves it, so session-paths must index
+  # the canonical cwd or `-r N` sees zero sessions for this directory.
+  result = expandFilename(result)
+  createDir(result / "data"); createDir(result / "run")
   createDir(result / "xdg" / "3code")
 
 proc writeConfiguredProvider(root: string) =
