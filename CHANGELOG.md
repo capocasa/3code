@@ -2,6 +2,12 @@ Changelog
 
 Unreleased
 
+- **GLM-5.4 is on the OpenCode Go gateway.** New known-good combo
+  `opencodego.glm-5.4` (1M window, vision, think-back all turns);
+  reasoning rides top-level `reasoning_effort` on the zen gateways and
+  `off` maps to effort low, since 5.4 has no true off. Also applies on
+  the `opencode` gateway.
+  (`src/threecode/api.nim`, `src/threecode/prompts.nim`)
 - **`--resume` takes a position.** `3code -r1` resumes the session before
   the latest, `-r4` the fifth latest: a plain number counts back through
   this directory's sessions in `--list` order (`-r0` is the bare `-r`).
