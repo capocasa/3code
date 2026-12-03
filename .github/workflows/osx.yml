@@ -149,7 +149,7 @@ jobs:
         # (-d:embeddedCaCertPath), so neither slice build nor the tarball
         # ships it as a file anymore.
         run: |
-          CACERT_SHA256=427c064216761a1e72a8b30f0d954d08cb6e4435a82091fb865afd20c8497285
+          CACERT_SHA256=e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
             https://curl.se/ca/cacert.pem -o cacert.pem
           echo "${CACERT_SHA256}  cacert.pem" | shasum -a 256 -c -

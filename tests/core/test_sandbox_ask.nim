@@ -458,3 +458,18 @@ suite "ask necessity":
       let none = sandbox.detectAskNecessity("nim r t.nim",
         "cannot open: ./vault/missing.txt [IOError]\n", 1, @[])
       check none.kind == avNone
+
+  test "mount-mask ENOENT asks only when the path exists on host":
+    let (base, proj) = newFixture("maskenoent")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let existing = sandbox.DenyEvent(op: doRead, call: "open",
+        path: proj / "vault" / "k.txt", err: "No such file or directory")
+      let v = sandbox.detectAskNecessity("cat vault/k.txt 2>/dev/null", "", 1,
+        @[existing])
+      check v.kind == avAsk
+      check v.path == proj / "vault" / "k.txt"
+      let missing = sandbox.DenyEvent(op: doRead, call: "open",
+        path: proj / "vault" / "nope.txt", err: "No such file or directory")
+      let v2 = sandbox.detectAskNecessity("cat vault/nope.txt", "", 1, @[missing])
+      check v2.kind == avNone

@@ -1499,7 +1499,20 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     # Device nodes are the fence's own business (a shell probing
     # /dev/tty is not a path the user could meaningfully grant).
     if e.path.startsWith("/dev/"): continue
-    if e.op in {doMeta, doRead} and not pathExistsOnHost(e.path): continue
+    # A sub-path ask/deny mount mask returns ENOENT for files hidden
+    # inside the empty tmpfs; only accept ENOENT when the unsandboxed
+    # parent confirms the path (or parent dir for a write) exists on
+    # disk so genuine missing-file ENOENT never triggers an ask.
+    if e.err == "No such file or directory":
+      if e.op == doWrite:
+        let r = resolveRawPath(e.path)
+        if r.len == 0 or (not fileExists(r) and not dirExists(r) and
+                          not dirExists(parentDir(r))):
+          continue
+      elif not pathExistsOnHost(e.path):
+        continue
+    elif e.op in {doMeta, doRead} and not pathExistsOnHost(e.path):
+      continue
     if askCoveredPath(e.path):
       askEvents.add e
     elif hardDeniedEvent(e) and

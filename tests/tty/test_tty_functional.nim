@@ -1722,21 +1722,23 @@ max-tokens = "8192"
           tty.dumpFramesAround("rate limit")
       let f = tty.frames[noticeFrame].visual
       let rows = tty.frames[noticeFrame].rows
-      require noticeRow + 2 < f.cells.len
+      require noticeRow + 3 < f.cells.len
       check f.cells[noticeRow][0].fgColor == colMagenta
       check not f.cells[noticeRow][0].attrs.hasAttr(saBold)
-      # The notice is boxed by one blank row above and below: flush against
-      # the committed echo above and the token bar below, it read as glued
-      # to both (the "lacking one line above and below" report).
+      # The notice and its Ctrl-9 retry hint row sit boxed by one blank
+      # row above and below: flush against the committed echo above and
+      # the token bar below, they read as glued to both.
       require noticeRow >= 1
       check rows[noticeRow - 1].strip.len == 0
-      check rows[noticeRow + 1].strip.len == 0
+      check "Ctrl-9" in rows[noticeRow + 1]
+      check ":retry" in rows[noticeRow + 1]
+      check rows[noticeRow + 2].strip.len == 0
       # The token bar below the blank row keeps token information; the
       # message itself never lands in the bar.
-      check "rate limit" notin rows[noticeRow + 2]
+      check "rate limit" notin rows[noticeRow + 3]
       # The turn timer in that same bar row counts up in clockDuration
       # form (`33s`, `2:08`, `1:12:21`, `2d 3:04:05`).
-      check rows[noticeRow + 2].contains(
+      check rows[noticeRow + 3].contains(
         re"(\d+s|\d+(:\d{2}){0,2}|\d+d \d+(:\d{2}){0,2})\s*$")
       # ...and the retried reply reaches scrollback after the backoff.
       tty.expectInHistory "reply after retry"

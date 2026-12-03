@@ -43,6 +43,7 @@
 #include <unistd.h>
 
 #define DENYSHIM_CAP 64
+#define DENYSHIM_ENOENT_CAP 32
 #define DENYSHIM_LOG_MAX 262144
 
 static const char marker[] = "3code sandbox deny: ";
@@ -50,10 +51,19 @@ static const char marker[] = "3code sandbox deny: ";
 static char log_path[PATH_MAX];
 static int log_ready;
 static int report_count;
+static int enoent_count;
 static __thread int in_shim;
 
 static int reportable(int e) {
   return e == EACCES || e == EPERM || e == EROFS;
+}
+
+static int reportable_masked(int e) {
+  /* A Linux sub-path ask/deny directory under an allowed parent is
+   * enforced with an empty tmpfs mount mask, so reads of existing files
+   * inside it fail with ENOENT rather than EACCES. The parent filters
+   * out genuine missing files by checking existence outside the fence. */
+  return reportable(e) || e == ENOENT;
 }
 
 static const char *errstr_of(int e) {
@@ -61,8 +71,19 @@ static const char *errstr_of(int e) {
   case EACCES: return "Permission denied";
   case EPERM: return "Operation not permitted";
   case EROFS: return "Read-only file system";
+  case ENOENT: return "No such file or directory";
   default: return 0;
   }
+}
+
+static int is_system_enoent(const char *p) {
+  return strncmp(p, "/usr/", 5) == 0 ||
+         strncmp(p, "/lib", 4) == 0 ||
+         strncmp(p, "/etc/", 5) == 0 ||
+         strncmp(p, "/proc/", 6) == 0 ||
+         strncmp(p, "/sys/", 5) == 0 ||
+         strncmp(p, "/dev/", 5) == 0 ||
+         strncmp(p, "/run/", 5) == 0;
 }
 
 static size_t cplen(char *buf, size_t cap, size_t n, const char *s,
@@ -169,18 +190,29 @@ static void report_at(char op, const char *call, int dirfd, const char *path,
   in_shim = 1;
   if (!__atomic_load_n(&log_ready, __ATOMIC_ACQUIRE)) denyshim_init();
   if (log_path[0]) {
-    int cnt = __atomic_fetch_add(&report_count, 1, __ATOMIC_RELAXED);
     char abspath[PATH_MAX];
     char buf[PATH_MAX + 160];
     size_t n = 0, cap = sizeof(buf) - 1;
     const char *es;
     const char *sup = "3code sandbox deny: further reports suppressed\n";
-    if (cnt >= DENYSHIM_CAP) {
-      if (cnt == DENYSHIM_CAP)
-        n = cplen(buf, cap, 0, sup, strlen(sup));
-      else
-        n = 0;
-    } else if (resolve_abs(dirfd, path, abspath, sizeof(abspath)) > 0) {
+    int emit = 0;
+    if (err == ENOENT) {
+      if (resolve_abs(dirfd, path, abspath, sizeof(abspath)) > 0 &&
+          !is_system_enoent(abspath)) {
+        if (__atomic_fetch_add(&enoent_count, 1, __ATOMIC_RELAXED) <
+            DENYSHIM_ENOENT_CAP)
+          emit = 1;
+      }
+    } else {
+      int cnt = __atomic_fetch_add(&report_count, 1, __ATOMIC_RELAXED);
+      if (cnt >= DENYSHIM_CAP) {
+        if (cnt == DENYSHIM_CAP)
+          n = cplen(buf, cap, 0, sup, strlen(sup));
+      } else if (resolve_abs(dirfd, path, abspath, sizeof(abspath)) > 0) {
+        emit = 1;
+      }
+    }
+    if (emit) {
       const char *name = base_name(call);
       es = errstr_of(err);
       if (!es) es = "Errno";
@@ -307,7 +339,7 @@ int open(const char *path, int flags, ...) {
     va_end(ap);
   }
   int r = real ? real(path, flags, mode) : raw_open(AT_FDCWD, path, flags, mode);
-  if (r < 0 && reportable(errno)) report_at(open_op(flags), "open", AT_FDCWD, path, errno);
+  if (r < 0 && reportable_masked(errno)) report_at(open_op(flags), "open", AT_FDCWD, path, errno);
   return r;
 }
 
@@ -324,7 +356,7 @@ int open64(const char *path, int flags, ...) {
     va_end(ap);
   }
   int r = real ? real(path, flags, mode) : raw_open(AT_FDCWD, path, flags, mode);
-  if (r < 0 && reportable(errno)) report_at(open_op(flags), "open64", AT_FDCWD, path, errno);
+  if (r < 0 && reportable_masked(errno)) report_at(open_op(flags), "open64", AT_FDCWD, path, errno);
   return r;
 }
 
@@ -338,7 +370,7 @@ int openat(int dirfd, const char *path, int flags, ...) {
     va_end(ap);
   }
   int r = real ? real(dirfd, path, flags, mode) : raw_open(dirfd, path, flags, mode);
-  if (r < 0 && reportable(errno)) report_at(open_op(flags), "openat", dirfd, path, errno);
+  if (r < 0 && reportable_masked(errno)) report_at(open_op(flags), "openat", dirfd, path, errno);
   return r;
 }
 
@@ -355,7 +387,7 @@ int openat64(int dirfd, const char *path, int flags, ...) {
     va_end(ap);
   }
   int r = real ? real(dirfd, path, flags, mode) : raw_open(dirfd, path, flags, mode);
-  if (r < 0 && reportable(errno)) report_at(open_op(flags), "openat64", dirfd, path, errno);
+  if (r < 0 && reportable_masked(errno)) report_at(open_op(flags), "openat64", dirfd, path, errno);
   return r;
 }
 
@@ -386,7 +418,7 @@ static FILE *raw_fopen(const char *path, const char *mode) {
 FILE *fopen(const char *path, const char *mode) {
   RESOLVE(fopen, fopen_fn);
   FILE *f = real ? real(path, mode) : raw_fopen(path, mode);
-  if (!f && reportable(errno)) report_at(fopen_op(mode), "fopen", AT_FDCWD, path, errno);
+  if (!f && reportable_masked(errno)) report_at(fopen_op(mode), "fopen", AT_FDCWD, path, errno);
   return f;
 }
 
@@ -396,7 +428,7 @@ FILE *fopen(const char *path, const char *mode) {
 FILE *fopen64(const char *path, const char *mode) {
   RESOLVE(fopen64, fopen64_fn);
   FILE *f = real ? real(path, mode) : raw_fopen(path, mode);
-  if (!f && reportable(errno)) report_at(fopen_op(mode), "fopen64", AT_FDCWD, path, errno);
+  if (!f && reportable_masked(errno)) report_at(fopen_op(mode), "fopen64", AT_FDCWD, path, errno);
   return f;
 }
 
@@ -412,7 +444,7 @@ FILE *freopen(const char *path, const char *mode, FILE *stream) {
     fclose(stream);
     f = raw_fopen(path, mode);
   }
-  if (!f && reportable(errno)) report_at(fopen_op(mode), "freopen", AT_FDCWD, path, errno);
+  if (!f && reportable_masked(errno)) report_at(fopen_op(mode), "freopen", AT_FDCWD, path, errno);
   return f;
 }
 
@@ -428,7 +460,7 @@ FILE *freopen64(const char *path, const char *mode, FILE *stream) {
     fclose(stream);
     f = raw_fopen(path, mode);
   }
-  if (!f && reportable(errno)) report_at(fopen_op(mode), "freopen64", AT_FDCWD, path, errno);
+  if (!f && reportable_masked(errno)) report_at(fopen_op(mode), "freopen64", AT_FDCWD, path, errno);
   return f;
 }
 
@@ -439,7 +471,7 @@ int creat(const char *path, mode_t mode) {
   RESOLVE(creat, creat_fn);
   int r = real ? real(path, mode)
                : raw_open(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC, (int)mode);
-  if (r < 0 && reportable(errno)) report_at('W', "creat", AT_FDCWD, path, errno);
+  if (r < 0 && reportable_masked(errno)) report_at('W', "creat", AT_FDCWD, path, errno);
   return r;
 }
 
@@ -450,7 +482,7 @@ int creat64(const char *path, mode_t mode) {
   RESOLVE(creat64, creat64_fn);
   int r = real ? real(path, mode)
                : raw_open(AT_FDCWD, path, O_CREAT | O_WRONLY | O_TRUNC, (int)mode);
-  if (r < 0 && reportable(errno)) report_at('W', "creat64", AT_FDCWD, path, errno);
+  if (r < 0 && reportable_masked(errno)) report_at('W', "creat64", AT_FDCWD, path, errno);
   return r;
 }
 
@@ -470,14 +502,14 @@ DIR *opendir(const char *path) {
     int fd = raw_open(AT_FDCWD, path, flags, 0);
     if (fd >= 0) d = fdopendir(fd);
   }
-  if (!d && reportable(errno)) report_at('R', "opendir", AT_FDCWD, path, errno);
+  if (!d && reportable_masked(errno)) report_at('R', "opendir", AT_FDCWD, path, errno);
   return d;
 }
 
 int chdir(const char *path) {
   RESOLVE(chdir, chdir_fn);
   int r = real ? real(path) : (int)syscall(SYS_chdir, path);
-  if (r < 0 && reportable(errno)) report_at('R', "chdir", AT_FDCWD, path, errno);
+  if (r < 0 && reportable_masked(errno)) report_at('R', "chdir", AT_FDCWD, path, errno);
   return r;
 }
 
@@ -764,7 +796,7 @@ int renameat2(int oldfd, const char *oldp, int newfd, const char *newp,
 int execve(const char *path, char *const argv[], char *const envp[]) {
   RESOLVE(execve, execve_fn);
   int r = real ? real(path, argv, envp) : (int)syscall(SYS_execve, path, argv, envp);
-  if (r < 0 && reportable(errno)) report_at('X', "execve", AT_FDCWD, path, errno);
+  if (r < 0 && reportable_masked(errno)) report_at('X', "execve", AT_FDCWD, path, errno);
   return r;
 }
 
@@ -774,7 +806,7 @@ int execve(const char *path, char *const argv[], char *const envp[]) {
 int execv(const char *path, char *const argv[]) {
   RESOLVE(execv, execv_fn);
   int r = real ? real(path, argv) : (int)syscall(SYS_execve, path, argv, environ);
-  if (r < 0 && reportable(errno)) report_at('X', "execv", AT_FDCWD, path, errno);
+  if (r < 0 && reportable_masked(errno)) report_at('X', "execv", AT_FDCWD, path, errno);
   return r;
 }
 
@@ -784,7 +816,8 @@ int execv(const char *path, char *const argv[]) {
 int execvp(const char *file, char *const argv[]) {
   RESOLVE(execvp, execvp_fn);
   int r = real ? real(file, argv) : (int)syscall(SYS_execve, file, argv, environ);
-  if (r < 0 && reportable(errno)) report_at('X', "execvp", AT_FDCWD, file, errno);
+  if (r < 0 && (reportable(errno) || (errno == ENOENT && strchr(file, '/') != NULL)))
+    report_at('X', "execvp", AT_FDCWD, file, errno);
   return r;
 }
 
@@ -794,7 +827,8 @@ int execvp(const char *file, char *const argv[]) {
 int execvpe(const char *file, char *const argv[], char *const envp[]) {
   RESOLVE(execvpe, execvpe_fn);
   int r = real ? real(file, argv, envp) : (int)syscall(SYS_execve, file, argv, envp);
-  if (r < 0 && reportable(errno)) report_at('X', "execvpe", AT_FDCWD, file, errno);
+  if (r < 0 && (reportable(errno) || (errno == ENOENT && strchr(file, '/') != NULL)))
+    report_at('X', "execvpe", AT_FDCWD, file, errno);
   return r;
 }
 
