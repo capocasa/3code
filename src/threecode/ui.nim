@@ -2054,7 +2054,7 @@ proc cmdComputer(arg: string, prof: Profile, session: Session): string =
     "next turn and a short activation note enters the chat. Esc/Ctrl-C " &
     "stays the panic button.")
 
-func abbrevHome(p: string): string =
+proc abbrevHome(p: string): string =
   ## Show absolute paths under the home directory as `~/...`.
   let home = getHomeDir()
   if p.startsWith(home): "~" / p[home.len ..^ 1] else: p

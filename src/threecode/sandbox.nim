@@ -1099,7 +1099,8 @@ proc removeRule*(sandboxFile, argPath: string): bool =
   let lines =
     if fileExists(sandboxFile):
       policyLinesOf(sandboxFile)
-    elif sandboxFile == repoPolicyPath(cwd):
+    elif cmpPaths(resolveRawPath(sandboxFile),
+                  resolveRawPath(repoPolicyPath(cwd))) == 0:
       policyLinesFromText(readPolicyText(cwd))
     else:
       return false

@@ -846,6 +846,35 @@ suite "policy reload (reloadIfChanged)":
     finally:
       setCurrentDir(oldCwd)
 
+  when defined(posix):
+    test "removeRule materializes local policy when sandboxFile reaches cwd through a symlink":
+      # macOS getTempDir is /var/folders/..., a symlink into /private, so
+      # repoPolicyPath(sub) carries the symlinked prefix while getCurrentDir()
+      # returns the canonical /private/... path.
+      let (home, projDir) = newFixture("rmcascadelink")
+      defer:
+        putEnv("XDG_CONFIG_HOME", "")
+        removeDir(home.parentDir)
+      let parentPol = projDir / ".3code" / "sandbox"
+      let parentText = "ask /\nallow ./\nreadonly " & opt & "\n"
+      writeFile(parentPol, parentText)
+      let sub = projDir / "sub"
+      createDir(sub)
+      let projLink = projDir.parentDir / "projlink"
+      createSymlink(projDir, projLink)
+      let subViaLink = projLink / "sub"
+      let oldCwd = getCurrentDir()
+      setCurrentDir(subViaLink)
+      try:
+        let subPol = repoPolicyPath(subViaLink)
+        check not fileExists(subPol)
+        check removeRule(subPol, opt)
+        check fileExists(subPol)
+        check opt.replace(DirSep, '/') notin readFile(subPol)
+        check readFile(parentPol) == parentText
+      finally:
+        setCurrentDir(oldCwd)
+
   test "reloadIfChanged detects when activePolicyPath switches to a new local policy":
     let (home, projDir) = newFixture("reloadswitch")
     defer:
