@@ -610,6 +610,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencodego", "kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("opencodego", "kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("opencodego", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("opencodego", "glm-5.4", "glm", "5", "4", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     ("opencodego", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     ("opencodego", "deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
 

@@ -459,6 +459,36 @@ suite "api: applyReasoning — zai/zaicode glm-5.4":
     check knownGoodThinkBack("zaicode", "glm-5.4") == tbAllTurns
     check maxOutputTokensFor(Profile(family: "glm", model: "glm-5.4")) == 131_072
 
+suite "api: applyReasoning — opencodego glm-5.4":
+  # zen gateways: same effort ladder as z.ai 5.4, top-level
+  # reasoning_effort (the reasoning object is an unknown field there),
+  # and no true off: effort low is the cheapest real setting.
+  test "levels ride reasoning_effort, off maps to effort low":
+    for level in ["low", "high", "max"]:
+      var body = %*{"stream": true}
+      let p = Profile(name: "opencodego.glm-5.4", family: "glm",
+                      model: "glm-5.4", version: "5", variant: "4",
+                      reasoning: level)
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == level
+      check not body.hasKey("reasoning")
+    block off:
+      var body = %*{"stream": true}
+      let p = Profile(name: "opencodego.glm-5.4", family: "glm",
+                      model: "glm-5.4", version: "5", variant: "4",
+                      reasoning: "off")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "low"
+
+  test "catalog row: vision, window, budgets, think-back":
+    let d = knownGoodGeneration("opencodego", "glm-5.4")
+    check d.temperature == 0.2
+    check d.maxTokens == 65536
+    check knownGoodContextWindow("opencodego", "glm-5.4") == 1_000_000
+    check knownGoodVision("opencodego", "glm-5.4")
+    check knownGoodReasonings("opencodego", "glm-5.4") ==
+        @["low", "high", "max"]
+
 suite "api: applyReasoning — qwen4":
   # qwen4-max is a graded-reasoning hybrid, unlike the binary qwen3.x
   # line: DashScope takes a top-level reasoning_effort (low/high/xhigh)

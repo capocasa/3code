@@ -2747,6 +2747,13 @@ proc applyGlmReasoning(p: Profile, body: JsonNode) =
       case p.reasoning
       of "low", "high", "max": body["reasoning_effort"] = %p.reasoning
       else: discard
+    elif glm54:
+      # 5.4 on the zen gateways keeps the 5.3 ladder and, like z.ai,
+      # has no true off: effort low is the cheapest real setting.
+      case p.reasoning
+      of "off": body["reasoning_effort"] = %"low"
+      of "low", "high", "max": body["reasoning_effort"] = %p.reasoning
+      else: discard
     elif glm52:
       case p.reasoning
       of "off": discard
