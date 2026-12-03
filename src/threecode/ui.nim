@@ -2047,6 +2047,13 @@ func abbrevHome(p: string): string =
   let home = getHomeDir()
   if p.startsWith(home): "~" / p[home.len ..^ 1] else: p
 
+proc activePolicyLabel(): string =
+  ## The governing policy file when one exists on disk, or "built-in
+  ## default" when no repo/ancestor/user file exists and the shipped
+  ## in-memory default governs.
+  let p = sandbox.activePolicyPath(getCurrentDir())
+  if fileExists(p): abbrevHome(p) else: "built-in default"
+
 proc cmdSandboxSettingSelect(target: string): string =
   case target.toLowerAscii
   of "on":
@@ -2069,8 +2076,7 @@ proc cmdSandboxSettingSelect(target: string): string =
     if sandboxEnabled: "on" else: "off")
   if sandboxEnabled:
     sandbox.arm(getCurrentDir())
-    return hintLnS(util.SandboxChangeIcon &
-      " on  " & abbrevHome(sandbox.activePolicyPath(getCurrentDir())))
+    return hintLnS(util.SandboxChangeIcon & " on  " & activePolicyLabel())
   sandbox.disarm()
   result = hintLnS(util.SandboxChangeIcon & " off  (this session runs unconfined)")
 
@@ -2083,8 +2089,7 @@ proc sandboxStatusLine(): string =
   elif not sandbox.active:
     util.SandboxChangeIcon & " on  (session not armed; :sandbox on arms it)"
   else:
-    util.SandboxChangeIcon & " on  " &
-      abbrevHome(sandbox.activePolicyPath(getCurrentDir()))
+    util.SandboxChangeIcon & " on  " & activePolicyLabel()
 
 proc nearestCommand(name: string): string =
   var bestDist = high(int)

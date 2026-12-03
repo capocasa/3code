@@ -162,6 +162,17 @@ suite "ask rule root":
       check sandbox.askRuleRoot("vault/sub/deep.txt") ==
         expandFilename(proj / "vault")
 
+proc pollutingLegacyAncestor(): string =
+  ## Any legacy `.sandbox` at or above getTempDir(). `dirconfig=user`
+  ## isolates `.3code/sandbox` store slots under the test's XDG config
+  ## root, but `activePolicyPath` still checks legacy `<dir>/.sandbox`
+  ## on machine ancestors, so a leftover `/tmp/.sandbox` wins over the
+  ## user policy and built-in default.
+  for d in dirsettings.ancestorsNearestFirst(getTempDir()):
+    let p = d / ".sandbox"
+    if fileExists(p): return p
+  ""
+
 suite "grant":
   test "grant appends allow to the active file and flips the gate":
     let (base, proj) = newFixture("grant")
@@ -188,6 +199,118 @@ suite "grant":
       check sandbox.checkRawPath(proj / "vault" / "x",
         needsWrite = true).allowed
 
+  test "grant materializes local .3code/sandbox from ancestor policy without editing parent":
+    let base = getTempDir() / ("3code_asktest_anc_" & $getCurrentProcessId())
+    if dirExists(base): removeDir(base)
+    defer: removeDir(base)
+    let parentDir = base / "parent"
+    let subDir = parentDir / "sub"
+    createDir(parentDir / ".3code")
+    createDir(subDir)
+    let parentPol = parentDir / ".3code" / "sandbox"
+    let parentText = "ask /\nallow ./\n"
+    writeFile(parentPol, parentText)
+    let sub = expandFilename(subDir)
+    let prevDirCfg = dirsettings.dirConfigLocation
+    dirsettings.dirConfigLocation = "project"
+    defer: dirsettings.dirConfigLocation = prevDirCfg
+    withPolicy(sub):
+      check sandbox.activePolicyPath(sub) == expandFilename(parentPol)
+      check sandbox.askCoveredPath("/etc/hosts")
+      check sandbox.grantAskAllow("/etc/hosts")
+      let localPol = sub / ".3code" / "sandbox"
+      check fileExists(localPol)
+      let text = readFile(localPol)
+      check "ask /" in text
+      check "allow ./" in text
+      check "allow /etc/hosts" in text
+      # Parent policy is completely untouched.
+      check readFile(parentPol) == parentText
+      check sandbox.activePolicyPath(sub) == localPol
+      check sandbox.checkRawPath("/etc/hosts", needsWrite = false).allowed
+
+  test "grant materializes local .3code/sandbox from ancestor legacy .sandbox without editing parent":
+    let base = getTempDir() / ("3code_asktest_ancleg_" & $getCurrentProcessId())
+    if dirExists(base): removeDir(base)
+    defer: removeDir(base)
+    let parentDir = base / "parent"
+    let subDir = parentDir / "sub"
+    createDir(subDir)
+    let parentPol = parentDir / ".sandbox"
+    let parentText = "ask /\nallow ./\n"
+    writeFile(parentPol, parentText)
+    let sub = expandFilename(subDir)
+    let prevDirCfg = dirsettings.dirConfigLocation
+    dirsettings.dirConfigLocation = "project"
+    defer: dirsettings.dirConfigLocation = prevDirCfg
+    withPolicy(sub):
+      check sandbox.activePolicyPath(sub) == expandFilename(parentPol)
+      check sandbox.grantAskAllow("/etc/hosts")
+      let localPol = sub / ".3code" / "sandbox"
+      check fileExists(localPol)
+      check "allow /etc/hosts" in readFile(localPol)
+      check readFile(parentPol) == parentText
+      check sandbox.activePolicyPath(sub) == localPol
+
+  test "deny answer materializes local .3code/sandbox without editing ancestor policy":
+    let base = getTempDir() / ("3code_asktest_ancdeny_" & $getCurrentProcessId())
+    if dirExists(base): removeDir(base)
+    defer: removeDir(base)
+    let parentDir = base / "parent"
+    let subDir = parentDir / "sub"
+    createDir(parentDir / ".3code")
+    createDir(subDir)
+    let parentPol = parentDir / ".3code" / "sandbox"
+    let parentText = "ask /\nallow ./\n"
+    writeFile(parentPol, parentText)
+    let sub = expandFilename(subDir)
+    let prevDirCfg = dirsettings.dirConfigLocation
+    dirsettings.dirConfigLocation = "project"
+    defer: dirsettings.dirConfigLocation = prevDirCfg
+    withPolicy(sub):
+      check sandbox.grantAskDeny("/etc/hosts")
+      let localPol = sub / ".3code" / "sandbox"
+      check fileExists(localPol)
+      let text = readFile(localPol)
+      check "ask /" in text
+      check "deny /etc/hosts" in text
+      check readFile(parentPol) == parentText
+      check not sandbox.askCoveredPath("/etc/hosts")
+
+  test "grant materializes local policy from user policy without editing user policy":
+    let dirt = pollutingLegacyAncestor()
+    if dirt.len > 0:
+      echo "skip: machine ancestor slot " & dirt & " owns the cascade"
+      skip()
+    else:
+      let base = getTempDir() / ("3code_asktest_user_" & $getCurrentProcessId())
+      if dirExists(base): removeDir(base)
+      createDir(base / "proj")
+      let proj = expandFilename(base / "proj")
+      defer: removeDir(base)
+      let prevCfg = getEnv("XDG_CONFIG_HOME")
+      putEnv("XDG_CONFIG_HOME", base / "cfg")
+      defer: putEnv("XDG_CONFIG_HOME", prevCfg)
+      let userPol = base / "cfg" / "3code" / "sandbox"
+      createDir(userPol.parentDir)
+      let userText = "ask /\nallow ./\n"
+      writeFile(userPol, userText)
+      let prevDirCfg = dirsettings.dirConfigLocation
+      dirsettings.dirConfigLocation = "user"
+      defer: dirsettings.dirConfigLocation = prevDirCfg
+      withPolicy(proj):
+        check sandbox.activePolicyPath(proj) == userPol
+        check sandbox.askCoveredPath("/etc/hosts")
+        check sandbox.grantAskAllow("/etc/hosts")
+        let localPol = sandbox.repoPolicyPath(proj)
+        check localPol != userPol
+        check fileExists(localPol)
+        check "allow /etc/hosts" in readFile(localPol)
+        # User/system policy is completely untouched.
+        check readFile(userPol) == userText
+        check sandbox.activePolicyPath(proj) == localPol
+        check sandbox.checkRawPath("/etc/hosts", needsWrite = false).allowed
+
   test "grant materializes a policy file when only the default text is active":
     # No policy file anywhere up the tree and no user file: the
     # effective rules are the built-in default text (readPolicyText),
@@ -195,33 +318,38 @@ suite "grant":
     # must land in a materialized repo file, not refuse at the
     # missing-file guard and turn the offered one-key grant into
     # "policy update failed".
-    let base = getTempDir() / ("3code_asktest_default_" & $getCurrentProcessId())
-    if dirExists(base): removeDir(base)
-    createDir(base / "proj")
-    # Canonical spelling: macOS temp dirs live behind /var -> /private/var,
-    # and getCurrentDir() after enterProj resolves it, so the dirs store the
-    # grant writes (storeDirFor(getCurrentDir())) and the path this test
-    # reads (repoPolicyPath(proj)) must mangle the same string or the file
-    # lands under private_var_... and the read looks for var_....
-    let proj = expandFilename(base / "proj")
-    defer: removeDir(base)
-    let prevCfg = getEnv("XDG_CONFIG_HOME")
-    putEnv("XDG_CONFIG_HOME", base / "cfg")
-    defer: putEnv("XDG_CONFIG_HOME", prevCfg)
-    # Isolate the ancestor cascade too: the fixture lives under /tmp, and
-    # a real /tmp/.3code/sandbox (any session that ever ran with cwd=/tmp)
-    # would otherwise win the cascade and absorb the grant. dirconfig=user
-    # routes every store slot through the isolated config root instead.
-    let prevDirCfg = dirsettings.dirConfigLocation
-    dirsettings.dirConfigLocation = "user"
-    defer: dirsettings.dirConfigLocation = prevDirCfg
-    withPolicy(proj):
-      check sandbox.askCoveredPath("/etc/hosts")
-      check sandbox.grantAskAllow("/etc/hosts")
-      let text = readFile(sandbox.repoPolicyPath(proj))
-      check "allow ./" in text
-      check "allow /etc/hosts" in text
-      check sandbox.checkRawPath("/etc/hosts", needsWrite = false).allowed
+    let dirt = pollutingLegacyAncestor()
+    if dirt.len > 0:
+      echo "skip: machine ancestor slot " & dirt & " owns the cascade"
+      skip()
+    else:
+      let base = getTempDir() / ("3code_asktest_default_" & $getCurrentProcessId())
+      if dirExists(base): removeDir(base)
+      createDir(base / "proj")
+      # Canonical spelling: macOS temp dirs live behind /var -> /private/var,
+      # and getCurrentDir() after enterProj resolves it, so the dirs store the
+      # grant writes (storeDirFor(getCurrentDir())) and the path this test
+      # reads (repoPolicyPath(proj)) must mangle the same string or the file
+      # lands under private_var_... and the read looks for var_....
+      let proj = expandFilename(base / "proj")
+      defer: removeDir(base)
+      let prevCfg = getEnv("XDG_CONFIG_HOME")
+      putEnv("XDG_CONFIG_HOME", base / "cfg")
+      defer: putEnv("XDG_CONFIG_HOME", prevCfg)
+      # Isolate the ancestor cascade too: the fixture lives under /tmp, and
+      # a real /tmp/.3code/sandbox (any session that ever ran with cwd=/tmp)
+      # would otherwise win the cascade and absorb the grant. dirconfig=user
+      # routes every store slot through the isolated config root instead.
+      let prevDirCfg = dirsettings.dirConfigLocation
+      dirsettings.dirConfigLocation = "user"
+      defer: dirsettings.dirConfigLocation = prevDirCfg
+      withPolicy(proj):
+        check sandbox.askCoveredPath("/etc/hosts")
+        check sandbox.grantAskAllow("/etc/hosts")
+        let text = readFile(sandbox.repoPolicyPath(proj))
+        check "allow ./" in text
+        check "allow /etc/hosts" in text
+        check sandbox.checkRawPath("/etc/hosts", needsWrite = false).allowed
 
 suite "allow-dir path shaping":
   test "dirComponent: existing dir stays, file yields parent, bare name dots":

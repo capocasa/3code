@@ -176,25 +176,30 @@ suite "single active policy file":
       check activePolicyPath(projDir) == repoPolicyPath(projDir)
 
   test "materialized default keeps the project dir writable":
-    let (home, projDir) = newFixture("mat")
-    defer:
-      putEnv("XDG_CONFIG_HOME", "")
-      removeDir(home.parentDir)
-    # The built-in default grants the project dir via `allow ./`.
-    let s = parsePolicy(defaultPolicyText(), projDir)
-    check s.checkPath(projDir) == akWritable
-    # The materialized file must not be `.sandbox`-named: the box
-    # child resolves relative targets against the parent of a
-    # `.sandbox`-named policy file, which for a temp-dir
-    # materialization would redirect `allow ./` from the project dir
-    # to the temp dir (regression: the project was unwritable by
-    # default).
-    let mat = defaultPolicyFilePath(projDir)
-    check mat.extractFilename != PolicyFile
-    # Resolved against the real project dir, the materialized text
-    # still grants it.
-    let m = parsePolicy(readFile(mat), projDir)
-    check m.checkPath(projDir) == akWritable
+    let dirt = pollutingAncestorSlot()
+    if dirt.len > 0:
+      echo "skip: machine ancestor slot " & dirt & " owns the cascade"
+      skip()
+    else:
+      let (home, projDir) = newFixture("mat")
+      defer:
+        putEnv("XDG_CONFIG_HOME", "")
+        removeDir(home.parentDir)
+      # The built-in default grants the project dir via `allow ./`.
+      let s = parsePolicy(defaultPolicyText(), projDir)
+      check s.checkPath(projDir) == akWritable
+      # The materialized file must not be `.sandbox`-named: the box
+      # child resolves relative targets against the parent of a
+      # `.sandbox`-named policy file, which for a temp-dir
+      # materialization would redirect `allow ./` from the project dir
+      # to the temp dir (regression: the project was unwritable by
+      # default).
+      let mat = defaultPolicyFilePath(projDir)
+      check mat.extractFilename != PolicyFile
+      # Resolved against the real project dir, the materialized text
+      # still grants it.
+      let m = parsePolicy(readFile(mat), projDir)
+      check m.checkPath(projDir) == akWritable
 
   test "appendRule materializes the repo file from the user file":
     let dirt = pollutingAncestorSlot()
@@ -804,6 +809,61 @@ suite "policy reload (reloadIfChanged)":
       sleep(1100)
       writeFile(repoFile, "allow ./\ndeny " & target & "\n")
       check sandbox.reloadIfChanged(projDir)
+      check sandbox.current.checkPath(target) == akDeny
+    finally:
+      sandbox.active = wasActive
+      sandbox.current = saved
+
+  test "removeRule materializes local .3code/sandbox from ancestor policy only on match":
+    let (home, projDir) = newFixture("rmcascade")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    let parentPol = projDir / ".3code" / "sandbox"
+    let parentText = "ask /\nallow ./\nreadonly " & opt & "\n"
+    writeFile(parentPol, parentText)
+    let sub = projDir / "sub"
+    createDir(sub)
+    let oldCwd = getCurrentDir()
+    setCurrentDir(sub)
+    try:
+      let subPol = repoPolicyPath(sub)
+      check not fileExists(subPol)
+      # Non-matching target must not create a local policy file.
+      check not removeRule(subPol, varDir)
+      check not fileExists(subPol)
+      # Matching target materializes cwd's policy without that rule,
+      # leaving the ancestor policy untouched.
+      check removeRule(subPol, opt)
+      check fileExists(subPol)
+      let subText = readFile(subPol)
+      check opt.replace(DirSep, '/') notin subText
+      check "allow ./" in subText
+      check readFile(parentPol) == parentText
+    finally:
+      setCurrentDir(oldCwd)
+
+  test "reloadIfChanged detects when activePolicyPath switches to a new local policy":
+    let (home, projDir) = newFixture("reloadswitch")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    writeFile(projDir / ".3code" / "sandbox", "allow ./\n")
+    let sub = projDir / "sub"
+    createDir(sub)
+    let target = (sub / "locked").normalizedPath
+    let wasActive = sandbox.active
+    let saved = sandbox.current
+    sandbox.active = true
+    try:
+      sandbox.current = sandbox.loadPolicy(sub)
+      check sandbox.current.checkPath(target) == akWritable
+      # Creating sub/.3code/sandbox even within the same mtime tick must
+      # still trigger a reload because the active policy path changed.
+      createDir(sub / ".3code")
+      writeFile(sub / ".3code" / "sandbox",
+        "allow ./\ndeny " & target & "\n")
+      check sandbox.reloadIfChanged(sub)
       check sandbox.current.checkPath(target) == akDeny
     finally:
       sandbox.active = wasActive
