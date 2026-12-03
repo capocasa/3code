@@ -615,7 +615,7 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
 
       tty.send ":sandbox on\n"
-      tty.expectInHistory "▤ on  (this session enforces", 10_000
+      tty.expectInHistory "▤ on  ", 10_000
       runShellCmd(tty, "echo x > ../outside/rearmed.txt")
       tty.expectInHistory "Permission denied", 10_000
       tty.drain(300)

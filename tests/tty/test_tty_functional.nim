@@ -4617,18 +4617,18 @@ max-tokens = "8192"
     # same lines on all platforms. ---
     tty.send ":sandbox on"
     tty.send "\n"
-    tty.expectInHistory "▤ on  (this session enforces"
+    tty.expectInHistory "▤ on  "
     tty.expectNeverInHistory "enforcement starts at the next launch"
     tty.drain(300)
-    let armedCount = tty.countInHistory("▤ on  (this session enforces")
+    let armedCount = tty.countInHistory("▤ on  ")
     # The on lands in the session dir's own store, never in the user
     # config: the toggle is a per-directory setting.
     check "sandbox = \"on\"" in readFile(root / "run" / ".3code" / "config")
     check "sandbox = \"on\"" notin readFile(root / "xdg" / "3code" / "config")
     tty.send ":sandbox"
     tty.send "\n"
-    tty.expectNewInHistory "▤ on  (this session enforces", armedCount
-    tty.expectInHistory ")\n\ndeny      /"
+    tty.expectNewInHistory "▤ on  ", armedCount
+    tty.expectInHistory "deny      /"
     tty.expectNeverInHistory "sandbox not active"
     tty.drain(200)
     let denyCount = tty.countInHistory("deny      /")
@@ -4651,7 +4651,7 @@ max-tokens = "8192"
     # --- Re-arm after a disarm: the session must fence again. ---
     tty.send ":sandbox on"
     tty.send "\n"
-    tty.expectInHistory "▤ on  (this session enforces"
+    tty.expectInHistory "▤ on  "
     tty.drain(300)
     tty.send ":sandbox off"
     tty.send "\n"

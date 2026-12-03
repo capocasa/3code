@@ -2054,6 +2054,11 @@ proc cmdComputer(arg: string, prof: Profile, session: Session): string =
     "next turn and a short activation note enters the chat. Esc/Ctrl-C " &
     "stays the panic button.")
 
+func abbrevHome(p: string): string =
+  ## Show absolute paths under the home directory as `~/...`.
+  let home = getHomeDir()
+  if p.startsWith(home): "~" / p[home.len ..^ 1] else: p
+
 proc cmdSandboxSettingSelect(target: string): string =
   case target.toLowerAscii
   of "on":
@@ -2077,22 +2082,21 @@ proc cmdSandboxSettingSelect(target: string): string =
   if sandboxEnabled:
     sandbox.arm(getCurrentDir())
     return hintLnS(util.SandboxChangeIcon &
-      " on  (this session enforces; policy: " &
-      sandbox.activePolicyPath(getCurrentDir()) & ")")
+      " on  " & abbrevHome(sandbox.activePolicyPath(getCurrentDir())))
   sandbox.disarm()
   result = hintLnS(util.SandboxChangeIcon & " off  (this session runs unconfined)")
 
 proc sandboxStatusLine(): string =
   ## One-line enabled/disabled state that leads every `:sandbox` dump:
-  ## the setting, whether the running session enforces, and the
-  ## governing policy file when it does.
+  ## the setting and, when the running session enforces, the governing
+  ## policy file.
   if not sandboxEnabled:
     util.SandboxChangeIcon & " off  (run unconfined)"
   elif not sandbox.active:
     util.SandboxChangeIcon & " on  (session not armed; :sandbox on arms it)"
   else:
-    util.SandboxChangeIcon & " on  (this session enforces; policy: " &
-      sandbox.activePolicyPath(getCurrentDir()) & ")"
+    util.SandboxChangeIcon & " on  " &
+      abbrevHome(sandbox.activePolicyPath(getCurrentDir()))
 
 proc nearestCommand(name: string): string =
   var bestDist = high(int)
