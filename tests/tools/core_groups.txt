@@ -36,3 +36,7 @@ util: test_util test_util_extra test_auth_store test_images test_images_persist 
 # probes and asserts provenance behavior. Nothing in it needs folding, and
 # a failure there stays attributable to the one file.
 solo: test_build_provenance
+# Kept per-file too: it pins the engine row budget through `runtime.put`
+# and turns engine output on at suite scope, process-wide state a folded
+# binary would hand to every suite imported after it.
+solo: test_volatile_fit

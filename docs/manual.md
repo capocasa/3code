@@ -730,7 +730,7 @@ Each conversation event gets a one-character marker or banner icon:
 
 Tool output below the banner is dimmed to keep the model's prose the
 loudest thing on screen. Long output is elided in the middle (`... N lines
-omitted · ctrl+8 or :show to expand`); `:show` prints the whole capture
+omitted · :show or Ctrl-8 to expand`); `:show` prints the whole capture
 of the latest call as a fresh scrollback block, `:show N` picks call N,
 and a negative N counts back from the latest (`:show -1` is the call
 before it, `:show -2` the one before that); `:log` lists every tool call
@@ -739,10 +739,10 @@ line(s) in the banner (`banner_lines` in the config widens that, default
 1) and collapses the rest into a linked `… +N lines · T7.cmd ↗` tail row;
 `:cmd N` prints the whole command, `:cmd N edit` opens it in
 $VISUAL/$EDITOR. While tool call N is still running, the same `:show N`
-(or a ctrl+8 press, rebindable as `expand-shell`) follows its output
+(or a Ctrl-8 press, rebindable as `expand-shell`) follows its output
 live: the held lines flush into scrollback and every new line lands as
 it arrives; `:unshow` returns to the capped viewport, and the fold pins
-only the banner plus the dump link. ctrl+8 without an active follow
+only the banner plus the dump link. Ctrl-8 without an active follow
 toggles the running viewport between its capped tail and an expanded
 near-full-terminal tail instead; a second press collapses it.
 The whole elision row is a terminal hyperlink (OSC 8) over a dump of the full output in
@@ -861,7 +861,7 @@ conversation (a system-only session has nothing to continue); at idle
 without one it does nothing. Typed while a turn runs, it never
 touches a request in flight — but a live backoff cuts short: the
 wait ends, the curve restarts from zero, and the next attempt fires
-immediately (the notice row's `Ctrl-9 :retry retry immediately` hint
+immediately (the notice row's `:retry or Ctrl-9 to retry immediately` hint
 names the key). At idle the submit lines up behind the turn and
 fires when the turn yields.
 

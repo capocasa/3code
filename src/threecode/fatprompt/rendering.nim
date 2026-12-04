@@ -377,7 +377,7 @@ func waitBarLabel*(w: RetryWaitState): string =
   ## Retry-backoff notice text: the retry context plus the live countdown.
   w.label & " " & humanDuration(w.remainingS)
 
-const RetryHintText* = "Ctrl-9     :retry        retry immediately"
+const RetryHintText* = ":retry or Ctrl-9 to retry immediately"
   ## Second notice row: how to cut the wait short and retry now.
 
 proc spinnerBarBytes*(frame, label: string, elapsed: int): string =
@@ -898,7 +898,7 @@ func bashVisibleRows*(p: FatPrompt): seq[string] =
   else:
     let tailLen = max(0, maxLines - 1)
     let hidden = p.bash.lines.len - tailLen
-    let show = if p.bash.idx > 0: " · ctrl+8 or :show to expand" else: ""
+    let show = if p.bash.idx > 0: " · :show or Ctrl-8 to expand" else: ""
     result.add &"$ ... {hidden} line" &
       (if hidden == 1: "" else: "s") & " omitted" & show
     for i in p.bash.lines.len - tailLen ..< p.bash.lines.len:

@@ -2,7 +2,7 @@
 ## rule, at unit level. Walk-level behavior (what armManifest records)
 ## lives in test_session_diff.nim.
 
-import std/[os, tempfiles, unittest]
+import std/[os, strutils, tempfiles, unittest]
 import threecode/[ignore, types]
 
 proc chain(rules: string; scope = ""): seq[IgnoreRule] =
@@ -99,6 +99,23 @@ suite "the pruning rule":
     check c.couldReinclude(chain("x/"), chain("!build/**"), "build")
     # a negation scoped inside the dir itself counts as a source too
     check c.couldReinclude(@[], chain("!/keep.log", "build"), "build")
+
+  test "a negation before the ignoring line never blocks pruning":
+    # last match wins: `!tests/**` cannot beat the later `tests/out/`
+    # below that directory, so the directory prunes like git's does
+    let ch = chain("!tests/*/*.nim\n!tests/testdata/**\ntests/testdata/output/\n")
+    let at = c.ignoredAtSegs(ch, "tests/testdata/output".split('/'), true)
+    check at == 2
+    check not c.couldReinclude(@[], ch, "tests/testdata/output", after = at)
+    # without the position the old answer stands (the negation exists)
+    check c.couldReinclude(@[], ch, "tests/testdata/output")
+    # the documented case keeps working: the negation comes after
+    let ch2 = chain("build/\n!build/output.txt\n")
+    let at2 = c.ignoredAtSegs(ch2, "build".split('/'), true)
+    check at2 == 0
+    check c.couldReinclude(@[], ch2, "build", after = at2)
+    # a whitelisted dir has no position
+    check c.ignoredAtSegs(chain("!x/"), "x".split('/'), true) == -1
 
   test "a bare-name negation never blocks pruning":
     check not c.couldReinclude(@[], chain("!keep.log"), "build")

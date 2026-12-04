@@ -9,14 +9,25 @@ Unreleased
   top row while the row separators below still advanced the cursor, so
   every 80ms tick scrolled the screen and pushed the rows that had changed
   (the rotating command symbol, the elapsed counter) into a fresh scroll
-  position — a wall of repeated command lines in scrollback. A width
+  position: a wall of repeated command lines in scrollback. A width
   resize triggered it by re-wrapping long output into more rows. The block
   is now clipped to the terminal height: the banner, the newest output,
   the footer and the editor the caret lives in stay, the oldest rows go.
   (`src/threecode/engine.nim`)
 
+- **Goal mode arms in under a second on trees with a gitignored
+  output dir under a whitelisted path.** The snapshot walk pruned an
+  ignored directory only when no anchored negation could match beneath
+  it - but it ignored cascade order, so the `.gitignore` shape
+  `!tests/testdata/**` followed by `tests/testdata/output/` (git prunes
+  `output/` outright) descended into the 380k-directory output tree and
+  took 90-120 s of CPU per arm and per fold. `couldReinclude` now only
+  counts negations that sit after the ignoring line (last match wins,
+  like git); on `~/p/3code` the walk drops from 92 s to 0.7 s with an
+  identical walked set. (`src/threecode/ignore.nim`, `src/threecode/snap.nim`)
+
 - **The elision hint names the expanders.** The truncated live shell tail
-  reads `... N lines omitted · ctrl+8 or :show to expand`: ctrl+8 (ctrl+5
+  reads `... N lines omitted · :show or Ctrl-8 to expand`: Ctrl-8 (Ctrl-5
   stays bound to the same `expand-shell` command) opens the running
   viewport to a bit less than the terminal height, and `:show` follows
   the call live. `:show` also takes a negative index for a finished
@@ -27,9 +38,21 @@ Unreleased
   `src/threecode/readline.nim`)
 
 - **The ask card drops a redundant row.** When the denied path is itself
-  a directory, the `Ctrl-2 :f` row named the same path as `Ctrl-1 :a`;
-  the card now shows only the allow, deny, and countdown rows.
+  a directory, the `:f or Ctrl-2` row named the same path as `:a or
+  Ctrl-1`; the card now shows only the allow, deny, and countdown rows.
   (`src/threecode/turns.nim`)
+
+- **One hint shape everywhere.** Every hint that names both a command and
+  its key reads `:command or Key to do X`, the shape of the startup line
+  (`:q or Ctrl-D to exit`): the ask card (`:a or Ctrl-1 to allow <path>`,
+  `:f or Ctrl-2 to allow <dir>`, `:d or Ctrl-4 to deny <path>`), the
+  retry notice (`:retry or Ctrl-9 to retry immediately`), the elision row
+  (`:show or Ctrl-8 to expand`) and the follow receipt (`:unshow or
+  Ctrl-8 to stop`). Key names are capitalized the same way, as in
+  `Ctrl-C or Esc to cancel`.
+  (`src/threecode/turns.nim`, `src/threecode/fatprompt/rendering.nim`,
+  `src/threecode/toolstream.nim`, `src/threecode/ui.nim`,
+  `src/threecode/prompts.nim`)
 
 - **GLM-5.4 is on the OpenCode Go gateway.** New known-good combo
   `opencodego.glm-5.4` (1M window, vision, think-back all turns);
