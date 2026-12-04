@@ -2,6 +2,16 @@ Changelog
 
 Unreleased
 
+- **An answered ask card clears the screen at once.** The card's rows
+  waited for the tool item to fold at turn end, so a retry that raised
+  the next question within a frame painted the new card under the one
+  already answered. The answer now drops the card's rows (the banner
+  stays) before the resolution line and the change receipt paint, and
+  the receipt keeps the one blank inter-item separator. The
+  optional-read notice is one row naming the path once (`skipped
+  ./vault/k.txt`, no how-to-grant suffix repeating the same path).
+  (`src/threecode/turns.nim`)
+
 - **MiniMax-M4, Hy4 GA and the Qwen4 hostings are curated.** Each row
   was listed by the provider's live `/v1/models` at curation time.
   MiniMax-M4 is mandatory-thinking and graded: the ladder is
