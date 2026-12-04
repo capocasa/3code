@@ -517,6 +517,23 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # minimax
     ("minimax", "MiniMax-M3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("minimax", "MiniMax-M3.1-Flash", "minimax", "3.1", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
+    # MiniMax-M4 (Dec 2026): 2.74T total / 66B active multimodal
+    # flagship, 1M context, always-on thinking with a graded
+    # reasoning_effort ladder low/medium/high/xhigh/max (API default
+    # max; rows default high to keep agent turns affordable). `off` is
+    # not a level on M4 - `none`/thinking-disabled answers 400 - so the
+    # family offers none. Each hosting below was listed by the
+    # provider's live /v1/models at curation time; M4 weights are still
+    # rolling out, so the other M3 hosts wait.
+    ("minimax", "MiniMax-M4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("openrouter", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("venice", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("cheaperinference", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("tencent", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_024_000, false, true),
+    ("opencodego", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("vercel", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("commandcode", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("aihubmix", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("minimax", "MiniMax-M2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("minimax", "MiniMax-M2.7-highspeed", "minimax", "2", "7-high", "on", 0.2, 4096, tbNone, false, 204_800, false, false),
     ("together", "minimaxai/MiniMax-M2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, true, false),
@@ -557,6 +574,38 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # DeepInfra's catalog gives the full 1,048,576-token window.
     ("deepinfra", "tencent/Hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("tencent", "hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
+    # Hy4 GA (Tencent Hunyuan v4): the preview line above is gone from
+    # most catalogs, so curate the released ids on every host whose live
+    # /v1/models listed them. Same 1M window, high/no_think ladder and
+    # preserved thinking as the preview; flash is the quarter-size
+    # sibling. Venice serves Hy4 text-only (it 400s image parts), while
+    # the other hosts take the native vision. Tencent and CommandCode
+    # advertise a 1,024,000 window; Fireworks caps Hy4 flash at 524,288.
+    ("openrouter", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("openrouter", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("deepinfra", "tencent/Hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("deepinfra", "tencent/Hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("novita", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, true, true),
+    ("novita", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, true, true),
+    ("nanogpt", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("nanogpt", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("venice", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, false),
+    ("cheaperinference", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("cheaperinference", "hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("tencent", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_024_000, false, true),
+    ("tencent", "hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_024_000, false, true),
+    ("together", "tencent/Hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, true, true),
+    ("fireworks", "accounts/fireworks/models/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 524_288, true, true),
+    ("opencodego", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("opencodego", "hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("huggingface", "tencent/Hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("huggingface", "tencent/Hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("vercel", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("vercel", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("commandcode", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_024_000, false, true),
+    ("commandcode", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_024_000, false, true),
+    ("aihubmix", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("aihubmix", "hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
 
     # grok (xAI first-party API, api.x.ai/v1; OpenAI-compatible)
     # grok-4.7/4.6: 500k ctx, reasoning_effort low/medium/high (default)/xhigh
@@ -682,6 +731,28 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # earned on openrouter by a live probe (read ZORB off a real image);
     # first-party stays unmarked until probed.
     ("qwen", "qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, false),
+    # Qwen4 hostings, each listed on the provider's live /v1/models at
+    # curation time. Qwen4-Max speaks the same graded low/high/xhigh
+    # ladder as first-party (see applyQwenReasoning; `off` maps to
+    # reasoning_effort `none` outside DashScope/OpenRouter). The
+    # 35B-A3B sibling is the smaller open-weight Qwen4. Fireworks and
+    # Venice advertise windows below the weights' 1M; use what they
+    # serve. Nanogpt exposes both the base id and its :thinking alias.
+    ("together", "Qwen/Qwen4-Max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, true, true),
+    ("deepinfra", "Qwen/Qwen4-Max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    ("novita", "qwen/qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, true, true),
+    ("nanogpt", "qwen/qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    ("nanogpt", "qwen/qwen4-max:thinking", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    ("venice", "qwen-4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 262_144, false, true),
+    ("cheaperinference", "qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    ("cheaperinference", "qwen4-35b-a3b", "qwen", "4", "35b-a3b", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("fireworks", "accounts/fireworks/models/qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 262_144, true, true),
+    ("opencodego", "qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    ("aihubmix", "qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    ("aihubmix", "qwen4-35b-a3b", "qwen", "4", "35b-a3b", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("vercel", "alibaba/qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    ("vercel", "alibaba/qwen4-35b-a3b", "qwen", "4", "35b-a3b", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("commandcode", "Qwen/Qwen4-Max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
 
     # inkling (Thinking Machines Lab, thinkingmachines/Inkling; 975B MoE,
     # 41B active, multimodal. Level-based reasoning via `reasoning_effort`
@@ -4537,6 +4608,9 @@ proc maxOutputTokensFor*(p: Profile): int =
   if "glm-5.3" in m or "glm-5.4" in m: return 131_072
   # qwen4 caps thinking + answer together at 262,144 inside its 1M window
   if "qwen4" in m: return 262_144
+  # hy4 caps a generation at 64k inside its 1M window; M4 at 524,288.
+  if "hy4" in m: return 65_536
+  if "minimax-m4" in m: return 524_288
   if "deepseek" in m and "v4" in m: return 384_000
   if "gpt-6" in m: return 128_000
   if "gemini-3" in m or "gemini-4" in m: return 65_536
@@ -4556,8 +4630,9 @@ proc maxOutputTokensFor*(p: Profile): int =
   elif "deepseek" in m: 128_000
   elif "gemini" in m: 1_000_000
   elif "glm" in m: 200_000
-  elif "minimax-m3" in m: 1_000_000
+  elif "minimax-m4" in m or "minimax-m3" in m: 1_000_000
   elif "minimax" in m: 204_800
+  elif "hy4" in m: 1_048_576
   elif "hy3" in m or "hunyuan" in m: 262_144
   else: 128_000
 
@@ -4675,6 +4750,12 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
         # enable_thinking=false / reasoning.enabled=false. See
         # applyQwenReasoning.
         return @["off", "low", "high", "xhigh"]
+      if fam == "minimax" and combo.version == "4":
+        # M4 is mandatory-thinking and graded: reasoning_effort
+        # low/medium/high/xhigh/max on the OpenAI-compatible surface,
+        # normalized to reasoning.effort on OpenRouter. `none` 400s, so
+        # there is no off level. See applyMinimaxReasoning.
+        return @["low", "medium", "high", "xhigh", "max"]
       if fam == "qwen" and p == "neuralwatt":
         # qwen3.6 is high/none binary, qwen3.8 grades xhigh/medium/low
         # with high aliased to xhigh; all four 3code levels are valid

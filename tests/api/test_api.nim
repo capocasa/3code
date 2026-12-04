@@ -387,6 +387,33 @@ suite "api request shaping":
     check maxOutputTokensFor(Profile(name: "openrouter.qwen/qwen4-max",
       model: "qwen/qwen4-max", family: "qwen")) == 262_144
 
+  test "qwen4 hostings send only the top-level effort":
+    block fireworks:
+      # Fireworks 400s a top-level enable_thinking but takes the effort.
+      var body = %*{"stream": true}
+      let p = Profile(name: "fireworks.accounts/fireworks/models/qwen4-max",
+                      family: "qwen", version: "4",
+                      model: "accounts/fireworks/models/qwen4-max",
+                      reasoning: "low")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "low"
+      check "enable_thinking" notin body
+    block veniceoff:
+      var body = %*{"stream": true}
+      let p = Profile(name: "venice.qwen-4-max", family: "qwen",
+                      version: "4", model: "qwen-4-max",
+                      reasoning: "off")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "none"
+    block dashscope:
+      var body = %*{"stream": true}
+      let p = Profile(name: "qwen.qwen4-max", family: "qwen",
+                      version: "4", model: "qwen4-max",
+                      reasoning: "high")
+      applyReasoning(p, body)
+      check body{"enable_thinking"}.getBool == true
+      check body{"reasoning_effort"}.getStr == "high"
+
   test "hy4 narrows the knob to two levels":
     # Hy4's chat template accepts exactly high and no_think; Hy3 keeps low.
     check knownGoodReasonings("openrouter", "tencent/hy4-preview") == @["no_think", "high"]
@@ -394,6 +421,81 @@ suite "api request shaping":
     check knownGoodReasonings("deepinfra", "tencent/Hy4-preview") == @["no_think", "high"]
     check knownGoodReasonings("openrouter", "tencent/hy3") == @["no_think", "low", "high"]
     check knownGoodContextWindow("deepinfra", "tencent/Hy4-preview") == 1_000_000
+
+  test "hy4 GA hostings keep the two-level ladder":
+    check knownGoodReasonings("openrouter", "tencent/hy4") == @["no_think", "high"]
+    check knownGoodReasonings("deepinfra", "tencent/Hy4") == @["no_think", "high"]
+    check knownGoodReasonings("venice", "hy4") == @["no_think", "high"]
+    check knownGoodContextWindow("openrouter", "tencent/hy4") == 1_048_576
+    check knownGoodContextWindow("tencent", "hy4") == 1_024_000
+    check maxOutputTokensFor(Profile(name: "openrouter.tencent/hy4",
+      model: "tencent/hy4", family: "hy")) == 65_536
+
+  test "hy4 off level is host-specific on the wire":
+    block openrouter:
+      var body = %*{"stream": true}
+      let p = Profile(name: "openrouter.tencent/hy4", family: "hy",
+                      version: "4", model: "tencent/hy4",
+                      reasoning: "no_think")
+      applyReasoning(p, body)
+      check body{"reasoning"}{"enabled"}.getBool == false
+      check "effort" notin body{"reasoning"}
+    block venice:
+      # Venice rejects chat_template_kwargs and has no no_think value.
+      var body = %*{"stream": true}
+      let p = Profile(name: "venice.hy4", family: "hy", version: "4",
+                      model: "hy4", reasoning: "no_think")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "none"
+      check "chat_template_kwargs" notin body
+    block vllm:
+      var body = %*{"stream": true}
+      let p = Profile(name: "novita.tencent/hy4", family: "hy",
+                      version: "4", model: "tencent/hy4",
+                      reasoning: "high")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "high"
+      check "chat_template_kwargs" notin body
+    block tencent:
+      var body = %*{"stream": true}
+      let p = Profile(name: "tencent.hy4", family: "hy",
+                      version: "4", model: "hy4",
+                      reasoning: "no_think")
+      applyReasoning(p, body)
+      check body{"chat_template_kwargs"}{"reasoning_effort"}.getStr ==
+        "no_think"
+
+  test "minimax-m4 grades effort and cannot turn off":
+    check knownGoodReasonings("minimax", "MiniMax-M4") ==
+      @["low", "medium", "high", "xhigh", "max"]
+    check knownGoodReasonings("openrouter", "minimax/minimax-m4") ==
+      @["low", "medium", "high", "xhigh", "max"]
+    check knownGoodReasonings("tencent", "minimax-m4") ==
+      @["low", "medium", "high", "xhigh", "max"]
+    check knownGoodContextWindow("tencent", "minimax-m4") == 1_024_000
+    check maxOutputTokensFor(Profile(name: "openrouter.minimax/minimax-m4",
+      model: "minimax/minimax-m4", family: "minimax")) == 524_288
+
+  test "minimax-m4 sends graded effort, never the M3 toggle":
+    block openrouter:
+      var body = %*{"stream": true}
+      let p = Profile(name: "openrouter.minimax/minimax-m4",
+                      family: "minimax", version: "4",
+                      model: "minimax/minimax-m4", reasoning: "high")
+      applyReasoning(p, body)
+      check body{"reasoning"}{"effort"}.getStr == "high"
+      check "reasoning_effort" notin body
+      check "reasoning_split" notin body
+    block venice:
+      # Venice rejects reasoning_split, so M4 must omit it.
+      var body = %*{"stream": true}
+      let p = Profile(name: "venice.minimax-m4", family: "minimax",
+                      version: "4", model: "minimax-m4",
+                      reasoning: "low")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "low"
+      check "chat_template_kwargs" notin body
+      check "reasoning_split" notin body
 
   test "mistral: medium/large-4 none/high, large-3 no knob":
     check knownGoodReasonings("mistral", "mistral-medium-3-5") == @["none", "high"]
