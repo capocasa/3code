@@ -601,3 +601,68 @@ suite "ask necessity":
         path: proj / "vault" / "nope.txt", err: "No such file or directory")
       let v2 = sandbox.detectAskNecessity("cat vault/nope.txt", "", 1, @[missing])
       check v2.kind == avNone
+
+when defined(windows):
+  suite "msys drive spellings":
+    # A Windows bash child (MSYS2/Git-Bash) names `C:\dir\file` as
+    # `/c/dir/file`, both in the commands the model writes and in the
+    # denials the child prints. Read unconverted, Windows takes the form
+    # as drive-relative (`<current drive>:\c\dir\file`), so the ask gate
+    # judged a path the child never touched: the ask never fired, and an
+    # accepted grant recorded `/c/...` and left the retry denied. The
+    # mapping lands both sides on the native path, which is also the
+    # spelling the policy file now records.
+    proc msys(p: string): string =
+      ## The MSYS spelling of an absolute Windows path.
+      if p.len >= 2 and p[1] == ':':
+        "/" & toLowerAscii(p[0]) & p[2 .. ^1].replace('\\', '/')
+      else:
+        p
+
+    test "resolveRawPath maps the drive spelling onto the native path":
+      check sandbox.resolveRawPath("/c/Windows/System32") ==
+        "C:\\Windows\\System32"
+      check sandbox.resolveRawPath("\\c\\Windows") == "C:\\Windows"
+      # Everything that is not a drive spelling keeps its meaning: the
+      # native path itself, the universal root, a POSIX-shaped device
+      # path (a single letter is not enough - `dev` is longer), a
+      # genuinely drive-relative path, and a UNC share.
+      check sandbox.resolveRawPath("C:\\Windows") == "C:\\Windows"
+      check sandbox.resolveRawPath("/") == "\\"
+      check sandbox.resolveRawPath("/dev/null") == "\\dev\\null"
+      check sandbox.resolveRawPath("\\Users\\me") == "\\Users\\me"
+      check sandbox.resolveRawPath("\\\\server\\share") == "\\\\server\\share"
+
+    test "a native ask rule covers the msys spelling":
+      let (base, proj) = newFixture("msyscover")
+      defer: removeDir(base)
+      withPolicy(proj):
+        let target = proj / "vault" / "k.txt"
+        check sandbox.askCoveredPath(msys(target))
+        check sandbox.askPathDisplay(msys(target)) == "./vault/k.txt"
+        # The denial scrape hands the path back in the form the child
+        # printed it; the grant resolves it to the native path.
+        check sandbox.deniedAskPath("touch " & msys(target),
+          "touch: cannot touch '" & msys(target) & "': Permission denied\n") ==
+          msys(target)
+
+    test "the grant opens the native path the bash child touched":
+      let (base, proj) = newFixture("msysgrant")
+      defer: removeDir(base)
+      withPolicy(proj):
+        let target = proj / "vault" / "k.txt"
+        check sandbox.grantAskAllow(msys(target))
+        let text = readFile(proj / ".sandbox")
+        check "/c/" notin text
+        check sandbox.checkRawPath(target, needsWrite = true).allowed
+
+    test "an absolute grant records the native drive path":
+      let (base, proj) = newFixture("msysabs")
+      defer: removeDir(base)
+      writeFile(proj / ".sandbox", "deny /\nallow ./\n")
+      withPolicy(proj):
+        let outside = "C:\\Windows\\Temp\\3code_asktest\\k.txt"
+        check sandbox.grantAskAllow(msys(outside))
+        let text = readFile(proj / ".sandbox")
+        check ("allow " & outside & "\n") in text
+        check "/c/" notin text

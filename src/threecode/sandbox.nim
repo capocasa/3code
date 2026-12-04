@@ -763,6 +763,26 @@ proc sandboxPathInCwd*(): string =
   ## The repo-level policy file for the current working directory.
   repoPolicyPath(getCurrentDir())
 
+when defined(windows):
+  proc msysDrivePath(p: string): string =
+    ## Rewrite the MSYS2/Git-Bash drive spelling to the native one:
+    ## `/c/dir/file` - what a bash child prints in its denials, and what
+    ## the model writes in bash commands - becomes `C:\dir\file`.
+    ## Windows reads the unconverted form as drive-RELATIVE (a leading
+    ## `\c\...` means `<current drive>:\c\...`), so the ask gate would
+    ## judge a path the child never touched: coverage misses the rule
+    ## that already allows the real file, and a grant lands on a path
+    ## that does not exist, so the retry stays denied. Anything that is
+    ## not `<sep><letter><sep>` is returned unchanged (`/`, `/dev/null`,
+    ## `\Users\me` - a genuinely drive-relative path - and the UNC
+    ## `\\server\share`).
+    if p.len < 2 or p[0] notin {'/', '\\'} or
+        p[1] notin {'a'..'z', 'A'..'Z'}:
+      return p
+    if p.len > 2 and p[2] notin {'/', '\\'}: return p
+    result = p[1].toUpperAscii & ":\\"
+    if p.len > 3: result.add p[3 .. ^1].replace('/', '\\')
+
 proc resolveRawPath*(p: string): string =
   ## Canonical form of `p`: ~-expanded, absolute, and resolved
   ## left-to-right with symlinks expanded BEFORE collapsing `..`
@@ -772,9 +792,13 @@ proc resolveRawPath*(p: string): string =
   ## OS `open()` follows `link` first and escapes the policy. Write
   ## targets may not exist yet, so once a component does not exist on
   ## disk the remaining tail is appended lexically. Empty for empty input.
+  ## On Windows the MSYS drive spelling is mapped first, so a path from a
+  ## bash child and the native path the policy names resolve alike.
   if p.len == 0: return ""
   var q = p
   if q.startsWith("~"): q = expandTilde(q)
+  when defined(windows):
+    q = msysDrivePath(q)
   var abs = try: absolutePath(q) except CatchableError: q
   when defined(windows):
     abs = abs.replace('/', '\\')
@@ -879,11 +903,25 @@ proc resolveRawPath*(p: string): string =
     return "/" & stack.join("/")
 
 
+when defined(windows):
+  proc nativeDriveForm(p: string): string =
+    ## An absolute Windows path in its native spelling (`C:\dir\file`):
+    ## what the ask card names and what the policy file records, so the
+    ## two read the same and match what a Windows user writes by hand.
+    ## The `./x` and `~/x` contraction forms keep their '/' separators -
+    ## those are the portable spellings a shared policy file carries.
+    if (p.len >= 2 and p[1] == ':') or p.startsWith("//"):
+      p.replace('/', '\\')
+    else:
+      p
+
 proc contractPolicyPath*(resolved: string): string =
-  ## The user-facing form of an absolute cleaned path in sandbox
-  ## messages: under the cwd as the portable relative form (`foo`,
-  ## `./x`), under home as `~/...`, else absolute. Display only.
-  sandwall.contractPath(resolved, getCurrentDir())
+  ## The user-facing and policy-file form of an absolute cleaned path:
+  ## under the cwd as the portable relative form (`foo`, `./x`), under
+  ## home as `~/...`, else absolute. Display and rule writes only.
+  result = sandwall.contractPath(resolved, getCurrentDir())
+  when defined(windows):
+    result = nativeDriveForm(result)
 
 proc canonicalRules*(rules: Policy): Policy =
   ## The policy with every path rule root run through resolveRawPath,
@@ -967,7 +1005,30 @@ proc ensureRepoPolicy*(dir: string): bool =
   fileExists(path)
 
 proc renderSandbox*(p: Policy): string =
-  renderPolicy(p, getCurrentDir())
+  ## The `:sandbox show` dump, newest rule last (matching file order).
+  ## Hidden guard rules are enforced but not shown. Path targets render
+  ## in the same form the ask card and the policy file use: `./x` under
+  ## the project dir, `~/x` under home, absolute otherwise - with
+  ## native separators on Windows, where the card and the file carry
+  ## them too.
+  var shown = 0
+  for r in p:
+    if not r.hidden: inc shown
+  if shown == 0: return "(no sandbox rules)"
+  for r in p:
+    if r.hidden: continue
+    let label =
+      case r.access
+      of akDeny: "deny    "
+      of akReadOnly: "readonly"
+      of akWritable: "allow   "
+      of akAsk: "ask     "
+    case r.kind
+    of rkPath:
+      result.add label & "  " & contractPolicyPath(r.path) & "\n"
+    of rkHost:
+      let suffix = if r.port == 0: "" else: ":" & $r.port
+      result.add label & "  " & r.host & suffix & "\n"
 
 proc targetKey(target: string; projectDir: string): string =
   ## The identity a rule line is matched on, mirroring sandwall's
@@ -1049,13 +1110,17 @@ proc noteRuleChange(before, after: seq[string]) =
     dec hiA
   lastRuleDiff = (before[lo ..< hiB], after[lo ..< hiA])
 
-proc appendRule*(sandboxFile, argPath: string; access: AccessKind): bool =
+proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
+                 atEnd = false): bool =
   ## Set a rule in the repo policy file, materializing it from the user
   ## file first when absent. Used by `:sandbox allow|readonly|deny|ask`.
   ## A rule for the same target keeps its line's position (upsertRule);
   ## a new target appends at the end. Either way, reload so the change
   ## is live for the next check. The edit's diff lands in `lastRuleDiff`
-  ## for the scrollback item.
+  ## for the scrollback item. `atEnd` strips every existing rule for the
+  ## target and appends the new one last (sandwall's replaceAccess)
+  ## instead: a widened ask grant must land behind the ask rule that
+  ## denied it, and the policy is last-match-wins.
   if not fileExists(sandboxFile):
     # Materialize against the cwd's slot, not `sandboxFile.parentDir`:
     # the file may be `<dir>/.3code/sandbox`, whose parent is the store
@@ -1073,10 +1138,17 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind): bool =
     of akAsk: "ask"
   var t = argPath
   if t.len > 0 and classifyTarget(t) == rkPath:
-    t = contractPath(normalizePolicyPath(t, getCurrentDir()), getCurrentDir())
+    when defined(windows):
+      # A raw `/c/...` (typed at the prompt, or scraped from a denial)
+      # must land on the native path, not the drive-relative reading.
+      t = msysDrivePath(t)
+    t = contractPolicyPath(normalizePolicyPath(t, getCurrentDir()))
   try:
     let text = if fileExists(sandboxFile): readFile(sandboxFile) else: ""
-    writeFile(sandboxFile, upsertRule(text, t, word, getCurrentDir()))
+    let newText =
+      if atEnd: sandwall.replaceAccess(text, t, word, getCurrentDir())
+      else: upsertRule(text, t, word, getCurrentDir())
+    writeFile(sandboxFile, newText)
   except CatchableError:
     return false
   noteRuleChange(before, policyLinesOf(sandboxFile))
@@ -1639,7 +1711,7 @@ proc grantAskAccess*(target: string; access: AccessKind): bool =
   let before = policyLinesOf(f)
   result =
     if exact: appendRule(f, target, access)
-    else: sandwall.appendRule(f, grantPath, access, cwd)
+    else: appendRule(f, grantPath, access, atEnd = true)
   if result:
     # The path the rule actually landed on: a widened grant names the
     # ask root, and the receipt/marker must match the file, not the

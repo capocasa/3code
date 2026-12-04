@@ -225,11 +225,11 @@ suite "single active policy file":
       # The repo file starts from the user's baseline, then the new rule.
       let text = readFile(repoFile)
       check text.contains("allow " & opt)
-      check text.contains("readonly " & varDir.replace(DirSep, '/'))
+      check text.contains("readonly " & varDir)
       # The user file is untouched by the repo edit.
       check readFile(userFile) == "deny /\nallow " & opt & "\n"
 
-  test "appendRule writes portable targets (relative, ~, absolute)":
+  test "appendRule writes portable relative targets and native absolute ones":
     let (home, projDir) = newFixture("portable")
     defer:
       putEnv("XDG_CONFIG_HOME", "")
@@ -254,7 +254,7 @@ suite "single active policy file":
     check text.contains("allow ./src/foo.nim\n")
     check text.contains("allow ./build/out\n")
     check text.contains("deny ~/dl\n")
-    check text.contains("readonly " & varDir.replace(DirSep, '/') & "\n")
+    check text.contains("readonly " & varDir & "\n")
     check projDir notin text.splitLines[^4..^1].join("\n")
 
   test "appendRule replaces an existing rule at its line, in place":
@@ -276,7 +276,7 @@ suite "single active policy file":
     finally:
       setCurrentDir(oldCwd)
     check readFile(repoFile) ==
-      "ask " & opt.replace(DirSep, '/') & "\n" &
+      "ask " & opt & "\n" &
       "allow " & varDir & "\n" &
       "allow ./\n"
 
@@ -318,7 +318,7 @@ suite "single active policy file":
     finally:
       setCurrentDir(oldCwd)
     check readFile(repoFile) ==
-      "readonly " & opt.replace(DirSep, '/') & "\nallow ./\n"
+      "readonly " & opt & "\nallow ./\n"
 
   test "appendRule flips host rules in place too":
     let (home, projDir) = newFixture("hostflip")
@@ -364,7 +364,7 @@ suite "single active policy file":
       check readFile(repoFile) == "deny " & opt & "\nallow ./\n"
       # ...and the reload made it the live policy.
       check renderSandbox(current).contains(
-        "deny      " & opt.replace(DirSep, '/'))
+        "deny      " & opt)
     finally:
       setCurrentDir(oldCwd)
 
@@ -415,9 +415,9 @@ suite "single active policy file":
         # The item IS the receipt: icon and the diff. The existing
         # deny for the same target flips in place to ask.
         check r.body == "▤ -deny " & opt &
-          "\r\n  +ask " & opt.replace(DirSep, '/') & "\r\n"
+          "\r\n  +ask " & opt & "\r\n"
         check readFile(repoFile) ==
-          "ask " & opt.replace(DirSep, '/') & "\n" &
+          "ask " & opt & "\n" &
           "allow " & varDir & "\n"
       block editVerb:
         let r = handleCommandResult(":sandbox edit", messages, session,
@@ -426,7 +426,7 @@ suite "single active policy file":
         # The editor rewrote ask opt -> deny opt and allow varDir ->
         # allow ./; nothing is common to before and after, so the diff
         # is the whole receipt.
-        check r.body.contains("-ask " & opt.replace(DirSep, '/'))
+        check r.body.contains("-ask " & opt)
         check r.body.contains("-allow " & varDir)
         check r.body.contains("+deny " & opt)
         check r.body.contains("+allow ./")
@@ -474,7 +474,7 @@ suite "single active policy file":
       check s.contains("./.git")
       check not s.contains(projDir)
       check s.contains("~/x")
-      check s.contains(varDir.replace(DirSep, '/'))
+      check s.contains(varDir)
       # The project-dir rule renders with its explicit `./` target: the
       # bare verb parses to the same rule but reads in the dump as if
       # the directory the session started in fell out of the policy
@@ -840,7 +840,7 @@ suite "policy reload (reloadIfChanged)":
       check removeRule(subPol, opt)
       check fileExists(subPol)
       let subText = readFile(subPol)
-      check opt.replace(DirSep, '/') notin subText
+      check opt notin subText
       check "allow ./" in subText
       check readFile(parentPol) == parentText
     finally:
@@ -870,7 +870,7 @@ suite "policy reload (reloadIfChanged)":
         check not fileExists(subPol)
         check removeRule(subPol, opt)
         check fileExists(subPol)
-        check opt.replace(DirSep, '/') notin readFile(subPol)
+        check opt notin readFile(subPol)
         check readFile(parentPol) == parentText
       finally:
         setCurrentDir(oldCwd)

@@ -2,6 +2,20 @@ Changelog
 
 Unreleased
 
+- **Windows: an accepted sandbox ask now grants the permission the bash
+  child actually needs.** The bash child (MSYS2/Git-Bash) names
+  `C:\dir\file` as `/c/dir/file`, so the ask gate judged a path the
+  child never touched: Windows read the unconverted form as
+  drive-relative (`<current drive>:\c\dir\file`), the covering `ask`
+  rule never matched, and a grant recorded `/c/...` against a policy
+  whose rules are native, so the retried command stayed denied. Paths
+  now map to the native drive form before any policy comparison, and
+  the ask card, the policy file and `:sandbox show` all name an
+  absolute target in its native spelling (`C:\dir\file`) while the
+  portable `./x` and `~/x` forms keep their `/` separators.
+  (`src/threecode/sandbox.nim`, `tests/core/test_sandbox_ask.nim`,
+  `tests/core/test_sandbox_cascade.nim`)
+
 - **MiniMax-M4, Hy4 GA and the Qwen4 hostings are curated.** Each row
   was listed by the provider's live `/v1/models` at curation time.
   MiniMax-M4 is mandatory-thinking and graded: the ladder is
