@@ -918,9 +918,7 @@ suite "sandbox ask prompt":
 
     check waitScreenGone(tty, ":a or Ctrl-1")
     check ":a or Ctrl-1" notin tty.screenText()
-    echo "ROWS-BEGIN"
-    for r in tty.rows(): echo "[" & r & "]"
-    echo "ROWS-END"
+    let rawAtAnswer = tty.cleanRaw()
     check "allowed ./vault - retrying" in tty.screenText()
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
@@ -930,6 +928,14 @@ suite "sandbox ask prompt":
     tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
       60_000
     echo "  PASS: answered card leaves the screen"
+    var tail = ""
+    for i in max(0, rawAtAnswer.len - 700) ..< rawAtAnswer.len:
+      let ch = rawAtAnswer[i]
+      if ch == '\x1b': tail.add "\\e"
+      elif ch == '\r': tail.add "\\r"
+      elif ch == '\n': tail.add "\\n"
+      else: tail.add ch
+    check tail == "FORCE-DUMP"
 
   test "a skipped optional read is one quiet row":
     # A successful command that probed an ask-covered file it never
