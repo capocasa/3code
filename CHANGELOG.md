@@ -2,6 +2,18 @@ Changelog
 
 Unreleased
 
+- **A long output line is shortened on screen, not wrapped row for
+  row.** A single base64/blob/minified-JSON line used to wrap into
+  dozens of rows in the live shell viewport and in the committed
+  transcript item, pushing everything else out of scrollback and
+  burying the live region under one logical line. Every screen-printed
+  body line (live viewport, transcript, live-follow flow, painted
+  diffs) now keeps a head of at most two terminal rows' worth of
+  columns and names what it dropped (`… [+99846 chars]`); the buffer
+  still holds the full line and `:show` prints it whole (the paths that
+  dump to a temp file keep dumping). (`src/threecode/util.nim`,
+  `src/threecode/toolstream.nim`, `src/threecode/display.nim`)
+
 - **The sandbox ask card answers read-only too.** Beyond `:a`/`:f`/`:d`
   (Ctrl-1/2/4), the card offers `:ra`/`:rf` (Shift-Ctrl-1/2): the same
   path and directory scopes written as `readonly` rules, so a read the

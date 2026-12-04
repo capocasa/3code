@@ -923,3 +923,45 @@ suite "display: live follow bytes":
     let dump = toolOutDir() / "T5.log"
     check fileExists(dump)
     check readFile(dump) == output
+
+suite "display: long output lines are shortened on screen":
+  # A tool result line can be a single 100 KB base64/blob/minified-JSON
+  # line. Wrapping it row for row buried the transcript and the live
+  # viewport; the screen print keeps a budgeted head and marks what it
+  # dropped, while `:show` still prints the whole line.
+  test "an overlong body line is elided with a char count":
+    let long = repeat('x', 20000)
+    let bytes = toolResultBytes(akBash, long, 0, 9)
+    # The marker names exactly how much was dropped: `… [+N chars]`.
+    let at = bytes.find("… [+")
+    check at >= 0
+    let close = bytes.find(" chars]", at)
+    check close > at
+    var dropped = ""
+    for c in bytes[at + 6 ..< close]:
+      check c in {'0'..'9'}
+      dropped.add c
+    check dropped.len > 0
+    check parseInt(dropped) > 0
+    check bytes.count('x') < 20000
+    # The head is what survives, so the line still starts where it started.
+    check "  xxxx" in bytes
+
+  test "every logical line gets its own shortened head":
+    let a = repeat('a', 20000)
+    let b = repeat('b', 20000)
+    let bytes = toolResultBytes(akBash, a & "\n" & b, 0, 9)
+    check bytes.count("chars]") == 2
+    check "  aaaa" in bytes
+    check "  bbbb" in bytes
+
+  test "the reveal path (:show) prints long lines whole":
+    let long = repeat('x', 20000)
+    let full = fullToolResultBytes(akBash, long, 0)
+    check full.count('x') == 20000
+    check "chars]" notin full
+
+  test "a short line is untouched":
+    let bytes = toolResultBytes(akBash, "plain output", 0, 9)
+    check "plain output" in bytes
+    check "chars]" notin bytes
