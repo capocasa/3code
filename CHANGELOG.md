@@ -2,6 +2,21 @@ Changelog
 
 Unreleased
 
+- **Cancelling a snapshot arm clears the armed flag.** `armManifestEx`
+  set `manifestArmed = true` before its copy loop and left it set when
+  cancelled mid-copy; it now arms only after the copy finishes and
+  clears the flag on cancel. (`src/threecode/snap.nim`)
+
+- **CI finishes under 5 minutes across all five platforms.** All five
+  workflows now fit in 15 branch jobs (18 on `main`, below GitHub's
+  20-job cap) so OSX runs in a single wave instead of three; `api`,
+  `stream`, and `shell` tests fold alongside `config` and `core` in a
+  unified parallel runner; `ccache` caches per-suite C compilations on
+  Linux, OSX, and Windows; slow `tty` stress/matrix suites split cleanly
+  and run 2-way parallel with serial retries. OSX dropped from 15m 19s
+  to 4m 56s and Windows from 8m 27s to 3m 37s with zero tests dropped.
+  (`.github/workflows/`, `tests/tools/`, `tests/tty/`)
+
 - **A live viewport taller than the terminal no longer duplicates lines.**
   The volatile block (live content, running shell viewport, footer, editor)
   is repainted in place by walking up from the caret; when the output tail
