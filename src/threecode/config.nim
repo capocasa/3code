@@ -2425,6 +2425,11 @@ const ProviderCatalog*: seq[(string, string)] = @[
   ("relace",      "https://models.relace.ai/v1"),
   ("sambanova",   "https://api.sambanova.ai/v1"),
   ("scaleway",    "https://api.scaleway.ai/v1"),
+  # sference (EU-sovereign hosting, off-peak pricing on Europe/Berlin
+  # hours). The OpenAI-shaped base serves chat, responses and models;
+  # keys are plain `sk_...` with no identifying prefix, so the wizard
+  # takes the provider by name rather than inferring it from the key.
+  ("sference",    "https://api.sference.com/v1"),
   ("tencent",     "https://tokenhub-intl.tencentcloudmaas.com/v1"),
   ("tesseracted", "https://api.tesseracted.com/v1"),
   ("together",    "https://api.together.xyz/v1"),

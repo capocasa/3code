@@ -452,6 +452,7 @@ Where to point 3code when data must stay under EU jurisdiction.
 | inceptron | EU (Sweden) | zero data retention, EU residency |
 | ovh | France | no training, billing-only retention |
 | scaleway | France | |
+| sference | EU (AWS eu-central-1) | open-weight coding line (GLM-5.3 / 5.3-flash, DeepSeek V4.1 / V4 flash), exact catalog ids with no moving `latest` alias; 1M context; thinking on by default; 50% off between 22:00 and 06:00 Europe/Berlin; keys are plain `sk_...` with no identifying prefix, so add it by name (`3code provider add sference --key ...`) |
 | hetzner | Germany | free experiment, **quantized** (fp8/fp4 ids) |
 | together-eu | EU | Together's EU endpoint |
 | ★ platte | Germany | EU sovereign host; url embeds your username, wizard asks for it |
