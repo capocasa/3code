@@ -337,6 +337,26 @@ suite "working-tree manifest (goal-mode COW snapshot)":
         # a bare-name negation names no subtree, so pruning stands
       check fileExists(".3code/snapshot/node_modules/pkg/junk.js")
 
+  test "a dir ignored after its own whitelist negation prunes":
+    withLogDir proc (dir: string) =
+      let oldG = globalIgnoreFile
+      globalIgnoreFile = dir / "no-such-nimignore"
+      defer: globalIgnoreFile = oldG
+      # the 3code .gitignore shape: a whitelist line, then a narrower
+      # dir rule below it - git prunes the dir; so must the walk
+      writeFile(".gitignore",
+        "!tests/*/*.nim\n!tests/testdata/**\ntests/testdata/output/\n")
+      createDir("tests/testdata/output/deep")
+      writeFile("tests/testdata/output/deep/x.nim", "x\n")
+      writeFile("tests/testdata/fixture.txt", "f\n")
+      writeFile("top.txt", "t\n")
+      let cache = newReadCache()
+      check armManifest(cache, ".")
+      check "tests/testdata/output/deep/x.nim".absolutePath notin cache.manifest
+      check "tests/testdata/fixture.txt".absolutePath in cache.manifest
+      check "top.txt".absolutePath in cache.manifest
+      check not fileExists(".3code/snapshot/tests/testdata/output/deep/x.nim")
+
   test "a nested worktree is excluded like ignored content":
     withLogDir proc (dir: string) =
       let oldG = globalIgnoreFile

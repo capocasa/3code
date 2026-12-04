@@ -22,7 +22,10 @@
 ## reachable (git cannot do this; it never descends into `build/`).
 ## Bare-name negations (`!keep.log`) do not block pruning: they name no
 ## subtree, so honoring them would un-prune every ignored directory in
-## the tree, `.git/` included. Under an already-pruned directory they
+## the tree, `.git/` included. Nor does an anchored negation that sits
+## *before* the ignoring line in the cascade (last match wins: it can
+## never beat the later line below that directory) — `!tests/**` then
+## `tests/out/` prunes `tests/out/` like git does. Under an already-pruned directory they
 ## behave exactly as git does — silently unreachable.
 ##
 ## Subset honored: comments, blank lines, name/glob patterns
@@ -296,26 +299,39 @@ proc newCascade*(root: string): IgnoreCascade =
 # Evaluation
 # ---------------------------------------------------------------------------
 
+proc ignoredAtSegs*(c: IgnoreCascade; chain: openArray[IgnoreRule];
+                   segs: seq[string]; isDir: bool): int =
+  ## `ignoredSegs` plus the cascade position of the winning rule: the
+  ## index of the last matching rule in the concatenated cascade — base
+  ## tier, then the `.gitignore` chain in walk order (root first, deepest
+  ## last), then the final tier — when that rule ignores; -1 when nothing
+  ## matches or the last match is a negation. This is git's
+  ## last-match-wins. The position feeds `couldReincludeSegs(after =)`.
+  result = -1
+  var i = 0
+  for r in c.base:
+    if ruleMatchesPath(r, segs, isDir): result = if r.pat.negated: -1 else: i
+    inc i
+  for r in chain:
+    if ruleMatchesPath(r, segs, isDir): result = if r.pat.negated: -1 else: i
+    inc i
+  for r in c.final:
+    if ruleMatchesPath(r, segs, isDir): result = if r.pat.negated: -1 else: i
+    inc i
+
 proc ignoredSegs*(c: IgnoreCascade; chain: openArray[IgnoreRule];
                   segs: seq[string]; isDir: bool): bool =
-  ## Last-match-wins over the concatenated cascade — base tier, then
-  ## the `.gitignore` chain in walk order (root first, deepest last),
-  ## then the final tier. No match at all means not ignored.
-  var hit = false
-  var ign = false
+  ## Last-match-wins over the concatenated cascade (see `lastMatchSegs`).
+  ## No match at all means not ignored.
   for r in c.base:
     if ruleMatchesPath(r, segs, isDir):
-      hit = true
-      ign = not r.pat.negated
+      result = not r.pat.negated
   for r in chain:
     if ruleMatchesPath(r, segs, isDir):
-      hit = true
-      ign = not r.pat.negated
+      result = not r.pat.negated
   for r in c.final:
     if ruleMatchesPath(r, segs, isDir):
-      hit = true
-      ign = not r.pat.negated
-  hit and ign
+      result = not r.pat.negated
 
 proc ignored*(c: IgnoreCascade; chain: openArray[IgnoreRule];
               rel: string; isDir: bool): bool =
@@ -336,14 +352,24 @@ proc feasibleUnder(ps: seq[string]; plain: seq[bool];
   feasibleUnder(ps, plain, segs, pi + 1, qi + 1, qiEnd)
 
 proc couldReincludeSegs*(c: IgnoreCascade; chain, childOwn: openArray[IgnoreRule];
-                        dirSegs: seq[string]): bool =
+                        dirSegs: seq[string]; after = -1): bool =
   ## The no-pruning half of the rule: could any anchored negation from
   ## any source — base tier, ancestor `.gitignore` chain, the
   ## directory's own `.gitignore`, final tier — match a path strictly
   ## beneath `dirSegs`? Bare-name negations never qualify (they name no
   ## subtree; see the module header).
+  ##
+  ## `after` is the cascade position (`ignoredAtSegs`) of the rule that
+  ## ignored the directory: a negation only wins beneath it when it
+  ## comes later in the cascade — git's last-match-wins. A negation
+  ## written *before* the ignoring line can never rescue anything
+  ## below, so the directory prunes. (-1 disables the check.)
+  var i = 0
   template scan(rules: untyped) =
     for r in rules:
+      let pos = i
+      inc i
+      if pos <= after: continue
       if not r.pat.negated or not r.pat.anchored: continue
       let sLen = scopePrefixLen(r, dirSegs)
       if sLen < 0: continue
@@ -356,5 +382,5 @@ proc couldReincludeSegs*(c: IgnoreCascade; chain, childOwn: openArray[IgnoreRule
   false
 
 proc couldReinclude*(c: IgnoreCascade; chain, childOwn: openArray[IgnoreRule];
-                     relDir: string): bool =
-  couldReincludeSegs(c, chain, childOwn, relDir.split('/'))
+                     relDir: string; after = -1): bool =
+  couldReincludeSegs(c, chain, childOwn, relDir.split('/'), after)

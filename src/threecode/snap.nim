@@ -123,8 +123,9 @@ proc walkTree(root: string; cancelled: proc (): bool {.gcsafe.} = nil): Table[st
   ## The ignore-cascade walk: global defaults, the per-directory
   ## `.gitignore` chain (deepest wins), `.3code/ignore` last. A
   ## directory is pruned only when its evaluation ends ignored AND no
-  ## anchored negation from any source could match beneath it; every
-  ## surviving file is filtered at record time against the full list.
+  ## anchored negation *after* the ignoring line in the cascade could
+  ## match beneath it (last match wins, like git); every surviving file
+  ## is filtered at record time against the full list.
   ##
   ## `rootGitDir` is this session's own gitdir when the root is itself a
   ## linked worktree; "" for a plain checkout. A nested gitfile resolving
@@ -160,8 +161,9 @@ proc walkTree(root: string; cancelled: proc (): bool {.gcsafe.} = nil): Table[st
           continue
         let rel = segs.join("/")
         let childRules = parseIgnore(readIgnoreFile(p / ".gitignore"), rel)
-        if cascade.ignoredSegs(ctx.rules, segs, isDir = true) and
-            not cascade.couldReincludeSegs(ctx.rules, childRules, segs):
+        let at = cascade.ignoredAtSegs(ctx.rules, segs, isDir = true)
+        if at >= 0 and
+            not cascade.couldReincludeSegs(ctx.rules, childRules, segs, after = at):
           continue
         stack.add (p, segs, ctx.rules & childRules)
       of pcFile:

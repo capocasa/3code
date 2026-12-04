@@ -2,6 +2,17 @@ Changelog
 
 Unreleased
 
+- **Goal mode arms in under a second on trees with a gitignored
+  output dir under a whitelisted path.** The snapshot walk pruned an
+  ignored directory only when no anchored negation could match beneath
+  it - but it ignored cascade order, so the `.gitignore` shape
+  `!tests/testdata/**` followed by `tests/testdata/output/` (git prunes
+  `output/` outright) descended into the 380k-directory output tree and
+  took 90-120 s of CPU per arm and per fold. `couldReinclude` now only
+  counts negations that sit after the ignoring line (last match wins,
+  like git); on `~/p/3code` the walk drops from 92 s to 0.7 s with an
+  identical walked set. (`src/threecode/ignore.nim`, `src/threecode/snap.nim`)
+
 - **The elision hint names the expanders.** The truncated live shell tail
   reads `... N lines omitted · ctrl+8 or :show to expand`: ctrl+8 (ctrl+5
   stays bound to the same `expand-shell` command) opens the running
