@@ -75,6 +75,13 @@ proc isolateEnv(root: string) =
 
 suite "library: AgentSession":
   let stableTmp = getTempDir()  # isolateEnv re-points TMPDIR per fixture
+  # The parity dumps go to the process's startup temp root (see above), so
+  # key them by pid: testament runs this file's matrix concurrently, and a
+  # fixed name had one configuration read the other's dump.
+  let parityLive = stableTmp / ("3code-parity-live-" &
+    $getCurrentProcessId() & ".txt")
+  let parityResume = stableTmp / ("3code-parity-resume-" &
+    $getCurrentProcessId() & ".txt")
   when not stubbed:
     test "init without a config raises AgentError":
       let root = newFixture("noconfig")
@@ -261,7 +268,7 @@ suite "library: AgentSession":
                                               experimental: true))
         discard s.prompt("run a tool")
         discard s.prompt("continue")
-        writeFile(stableTmp / "3code-parity-live.txt",
+        writeFile(parityLive,
                   $repairToolCallPairing(stripInternalFields(s.messages)))
         s.close()
 
@@ -292,14 +299,13 @@ suite "library: AgentSession":
         let s2 = initAgentSession(AgentOptions(cwd: run, resume: true,
                                                experimental: true))
         discard s2.prompt("continue")
-        writeFile(stableTmp / "3code-parity-resume.txt",
+        writeFile(parityResume,
                   $repairToolCallPairing(stripInternalFields(s2.messages)))
         s2.close()
 
-      check readFile(stableTmp / "3code-parity-live.txt") ==
-            readFile(stableTmp / "3code-parity-resume.txt")
-      removeFile(stableTmp / "3code-parity-live.txt")
-      removeFile(stableTmp / "3code-parity-resume.txt")
+      check readFile(parityLive) == readFile(parityResume)
+      removeFile(parityLive)
+      removeFile(parityResume)
 
     test "unknown model raises AgentError":
       let root = newFixture("badmodel")

@@ -20,7 +20,7 @@ discard """
 ## a height change, matching real-terminal behavior, and this test guards
 ## that the fat prompt stays a single in-place footer across shrink, grow,
 ## and width-only resize while the ticker is animating.
-import std/[json, os, strutils, unittest]
+import std/[json, os, strutils, times, unittest]
 import tty_expect, stub_helpers
 
 
@@ -78,6 +78,18 @@ proc tickerRowCount(s: TtySession): int =
   for row in s.rows():
     if "…" in row:
       inc result
+
+proc waitBar(s: TtySession; timeoutMs = 20_000): int =
+  ## Whether the footer bar has appeared, polled rather than sampled:
+  ## the stub's pre-stream delay is wall-clock, so a live phase reached
+  ## late on a slow (emulated) runner is not a stacking bug. A footer
+  ## that already stacked still reads 2+ here and fails the caller.
+  result = s.barRowCount()
+  let deadline = epochTime() + timeoutMs.float / 1000.0
+  while result == 0 and epochTime() < deadline:
+    s.advanceTicker()
+    s.drain(50)
+    result = s.barRowCount()
 
 const Reasoning = "Pondering the repository layout and weighing every " &
   "possible approach before responding carefully now end."
@@ -210,10 +222,7 @@ suite "fat prompt on terminal resize":
     tty.expect "❯"
     tty.send "go\n"
     # Enter the live footer phase and let the ticker animate a couple frames.
-    tty.drain(400)
-    tty.advanceTicker()
-    tty.advanceTicker()
-    check tty.barRowCount() == 1
+    check waitBar(tty) == 1
 
     # Shrink hard, then let the footer settle. A resize may briefly stack a
     # stale bar row while the terminal repositions the cursor, but the
@@ -270,10 +279,7 @@ suite "fat prompt on terminal resize":
 
     tty.expect "❯"
     tty.send "go\n"
-    tty.drain(600)
-    tty.advanceTicker()
-    tty.advanceTicker()
-    check tty.barRowCount() == 1
+    check waitBar(tty) == 1
 
     tty.resize(80, 24)
     tty.advanceTicker()

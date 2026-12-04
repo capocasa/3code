@@ -199,6 +199,35 @@ suite "grant":
       check sandbox.checkRawPath(proj / "vault" / "x",
         needsWrite = true).allowed
 
+  test "readonly grant lets reads through and keeps the write denied":
+    # The readonly answer lifts the ask for reads (a directory ask root
+    # widens like the allow answer) and the write stays denied.
+    let (base, proj) = newFixture("rogrant")
+    defer: removeDir(base)
+    withPolicy(proj):
+      check sandbox.grantAskReadOnly(proj / "vault" / "k.txt")
+      let text = readFile(proj / ".sandbox")
+      check "readonly ./vault" in text
+      check "ask ./vault" notin text
+      check sandbox.checkRawPath(proj / "vault" / "k.txt",
+        needsWrite = false).allowed
+      check not sandbox.checkRawPath(proj / "vault" / "new.txt",
+        needsWrite = true).allowed
+
+  test "readonly grant flips an exact file ask in place":
+    let (base, proj) = newFixture("roexact")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "deny /\nallow ./\nask ./vault/k.txt\n")
+    withPolicy(proj):
+      check sandbox.grantAskReadOnly(proj / "vault" / "k.txt")
+      let text = readFile(proj / ".sandbox")
+      check "readonly ./vault/k.txt" in text
+      check "ask ./vault/k.txt" notin text
+      check sandbox.checkRawPath(proj / "vault" / "k.txt",
+        needsWrite = false).allowed
+      check not sandbox.checkRawPath(proj / "vault" / "k.txt",
+        needsWrite = true).allowed
+
   test "grant materializes local .3code/sandbox from ancestor policy without editing parent":
     let base = getTempDir() / ("3code_asktest_anc_" & $getCurrentProcessId())
     if dirExists(base): removeDir(base)
@@ -377,6 +406,21 @@ suite "subpath allow widening":
       check sandbox.checkRawPath(proj / "vault" / "k.txt",
         needsWrite = true).allowed
 
+  test "a readonly grant under a directory ask grants the ask root":
+    # A readonly subpath rule cannot pierce the kernel mask either, so
+    # the read-only answer widens to the ask root the same way.
+    let (base, proj) = newFixture("rowiden")
+    defer: removeDir(base)
+    withPolicy(proj):
+      check sandbox.grantAskReadOnly(proj / "vault" / "k.txt")
+      let text = readFile(proj / ".sandbox")
+      check "readonly ./vault" in text
+      check "ask ./vault" notin text
+      check sandbox.checkRawPath(proj / "vault" / "k.txt",
+        needsWrite = false).allowed
+      check not sandbox.checkRawPath(proj / "vault" / "new.txt",
+        needsWrite = true).allowed
+
 suite "spelled ask-answer commands":
   test "askAnswerOf accepts :allow, :allow-dir, :deny and keeps deferrals":
     # The gate answers only bare forms; any explicit path defers like
@@ -387,9 +431,14 @@ suite "spelled ask-answer commands":
     check askAnswerOf(":f") == 'A'
     check askAnswerOf(":deny") == 'd'
     check askAnswerOf(":d") == 'd'
+    check askAnswerOf(":rd") == 'd'
+    check askAnswerOf(":ra") == 'r'
+    check askAnswerOf(":rf") == 'R'
+    check askAnswerOf(":sandbox readonly @d") == 'r'
     check askAnswerOf(":allow ./x") == '\0'
     check askAnswerOf(":allow-dir ./x") == '\0'
     check askAnswerOf(":deny ./x") == '\0'
+    check askAnswerOf(":ra ./x") == '\0'
     check askAnswerOf(":sandbox allow ./x") == '\0'
 
 suite "ask answers never ride the draft":
@@ -399,9 +448,11 @@ suite "ask answers never ride the draft":
     # prompt in this session and, via the draft sidecar, a new
     # session's startup - after the decision was already sent.
     for cmd in [":a", ":allow", ":f", ":allow-dir", ":d", ":deny",
-                " :a ", ":sandbox allow @d", ":sandbox deny @d"]:
+                ":ra", ":rf", ":rd",
+                " :a ", ":sandbox allow @d", ":sandbox deny @d",
+                ":sandbox readonly @d"]:
       check isAskAnswerLine(cmd)
-    for notAns in ["", "hello", ":a ./x", ":sandbox allow ./x",
+    for notAns in ["", "hello", ":a ./x", ":ra ./x", ":sandbox allow ./x",
                    ":model", "explain :a"]:
       check not isAskAnswerLine(notAns)
 
@@ -451,11 +502,20 @@ suite "seatbelt deny line":
     let (x, ex) = sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: bash(1) deny(1) process-exec /Users/u/p/tool")
     check x and ex.op == doExec
+    let (xStar, exStar) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: bash(1) deny(1) process-exec* /Users/u/p/tool")
+    check xStar and exStar.op == doExec and exStar.path == "/Users/u/p/tool"
+    let (sp, esp) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: cat(1) deny(1) file-read-data /Users/u/p/vault/my file.txt")
+    check sp and esp.op == doRead and esp.path == "/Users/u/p/vault/my file.txt"
+    let (u, eu) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: mv(1) deny(1) file-write-unlink /Users/u/p/vault/k.txt")
+    check u and eu.op == doWrite and eu.path == "/Users/u/p/vault/k.txt"
     let (m, em) = sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: cat(1) deny(1) file-read-metadata /Users/u/p/vault")
     check m and em.op == doMeta
 
-  test "non-file operations and system noise are ignored":
+  test "non-file operations, duplicate summaries and system noise are ignored":
     check not sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: x(1) deny(1) mach-lookup com.apple.xpc")[0]
     check not sandbox.parseSeatbeltDenyLine(
@@ -466,6 +526,10 @@ suite "seatbelt deny line":
       compactPrefix & "Sandbox: x(1) deny(1) file-read-data /private/var/db/x")[0]
     check not sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: x(1) deny(1) file-read-data relative/x")[0]
+    check not sandbox.parseSeatbeltDenyLine(
+      "2026-12-04 14:35:19.846 E  kernel[0:4bcc] (Sandbox) 3 duplicate reports for Sandbox: ls(1299) deny(1) file-read-data /Users/u/p/vault")[0]
+    check not sandbox.parseSeatbeltDenyLine(
+      "2026-12-04 14:35:13.739 E  kernel[0:4b8a] (Sandbox) 1 duplicate report for Sandbox: ls(1278) deny(1) file-read-metadata /Users/u/p/vault")[0]
     check not sandbox.parseSeatbeltDenyLine("nothing here")[0]
 
 suite "ask necessity":

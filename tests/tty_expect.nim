@@ -1805,7 +1805,10 @@ proc waitForText*(s: TtySession; text: string; timeoutMs = 5000): bool =
       s.advanceRawMark()
       # Allow prompt initialization to finish before the next keystroke.
       # Stay below the live GUI's 80ms cadence; 120ms can never settle it.
-      s.waitForQuiet(quietMs = 40, capMs = max(1,
+      # The prompt can arrive at the very end of the budget; give the
+      # quiet window its own 40ms rather than a sub-window cap that
+      # waitForQuiet can never satisfy (Windows startup jitter).
+      s.waitForQuiet(quietMs = 40, capMs = max(40,
         int((deadline - epochTime()) * 1000)))
       return true
     if s.exited:

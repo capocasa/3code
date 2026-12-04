@@ -127,6 +127,32 @@ suite "util: wrapAnsi":
     let lines = wrapAnsi("hello", 0)
     check lines.len == 1
 
+suite "util: shortenScreenLine":
+  test "the budget is two terminal rows, floored at 80 columns":
+    check screenLineCols(80) == 154
+    check screenLineCols(20) == 80
+
+  test "a line under the budget is untouched":
+    check shortenScreenLine("short", 40) == "short"
+
+  test "an overlong line keeps its head and marks the dropped chars":
+    let s = repeat('z', 100)
+    check shortenScreenLine(s, 30) == repeat('z', 30) & "… [+70 chars]"
+
+  test "escape sequences do not spend the column budget":
+    let s = "\x1b[31m" & repeat('z', 30) & "\x1b[0m"
+    check shortenScreenLine(s, 30) == s
+
+  test "a wide rune is never split by the cut":
+    # Each CJK rune is two cells: a 30-column budget fits 15 of them.
+    let s = "漢".repeat(20)
+    let cut = shortenScreenLine(s, 30)
+    check cut.startsWith("漢".repeat(15))
+    check "… [+5 chars]" in cut
+
+  test "no budget leaves the line alone":
+    check shortenScreenLine(repeat('x', 100), 0).len == 100
+
 suite "util: collapseHome":
   test "replaces home prefix with ~":
     # collapseHome strips the home prefix and leading forward slashes; feed

@@ -115,6 +115,42 @@ proc answerAsk(s: TtySession; ans: string) =
   s.send "\n"
   s.drain(30)
 
+proc waitScreenGone(s: TtySession; text: string; timeoutMs = 2_000): bool =
+  ## Whether `text` left the live screen within the window. Scrollback
+  ## keeps every past frame, so a card that painted once is in
+  ## `historyText` forever; only the screen shows the rows as they are
+  ## now.
+  let deadline = epochTime() + timeoutMs.float / 1000.0
+  while epochTime() < deadline:
+    s.drain(20)
+    if text notin s.screenText(): return true
+    sleep(20)
+  false
+
+proc blankRowsBelow(s: TtySession; needle: string): int =
+  ## Blank rows between the screen row holding `needle` and the next
+  ## non-blank row below it; -1 when `needle` is off screen. The one
+  ## inter-item separator is the contract every commit writes, so a
+  ## count above 1 is a stranded row.
+  let rows = s.rows()
+  for i in 0 ..< rows.len:
+    if needle in rows[i]:
+      var j = i + 1
+      while j < rows.len and rows[j].strip.len == 0: inc j
+      return j - i - 1
+  -1
+
+proc checkBlankRows(tty: TtySession; needle: string; want: int) =
+  ## `blankRowsBelow` as a check that dumps the frame it judged: the
+  ## screen is the whole assertion, so a bare count in a CI log says
+  ## nothing about how the rows actually composed.
+  let got = blankRowsBelow(tty, needle)
+  if got != want:
+    echo "  blank rows below \"", needle, "\": got ", got, ", want ", want
+    for row in tty.rows():
+      echo "  row|", row, "|"
+  check got == want
+
 var bashBackendCache = -1
 var restrictBaselineCache = -1
 var landlockBitesCache = -1
@@ -143,9 +179,10 @@ proc restrictBaselineBites(): bool =
     (tmp / ".sandbox").quoteShell & " restrict -- " & cmd
   try:
     let r = execCmdEx(quoted)
+    let lo = r.output.toLowerAscii
     restrictBaselineCache =
       if r.exitCode != 0 and not fileExists(probe) and
-          "denied" in r.output.toLowerAscii: 1 else: 0
+          ("denied" in lo or "not permitted" in lo): 1 else: 0
   except CatchableError:
     restrictBaselineCache = 0
   try:
@@ -177,9 +214,10 @@ proc landlockBites(): bool =
     (tmp / ".sandbox").quoteShell & " restrict -- " & cmd
   try:
     let r = execCmdEx(quoted)
+    let lo = r.output.toLowerAscii
     landlockBitesCache =
       if r.exitCode != 0 and not fileExists(probe) and
-          "denied" in r.output.toLowerAscii: 1 else: 0
+          ("denied" in lo or "not permitted" in lo): 1 else: 0
   except CatchableError:
     landlockBitesCache = 0
   try:
@@ -213,12 +251,13 @@ proc bashSandboxWorks(): bool =
     (tmp / ".sandbox").quoteShell & " restrict -- " & cmd
   try:
     let r = execCmdEx(quoted)
-    # "denied" separates a real confinement denial (posix "Permission
-    # denied"/"Operation not permitted", windows "Access is denied")
-    # from a restrict that failed to launch the child at all.
+    let lo = r.output.toLowerAscii
+    # "denied" / "not permitted" separates a real confinement denial
+    # (posix "Permission denied"/"Operation not permitted", windows
+    # "Access is denied") from a restrict that failed to launch the child at all.
     bashBackendCache =
       if r.exitCode != 0 and not fileExists(probe) and
-          "denied" in r.output.toLowerAscii: 1 else: 0
+          ("denied" in lo or "not permitted" in lo): 1 else: 0
   except CatchableError:
     bashBackendCache = 0
   try: removeDir(tmp) except CatchableError: discard
@@ -485,6 +524,31 @@ suite "sandbox ask prompt":
     tty.expect "\u276f"
     echo "  PASS: scripted denial shows the card"
 
+  test "scripted denial card offers the read-only answers":
+    # Runs on every host: the card's read-only rows, and `:ra` writing
+    # a readonly rule (widened to the ask root) plus the retry marker.
+    let root = newFixture("card_ro")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 20_000)
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    runShellCmd(tty, scriptedDenial())
+
+    tty.expectInHistory ":ra or Shift-Ctrl-1 to allow read-only ./vault/out.txt", 30_000
+    tty.expectInHistory ":rf or Shift-Ctrl-2 to allow read-only ./vault", 30_000
+    tty.expectInHistory ":d or :rd or Ctrl-4 or Shift-Ctrl-4 to deny ./vault/out.txt", 30_000
+    tty.answerAsk ":ra"
+    tty.expectInHistory "allowed read-only ./vault - retrying", 30_000
+    # The `:!` run's output goes to scrollback, so the model-visible
+    # marker lands there (no model turn to record it).
+    tty.expectInHistory "[sandbox ask: sandbox readonly ./vault; command retried]", 30_000
+    check policyLines(root) ==
+      @["deny /", "allow ./", "deny ./locked", "readonly ./vault"]
+    tty.expect "\u276f"
+    echo "  PASS: read-only answer grants and retries"
+
   test "piped denial with a zero pipeline exit still shows the card":
     # `fenced-prog ... | tail` reports the last leg's exit code, so a
     # real sandbox denial can arrive wrapped in a zero exit. The gate
@@ -602,9 +666,11 @@ suite "sandbox ask prompt":
       let tty = startAskSession(root, 20_000)
       defer: tty.close()
 
+      const denyText = when defined(macosx): "Operation not permitted"
+                       else: "Permission denied"
       tty.expect "\u276f"
       runShellCmd(tty, "echo x > ../outside/armed.txt")
-      tty.expectInHistory "Permission denied", 10_000
+      tty.expectInHistory denyText, 10_000
       tty.drain(300)
       check not fileExists(root / "outside" / "armed.txt")
 
@@ -617,7 +683,7 @@ suite "sandbox ask prompt":
       tty.send ":sandbox on\n"
       tty.expectInHistory "▤ on  ", 10_000
       runShellCmd(tty, "echo x > ../outside/rearmed.txt")
-      tty.expectInHistory "Permission denied", 10_000
+      tty.expectInHistory denyText, 10_000
       tty.drain(300)
       check not fileExists(root / "outside" / "rearmed.txt")
       tty.expect "\u276f"
@@ -818,7 +884,9 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "echo x > locked/out.txt")
 
-      tty.expectInHistory "Permission denied"
+      const hardDenyText = when defined(macosx): "Operation not permitted"
+                           else: "Permission denied"
+      tty.expectInHistory hardDenyText
       tty.expectNo ":a or Ctrl-1"
       tty.drain(300)
       check not fileExists(root / "run" / "locked" / "out.txt")
@@ -856,3 +924,80 @@ suite "sandbox ask prompt":
     tty.expectInHistory "saved"
     tty.expect "\u276f"
     echo "  PASS: ask accept materializes local .3code/sandbox from ancestor"
+
+  test "an answered card leaves the screen at once, with one separator":
+    # A retry can raise the next ask within a frame, so the answered
+    # card must be gone before the retry paints: a card that stayed up
+    # made a fresh question look like the one just answered. The same
+    # frame carries the change receipt, whose spacing is the one blank
+    # inter-item separator and nothing more - a stranded card row reads
+    # as extra newlines after the ask. Scripted: no backend needed.
+    let root = newFixture("card_fade")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 20_000)
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    # The retry sleeps, holding the turn open long enough to inspect the
+    # frame the answer paints instead of racing the fold at turn end.
+    runShellCmd(tty,
+      "sh -c \"echo ./vault/out.txt: Permission denied; sleep 3; exit 13\"")
+
+    tty.expectInHistory ":a or Ctrl-1 to allow ./vault/out.txt", 30_000
+    check ":a or Ctrl-1 to allow ./vault/out.txt" in tty.screenText()
+    tty.answerAsk ":a"
+
+    check waitScreenGone(tty, ":a or Ctrl-1")
+    check ":a or Ctrl-1" notin tty.screenText()
+    # The echo (`❯ :a`) commits on the input thread, which clears the card
+    # before the controller thread wakes from `waitAskKey`'s 20ms poll to
+    # write the policy, commit the receipt, and paint the resolution line.
+    # Wait for the resolution line before inspecting the receipt's spacing.
+    tty.expectInHistory "allowed ./vault - retrying", 10_000
+    check "allowed ./vault - retrying" in tty.screenText()
+    # The answered command echo and the change receipt are transcript
+    # items: exactly one blank row between them and the next item.
+    check blankRowsBelow(tty, "\u276f :a") == 1
+    checkBlankRows(tty, "+allow ./vault", 1)
+    checkBlankRows(tty, "-ask ./vault", 0)
+    when not defined(windows):
+      # The card's disappearance, resolution line, and receipt spacing
+      # are already verified above. On Windows the sandboxed retry spawns
+      # via CreateProcessWithLogonW, which hangs on ~1/3 of runner spawns
+      # (see `scripted denial :a flips an exact file ask rule in place`);
+      # waiting for the retried command's fold marker would inherit that
+      # runner hang without testing anything additional about card fade.
+      tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
+        60_000
+    echo "  PASS: answered card leaves the screen"
+
+  test "a skipped optional read is one quiet row":
+    # A successful command that probed an ask-covered file it never
+    # needed (exit 0, the read uncorroborated by output or command line)
+    # gets a scrollback notice, never a card. The row names the path
+    # once: no how-to-grant suffix repeating the same path. The read is
+    # a real kernel denial, so this leg needs the working fence.
+    when (defined(linux) and not defined(android)) or defined(macosx):
+      if bashSandboxWorks():
+        let root = newFixture("notice")
+        defer: removeDir(root)
+        writeFile(root / "run" / "vault" / "k.txt", "secret\n")
+        writeConfiguredProvider(root)
+        let tty = startAskSession(root, 20_000)
+        defer: tty.close()
+
+        tty.expect "\u276f"
+        # `cd vault && cat k.txt`: the denied file's path is nowhere in
+        # the command line, so no tier corroborates the read.
+        runShellCmd(tty, "sh -c 'cd vault && cat k.txt 2>/dev/null; exit 0'")
+
+        tty.expectInHistory "\u25a4 skipped ./vault/k.txt", 30_000
+        tty.expect "\u276f"
+        tty.expectNeverInHistory ":sandbox readonly"
+        echo "  PASS: optional read notice names the path once"
+
+      else:
+        skip()
+    else:
+      skip()

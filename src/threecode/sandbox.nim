@@ -1398,6 +1398,11 @@ proc parseSeatbeltDenyLine*(line: string): tuple[ok: bool, ev: DenyEvent] =
   ## run.
   let at = line.find("Sandbox: ")
   if at < 0: return
+  # macOS coalesces repeated denials and flushes "N duplicate report(s) for
+  # Sandbox: ..." only when a *later* (possibly unrelated) denial fires.
+  # The first occurrence was already logged immediately, so skip delayed
+  # duplicate summaries to prevent prior commands from contaminating new ones.
+  if "duplicate report" in line[0 ..< at]: return
   var rest = line[at + "Sandbox: ".len ..^ 1]
   let d = rest.find("deny(")
   if d < 0: return
@@ -1549,6 +1554,12 @@ proc pathMentionedIn*(path, text: string): bool =
   if r in text: return true
   when defined(windows):
     if r.replace('\\', '/') in text: return true
+  when defined(macosx):
+    # Seatbelt reports canonical /private/{tmp,var,etc} paths while commands
+    # and error output normally spell them /tmp, /var, /etc.
+    for pfx in ["/private/tmp", "/private/var", "/private/etc"]:
+      if r == pfx or r.startsWith(pfx & "/"):
+        if r["/private".len ..^ 1] in text: return true
   let d = askPathDisplay(path)
   if d.len > 0 and d in text: return true
   let cwd = getCurrentDir()
@@ -1694,18 +1705,18 @@ proc grantAskAccess*(target: string; access: AccessKind): bool =
   let resolved = resolveRawPath(target)
   let root = if resolved.len > 0: askRuleRoot(resolved) else: ""
   let exact = resolved.len > 0 and root == resolved
-  # An allow under a directory ask rule must land on the root itself:
-  # on Linux the ask DIRECTORY is enforced with a mount mask over the
-  # whole subtree and no subpath allow pierces it, so the narrowed
-  # grant persists but the retry is denied anyway - permission chosen,
-  # write still denied. The root is the narrowest grant that lifts the
-  # fence, so an allow whose target sits strictly inside the ask root
-  # widens to the root (the deny answer keeps its file scope: a hard
-  # file deny needs no fence to lift). The `ask /` default floor is
+  # An allow or readonly grant under a directory ask rule must land on
+  # the root itself: on Linux the ask DIRECTORY is enforced with a mount
+  # mask over the whole subtree and no subpath rule pierces it, so the
+  # narrowed grant persists but the retry is denied anyway - permission
+  # chosen, access still denied. The root is the narrowest grant that
+  # lifts the fence, so a grant whose target sits strictly inside the
+  # ask root widens to the root (the deny answer keeps its file scope: a
+  # hard file deny needs no fence to lift). The `ask /` default floor is
   # exempt: it is a catch-all, not a planted mask, and widening to /
   # would grant the machine.
   var grantPath = target
-  if not exact and access == akWritable and root.len > 1 and
+  if not exact and access in {akWritable, akReadOnly} and root.len > 1 and
       dirExists(root):  # root.len > 1: never widen past the `ask /` floor
     grantPath = root
   let before = policyLinesOf(f)
@@ -1726,6 +1737,12 @@ proc grantAskAllow*(target: string): bool =
   ## `grantAskAccess` for the allow answer: the denied path (or its
   ## covering ask root) becomes writable.
   grantAskAccess(target, akWritable)
+
+proc grantAskReadOnly*(target: string): bool =
+  ## `grantAskAccess` for the read-only answer: the denied path (or its
+  ## covering ask root) becomes readable but not writable, so a read is
+  ## let through while the write that triggered the ask stays denied.
+  grantAskAccess(target, akReadOnly)
 
 proc grantAskDeny*(target: string): bool =
   ## `grantAskAccess` for the deny answer: an explicit `deny` rule for

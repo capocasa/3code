@@ -2030,6 +2030,25 @@ suite "minline editor: selection":
     minline.CommandProcs.del("allow")
     minline.CommandProcsAll.del("allow")
 
+  test "CSI u ctrl+shift+digit keys bind (read-only ask-answer defaults)":
+    # CSI 49;6 u = ctrl+shift+1. DefaultShortcuts binds the readonly
+    # allow answer to CtrlShift1; the press dispatches it only when a
+    # handler is installed, and the following text stays untouched.
+    var fired = false
+    let roKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      fired = true
+    minline.CommandProcs["readonly-allow"] = roKey
+    minline.CommandProcsAll["readonly-allow"] = roKey
+    var ed = initEditor()
+    let d = newDriver()
+    d.push @[27, 91, 52, 57, 59, 54, 117]  # CSI 49;6 u = ctrl+shift+1
+    d.pushString "x"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "x"
+    check fired
+    minline.CommandProcs.del("readonly-allow")
+    minline.CommandProcsAll.del("readonly-allow")
+
   test "ctrl+x cuts the selection":
     var ed = initEditor()
     let d = newDriver()

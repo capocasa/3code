@@ -186,6 +186,23 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("relace", "z-ai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "z-ai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
 
+    # sference (api.sference.com/v1, EU-sovereign hosting in Europe/Berlin):
+    # an OpenAI-shaped chat surface over one catalog of open weights,
+    # with namespaced and case-sensitive `vendor/Model` ids. Rows pin the
+    # exact catalog id, never the aliases: `zai-org/GLM-5.2` resolves to
+    # GLM-5.3 weights and carries a retirement date, and the same goes
+    # for the DeepSeek V4 / V4.1 flash aliases. The 1M windows and vision
+    # marks come from the live public GET /v1/models capability flags
+    # (the dated -1017 snapshot is the one exception, noted by its row).
+    # Thinking is on by default on every model, so the generic
+    # hosted-stack `reasoning_effort` knobs apply (`none` turns it off;
+    # the GLM 5.3 family 400s on `none` and needs its default
+    # low/high/max effort).
+    # Reasoning think-back stays off (tbNone): whether this endpoint
+    # accepts `reasoning_content` replayed in history is unverified.
+    ("sference", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbNone, false, 1_000_000, false, false),
+    ("sference", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+
     # darkbloom (api.darkbloom.dev/v1): Eigen Labs' network of
     # people-owned Apple-silicon Macs serving MLX builds, hardware-
     # attested per request, behind one `sk-db-` key. GET /v1/models is
@@ -368,6 +385,14 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("relace", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     ("relace", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    # sference serves the same dated snapshots under the same ids; see
+    # the sference block in the glm section for the catalog notes. The
+    # -1017 builder snapshot stays unmarked even though sference's own
+    # /v1/models declares image_input for it: dated snapshots wait for a
+    # live image probe (see the vision notes in the manual), and
+    # `[params] vision = on` opts one in once probed.
+    ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbNone, false, 1_000_000, false, false),
+    ("sference", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbNone, false, 1_000_000, false, false),
 
     # gemini (Google first-party; bare model ids on the native
     # generativelanguage.googleapis.com/v1beta generateContent wire, with
@@ -4118,8 +4143,8 @@ commands:
   :verifier X         run goal checks on X (a listed verifier or a provider model)
   :verifier on|off    toggle the verifier without losing the selection
   :retry              send the current state as a request, exactly like
-                      Enter on an empty prompt
-                      (also ctrl+9 on kitty-protocol terminals)
+                      Enter on an empty prompt (also ctrl+9 on
+                      kitty-protocol terminals and the Windows console)
   :retry list         show patient-retry mode (on = ~36h hold for outages/limits)
   :retry on|off       toggle patient retry of 429/5xx/network errors
   :private            show private mode (off by default; on = allow-private only)
@@ -4179,9 +4204,10 @@ commands:
   :sandbox ask P      deny P, but a sandboxed command blocked on P
                       raises the timed ask card (see input): :a or
                       Ctrl-1 allows the path and retries, :f or Ctrl-2
-                      allows its directory, :d or Ctrl-4 (or the
-                      countdown) denies it; any answer persists as a
-                      rule
+                      allows its directory, :ra or Shift-Ctrl-1 and
+                      :rf or Shift-Ctrl-2 the same scopes read-only,
+                      :d/:rd or Ctrl-4/Shift-Ctrl-4 (or the countdown)
+                      denies it; any answer persists as a rule
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on quit
@@ -4194,6 +4220,12 @@ commands:
   :allow-dir [P]      the spelled-out form of :f
   :d [P]              deny P / @d likewise - the deny twin of :a
   :deny [P]           the spelled-out form of :d
+  :ra [P]             allow P read-only (bare: @d) - reads pass, the
+                      write that asked stays denied; the read-only
+                      twin of :a
+  :rf [P]             allow P's directory read-only (bare: the
+                      waiting ask's directory); the twin of :f
+  :rd [P]             the read-only row's deny spelling; same as :d
   (T is a path or a host; P a path. Project paths write as ./foo,
   home paths as ~/foo; a bare word is a host. Policy words: allow,
   readonly, deny, ask; see .sandbox)
@@ -4217,14 +4249,17 @@ input:
                 the editor
   ask answer    a sandbox ask shows the sandbox icon card
                 with a live countdown: :a or Ctrl-1 allows the path and
-                retries, :f or Ctrl-2 allows its directory, :d or
-                Ctrl-4 denies it (as does the elapsed countdown; every
-                answer persists as a sandbox rule); other typing
-                reaches the editor as usual
-  quick answer  while an ask waits the Ctrl-1/2/4 keys answer the card
-                directly - no command is typed or echoed (rebindable in
-                [shortcuts]; kitty-protocol terminals; elsewhere the
-                press is a no-op and the typed commands remain)
+                retries, :f or Ctrl-2 allows its directory, :ra or
+                Shift-Ctrl-1 and :rf or Shift-Ctrl-2 the same scopes
+                read-only, :d/:rd or Ctrl-4/Shift-Ctrl-4 denies it (as
+                does the elapsed countdown; every answer persists as a
+                sandbox rule); other typing reaches the editor as usual
+  quick answer  while an ask waits the Ctrl-1/2/4 and Shift-Ctrl-1/2/4
+                keys answer the card directly - no command is typed or
+                echoed (rebindable in [shortcuts]; kitty-protocol
+                terminals and the Windows console; elsewhere the press
+                is a no-op and the typed
+                commands remain)
   arrows        full cursor navigation across lines and visual wraps
   ctrl+arrow    word-by-word jumps (also crosses logical lines)
   home / end    jump to start / end of the current logical line
@@ -4246,11 +4281,12 @@ input:
   ctrl+r / s    incremental history search (enter submits, esc accepts, ctrl+g aborts)
   ctrl+8        expand/collapse the ongoing live shell output to a bit
                 less than the terminal height (also ctrl+5; on
-                kitty-protocol terminals - elsewhere ctrl+8 types a
-                digit and :show remains)
+                kitty-protocol terminals and the Windows console -
+                elsewhere ctrl+8 types a digit and :show remains)
   ctrl+9        retry immediately: cuts a backoff wait and resets its
-                timer (kitty-protocol terminals; elsewhere ctrl+9 types
-                a digit and the :retry command remains)
+                timer (kitty-protocol terminals and the Windows console;
+                elsewhere ctrl+9 types a digit and the :retry command
+                remains)
   alt+p / n     history search completed at enter
   alt+< / >     jump to the oldest entry / back to your draft
   tab           complete :commands, provider names, model names

@@ -16,6 +16,90 @@ Unreleased
   (`src/threecode/sandbox.nim`, `tests/core/test_sandbox_ask.nim`,
   `tests/core/test_sandbox_cascade.nim`)
 
+- **macOS sandbox denials are read live, not scanned for afterwards.**
+  The seatbelt backend used to sweep the unified log with `log show`
+  after a command that looked denied, which on a loaded machine
+  regularly blew past its 2s budget and reported nothing exactly when
+  the ask gate needed the kernel's word. A `/usr/bin/log stream`
+  reader now stays attached for the session, so a kernel
+  `Sandbox: ... deny(...)` line is there milliseconds after the
+  command that caused it. Three parsing gaps it exposed are closed:
+  coalesced `N duplicate report(s)` summaries are skipped (the first
+  occurrence was already logged, so they can only contaminate a later
+  command), Seatbelt's canonical `/private/{tmp,var,etc}` spellings
+  match the `/tmp`, `/var`, `/etc` the command itself printed, and
+  `process-exec*`, `file-write-unlink` and paths with spaces parse
+  into the right read/write/exec op. The reader is spawned with
+  `POSIX_SPAWN_CLOEXEC_DEFAULT` and stops with the session: it inherits
+  none of the process's descriptors, so an embedder's stdout pipe,
+  sockets and session locks are not held open behind its back.
+  (`src/threecode/streamexec.nim`, `src/threecode/sandbox.nim`,
+  `src/threecode.nim`)
+
+- **sference is a known-good provider.** `3code provider add sference
+  --key sk_...` resolves the EU-hosted (AWS eu-central-1) gateway from
+  the catalog at `https://api.sference.com/v1` and curates the four
+  open-weight chat models it serves: `zai-org/GLM-5.3`,
+  `zai-org/GLM-5.3-Flash`, `deepseek-ai/DeepSeek-V4.1-Flash-1017` and
+  `deepseek-ai/DeepSeek-V4-Flash-0731`, all 1M context. Rows pin the
+  exact catalog ids (the aliases `zai-org/GLM-5.2` and the undated
+  DeepSeek V4/V4.1 flashes carry retirement dates), take the generic
+  hosted-stack `reasoning_effort` knob the GLM 5.3 family requires, and
+  leave think-back off: this endpoint's replayed-reasoning behavior is
+  unverified. `/v1/models` is public and authoritative, but sference
+  keys are plain `sk_...`, so the wizard cannot infer the provider from
+  the key — add it by name. (`src/threecode/config.nim`,
+  `src/threecode/prompts.nim`, `docs/manual.md`)
+
+- **A long output line is shortened on screen, not wrapped row for
+  row.** A single base64/blob/minified-JSON line used to wrap into
+  dozens of rows in the live shell viewport and in the committed
+  transcript item, pushing everything else out of scrollback and
+  burying the live region under one logical line. Every screen-printed
+  body line (live viewport, transcript, live-follow flow, painted
+  diffs) now keeps a head of at most two terminal rows' worth of
+  columns and names what it dropped (`… [+99846 chars]`); the buffer
+  still holds the full line and `:show` prints it whole (the paths that
+  dump to a temp file keep dumping). (`src/threecode/util.nim`,
+  `src/threecode/toolstream.nim`, `src/threecode/display.nim`)
+
+- **The sandbox ask card answers read-only too.** Beyond `:a`/`:f`/`:d`
+  (Ctrl-1/2/4), the card offers `:ra`/`:rf` (Shift-Ctrl-1/2): the same
+  path and directory scopes written as `readonly` rules, so a read the
+  command needed passes while the write that raised the ask stays
+  denied (a directory ask root widens the grant exactly like the allow
+  answer). `:rd` (Shift-Ctrl-4) is the read-only row's deny spelling,
+  the same rule as `:d`. Every spelling also works at the prompt with
+  `@d` or an explicit path. (`src/threecode/turns.nim`,
+  `src/threecode/ui.nim`, `src/threecode/sandbox.nim`,
+  `src/threecode/fatprompt/runtime.nim`, `src/threecode/readline.nim`,
+  `src/threecode/minline.nim`, `src/threecode/prompts.nim`,
+  `docs/reference.md`)
+
+- **Ctrl+digit works on Windows consoles.** Windows reports Ctrl+1/2/4
+  (the sandbox ask answers), Ctrl+9 (`retry`) and Ctrl+8
+  (`expand-shell`) as key records with no character of their own, so the
+  press was dropped - and Ctrl+3, which the console folds into ESC,
+  canceled the prompt instead. The console record translation now
+  reports them the way a kitty-protocol terminal does
+  (`CSI <codepoint>;<mods>u`), whatever character the host attaches to
+  the record, so the ctrl+digit bindings work in Windows Terminal,
+  PowerShell-hosted and plain conhost sessions alike. The translation
+  moved out of the platform guard, so it is pinned by unit and
+  editor-level tests on every host instead of only on Windows.
+  (`src/threecode/minline.nim`, `src/threecode/readline.nim`,
+  `tests/core/test_windows_keys.nim`)
+
+- **An answered ask card clears the screen at once.** The card's rows
+  waited for the tool item to fold at turn end, so a retry that raised
+  the next question within a frame painted the new card under the one
+  already answered. The answer now drops the card's rows (the banner
+  stays) before the resolution line and the change receipt paint, and
+  the receipt keeps the one blank inter-item separator. The
+  optional-read notice is one row naming the path once (`skipped
+  ./vault/k.txt`, no how-to-grant suffix repeating the same path).
+  (`src/threecode/turns.nim`)
+
 - **MiniMax-M4, Hy4 GA and the Qwen4 hostings are curated.** Each row
   was listed by the provider's live `/v1/models` at curation time.
   MiniMax-M4 is mandatory-thinking and graded: the ladder is

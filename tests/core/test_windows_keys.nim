@@ -11,10 +11,16 @@
 ## prefix and a temporarily Windows-shaped KEYSEQS. The test
 ## confirms the seq dispatch works end-to-end through the editor's
 ## state (cursor position, history navigation, etc.).
+##
+## The console record -> VT byte translation (`consoleKeyVtBytes`) is
+## platform-independent and driven here from the raw record fields, so
+## the Windows-only key paths (Ctrl+digit chords included) are pinned on
+## every host instead of only inside a Windows CI run.
 
-import std/[unittest, deques, critbits]
+import std/[unittest, deques, critbits, tables]
 import threecode/minline
 import ttty
+import minline_testutils as mtu
 
 # Inline driver: feeds the leftover bytes (everything after the
 # prefix) through `ttty.Terminal` so handleEscape reads them from the
@@ -119,3 +125,140 @@ suite "windows console key dispatch":
     discard handleEscape(ed, 224)
     check ed.line.text == "abc"
     check ed.line.position == 3
+
+# ---------------- Console record -> VT bytes ----------------
+
+proc asStr(bytes: seq[int]): string =
+  for b in bytes: result.add chr(b)
+
+proc digitRecord(digit: char; mods = leftCtrlPressed;
+                 ch = 0'i32; down = true): seq[int] =
+  ## The record Windows delivers for a Ctrl+<digit> press: the virtual
+  ## key of the digit (VK codes for the digit row equal ASCII) and, for
+  ## most of the row, no character at all.
+  consoleKeyVtBytes(vk = ord(digit).int32, ch = ch, mods = mods, down = down)
+
+suite "windows console Ctrl+digit chords":
+  test "Ctrl+1/2/4 report the kitty CSI-u form the ask bindings use":
+    check asStr(digitRecord('1')) == "\e[49;5u"
+    check asStr(digitRecord('2')) == "\e[50;5u"
+    check asStr(digitRecord('4')) == "\e[52;5u"
+
+  test "Ctrl+5/8/9 and Ctrl+0 report their kitty CSI-u form too":
+    check asStr(digitRecord('5')) == "\e[53;5u"
+    check asStr(digitRecord('8')) == "\e[56;5u"
+    check asStr(digitRecord('9')) == "\e[57;5u"
+    check asStr(digitRecord('0')) == "\e[48;5u"
+
+  test "Ctrl+shift+digit reports the ctrl+shift modifier":
+    check asStr(digitRecord('1', mods = leftCtrlPressed or shiftPressed)) ==
+      "\e[49;6u"
+
+  test "Ctrl+3 folds to ESC in the console but reports as Ctrl+3":
+    # conhost's classic C0 table gives Ctrl+3 the ESC character, which
+    # used to reach the editor as a bare Escape and cancel the line.
+    check asStr(digitRecord('3', ch = 27)) == "\e[51;5u"
+    # Its key-up repeats the fold: already reported, must stay silent.
+    check digitRecord('3', ch = 27, down = false).len == 0
+
+  test "Ctrl+digit reports as a chord even when the record has the digit":
+    # Hosts that decode keys through Win32 input mode (Windows Terminal)
+    # hand the console the unmodified digit together with the Ctrl state;
+    # it is still the chord, not a printable press.
+    check asStr(digitRecord('1', ch = ord('1').int32)) == "\e[49;5u"
+    check digitRecord('1', ch = ord('1').int32, down = false).len == 0
+
+  test "Ctrl+digit key-up carries no bytes":
+    check digitRecord('1', down = false).len == 0
+    # An up that carries a control char with no synthesized down before it
+    # keeps the old up-only quirk (Ctrl-C style): the byte is reported.
+    discard digitRecord('1', ch = 27, down = false)
+
+  test "AltGr+digit still types its printable":
+    # AltGr is right-alt + left-ctrl: never a Ctrl chord.
+    check consoleKeyVtBytes(vk = ord('2').int32, ch = ord('@').int32,
+                            mods = rightAltPressed or leftCtrlPressed,
+                            down = true) == @[ord('@')]
+    check consoleKeyVtBytes(vk = ord('2').int32, ch = ord('@').int32,
+                            mods = rightAltPressed or leftCtrlPressed,
+                            down = false).len == 0
+
+  test "plain digits and Ctrl+letter are untouched":
+    check consoleKeyVtBytes(vk = ord('1').int32, ch = ord('1').int32,
+                            mods = 0, down = true) == @[ord('1')]
+    check consoleKeyVtBytes(vk = ord('A').int32, ch = 1,
+                            mods = leftCtrlPressed, down = true) == @[1]
+    check consoleKeyVtBytes(vk = ord('A').int32, ch = 1,
+                            mods = leftCtrlPressed, down = false).len == 0
+
+  test "nav keys still translate to the CSI grammar":
+    const vkUp = 0x26'i32    # VK_UP
+    const vkLeft = 0x25'i32  # VK_LEFT
+    check asStr(consoleKeyVtBytes(vk = vkUp, ch = 0, mods = 0, down = true)) ==
+      "\e[A"
+    check asStr(consoleKeyVtBytes(vk = vkLeft, ch = 0,
+                                  mods = leftCtrlPressed, down = true)) ==
+      "\e[1;5D"
+
+# ---------------- Record -> editor, end to end ----------------
+
+var fired: seq[string]
+
+proc answerRecorder(cmd: string): KeyCallback =
+  ## One distinct closure per command: capturing a loop variable directly
+  ## would leave every handler recording the last command's name.
+  result = proc(ed: var LineEditor) = fired.add cmd
+
+proc recordAnswer(answers: seq[string]) =
+  ## Install the app's Ctrl+digit handlers the way `fatprompt/runtime.nim`
+  ## does before its first `readLineWith`.
+  initKeyTables()
+  for cmd in answers:
+    CommandProcs[cmd] = answerRecorder(cmd)
+
+suite "windows console Ctrl+digit records drive the editor":
+  setup:
+    fired = @[]
+
+  test "Ctrl+1 record answers through the app's `allow` binding":
+    recordAnswer(@["allow", "allow-dir", "deny"])
+    var ed = initEditor()
+    let d = mtu.newDriver()
+    d.push digitRecord('1')
+    d.push mtu.Enter
+    discard d.run(ed, prompt = "> ")
+    check fired == @["allow"]
+
+  test "Ctrl+2 and Ctrl+4 records answer their own bindings":
+    recordAnswer(@["allow", "allow-dir", "deny"])
+    var ed = initEditor()
+    let d = mtu.newDriver()
+    d.push digitRecord('2')
+    d.push mtu.Enter
+    discard d.run(ed, prompt = "> ")
+    check fired == @["allow-dir"]
+
+    var ed2 = initEditor()
+    let d2 = mtu.newDriver()
+    d2.push digitRecord('4')
+    d2.push mtu.Enter
+    discard d2.run(ed2, prompt = "> ")
+    check fired == @["allow-dir", "deny"]
+
+  test "Ctrl+9 record reaches the retry binding":
+    recordAnswer(@["retry"])
+    var ed = initEditor()
+    let d = mtu.newDriver()
+    d.push digitRecord('9')
+    d.push mtu.Enter
+    discard d.run(ed, prompt = "> ")
+    check fired == @["retry"]
+
+  test "Ctrl+3 record does not cancel the typed line":
+    var ed = initEditor()
+    let d = mtu.newDriver()
+    d.pushString "keep"
+    d.push digitRecord('3', ch = 27)
+    d.push digitRecord('3', ch = 27, down = false)
+    d.push mtu.Enter
+    check d.run(ed, prompt = "> ") == "keep"

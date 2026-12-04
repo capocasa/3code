@@ -44,11 +44,20 @@ suite "vision: known-good curation":
   test "every combo row carries the vision field":
     # Arity is compile-checked; what matters is the seeded rows: every
     # known-good row of a multimodal model, minus the probe exceptions.
-    # 384 as of the Qwen4/Hy4/MiniMax-M4 hostings.
+    # 385 as of the sference rows (only GLM-5.3-Flash sees there).
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 384
+    check visionRows == 385
+
+  test "sference curates vision from its own catalog":
+    # GLM-5.3-Flash is multimodal upstream and sference reports
+    # image_input for it; the plain GLM-5.3 weights are text-only.
+    check knownGoodVision("sference", "zai-org/GLM-5.3-Flash")
+    check not knownGoodVision("sference", "zai-org/GLM-5.3")
+    # The dated -1017 builder snapshot stays unmarked until a live
+    # image probe earns it, like every other gateway snapshot.
+    check not knownGoodVision("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
 
   test "glm-5.3-flash is vision on the first-party gateways":
     check knownGoodVision("zai", "glm-5.3-flash")

@@ -594,15 +594,19 @@ var onAskNotification*: proc(shown: string) {.gcsafe.} = nil
 
 proc askGateDecide(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
-    retryNoun: string): tuple[fired: bool, granted: bool, marker: string] =
+    retryNoun: string; clearCard: proc() = nil):
+    tuple[fired: bool, granted: bool, marker: string] =
   ## The interactive half of the sandbox ask gate: render the key card
   ## (`:a` or Ctrl-1 to allow the path, `:f` or Ctrl-2 to allow its
-  ## directory, `:d` or Ctrl-4 to deny), count the deadline down on the
-  ## deny row, and wait for the answer - a submitted `:a`/`:f`/`:d` or a
-  ## Ctrl-1/2/4 press posted straight to the gate, or the timeout, which
-  ## denies too. Allow persists an allow rule via sandbox.grantAskAllow;
-  ## deny (explicit or timeout) persists an explicit deny rule via
-  ## sandbox.grantAskDeny; both flip an ask rule
+  ## directory, `:ra`/Shift-Ctrl-1 and `:rf`/Shift-Ctrl-2 the same two
+  ## grants read-only, `:d`/`:rd` or Ctrl-4/Shift-Ctrl-4 to deny),
+  ## count the deadline down on the deny row, and wait for the answer -
+  ## a submitted answer or a key press posted straight to the gate, or
+  ## the timeout, which denies too. Allow persists an allow rule via
+  ## sandbox.grantAskAllow, read-only a readonly rule via
+  ## sandbox.grantAskReadOnly (reads pass, the write stays denied),
+  ## deny (explicit or timeout) an explicit deny rule via
+  ## sandbox.grantAskDeny; all flip an ask rule
   ## that names the target exactly in place. No retry runs here:
   ## callers that have something to rerun use runAskGate, callers that
   ## ask pre-emptively (apply_patch) run their single action after all
@@ -610,6 +614,11 @@ proc askGateDecide(deniedPath: string; cmd: string;
   ## output as the command that was answered with, sans the colon - the
   ## same text `:sandbox allow` prints to the model. The zero-init
   ## result (fired=false) is the not-covered verdict callers break on.
+  ## `clearCard` drops the question rows the moment the answer lands,
+  ## before any resolution line or the change receipt paints: a retry
+  ## can raise the next ask within a frame, and a card that stayed up
+  ## would keep the new question indistinguishable from the answered
+  ## one.
   let rootPath = sandbox.askRuleRoot(deniedPath)
   if rootPath.len == 0: return
   let target = sandbox.askCanonical(deniedPath)
@@ -628,11 +637,20 @@ proc askGateDecide(deniedPath: string; cmd: string;
     renderLine("")
   let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
-    ":d or Ctrl-4 to deny " & shown & "  (auto-deny in " & $remainS & "s)"
+    ":d or :rd or Ctrl-4 or Shift-Ctrl-4 to deny " & shown &
+      "  (auto-deny in " & $remainS & "s)"
   renderLine("")
   renderLine(":a or Ctrl-1 to allow " & shown)
   if dirShown != shown:
     renderLine(":f or Ctrl-2 to allow " & dirShown)
+  # The read-only row: the same two scopes with a readonly rule, for a
+  # read the user wants to let through without granting writes. The
+  # deny spelling rides the countdown row so the card keeps one deny
+  # line and the countdown stays the row `updateLine` repaints.
+  renderLine("")
+  renderLine(":ra or Shift-Ctrl-1 to allow read-only " & shown)
+  if dirShown != shown:
+    renderLine(":rf or Shift-Ctrl-2 to allow read-only " & dirShown)
   renderLine(askLine(askTimeoutMs() div 1000))
   if armed and onAskNotification != nil:
     onAskNotification(shown)
@@ -641,23 +659,35 @@ proc askGateDecide(deniedPath: string; cmd: string;
       waitAskKey(onSecond = proc(remainS: int) = updateLine(askLine(remainS)))
     else:
       '\0'
+  # Answered (or timed out): the question is spent. Drop it here so the
+  # repaint below shows the decision, never the card it resolved.
+  if clearCard != nil: clearCard()
   var marker = ""
   # The model-visible record of the decision, appended to the tool
   # output after any retry (each side sees what was decided and
   # whether a retry happened).
   var granted = false
-  if key in {'a', 'A'}:
-    # 'A' (:allow-dir) widens the grant to the path's directory: an
-    # existing directory stays itself, a file's basename is shaved.
-    let allowTarget = if key == 'a': target else: sandbox.dirComponent(target)
-    if sandbox.grantAskAllow(allowTarget):
+  if key in {'a', 'A', 'r', 'R'}:
+    # 'A' (:allow-dir) and 'R' (:rf) widen the grant to the path's
+    # directory: an existing directory stays itself, a file's basename
+    # is shaved. 'r'/'R' write the same scope as a readonly rule, so a
+    # read passes and the write that triggered the ask stays denied.
+    let readOnly = key in {'r', 'R'}
+    let allowTarget =
+      if key in {'a', 'r'}: target else: sandbox.dirComponent(target)
+    let wrote =
+      if readOnly: sandbox.grantAskReadOnly(allowTarget)
+      else: sandbox.grantAskAllow(allowTarget)
+    if wrote:
       granted = true
       # The grant may widen to the ask root; the receipt, the
       # resolution line and the marker name the rule actually written.
       let grantedShown = sandbox.lastGrantDisplayPath()
-      commitSandboxChangeItem("allow", grantedShown)
-      renderLine("· allowed " & grantedShown & " - retrying")
-      marker = "sandbox allow " & grantedShown &
+      let verb = if readOnly: "readonly" else: "allow"
+      commitSandboxChangeItem(verb, grantedShown)
+      renderLine("· allowed " & (if readOnly: "read-only " else: "") &
+        grantedShown & " - retrying")
+      marker = "sandbox " & verb & " " & grantedShown &
         "; " & retryNoun & " retried"
     else:
       renderLine("· policy update failed; not retried")
@@ -682,7 +712,8 @@ proc askGateDecide(deniedPath: string; cmd: string;
 proc runAskGate*(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retry: proc(): tuple[output: string, code: int, diff: string];
-    retryNoun: string): tuple[fired: bool, granted: bool, marker: string,
+    retryNoun: string; clearCard: proc() = nil):
+    tuple[fired: bool, granted: bool, marker: string,
     result: tuple[output: string, code: int, diff: string]] =
   ## askGateDecide plus the one retry: shared by the bash viewport and
   ## the single-path file tools. The caller owns the entry conditions
@@ -690,7 +721,7 @@ proc runAskGate*(deniedPath: string; cmd: string;
   ## output; on anything but a grant the original denial stands and the
   ## caller's unretried result is the verdict.
   let decide = askGateDecide(deniedPath, cmd, renderLine, updateLine,
-                             retryNoun)
+                             retryNoun, clearCard)
   if not decide.fired: return
   var retried: tuple[output: string, code: int, diff: string]
   if decide.granted: retried = retry()
@@ -758,6 +789,13 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
     if view.buf.len > 0: view.buf[^1] = line
     renderView()
 
+  # An answered question drops its rows at once (the banner stays), so a
+  # second root's card - asked right after - is unmistakable.
+  proc clearCard() =
+    view.buf = @[]
+    view.total = 0
+    renderView()
+
   var markers: seq[string]
   if act.kind == akApplyPatch:
     var ops: seq[V4AOp]
@@ -778,11 +816,11 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
         display.add op.path
     for deniedPath in display:
       let decide = askGateDecide(deniedPath, "", renderLine, updateLine,
-        "tool")
+        "tool", clearCard)
       if decide.fired: markers.add decide.marker
   else:
     let decide = askGateDecide(act.path, "", renderLine, updateLine,
-      "tool")
+      "tool", clearCard)
     if decide.fired: markers.add decide.marker
   result = runAction(act, cache, vision, visionDir)
   if result.output.len > 0 and not result.output.endsWith("\n"):
@@ -917,8 +955,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
           if shown.len > 0 and shown notin notifiedOptionalPaths:
             notifiedOptionalPaths.add shown
             commitTranscriptBytes(display.SandboxChangeIcon &
-              " sandbox skipped " & shown &
-              " (:sandbox readonly " & shown & ")\r\n", true)
+              " skipped " & shown & "\r\n", true)
             renderView()
           break
         if verdict.kind != avAsk or not askGateAvailable(): break
@@ -935,6 +972,14 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         view.total = 0
         renderView()
         emitTestFrameEvent()
+        # The answer wipes the card the same way, leaving the banner the
+        # retry re-runs under. The card's rows are gone before the
+        # change receipt and the resolution line paint, so the resolved
+        # question never sits on screen beside the answer.
+        proc clearCard() =
+          view.buf = @[]
+          view.total = 0
+          renderView()
         let gate = runAskGate(deniedPath, "",
           proc(line: string) =
             view.addLine(line)
@@ -947,7 +992,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
             fullOut.setLen(0)
             runActionStreaming(act, cache, onLine, denyEvents = addr events,
                                unclippedOut = addr fullOut),
-          "command")
+          "command", clearCard)
         if not gate.fired: break
         markers.add gate.marker
         if gate.granted: result = gate.result

@@ -779,61 +779,250 @@ when sandbox.DenyShimOnLinux:
       if ok: result.add ev
 
 when defined(macosx):
-  proc seatbeltDenyEvents(startTs: string): seq[sandbox.DenyEvent] =
-    ## Seatbelt denials since `startTs`, read from the unified log
-    ## (`log show --style compact`). Drains the pipe incrementally under
-    ## a 2s wall-clock deadline so a verbose log can neither deadlock
-    ## the pipe buffer nor stall the turn.
-    const
-      query = "sender == \"Sandbox\" AND eventMessage CONTAINS \"deny(\""
-      MaxLogBytes = 262_144
-    try:
-      let p = startProcess("/usr/bin/log",
-        args = ["show", "--start", startTs, "--predicate", query,
-                "--style", "compact"],
-        options = {poUsePath, poStdErrToStdOut})
+  import std/locks
+
+  const
+    SeatbeltQuery =
+      "processID == 0 AND sender == \"Sandbox\" AND eventMessage CONTAINS \"deny(\""
+    MaxSeatbeltEvents = 512
+
+  var
+    seatbeltLock: Lock
+    seatbeltFd: cint = -1
+    seatbeltPid: Atomic[int]
+    seatbeltThread: Thread[void]
+    seatbeltThreadStarted = false
+    seatbeltAlive: Atomic[bool]
+    seatbeltReady: Atomic[bool]
+    seatbeltStop: Atomic[bool]
+    seatbeltCapturing = false
+    seatbeltEvents: seq[sandbox.DenyEvent]
+    seatbeltLastEventAt: float = 0.0
+
+  # `spawn.h` declarations for the detached `log stream` launch: Nim's
+  # posix module carries the types but none of the calls, and the flag is
+  # a Darwin extension (POSIX_SPAWN_CLOEXEC_DEFAULT: every descriptor the
+  # caller did not name in the file actions is closed in the child).
+  var POSIX_SPAWN_CLOEXEC_DEFAULT {.importc: "POSIX_SPAWN_CLOEXEC_DEFAULT",
+    header: "<spawn.h>".}: cint
+  proc posix_spawn_file_actions_init(s: var Tposix_spawn_file_actions): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawn_file_actions_destroy(s: var Tposix_spawn_file_actions): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawn_file_actions_adddup2(s: var Tposix_spawn_file_actions;
+    fd, newfd: cint): cint {.importc, header: "<spawn.h>".}
+  proc posix_spawnattr_init(a: var Tposix_spawnattr): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawnattr_destroy(a: var Tposix_spawnattr): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawnattr_setflags(a: var Tposix_spawnattr; flags: cint): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawn(pid: var Pid; path: cstring;
+    actions: var Tposix_spawn_file_actions; attrp: var Tposix_spawnattr;
+    argv, envp: cstringArray): cint {.importc, header: "<spawn.h>".}
+
+  initLock(seatbeltLock)
+
+  proc spawnSeatbeltStream(outFd: var cint): Pid =
+    ## Start `/usr/bin/log stream` with POSIX_SPAWN_CLOEXEC_DEFAULT: the
+    ## child inherits nothing but the pipe we hand it. Without that flag a
+    ## background helper started by a *library* consumer outlives the
+    ## command and keeps whatever descriptors the process had open (a
+    ## duplicate of its stdout, sockets) alive after the consumer exits,
+    ## which hangs whatever reads the consumer's output to EOF.
+    var pipeFds: array[2, cint]
+    if posix.pipe(pipeFds) != 0: return Pid(-1)
+    let devNull = posix.open("/dev/null", O_RDWR)
+    discard fcntl(pipeFds[0], F_SETFD, FD_CLOEXEC)
+    var fops: Tposix_spawn_file_actions
+    var attr: Tposix_spawnattr
+    var ok = false
+    var fopsReady = false
+    var attrReady = false
+    var pid = Pid(-1)
+    defer:
+      if fopsReady: discard posix_spawn_file_actions_destroy(fops)
+      if attrReady: discard posix_spawnattr_destroy(attr)
+      if devNull >= 0: discard posix.close(devNull)
+      if not ok:
+        discard posix.close(pipeFds[0])
+        discard posix.close(pipeFds[1])
+    if posix_spawn_file_actions_init(fops) != 0'i32: return Pid(-1)
+    fopsReady = true
+    if posix_spawnattr_init(attr) != 0'i32: return Pid(-1)
+    attrReady = true
+    if posix_spawn_file_actions_adddup2(fops, pipeFds[1], 1) != 0'i32: return Pid(-1)
+    if posix_spawn_file_actions_adddup2(fops, pipeFds[1], 2) != 0'i32: return Pid(-1)
+    if devNull >= 0 and
+        posix_spawn_file_actions_adddup2(fops, devNull, 0) != 0'i32:
+      return Pid(-1)
+    if posix_spawnattr_setflags(attr, POSIX_SPAWN_CLOEXEC_DEFAULT) != 0'i32:
+      return Pid(-1)
+    let argv = allocCStringArray(["/usr/bin/log", "stream", "--predicate",
+                                 SeatbeltQuery, "--style", "compact"])
+    defer: deallocCStringArray(argv)
+    var envSeq: seq[string] = @[]
+    for k, v in envPairs(): envSeq.add k & "=" & v
+    let envp = allocCStringArray(envSeq)
+    defer: deallocCStringArray(envp)
+    if posix_spawn(pid, "/usr/bin/log", fops, attr, argv, envp) != 0'i32:
+      return Pid(-1)
+    ok = true
+    discard posix.close(pipeFds[1])
+    outFd = pipeFds[0]
+    pid
+
+  proc seatbeltReaderLoop() {.thread, nimcall.} =
+    ## Continuously drain `/usr/bin/log stream` so the pipe buffer never
+    ## fills while 3code sits idle or runs long commands. Lines arriving
+    ## during an active sandboxed bash run are parsed into `seatbeltEvents`;
+    ## everything else is discarded.
+    {.cast(gcsafe).}:
+      let fd = seatbeltFd
+      var buf: array[4096, char]
+      var lineBuf = ""
+      while not seatbeltStop.load(moAcquire):
+        var pfd: TPollfd
+        pfd.fd = fd
+        pfd.events = POLLIN
+        let r = poll(addr pfd, 1.Tnfds, 100.cint)
+        if r < 0:
+          if errno == EINTR: continue
+          break
+        if r == 0:
+          continue
+        if (pfd.revents and POLLIN) != 0:
+          let n = posix.read(fd, addr buf[0], buf.len)
+          if n <= 0: break
+          let base = lineBuf.len
+          lineBuf.setLen(base + n.int)
+          copyMem(addr lineBuf[base], addr buf[0], n.int)
+          var start = 0
+          while true:
+            let nl = lineBuf.find('\n', start)
+            if nl < 0: break
+            let line = lineBuf[start ..< nl]
+            start = nl + 1
+            if not seatbeltReady.load(moRelaxed):
+              seatbeltReady.store(true, moRelease)
+            let (ok, ev) = sandbox.parseSeatbeltDenyLine(line)
+            if ok:
+              seatbeltLock.acquire()
+              if seatbeltCapturing and seatbeltEvents.len < MaxSeatbeltEvents:
+                seatbeltEvents.add ev
+                seatbeltLastEventAt = epochTime()
+              seatbeltLock.release()
+          if start > 0:
+            if start >= lineBuf.len:
+              lineBuf.setLen(0)
+            else:
+              lineBuf = lineBuf[start ..^ 1]
+          elif lineBuf.len > 65536:
+            lineBuf.setLen(0)
+        elif (pfd.revents and (POLLHUP or POLLERR or POLLNVAL)) != 0:
+          break
+      seatbeltAlive.store(false, moRelease)
+
+  proc stopSeatbeltStream*() {.gcsafe.} =
+    ## Terminate the background `log stream` child. Async-signal-safe and
+    ## idempotent so `cleanup()` can call it from signal handlers too.
+    seatbeltStop.store(true, moRelease)
+    let pid = seatbeltPid.exchange(0, moAcquireRelease)
+    if pid > 0:
+      discard posix.kill(Pid(pid), SIGTERM)
+
+  proc ensureSeatbeltStream(): bool =
+    ## Start (or restart if dead) the persistent `/usr/bin/log stream`
+    ## reader, waiting briefly on first launch until `log stream` prints
+    ## its filter header and is attached to logd. Unlike `log show` (which
+    ## scans the unified log archive and regularly exceeds 2s on macOS),
+    ## `log stream` delivers kernel Sandbox denials within ~1-5ms.
+    if seatbeltAlive.load(moAcquire) and seatbeltReady.load(moAcquire):
+      return true
+    if seatbeltThreadStarted and not seatbeltAlive.load(moAcquire):
+      let pid = seatbeltPid.exchange(0, moAcquireRelease)
+      if pid > 0:
+        discard posix.kill(Pid(pid), SIGTERM)
+      try: joinThread(seatbeltThread)
+      except CatchableError: discard
+      seatbeltThreadStarted = false
+      if seatbeltFd >= 0:
+        discard posix.close(seatbeltFd)
+        seatbeltFd = -1
+      if pid > 0:
+        var status: cint
+        discard posix.waitpid(Pid(pid), status, 0)
+    if not seatbeltThreadStarted:
+      var outFd: cint = -1
+      let newPid = spawnSeatbeltStream(outFd)
+      if newPid <= 0:
+        if outFd >= 0: discard posix.close(outFd)
+        return false
+      seatbeltFd = outFd
+      seatbeltPid.store(int(newPid), moRelease)
+      seatbeltStop.store(false, moRelease)
+      seatbeltReady.store(false, moRelease)
+      seatbeltAlive.store(true, moRelease)
       try:
-        let fd = cint(p.outputHandle)
-        let deadline = epochTime() + 2.0
-        var text = ""
-        var timedOut = false
-        var buf: array[4096, char]
-        while true:
-          let remMs = int((deadline - epochTime()) * 1000.0)
-          if remMs <= 0:
-            timedOut = true
-            break
-          var pfd: TPollfd
-          pfd.fd = fd
-          pfd.events = POLLIN
-          let r = poll(addr pfd, 1.Tnfds, cint(min(remMs, 200)))
-          if r < 0:
-            if errno == EINTR: continue
-            break
-          if r == 0:
-            continue
-          if (pfd.revents and POLLIN) != 0:
-            let n = posix.read(fd, addr buf[0], buf.len)
-            if n <= 0: break
-            if text.len < MaxLogBytes:
-              let keep = min(n.int, MaxLogBytes - text.len)
-              let base = text.len
-              text.setLen(base + keep)
-              copyMem(addr text[base], addr buf[0], keep)
-          elif (pfd.revents and (POLLHUP or POLLERR or POLLNVAL)) != 0:
-            break
-        if timedOut:
-          p.kill()
-          discard p.waitForExit()
-          return @[]
-        discard p.waitForExit()
-        for line in text.splitLines():
-          let (ok, ev) = sandbox.parseSeatbeltDenyLine(line)
-          if ok: result.add ev
-      finally:
-        p.close()
-    except CatchableError:
-      discard
+        createThread(seatbeltThread, seatbeltReaderLoop)
+      except CatchableError:
+        discard posix.kill(newPid, SIGTERM)
+        discard posix.close(outFd)
+        seatbeltFd = -1
+        seatbeltPid.store(0, moAcquireRelease)
+        seatbeltAlive.store(false, moRelease)
+        return false
+      seatbeltThreadStarted = true
+    let deadline = epochTime() + 2.0
+    while epochTime() < deadline:
+      if seatbeltReady.load(moAcquire): return true
+      if not seatbeltAlive.load(moAcquire): return false
+      sleep(10)
+    seatbeltReady.load(moAcquire)
+
+  proc seatbeltBeginCapture(): bool =
+    ## Arm the Seatbelt log capture before spawning a sandboxed bash
+    ## child. Clears any events left over from earlier runs.
+    if not ensureSeatbeltStream(): return false
+    seatbeltLock.acquire()
+    seatbeltEvents.setLen(0)
+    seatbeltLastEventAt = 0.0
+    seatbeltCapturing = true
+    seatbeltLock.release()
+    true
+
+  proc seatbeltEndCapture(expectEvents: bool): seq[sandbox.DenyEvent] =
+    ## Collect Seatbelt denials observed during the finished command.
+    ## Kernel -> logd -> `log stream` delivery takes ~1-5ms after child
+    ## exit; wait briefly for any in-flight event to arrive, then stop
+    ## capturing and return the collected events.
+    let firstWait = if expectEvents: 0.15 else: 0.02
+    let maxWait = if expectEvents: 0.35 else: 0.06
+    let quietAfter = 0.03
+    let startWait = epochTime()
+    while true:
+      let nowT = epochTime()
+      let elapsed = nowT - startWait
+      seatbeltLock.acquire()
+      let count = seatbeltEvents.len
+      let lastAt = seatbeltLastEventAt
+      seatbeltLock.release()
+      if count == 0:
+        if elapsed >= firstWait: break
+      else:
+        if (nowT - lastAt) >= quietAfter or elapsed >= maxWait: break
+      sleep(10)
+    seatbeltLock.acquire()
+    seatbeltCapturing = false
+    result = seatbeltEvents
+    seatbeltEvents.setLen(0)
+    seatbeltLock.release()
+
+  proc seatbeltCancelCapture() =
+    seatbeltLock.acquire()
+    seatbeltCapturing = false
+    seatbeltEvents.setLen(0)
+    seatbeltLock.release()
 
 proc runStreamingBash*(act: Action, cache: ReadCache,
                        onLine: proc(line: string) = nil,
@@ -864,7 +1053,7 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     writeFile(denyDir / "deny.log", "")
   var collectedEvents: seq[sandbox.DenyEvent]
   when defined(macosx):
-    var macStartTs = ""
+    var macCapturing = false
 
   let script = """export PAGER=cat GIT_PAGER=cat PSQL_PAGER=cat MYSQL_PAGER=cat
 export LESS= TERM=dumb CI=1 NO_COLOR=1 GIT_TERMINAL_PROMPT=0
@@ -988,7 +1177,7 @@ export DEBIAN_FRONTEND=noninteractive
             env = newStringTable()
             for k, v in envPairs(): env[k] = v
           env["TMPDIR"] = "/tmp"
-          macStartTs = (now() - initDuration(seconds = 1)).format("yyyy-MM-dd HH:mm:ss")
+          macCapturing = seatbeltBeginCapture()
         startProcess(sandbox.procboxExe, args = args, env = env,
                      options = {poStdErrToStdOut, poUsePath})
       else:
@@ -1228,10 +1417,15 @@ export DEBIAN_FRONTEND=noninteractive
       when sandbox.DenyShimOnLinux:
         collectedEvents = collectDenyLog(denyDir)
       when defined(macosx):
-        if sandbox.procboxExe.len > 0 and
-            (code != 0 or (not sandbox.denialShaped(rawOut) and
-              ('|' in cmd or ';' in cmd or "2>" in cmd or "||" in cmd))):
-          collectedEvents = seatbeltDenyEvents(macStartTs)
+        if macCapturing:
+          let expectEvents = code != 0 or (not sandbox.denialShaped(rawOut) and
+            ('|' in cmd or ';' in cmd or "2>" in cmd or "||" in cmd))
+          collectedEvents = seatbeltEndCapture(expectEvents)
+          macCapturing = false
+    when defined(macosx):
+      if macCapturing:
+        seatbeltCancelCapture()
+        macCapturing = false
     if denyEvents != nil: denyEvents[] = collectedEvents
     if unclippedOut != nil: unclippedOut[] = rawOut
     try: removeDir(tmp) except CatchableError: discard
