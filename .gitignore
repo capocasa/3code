@@ -46,3 +46,5 @@ knowngood_table
 AGENTS.md
 src/nim.cfg
 /.3code/
+tests/tools/faketty/fake_tty.so
+tests/tools/faketty/faketty_resize
