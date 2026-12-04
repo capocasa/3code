@@ -929,10 +929,16 @@ suite "sandbox ask prompt":
     check waitScreenGone(tty, ":a or Ctrl-1")
     let screen = tty.screenText()
     check ":a or Ctrl-1" notin screen
-    if "allowed ./vault - retrying" notin screen:
-      echo "  resolution line off screen; raw stream has it: ",
-        "allowed ./vault - retrying" in tty.cleanRaw()
     check "allowed ./vault - retrying" in screen
+    block:
+      let raw = tty.cleanRaw()
+      let tail = if raw.len > 500: raw[raw.len - 500 .. ^1] else: raw
+      var shown = ""
+      for ch in tail:
+        if ch == '\n': shown.add "\\n"
+        elif ch == '\r': shown.add "\\r"
+        else: shown.add ch
+      echo "  RAW-TAIL|", shown, "|"
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
     check blankRowsBelow(tty, "\u276f :a") == 1
