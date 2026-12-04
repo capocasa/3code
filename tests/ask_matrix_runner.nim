@@ -43,8 +43,9 @@ proc kernelFenceWorks*(): bool =
   try:
     let r = execCmdEx(cmd)
     output = r.output
+    let lo = output.toLowerAscii
     result = r.exitCode != 0 and not fileExists(probe) and
-      "denied" in output.toLowerAscii
+      ("denied" in lo or "not permitted" in lo)
   except CatchableError:
     result = false
   removeDir(tmp)

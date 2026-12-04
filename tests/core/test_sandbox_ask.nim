@@ -451,11 +451,20 @@ suite "seatbelt deny line":
     let (x, ex) = sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: bash(1) deny(1) process-exec /Users/u/p/tool")
     check x and ex.op == doExec
+    let (xStar, exStar) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: bash(1) deny(1) process-exec* /Users/u/p/tool")
+    check xStar and exStar.op == doExec and exStar.path == "/Users/u/p/tool"
+    let (sp, esp) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: cat(1) deny(1) file-read-data /Users/u/p/vault/my file.txt")
+    check sp and esp.op == doRead and esp.path == "/Users/u/p/vault/my file.txt"
+    let (u, eu) = sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: mv(1) deny(1) file-write-unlink /Users/u/p/vault/k.txt")
+    check u and eu.op == doWrite and eu.path == "/Users/u/p/vault/k.txt"
     let (m, em) = sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: cat(1) deny(1) file-read-metadata /Users/u/p/vault")
     check m and em.op == doMeta
 
-  test "non-file operations and system noise are ignored":
+  test "non-file operations, duplicate summaries and system noise are ignored":
     check not sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: x(1) deny(1) mach-lookup com.apple.xpc")[0]
     check not sandbox.parseSeatbeltDenyLine(
@@ -466,6 +475,10 @@ suite "seatbelt deny line":
       compactPrefix & "Sandbox: x(1) deny(1) file-read-data /private/var/db/x")[0]
     check not sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: x(1) deny(1) file-read-data relative/x")[0]
+    check not sandbox.parseSeatbeltDenyLine(
+      "2026-12-04 14:35:19.846 E  kernel[0:4bcc] (Sandbox) 3 duplicate reports for Sandbox: ls(1299) deny(1) file-read-data /Users/u/p/vault")[0]
+    check not sandbox.parseSeatbeltDenyLine(
+      "2026-12-04 14:35:13.739 E  kernel[0:4b8a] (Sandbox) 1 duplicate report for Sandbox: ls(1278) deny(1) file-read-metadata /Users/u/p/vault")[0]
     check not sandbox.parseSeatbeltDenyLine("nothing here")[0]
 
 suite "ask necessity":

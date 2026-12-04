@@ -1326,6 +1326,11 @@ proc parseSeatbeltDenyLine*(line: string): tuple[ok: bool, ev: DenyEvent] =
   ## run.
   let at = line.find("Sandbox: ")
   if at < 0: return
+  # macOS coalesces repeated denials and flushes "N duplicate report(s) for
+  # Sandbox: ..." only when a *later* (possibly unrelated) denial fires.
+  # The first occurrence was already logged immediately, so skip delayed
+  # duplicate summaries to prevent prior commands from contaminating new ones.
+  if "duplicate report" in line[0 ..< at]: return
   var rest = line[at + "Sandbox: ".len ..^ 1]
   let d = rest.find("deny(")
   if d < 0: return
@@ -1477,6 +1482,12 @@ proc pathMentionedIn*(path, text: string): bool =
   if r in text: return true
   when defined(windows):
     if r.replace('\\', '/') in text: return true
+  when defined(macosx):
+    # Seatbelt reports canonical /private/{tmp,var,etc} paths while commands
+    # and error output normally spell them /tmp, /var, /etc.
+    for pfx in ["/private/tmp", "/private/var", "/private/etc"]:
+      if r == pfx or r.startsWith(pfx & "/"):
+        if r["/private".len ..^ 1] in text: return true
   let d = askPathDisplay(path)
   if d.len > 0 and d in text: return true
   let cwd = getCurrentDir()
