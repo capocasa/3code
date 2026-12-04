@@ -385,15 +385,16 @@ proc requestAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
 
 proc isAskAnswerLine*(text: string): bool =
   ## Whether the buffer text is itself a bare ask-gate answer (`:a`,
-  ## `:f`, `:d`, their long spellings, the `:sandbox allow|deny @d`
-  ## forms). Such a line was just sent as the decision, so it must
-  ## never come back as a prefill or land in the draft sidecar - a
-  ## stashed copy would preload it into the next prompt in this
-  ## session and into a new session's startup.
+  ## `:f`, `:d`, `:ra`, `:rf`, `:rd`, their long spellings, the
+  ## `:sandbox allow|deny @d` forms). Such a line was just sent as the
+  ## decision, so it must never come back as a prefill or land in the
+  ## draft sidecar - a stashed copy would preload it into the next prompt
+  ## in this session and into a new session's startup.
   let c = colonForm(text)
   case c
   of ":a", ":allow", ":f", ":allow-dir", ":d", ":deny",
-     ":sandbox allow @d", ":sandbox deny @d": true
+     ":ra", ":rf", ":rd",
+     ":sandbox allow @d", ":sandbox deny @d", ":sandbox readonly @d": true
   else: false
 
 proc askGateArmed*(): bool =
@@ -405,10 +406,11 @@ proc askGateArmed*(): bool =
 
 proc postAskAnswer*(answer: char) =
   ## Input-thread side: deliver a submitted ask answer to the waiting
-  ## controller. 'a' allows, 'A' allows the directory component,
+  ## controller. 'a' allows, 'A' allows the directory component, 'r'
+  ## allows the path read-only, 'R' allows its directory read-only,
   ## 'd' denies; anything else is ignored so a bogus recognition can
   ## never answer a real ask.
-  if answer notin {'a', 'A', 'd'}: return
+  if answer notin {'a', 'A', 'r', 'R', 'd'}: return
   askGateAnswer.store(answer.ord, moRelaxed)
   askGateAnswered.store(true, moRelease)
 
@@ -3048,9 +3050,11 @@ proc inputThreadProc() {.thread.} =
         if inputModalActive.load(moAcquire): return
         toggleLiveShellExpand()
     minline.CommandProcs["expand-shell"] = expandShellKey
-    # Ctrl+1 / Ctrl+2 / Ctrl+4 (kitty-protocol terminals; `allow`,
-    # `allow-dir`, `deny` in DefaultShortcuts, rebindable via
-    # [shortcuts]): the card's three answers as keys. Armed only while
+    # Ctrl+1 / Ctrl+2 / Ctrl+4 and their Shift-Ctrl twins
+    # (kitty-protocol terminals; `allow`, `allow-dir`, `deny`,
+    # `readonly-allow`, `readonly-allow-dir`, `readonly-deny` in
+    # DefaultShortcuts, rebindable via [shortcuts]): the card's answers
+    # as keys. Armed only while
     # an ask waits, so a mid-draft press answers the card and nothing
     # else can ever fire them; the stashed draft rides out the answer
     # commit the way the mid-turn Ctrl-C path stashes text across an
@@ -3090,6 +3094,9 @@ proc inputThreadProc() {.thread.} =
     minline.CommandProcs["allow"] = askAnswerKey('a')
     minline.CommandProcs["allow-dir"] = askAnswerKey('A')
     minline.CommandProcs["deny"] = askAnswerKey('d')
+    minline.CommandProcs["readonly-allow"] = askAnswerKey('r')
+    minline.CommandProcs["readonly-allow-dir"] = askAnswerKey('R')
+    minline.CommandProcs["readonly-deny"] = askAnswerKey('d')
     edPtr[].preRedraw = proc(ed: var minline.LineEditor) =
       reserveEditorFooterForRedraw(ed)
     edPtr[].painter = proc(ed: var minline.LineEditor) =

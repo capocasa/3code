@@ -10,8 +10,9 @@ const
     "bash-touch", "bash-tee", "bash-sh-create", "bash-eperm",
     "bash-wrapper-prefix", "bash-spaces", "bash-multiline",
     "bash-stderr-only", "bash-draft-answer", "bash-answer-rushed",
-    "bash-answer-late", "bash-exit0-denial", "grant-keeps-nested-deny"]
-  ## One defect, thirteen witnesses: a `:a` on a file under an ask DIRECTORY
+    "bash-readonly", "bash-answer-late", "bash-exit0-denial",
+    "grant-keeps-nested-deny"]
+  ## One defect, fourteen witnesses: a `:a` on a file under an ask DIRECTORY
   ## is widened to the ask root, and that widened grant is written with
   ## sandwall's appendRule, which strips the ask rule and re-appends the
   ## allow at the END of the file instead of flipping it in place. Two

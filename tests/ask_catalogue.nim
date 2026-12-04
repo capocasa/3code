@@ -399,6 +399,11 @@ proc askCases*(): seq[AskCase] =
     allow(v, "sandbox allow ./vault; command retried", answer = ":f",
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = ":f grants the directory component")
+  result.add askCase("bash-readonly", "bash",
+    bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
+    allow(v, "sandbox readonly ./vault; command retried", answer = ":ra",
+          policy = @["deny /", "allow ./", "readonly ./vault", "deny ./locked"]),
+    note = ":ra grants the ask root read-only and retries")
   result.add askCase("bash-deny", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
     deny(v, "sandbox deny ./vault/out.txt; not retried",
