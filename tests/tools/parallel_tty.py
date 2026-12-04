@@ -213,6 +213,13 @@ def default_jobs():
     return min(4, max(1, cpus - 1))
 
 
+def default_run_jobs():
+    cpus = os.cpu_count() or 2
+    if os.environ.get("GITHUB_ACTIONS") == "true" and cpus >= 3:
+        return 2
+    return 1
+
+
 def compile_one(args):
     kind, name, cmd, log = args
     start = time.monotonic()
@@ -293,6 +300,8 @@ def failure_excerpt(path, tail_n=40, before=25):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-j", "--jobs", type=int, default=default_jobs())
+    ap.add_argument("--run-jobs", type=int, default=default_run_jobs(),
+                    help="concurrent test runners (default: 2 on >=3-core CI, else 1)")
     ap.add_argument("--timeout", type=int, default=720)
     ap.add_argument("--build-only", action="store_true")
     ap.add_argument("--list", action="store_true")
@@ -354,9 +363,10 @@ def main():
     logdir = os.path.join(ROOT, "build", "parallel_tty_logs")
     os.makedirs(logdir, exist_ok=True)
     which = f"shard {shard[0]}/{shard[1]}, " if shard else ""
+    run_workers = max(1, args.run_jobs)
     print(f"parallel_tty: {which}{len(selected)} files, {len(skipped)} disabled, "
           f"{len(tier_skipped)} other-tier, {args.jobs} compile workers, "
-          f"run cap {args.timeout or 'off'}s", flush=True)
+          f"{run_workers} run workers, run cap {args.timeout or 'off'}s", flush=True)
 
     # Compile only the stub/real binary variants this shard's tests actually
     # execute alongside the test binaries. Different output paths mean
@@ -420,43 +430,77 @@ def main():
         return 1 if failed else 0
 
     run_failed = []
-    for i, path in enumerate(selected, 1):
+    times = read_times(TIMES_LIST)
+    run_order = selected
+    if run_workers > 1:
+        run_order = sorted(
+            selected,
+            key=lambda p: (-times.get(os.path.basename(p)[:-4], UNKNOWN_SECS), p))
+
+    run_items = []
+    for path in run_order:
         stem = os.path.basename(path)[:-4]
         binary = os.path.join(TTY, stem)
         if platform() == "win":
             binary += ".exe"
         if not os.path.isfile(binary):
             run_failed.append((stem, "not built"))
-            print(f"[run {i}/{len(selected)}] FAIL {stem}: not built", flush=True)
+            print(f"[run] FAIL {stem}: not built", flush=True)
             continue
-        log = os.path.join(logdir, stem + ".run.log")
-        rc, dur, log = run_one(binary, args.timeout, log)
-        if rc == 0:
-            print(f"[run {i}/{len(selected)}] PASS {stem} ({dur:.1f}s)",
-                  flush=True)
-            continue
-        # One retry, labeled: a PTY test's frame geometry depends on when
-        # the child's paints land relative to the harness's drains, and on
-        # a loaded runner a long suite (test_tty_functional) trips that
-        # race in one of its 59 scenarios every few runs (runs 46901878253,
-        # 46933100627, 46992029310) while passing alone. The first failure
-        # is printed in full above the retry so the flake stays visible;
-        # the verdict is the retry's.
-        first_log = log
-        print(f"[run {i}/{len(selected)}] FAIL {stem} (rc={rc}, "
-              f"{dur:.1f}s); retrying once", flush=True)
+        run_items.append((stem, binary, os.path.join(logdir, stem + ".run.log")))
+
+    def retry_serial(stem, binary, first_rc, first_dur, first_log, label):
+        # One retry, labeled and always serial: a PTY test's frame geometry
+        # depends on when the child's paints land relative to the harness's
+        # drains, and on a loaded runner a long suite (test_tty_functional)
+        # trips that race in one of its 59 scenarios every few runs while
+        # passing alone. The first failure is printed in full above the retry
+        # so the flake stays visible; the verdict is the retry's.
+        print(f"{label} FAIL {stem} (rc={first_rc}, "
+              f"{first_dur:.1f}s); retrying once serially", flush=True)
         print(failure_excerpt(first_log), flush=True)
-        log = os.path.join(logdir, stem + ".retry.run.log")
-        rc, dur, log = run_one(binary, args.timeout, log)
+        rlog = os.path.join(logdir, stem + ".retry.run.log")
+        rc, dur, rlog = run_one(binary, args.timeout, rlog)
         if rc == 0:
             flaky.append(stem)
-            print(f"[run {i}/{len(selected)}] PASS {stem} on retry "
+            print(f"{label} PASS {stem} on retry "
                   f"({dur:.1f}s, FLAKY)", flush=True)
         else:
             run_failed.append((stem, rc))
-            print(f"[run {i}/{len(selected)}] FAIL {stem} (rc={rc}, "
+            print(f"{label} FAIL {stem} (rc={rc}, "
                   f"{dur:.1f}s) on retry", flush=True)
-            print(failure_excerpt(log), flush=True)
+            print(failure_excerpt(rlog), flush=True)
+
+    total_runs = len(selected)
+    if run_workers == 1:
+        for i, (stem, binary, log) in enumerate(run_items, 1):
+            rc, dur, log = run_one(binary, args.timeout, log)
+            label = f"[run {i}/{total_runs}]"
+            if rc == 0:
+                print(f"{label} PASS {stem} ({dur:.1f}s)", flush=True)
+            else:
+                retry_serial(stem, binary, rc, dur, log, label)
+    else:
+        to_retry = []
+        done_runs = 0
+
+        def exec_item(item):
+            stem, binary, log = item
+            rc, dur, log = run_one(binary, args.timeout, log)
+            return stem, binary, rc, dur, log
+
+        with ThreadPoolExecutor(max_workers=run_workers) as pool:
+            futures = [pool.submit(exec_item, it) for it in run_items]
+            for fut in as_completed(futures):
+                stem, binary, rc, dur, log = fut.result()
+                done_runs += 1
+                label = f"[run {done_runs}/{total_runs}]"
+                if rc == 0:
+                    print(f"{label} PASS {stem} ({dur:.1f}s)", flush=True)
+                else:
+                    to_retry.append((stem, binary, rc, dur, log, label))
+        for stem, binary, rc, dur, log, label in to_retry:
+            retry_serial(stem, binary, rc, dur, log, label)
 
     print(f"parallel_tty: {which}{len(selected) - len(run_failed)}/{len(selected)} "
           f"passed, {len(skipped)} disabled, {len(tier_skipped)} "

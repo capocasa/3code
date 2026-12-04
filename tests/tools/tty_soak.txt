@@ -5,6 +5,7 @@
 # One test stem (file name without .nim) per line; '#' starts a comment.
 test_spinner_race_stress
 test_spinner_cancel_stress
+test_spinner_reset_stress
 test_spinner_viewport_stress
 test_gui_live_basic
 test_submit_race_real_stream
