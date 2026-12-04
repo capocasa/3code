@@ -141,14 +141,24 @@ proc blankRowsBelow(s: TtySession; needle: string): int =
   -1
 
 proc checkBlankRows(tty: TtySession; needle: string; want: int) =
-  ## `blankRowsBelow` as a check that dumps the frame it judged: the
-  ## screen is the whole assertion, so a bare count in a CI log says
-  ## nothing about how the rows actually composed.
+  ## `blankRowsBelow` as a check that names what it judged: the count,
+  ## whether the row is on the screen at all or only in the raw output
+  ## stream, and the rows around it. The dump stays narrow on purpose:
+  ## a CI failure excerpt keeps about 25 lines before the FAILED marker,
+  ## and a whole 40-row screen pushed the counts out of it.
+  let rows = tty.rows()
   let got = blankRowsBelow(tty, needle)
   if got != want:
-    echo "  blank rows below \"", needle, "\": got ", got, ", want ", want
-    for row in tty.rows():
-      echo "  row|", row, "|"
+    var at = -1
+    for i, row in rows:
+      if needle in row:
+        at = i
+        break
+    echo "  \"", needle, "\": got ", got, ", want ", want,
+      ", screen row ", at, ", in raw stream ", needle in tty.cleanRaw()
+    if at >= 0:
+      for i in max(0, at - 1) .. min(rows.high, at + 3):
+        echo "  row|", rows[i], "|"
   check got == want
 
 var bashBackendCache = -1
@@ -917,8 +927,12 @@ suite "sandbox ask prompt":
     tty.answerAsk ":a"
 
     check waitScreenGone(tty, ":a or Ctrl-1")
-    check ":a or Ctrl-1" notin tty.screenText()
-    check "allowed ./vault - retrying" in tty.screenText()
+    let screen = tty.screenText()
+    check ":a or Ctrl-1" notin screen
+    if "allowed ./vault - retrying" notin screen:
+      echo "  resolution line off screen; raw stream has it: ",
+        "allowed ./vault - retrying" in tty.cleanRaw()
+    check "allowed ./vault - retrying" in screen
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
     check blankRowsBelow(tty, "\u276f :a") == 1
