@@ -788,7 +788,6 @@ when defined(macosx):
 
   var
     seatbeltLock: Lock
-    seatbeltProc: Process = nil
     seatbeltFd: cint = -1
     seatbeltPid: Atomic[int]
     seatbeltThread: Thread[void]
@@ -800,7 +799,78 @@ when defined(macosx):
     seatbeltEvents: seq[sandbox.DenyEvent]
     seatbeltLastEventAt: float = 0.0
 
+  # `spawn.h` declarations for the detached `log stream` launch: Nim's
+  # posix module carries the types but none of the calls, and the flag is
+  # a Darwin extension (POSIX_SPAWN_CLOEXEC_DEFAULT: every descriptor the
+  # caller did not name in the file actions is closed in the child).
+  var POSIX_SPAWN_CLOEXEC_DEFAULT {.importc: "POSIX_SPAWN_CLOEXEC_DEFAULT",
+    header: "<spawn.h>".}: cint
+  proc posix_spawn_file_actions_init(s: var Tposix_spawn_file_actions): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawn_file_actions_destroy(s: var Tposix_spawn_file_actions): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawn_file_actions_adddup2(s: var Tposix_spawn_file_actions;
+    fd, newfd: cint): cint {.importc, header: "<spawn.h>".}
+  proc posix_spawnattr_init(a: var Tposix_spawnattr): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawnattr_destroy(a: var Tposix_spawnattr): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawnattr_setflags(a: var Tposix_spawnattr; flags: cint): cint
+    {.importc, header: "<spawn.h>".}
+  proc posix_spawn(pid: var Pid; path: cstring;
+    actions: var Tposix_spawn_file_actions; attrp: var Tposix_spawnattr;
+    argv, envp: cstringArray): cint {.importc, header: "<spawn.h>".}
+
   initLock(seatbeltLock)
+
+  proc spawnSeatbeltStream(outFd: var cint): Pid =
+    ## Start `/usr/bin/log stream` with POSIX_SPAWN_CLOEXEC_DEFAULT: the
+    ## child inherits nothing but the pipe we hand it. Without that flag a
+    ## background helper started by a *library* consumer outlives the
+    ## command and keeps whatever descriptors the process had open (a
+    ## duplicate of its stdout, sockets) alive after the consumer exits,
+    ## which hangs whatever reads the consumer's output to EOF.
+    var pipeFds: array[2, cint]
+    if posix.pipe(pipeFds) != 0: return Pid(-1)
+    let devNull = posix.open("/dev/null", O_RDWR)
+    discard fcntl(pipeFds[0], F_SETFD, FD_CLOEXEC)
+    var fops: Tposix_spawn_file_actions
+    var attr: Tposix_spawnattr
+    var ok = false
+    var fopsReady = false
+    var attrReady = false
+    var pid = Pid(-1)
+    defer:
+      if fopsReady: discard posix_spawn_file_actions_destroy(fops)
+      if attrReady: discard posix_spawnattr_destroy(attr)
+      if devNull >= 0: discard posix.close(devNull)
+      if not ok:
+        discard posix.close(pipeFds[0])
+        discard posix.close(pipeFds[1])
+    if posix_spawn_file_actions_init(fops) != 0'i32: return Pid(-1)
+    fopsReady = true
+    if posix_spawnattr_init(attr) != 0'i32: return Pid(-1)
+    attrReady = true
+    if posix_spawn_file_actions_adddup2(fops, pipeFds[1], 1) != 0'i32: return Pid(-1)
+    if posix_spawn_file_actions_adddup2(fops, pipeFds[1], 2) != 0'i32: return Pid(-1)
+    if devNull >= 0 and
+        posix_spawn_file_actions_adddup2(fops, devNull, 0) != 0'i32:
+      return Pid(-1)
+    if posix_spawnattr_setflags(attr, POSIX_SPAWN_CLOEXEC_DEFAULT) != 0'i32:
+      return Pid(-1)
+    let argv = allocCStringArray(["/usr/bin/log", "stream", "--predicate",
+                                 SeatbeltQuery, "--style", "compact"])
+    defer: deallocCStringArray(argv)
+    var envSeq: seq[string] = @[]
+    for k, v in envPairs(): envSeq.add k & "=" & v
+    let envp = allocCStringArray(envSeq)
+    defer: deallocCStringArray(envp)
+    if posix_spawn(pid, "/usr/bin/log", fops, attr, argv, envp) != 0'i32:
+      return Pid(-1)
+    ok = true
+    discard posix.close(pipeFds[1])
+    outFd = pipeFds[0]
+    pid
 
   proc seatbeltReaderLoop() {.thread, nimcall.} =
     ## Continuously drain `/usr/bin/log stream` so the pipe buffer never
@@ -876,32 +946,33 @@ when defined(macosx):
       try: joinThread(seatbeltThread)
       except CatchableError: discard
       seatbeltThreadStarted = false
-      if seatbeltProc != nil:
-        try: discard seatbeltProc.waitForExit()
-        except CatchableError: discard
-        try: seatbeltProc.close()
-        except CatchableError: discard
-        seatbeltProc = nil
+      if seatbeltFd >= 0:
+        discard posix.close(seatbeltFd)
         seatbeltFd = -1
+      if pid > 0:
+        var status: cint
+        discard posix.waitpid(Pid(pid), status, 0)
     if not seatbeltThreadStarted:
-      try:
-        let p = startProcess("/usr/bin/log",
-          args = ["stream", "--predicate", SeatbeltQuery, "--style", "compact"],
-          options = {poUsePath, poStdErrToStdOut})
-        let inFd = cint(p.inputHandle)
-        if inFd >= 0: discard fcntl(inFd, F_SETFD, FD_CLOEXEC)
-        let outFd = cint(p.outputHandle)
-        if outFd >= 0: discard fcntl(outFd, F_SETFD, FD_CLOEXEC)
-        seatbeltProc = p
-        seatbeltFd = outFd
-        seatbeltPid.store(p.processID, moRelease)
-        seatbeltStop.store(false, moRelease)
-        seatbeltReady.store(false, moRelease)
-        seatbeltAlive.store(true, moRelease)
-        createThread(seatbeltThread, seatbeltReaderLoop)
-        seatbeltThreadStarted = true
-      except CatchableError:
+      var outFd: cint = -1
+      let newPid = spawnSeatbeltStream(outFd)
+      if newPid <= 0:
+        if outFd >= 0: discard posix.close(outFd)
         return false
+      seatbeltFd = outFd
+      seatbeltPid.store(int(newPid), moRelease)
+      seatbeltStop.store(false, moRelease)
+      seatbeltReady.store(false, moRelease)
+      seatbeltAlive.store(true, moRelease)
+      try:
+        createThread(seatbeltThread, seatbeltReaderLoop)
+      except CatchableError:
+        discard posix.kill(newPid, SIGTERM)
+        discard posix.close(outFd)
+        seatbeltFd = -1
+        seatbeltPid.store(0, moAcquireRelease)
+        seatbeltAlive.store(false, moRelease)
+        return false
+      seatbeltThreadStarted = true
     let deadline = epochTime() + 2.0
     while epochTime() < deadline:
       if seatbeltReady.load(moAcquire): return true
