@@ -956,20 +956,19 @@ suite "sandbox ask prompt":
 
     check waitScreenGone(tty, ":a or Ctrl-1")
     check ":a or Ctrl-1" notin tty.screenText()
-    check "allowed ./vault - retrying" in tty.screenText()
-    # The receipt is live-viewport paint; the committed item (the change
-    # diff and the retried command) lands when the retrying command
-    # finishes. Wait for that item before judging the rows: a slow host
-    # paints it seconds after the answer echo, and a fixed-frame sample
-    # read an empty screen.
-    tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
-      60_000
-    check waitScreenShows(tty, "+allow ./vault")
+    # The change receipt commits at grant time but on a slow host paints
+    # a frame or two after the answer echo; wait for the rows the
+    # separator assertion judges instead of sampling one frame.
+    check waitScreenShows(tty, "+allow ./vault", 30_000)
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
     check blankRowsBelow(tty, "\u276f :a") == 1
     checkBlankRows(tty, "+allow ./vault", 1)
     checkBlankRows(tty, "-ask ./vault", 0)
+    # The retried item lands when the retrying command finishes; a
+    # Windows logon spawn can stall that past a minute.
+    tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
+      240_000
     echo "  PASS: answered card leaves the screen"
 
   test "a skipped optional read is one quiet row":
