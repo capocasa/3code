@@ -413,24 +413,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One unified parallel `core` job + three balanced `tty` shards (4
-        # test jobs, 5 total macOS jobs on main with `build`). Keeping total
-        # macOS concurrency at <=5 fits inside GitHub's macOS runner cap in a
-        # single wave instead of queuing into 3 waves (15+ minutes and 15m
-        # acquisition cancellations).
+        # One unified parallel `core` job + four balanced `tty` shards (5
+        # test jobs on branches, 6 total macOS jobs on main with `build`).
+        # Fits GitHub's 5-runner macOS cap in 1 wave on branches, and on main
+        # `build` (1m33s) frees a slot early enough for the 6th job to finish
+        # under 5m.
         include:
           - suite: core
             tty_shard: none
             core_shard: ""
             cap: 1200
           - suite: tty-1
-            tty_shard: 1/3
+            tty_shard: 1/4
             cap: 900
           - suite: tty-2
-            tty_shard: 2/3
+            tty_shard: 2/4
             cap: 900
           - suite: tty-3
-            tty_shard: 3/3
+            tty_shard: 3/4
+            cap: 900
+          - suite: tty-4
+            tty_shard: 4/4
             cap: 900
     name: test (${{ matrix.suite }})
     env:
@@ -521,6 +524,13 @@ jobs:
           } > nimble.paths
           cat nimble.paths
 
+      - name: Restore ccache binary cache
+        id: cache-ccache-tool
+        uses: actions/cache@v4
+        with:
+          path: ~/ccache-tool
+          key: ccache-tool-4.14.4-${{ runner.os }}-${{ runner.arch }}
+
       - name: Restore ccache
         uses: actions/cache@v4
         with:
@@ -532,13 +542,23 @@ jobs:
 
       - name: Enable ccache for test builds
         run: |
-          if ! command -v ccache >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ccache
+          if [ ! -x "$HOME/ccache-tool/ccache" ]; then
+            CCACHE_SHA256=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+              -o /tmp/ccache.tar.gz \
+              https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz
+            echo "${CCACHE_SHA256}  /tmp/ccache.tar.gz" | shasum -a 256 -c -
+            tar -xzf /tmp/ccache.tar.gz -C /tmp
+            mkdir -p "$HOME/ccache-tool"
+            cp /tmp/ccache-4.14.4-darwin/ccache "$HOME/ccache-tool/ccache"
+            chmod +x "$HOME/ccache-tool/ccache"
+            rm -rf /tmp/ccache.tar.gz /tmp/ccache-4.14.4-darwin
           fi
           mkdir -p "$HOME/ccache-bin"
-          ln -sf "$(command -v ccache)" "$HOME/ccache-bin/clang"
-          ln -sf "$(command -v ccache)" "$HOME/ccache-bin/clang++"
-          ln -sf "$(command -v ccache)" "$HOME/ccache-bin/cc"
+          ln -sf "$HOME/ccache-tool/ccache" "$HOME/ccache-bin/ccache"
+          ln -sf "$HOME/ccache-tool/ccache" "$HOME/ccache-bin/clang"
+          ln -sf "$HOME/ccache-tool/ccache" "$HOME/ccache-bin/clang++"
+          ln -sf "$HOME/ccache-tool/ccache" "$HOME/ccache-bin/cc"
           echo "$HOME/ccache-bin" >> "$GITHUB_PATH"
           {
             echo "CCACHE_DIR=$HOME/.ccache"
@@ -547,7 +567,8 @@ jobs:
             echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro"
             echo "CCACHE_MAXSIZE=400M"
           } >> "$GITHUB_ENV"
-          ccache -z
+          "$HOME/ccache-bin/ccache" --version | head -1
+          "$HOME/ccache-bin/ccache" -z
 
       - name: Restore tty stub binaries cache
         # Stub 3code variants (default, fastStubRetries, release; names carry

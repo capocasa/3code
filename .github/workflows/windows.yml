@@ -313,7 +313,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/ccache-tool
-          key: ccache-tool-v1-${{ runner.os }}-${{ runner.arch }}
+          key: ccache-tool-4.14.4-${{ runner.os }}-${{ runner.arch }}
 
       - name: Restore ccache
         uses: actions/cache@v4
@@ -327,11 +327,15 @@ jobs:
       - name: Enable ccache for test builds
         run: |
           if [ ! -f "$HOME/ccache-tool/ccache.exe" ]; then
-            if ! command -v ccache >/dev/null 2>&1; then
-              choco install ccache -y --no-progress
-            fi
+            CCACHE_SHA256=e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+              -o "$RUNNER_TEMP/ccache.zip" \
+              https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip
+            echo "${CCACHE_SHA256}  $RUNNER_TEMP/ccache.zip" | sha256sum -c -
+            unzip -q -o "$RUNNER_TEMP/ccache.zip" -d "$RUNNER_TEMP/ccache-extract"
             mkdir -p "$HOME/ccache-tool"
-            cp "$(command -v ccache)" "$HOME/ccache-tool/ccache.exe"
+            cp "$RUNNER_TEMP/ccache-extract"/ccache-4.14.4-windows-x86_64/ccache.exe "$HOME/ccache-tool/ccache.exe"
+            rm -rf "$RUNNER_TEMP/ccache.zip" "$RUNNER_TEMP/ccache-extract"
           fi
           mkdir -p "$HOME/ccache-bin"
           cp "$HOME/ccache-tool/ccache.exe" "$HOME/ccache-bin/ccache.exe"
@@ -345,6 +349,7 @@ jobs:
             echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro"
             echo "CCACHE_MAXSIZE=400M"
           } >> "$GITHUB_ENV"
+          "$HOME/ccache-bin/ccache.exe" --version | head -1
           "$HOME/ccache-bin/ccache.exe" -z
 
       - name: Restore tty stub binaries cache

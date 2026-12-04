@@ -381,7 +381,7 @@ jobs:
           COMMON="-d:release --os:android --cpu:arm64 --mm:yrc -d:ssl -d:testPlainHttp -d:providerStub -d:fastStubRetries --threads:on --path:src --path:tests --clang.exe:$NDK_CLANG --clang.linkerexe:$NDK_CLANG"
           nim c $COMMON --nimcache:build/yrc_stub_cache -o:build/3code_stub_android src/threecode.nim &
           pids="$!"
-          for t in test_spinner_race_stress test_spinner_cancel_stress test_spinner_viewport_stress test_resize_ticker test_gui_join_freeze; do
+          for t in test_spinner_race_stress test_spinner_cancel_stress test_spinner_reset_stress test_spinner_viewport_stress test_resize_ticker test_gui_join_freeze; do
             nim c $COMMON --nimcache:build/yrc_${t}_cache -o:build/${t}_android tests/tty/${t}.nim &
             pids="$pids $!"
           done
@@ -414,7 +414,7 @@ jobs:
           T=/data/data/com.termux/files/usr/tmp
           docker exec $CID mkdir -p $T $W
           docker cp build/3code_stub_android $CID:$W/3code_stub
-          tests="test_spinner_race_stress test_spinner_cancel_stress test_spinner_viewport_stress test_resize_ticker test_gui_join_freeze"
+          tests="test_spinner_race_stress test_spinner_cancel_stress test_spinner_reset_stress test_spinner_viewport_stress test_resize_ticker test_gui_join_freeze"
           for t in $tests; do
             docker exec $CID mkdir -p $W/$t/build
             docker cp build/${t}_android $CID:$W/$t/$t

@@ -225,16 +225,16 @@ proc armManifestEx*(cache: ReadCache; root: string;
     cache.manifest = initTable[string, ManifestSig]()
     return false
   cache.manifestRoot = base
-  cache.manifestArmed = true
   cache.manifestTime = getTime()
   var budget = SnapshotBudgetCap
   for p in toSeq(cache.manifest.keys).sorted:
     if cancelled != nil and cancelled():
-      # The user said stop: leave nothing half-copied behind. The armed
-      # flag was never set, so the next arm starts fresh.
+      # The user said stop: leave nothing half-copied behind. Clear the armed
+      # flag as well so the next arm starts fresh (even on a re-arm).
       try: removeDir(snap)
       except CatchableError: discard
       cache.manifest.clear()
+      cache.manifestArmed = false
       outcome = soCancelled
       return false
     let sig = cache.manifest[p]
@@ -254,6 +254,7 @@ proc armManifestEx*(cache: ReadCache; root: string;
     if p notin cache.manifest:
       try: removeFile(snap / p.substr(base.len + 1))
       except CatchableError: discard
+  cache.manifestArmed = true
   true
 
 proc armManifest*(cache: ReadCache; root: string): bool =
