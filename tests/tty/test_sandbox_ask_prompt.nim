@@ -918,7 +918,7 @@ suite "sandbox ask prompt":
 
     check waitScreenGone(tty, ":a or Ctrl-1")
     check ":a or Ctrl-1" notin tty.screenText()
-    let rawAtAnswer = tty.cleanRaw()
+    let rawAtAnswer = tty.raw
     check "allowed ./vault - retrying" in tty.screenText()
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
@@ -929,7 +929,7 @@ suite "sandbox ask prompt":
       60_000
     echo "  PASS: answered card leaves the screen"
     var tail = ""
-    for i in max(0, rawAtAnswer.len - 700) ..< rawAtAnswer.len:
+    for i in max(0, rawAtAnswer.len - 600) ..< rawAtAnswer.len:
       let ch = rawAtAnswer[i]
       if ch == '\x1b': tail.add "\\e"
       elif ch == '\r': tail.add "\\r"
