@@ -127,6 +127,19 @@ proc waitScreenGone(s: TtySession; text: string; timeoutMs = 2_000): bool =
     sleep(20)
   false
 
+proc waitScreenShows(s: TtySession; text: string; timeoutMs = 5_000): bool =
+  ## Whether `text` reached the live screen within the window. A retried
+  ## item commits when the retried command finishes, and on a slow host
+  ## that paint lands well after the answer echo (the answered card is
+  ## already gone), so a row-spacing assertion must wait for the rows it
+  ## judges instead of sampling one frame.
+  let deadline = epochTime() + timeoutMs.float / 1000.0
+  while epochTime() < deadline:
+    s.drain(20)
+    if text in s.screenText(): return true
+    sleep(20)
+  false
+
 proc blankRowsBelow(s: TtySession; needle: string): int =
   ## Blank rows between the screen row holding `needle` and the next
   ## non-blank row below it; -1 when `needle` is off screen. The one
@@ -944,13 +957,19 @@ suite "sandbox ask prompt":
     check waitScreenGone(tty, ":a or Ctrl-1")
     check ":a or Ctrl-1" notin tty.screenText()
     check "allowed ./vault - retrying" in tty.screenText()
+    # The receipt is live-viewport paint; the committed item (the change
+    # diff and the retried command) lands when the retrying command
+    # finishes. Wait for that item before judging the rows: a slow host
+    # paints it seconds after the answer echo, and a fixed-frame sample
+    # read an empty screen.
+    tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
+      60_000
+    check waitScreenShows(tty, "+allow ./vault")
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
     check blankRowsBelow(tty, "\u276f :a") == 1
     checkBlankRows(tty, "+allow ./vault", 1)
     checkBlankRows(tty, "-ask ./vault", 0)
-    tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
-      60_000
     echo "  PASS: answered card leaves the screen"
 
   test "a skipped optional read is one quiet row":
