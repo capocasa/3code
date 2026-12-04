@@ -594,7 +594,8 @@ var onAskNotification*: proc(shown: string) {.gcsafe.} = nil
 
 proc askGateDecide(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
-    retryNoun: string): tuple[fired: bool, granted: bool, marker: string] =
+    retryNoun: string; clearCard: proc() = nil):
+    tuple[fired: bool, granted: bool, marker: string] =
   ## The interactive half of the sandbox ask gate: render the key card
   ## (`:a` or Ctrl-1 to allow the path, `:f` or Ctrl-2 to allow its
   ## directory, `:ra`/Shift-Ctrl-1 and `:rf`/Shift-Ctrl-2 the same two
@@ -613,6 +614,11 @@ proc askGateDecide(deniedPath: string; cmd: string;
   ## output as the command that was answered with, sans the colon - the
   ## same text `:sandbox allow` prints to the model. The zero-init
   ## result (fired=false) is the not-covered verdict callers break on.
+  ## `clearCard` drops the question rows the moment the answer lands,
+  ## before any resolution line or the change receipt paints: a retry
+  ## can raise the next ask within a frame, and a card that stayed up
+  ## would keep the new question indistinguishable from the answered
+  ## one.
   let rootPath = sandbox.askRuleRoot(deniedPath)
   if rootPath.len == 0: return
   let target = sandbox.askCanonical(deniedPath)
@@ -653,6 +659,9 @@ proc askGateDecide(deniedPath: string; cmd: string;
       waitAskKey(onSecond = proc(remainS: int) = updateLine(askLine(remainS)))
     else:
       '\0'
+  # Answered (or timed out): the question is spent. Drop it here so the
+  # repaint below shows the decision, never the card it resolved.
+  if clearCard != nil: clearCard()
   var marker = ""
   # The model-visible record of the decision, appended to the tool
   # output after any retry (each side sees what was decided and
@@ -703,7 +712,8 @@ proc askGateDecide(deniedPath: string; cmd: string;
 proc runAskGate*(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retry: proc(): tuple[output: string, code: int, diff: string];
-    retryNoun: string): tuple[fired: bool, granted: bool, marker: string,
+    retryNoun: string; clearCard: proc() = nil):
+    tuple[fired: bool, granted: bool, marker: string,
     result: tuple[output: string, code: int, diff: string]] =
   ## askGateDecide plus the one retry: shared by the bash viewport and
   ## the single-path file tools. The caller owns the entry conditions
@@ -711,7 +721,7 @@ proc runAskGate*(deniedPath: string; cmd: string;
   ## output; on anything but a grant the original denial stands and the
   ## caller's unretried result is the verdict.
   let decide = askGateDecide(deniedPath, cmd, renderLine, updateLine,
-                             retryNoun)
+                             retryNoun, clearCard)
   if not decide.fired: return
   var retried: tuple[output: string, code: int, diff: string]
   if decide.granted: retried = retry()
@@ -779,6 +789,13 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
     if view.buf.len > 0: view.buf[^1] = line
     renderView()
 
+  # An answered question drops its rows at once (the banner stays), so a
+  # second root's card - asked right after - is unmistakable.
+  proc clearCard() =
+    view.buf = @[]
+    view.total = 0
+    renderView()
+
   var markers: seq[string]
   if act.kind == akApplyPatch:
     var ops: seq[V4AOp]
@@ -799,11 +816,11 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
         display.add op.path
     for deniedPath in display:
       let decide = askGateDecide(deniedPath, "", renderLine, updateLine,
-        "tool")
+        "tool", clearCard)
       if decide.fired: markers.add decide.marker
   else:
     let decide = askGateDecide(act.path, "", renderLine, updateLine,
-      "tool")
+      "tool", clearCard)
     if decide.fired: markers.add decide.marker
   result = runAction(act, cache, vision, visionDir)
   if result.output.len > 0 and not result.output.endsWith("\n"):
@@ -938,8 +955,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
           if shown.len > 0 and shown notin notifiedOptionalPaths:
             notifiedOptionalPaths.add shown
             commitTranscriptBytes(display.SandboxChangeIcon &
-              " sandbox skipped " & shown &
-              " (:sandbox readonly " & shown & ")\r\n", true)
+              " skipped " & shown & "\r\n", true)
             renderView()
           break
         if verdict.kind != avAsk or not askGateAvailable(): break
@@ -956,6 +972,14 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         view.total = 0
         renderView()
         emitTestFrameEvent()
+        # The answer wipes the card the same way, leaving the banner the
+        # retry re-runs under. The card's rows are gone before the
+        # change receipt and the resolution line paint, so the resolved
+        # question never sits on screen beside the answer.
+        proc clearCard() =
+          view.buf = @[]
+          view.total = 0
+          renderView()
         let gate = runAskGate(deniedPath, "",
           proc(line: string) =
             view.addLine(line)
@@ -968,7 +992,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
             fullOut.setLen(0)
             runActionStreaming(act, cache, onLine, denyEvents = addr events,
                                unclippedOut = addr fullOut),
-          "command")
+          "command", clearCard)
         if not gate.fired: break
         markers.add gate.marker
         if gate.granted: result = gate.result

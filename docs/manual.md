@@ -532,8 +532,8 @@ The daily keys:
 | Up / Down | history |
 | Ctrl+Arrow | move by word |
 | Ctrl+R / Ctrl+S | search history as you type |
-| Ctrl+9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; needs a kitty-protocol terminal, see below) |
-| Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 is bound to the same command; kitty-protocol terminals) |
+| Ctrl+9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; needs a kitty-protocol terminal or the Windows console, see below) |
+| Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 is bound to the same command; kitty-protocol terminals and the Windows console) |
 | Alt+E | edit the input in $VISUAL/$EDITOR |
 | Ctrl+C or Esc | cancel the running request (a typed draft survives and returns prefilled); at the idle prompt clear the input, or cancel when it is empty |
 | Ctrl+D | exit |
@@ -663,9 +663,10 @@ submit Enter on an empty prompt produces, so a fresh request goes out
 on the conversation exactly as it stands (the half-typed draft is kept
 for the next prompt). It defaults to Ctrl+9, which a terminal reports
 distinctly only when it speaks the kitty keyboard protocol (kitty,
-ghostty, foot, WezTerm, recent xterm). Elsewhere the terminal folds
-Ctrl+digit into the digit itself and the press types a 9 — the `:retry`
-command remains the spelling that works everywhere. `expand-shell`
+ghostty, foot, WezTerm, recent xterm) or when it is the Windows console
+(3code translates its key records into the kitty reports). Elsewhere the
+terminal folds Ctrl+digit into the digit itself and the press types a 9 —
+the `:retry` command remains the spelling that works everywhere. `expand-shell`
 does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool
 streams it toggles the live viewport between its capped 8-line tail and
 an expanded tail a bit less than the terminal height; with a follow

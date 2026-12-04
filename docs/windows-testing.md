@@ -72,6 +72,13 @@ The following were previously disabled and are now **enabled and adapted**
   bytes via a compile-time split mirroring `minline.KEYSEQS`/`ESCAPES`
   (Windows `_getch` `[224, X]` vs POSIX `ESC [ X`). The editor behavior under
   test is identical cross-platform; only the input encoding differs.
+- `tests/core/test_windows_keys.nim` — the console record -> VT byte
+  translation (`minline.consoleKeyVtBytes`) sits outside the platform
+  guard, so the Windows key paths (nav keys, control chars, and the
+  Ctrl+digit chords that have no legacy encoding) are driven from the raw
+  record fields and asserted on every host, including the editor-level
+  dispatch the sandbox ask answers and `retry`/`expand-shell` use. The
+  Windows-only piece left is the INPUT_RECORD unpacking itself.
 - `tests/api/test_api.nim` — probe subprocess outPath now carries the `.exe`
   suffix on Windows.
 - `tests/stream/test_streamexec.nim` runs its streaming-plumbing

@@ -115,6 +115,31 @@ proc answerAsk(s: TtySession; ans: string) =
   s.send "\n"
   s.drain(30)
 
+proc waitScreenGone(s: TtySession; text: string; timeoutMs = 2_000): bool =
+  ## Whether `text` left the live screen within the window. Scrollback
+  ## keeps every past frame, so a card that painted once is in
+  ## `historyText` forever; only the screen shows the rows as they are
+  ## now.
+  let deadline = epochTime() + timeoutMs.float / 1000.0
+  while epochTime() < deadline:
+    s.drain(20)
+    if text notin s.screenText(): return true
+    sleep(20)
+  false
+
+proc blankRowsBelow(s: TtySession; needle: string): int =
+  ## Blank rows between the screen row holding `needle` and the next
+  ## non-blank row below it; -1 when `needle` is off screen. The one
+  ## inter-item separator is the contract every commit writes, so a
+  ## count above 1 is a stranded row.
+  let rows = s.rows()
+  for i in 0 ..< rows.len:
+    if needle in rows[i]:
+      var j = i + 1
+      while j < rows.len and rows[j].strip.len == 0: inc j
+      return j - i - 1
+  -1
+
 var bashBackendCache = -1
 var restrictBaselineCache = -1
 var landlockBitesCache = -1
@@ -881,3 +906,68 @@ suite "sandbox ask prompt":
     tty.expectInHistory "saved"
     tty.expect "\u276f"
     echo "  PASS: ask accept materializes local .3code/sandbox from ancestor"
+
+  test "an answered card leaves the screen at once, with one separator":
+    # A retry can raise the next ask within a frame, so the answered
+    # card must be gone before the retry paints: a card that stayed up
+    # made a fresh question look like the one just answered. The same
+    # frame carries the change receipt, whose spacing is the one blank
+    # inter-item separator and nothing more - a stranded card row reads
+    # as extra newlines after the ask. Scripted: no backend needed.
+    let root = newFixture("card_fade")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 20_000)
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    # The retry sleeps, holding the turn open long enough to inspect the
+    # frame the answer paints instead of racing the fold at turn end.
+    runShellCmd(tty,
+      "sh -c \"echo ./vault/out.txt: Permission denied; sleep 3; exit 13\"")
+
+    tty.expectInHistory ":a or Ctrl-1 to allow ./vault/out.txt", 30_000
+    check ":a or Ctrl-1 to allow ./vault/out.txt" in tty.screenText()
+    tty.answerAsk ":a"
+
+    check waitScreenGone(tty, ":a or Ctrl-1")
+    check ":a or Ctrl-1" notin tty.screenText()
+    check "allowed ./vault - retrying" in tty.screenText()
+    # The answered command echo and the change receipt are transcript
+    # items: exactly one blank row between them and the next item.
+    check blankRowsBelow(tty, "\u276f :a") == 1
+    check blankRowsBelow(tty, "+allow ./vault") == 1
+    check blankRowsBelow(tty, "-ask ./vault") == 0
+    tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
+      60_000
+    echo "  PASS: answered card leaves the screen"
+
+  test "a skipped optional read is one quiet row":
+    # A successful command that probed an ask-covered file it never
+    # needed (exit 0, the read uncorroborated by output or command line)
+    # gets a scrollback notice, never a card. The row names the path
+    # once: no how-to-grant suffix repeating the same path. The read is
+    # a real kernel denial, so this leg needs the working fence.
+    when (defined(linux) and not defined(android)) or defined(macosx):
+      if bashSandboxWorks():
+        let root = newFixture("notice")
+        defer: removeDir(root)
+        writeFile(root / "run" / "vault" / "k.txt", "secret\n")
+        writeConfiguredProvider(root)
+        let tty = startAskSession(root, 20_000)
+        defer: tty.close()
+
+        tty.expect "\u276f"
+        # `cd vault && cat k.txt`: the denied file's path is nowhere in
+        # the command line, so no tier corroborates the read.
+        runShellCmd(tty, "sh -c 'cd vault && cat k.txt 2>/dev/null; exit 0'")
+
+        tty.expectInHistory "\u25a4 skipped ./vault/k.txt", 30_000
+        tty.expect "\u276f"
+        tty.expectNeverInHistory ":sandbox readonly"
+        echo "  PASS: optional read notice names the path once"
+
+      else:
+        skip()
+    else:
+      skip()

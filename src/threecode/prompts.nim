@@ -4118,8 +4118,8 @@ commands:
   :verifier X         run goal checks on X (a listed verifier or a provider model)
   :verifier on|off    toggle the verifier without losing the selection
   :retry              send the current state as a request, exactly like
-                      Enter on an empty prompt
-                      (also ctrl+9 on kitty-protocol terminals)
+                      Enter on an empty prompt (also ctrl+9 on
+                      kitty-protocol terminals and the Windows console)
   :retry list         show patient-retry mode (on = ~36h hold for outages/limits)
   :retry on|off       toggle patient retry of 429/5xx/network errors
   :private            show private mode (off by default; on = allow-private only)
@@ -4232,7 +4232,8 @@ input:
   quick answer  while an ask waits the Ctrl-1/2/4 and Shift-Ctrl-1/2/4
                 keys answer the card directly - no command is typed or
                 echoed (rebindable in [shortcuts]; kitty-protocol
-                terminals; elsewhere the press is a no-op and the typed
+                terminals and the Windows console; elsewhere the press
+                is a no-op and the typed
                 commands remain)
   arrows        full cursor navigation across lines and visual wraps
   ctrl+arrow    word-by-word jumps (also crosses logical lines)
@@ -4255,11 +4256,12 @@ input:
   ctrl+r / s    incremental history search (enter submits, esc accepts, ctrl+g aborts)
   ctrl+8        expand/collapse the ongoing live shell output to a bit
                 less than the terminal height (also ctrl+5; on
-                kitty-protocol terminals - elsewhere ctrl+8 types a
-                digit and :show remains)
+                kitty-protocol terminals and the Windows console -
+                elsewhere ctrl+8 types a digit and :show remains)
   ctrl+9        retry immediately: cuts a backoff wait and resets its
-                timer (kitty-protocol terminals; elsewhere ctrl+9 types
-                a digit and the :retry command remains)
+                timer (kitty-protocol terminals and the Windows console;
+                elsewhere ctrl+9 types a digit and the :retry command
+                remains)
   alt+p / n     history search completed at enter
   alt+< / >     jump to the oldest entry / back to your draft
   tab           complete :commands, provider names, model names
