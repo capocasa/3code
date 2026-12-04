@@ -2,6 +2,28 @@ Changelog
 
 Unreleased
 
+- **MiniMax-M4, Hy4 GA and the Qwen4 hostings are curated.** Each row
+  was listed by the provider's live `/v1/models` at curation time.
+  MiniMax-M4 is mandatory-thinking and graded: the ladder is
+  low/medium/high/xhigh/max, `none` 400s, so the family offers no `off`
+  level, and the wire param is top-level `reasoning_effort`
+  (OpenRouter: `reasoning.effort`) with `reasoning_split` left out
+  where it 400s. Hy4 GA on tencent, openrouter, deepinfra, novita,
+  nanogpt, venice, cheaperinference, together, fireworks, opencodego,
+  huggingface, vercel, commandcode and aihubmix keeps the two-level
+  high/no_think ladder, but its off level is host-specific on the wire:
+  `reasoning.enabled=false` on OpenRouter, top-level
+  `reasoning_effort` `none` on the vLLM and gateway surfaces, and the
+  chat-template kwarg on tencent's first-party route. Qwen4-Max and
+  Qwen4-35B-A3B land on fifteen hostings, and Qwen4's `off` now maps to
+  `reasoning_effort` `none` outside DashScope and OpenRouter instead of
+  the top-level `enable_thinking` several hosts reject. Context
+  windows and output caps follow the new rows: 65,536 for hy4, 262,144
+  for qwen4, 524,288 for minimax-m4, and 1,048,576 context for hy4 and
+  M4.
+  (`src/threecode/api.nim`, `src/threecode/prompts.nim`,
+  `src/threecode/compact.nim`)
+
 - **Cancelling a snapshot arm clears the armed flag.** `armManifestEx`
   set `manifestArmed = true` before its copy loop and left it set when
   cancelled mid-copy; it now arms only after the copy finishes and
