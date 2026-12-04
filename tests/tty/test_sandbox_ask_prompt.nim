@@ -140,6 +140,17 @@ proc blankRowsBelow(s: TtySession; needle: string): int =
       return j - i - 1
   -1
 
+proc checkBlankRows(tty: TtySession; needle: string; want: int) =
+  ## `blankRowsBelow` as a check that dumps the frame it judged: the
+  ## screen is the whole assertion, so a bare count in a CI log says
+  ## nothing about how the rows actually composed.
+  let got = blankRowsBelow(tty, needle)
+  if got != want:
+    echo "  blank rows below \"", needle, "\": got ", got, ", want ", want
+    for row in tty.rows():
+      echo "  row|", row, "|"
+  check got == want
+
 var bashBackendCache = -1
 var restrictBaselineCache = -1
 var landlockBitesCache = -1
@@ -911,8 +922,8 @@ suite "sandbox ask prompt":
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
     check blankRowsBelow(tty, "\u276f :a") == 1
-    check blankRowsBelow(tty, "+allow ./vault") == 1
-    check blankRowsBelow(tty, "-ask ./vault") == 0
+    checkBlankRows(tty, "+allow ./vault", 1)
+    checkBlankRows(tty, "-ask ./vault", 0)
     tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
       60_000
     echo "  PASS: answered card leaves the screen"
