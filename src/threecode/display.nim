@@ -350,11 +350,16 @@ proc diffLinkFor(l: string; st: var DiffLinkState): string =
   else:
     result = st.url
 
-proc wrappedSubtleBytes(body: string; widthPad = 3): string =
+proc wrappedSubtleBytes(body: string; widthPad = 3;
+                        elideLongLines = true): string =
   let termW = try: terminalWidth() except CatchableError: 80
   let bodyW = max(20, termW - widthPad)
+  # A logical line wider than the budget keeps a marked head; the full
+  # line stays in the buffer and `:show` renders it whole.
+  let lineCap = screenLineCols(termW, widthPad)
   for line in body.splitLines:
-    for chunk in wrapAnsi(line, bodyW):
+    let shown = if elideLongLines: shortenScreenLine(line, lineCap) else: line
+    for chunk in wrapAnsi(shown, bodyW):
       result.add GreyFg & "  " & chunk & Reset & "\r\n"
 
 proc hiddenHintBytes(hidden: int; idx: int; body: string; note: string;
@@ -404,7 +409,7 @@ proc subtleRowBytes(l: string; links: var DiffLinkState;
   let url = if linked: diffLinkFor(l, links) else: ""
   let termW = try: terminalWidth() except CatchableError: 80
   let bodyW = max(20, termW - 3)
-  for chunk in wrapAnsi(l, bodyW):
+  for chunk in wrapAnsi(shortenScreenLine(l, screenLineCols(termW)), bodyW):
     let row = if url.len > 0: osc8Link(url, chunk) else: chunk
     result.add GreyFg & "  " & row & Reset & "\r\n"
 
@@ -444,7 +449,8 @@ proc addDiffPainted(outBytes: var string; l: string;
   let termW = try: terminalWidth() except CatchableError: 80
   let bodyW = max(20, termW - 2)
   let url = diffLinkFor(l, links)
-  for chunk in wrapAnsi(l, bodyW):
+  for chunk in wrapAnsi(shortenScreenLine(l, screenLineCols(termW, 2)),
+                        bodyW):
     let row =
       if url.len > 0: osc8Link(url, chunk) else: chunk
     if l.len > 0 and l[0] == '+':
@@ -957,8 +963,9 @@ proc fullToolResultBytes*(kind: ActionKind; res: string; code: int;
           lines[^1].endsWith("] ..."):
       lines.setLen lines.len - 1
   trimBoundaryBlank(lines)
+  # The reveal path: a line the screen shortener elided prints whole.
   for l in lines:
-    result.add wrappedSubtleBytes(l)
+    result.add wrappedSubtleBytes(l, elideLongLines = false)
 
 proc toolTranscriptBytes*(banner: string; kind: ActionKind; res: string;
                           code: int; idx: int; diff = "";

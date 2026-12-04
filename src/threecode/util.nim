@@ -1225,6 +1225,64 @@ func charWrapAnsi*(s: string, width: int): seq[string] =
   if line.len > 0:
     result.add line
 
+const
+  ScreenLineRows* = 2
+    ## Screen rows the head of one logical output line may fill before its
+    ## tail is elided (the `… [+N chars]` marker may add one short row).
+    ## A minified bundle, a base64 blob or a one-line JSON dump is
+    ## otherwise wrapped into dozens of rows, pushing the transcript out of
+    ## scrollback and burying the live viewport.
+  ScreenLineMinCols* = 80
+    ## Floor for the per-line column budget so a narrow terminal still
+    ## shows a useful head before the elision marker.
+
+func screenLineCols*(termW: int; widthPad = 3): int =
+  ## The visible-column budget for one screen-printed output line:
+  ## `ScreenLineRows` rows at the terminal's width, never below
+  ## `ScreenLineMinCols`.
+  max(ScreenLineMinCols, (termW - widthPad) * ScreenLineRows)
+
+func shortenScreenLine*(s: string; maxCols: int): string =
+  ## Elide the tail of a logical line wider than `maxCols` visible
+  ## columns, marking what was dropped (`… [+4096 chars]`) so the row
+  ## never pretends to be the whole line. Escape sequences are invisible
+  ## to the budget, and the head keeps the ones it passes through. The
+  ## caller's buffer still holds the full line (`:show` reveals it).
+  if maxCols <= 0: return s
+  var w = 0
+  var i = 0
+  while i < s.len:
+    let osc = oscSpanLen(s, i)
+    if osc > 0:
+      i += osc
+      continue
+    if s[i] == '\x1b' and i + 1 < s.len and s[i + 1] == '[':
+      i += 2
+      while i < s.len and s[i] notin {'A'..'Z', 'a'..'z'}: inc i
+      if i < s.len: inc i
+      continue
+    if (s[i].uint8 and 0xC0'u8) != 0x80'u8:
+      let rw = runeCellWidth(s.runeAt(i))
+      if w + rw > maxCols: break
+      inc w, rw
+    inc i
+  if i >= s.len: return s
+  var rest = i
+  var dropped = 0
+  while rest < s.len:
+    let osc = oscSpanLen(s, rest)
+    if osc > 0:
+      rest += osc
+      continue
+    if s[rest] == '\x1b' and rest + 1 < s.len and s[rest + 1] == '[':
+      rest += 2
+      while rest < s.len and s[rest] notin {'A'..'Z', 'a'..'z'}: inc rest
+      if rest < s.len: inc rest
+      continue
+    inc dropped
+    inc rest, max(1, runeLenAt(s, rest))
+  s[0 ..< i] & "… [+" & $dropped & " chars]"
+
 func wrapAnsi*(s: string, width: int): seq[string] =
   ## Greedy word-wrap on whitespace; each chunk's visible width is at
   ## most `width`. ANSI CSI escape sequences pass through without

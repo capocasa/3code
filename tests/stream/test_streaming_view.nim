@@ -69,3 +69,12 @@ suite "streaming view scroll area":
     check "2 lines omitted · :show or Ctrl-8 to expand" in rows[1]
     check rows[2].strip.startsWith("xxx")
     check rows.len == 4
+
+  test "a huge single line is shortened instead of filling the screen":
+    var v = initStreamingView(maxLines = 8, idx = 3, banner = "cat blob")
+    v.addLine(repeat('A', 100000))
+    let rows = v.viewportRowsAt(80)
+    let joined = rows.join("\n")
+    check rows.len <= 6
+    check "… [+99846 chars]" in joined
+    check joined.count('A') < 100000

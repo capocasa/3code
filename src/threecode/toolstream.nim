@@ -52,7 +52,11 @@ proc setExitCode*(v: var StreamingView; code: int) =
 
 proc wrappedRowsAt(line: string; termW: int): seq[string] =
   let bodyW = max(20, termW - 3)
-  for chunk in charWrapAnsi(line, bodyW):
+  # One logical line may take at most a couple of rows: an unfiltered
+  # `cat` of a base64/blob line used to wrap into dozens of rows and
+  # shove the whole viewport (and the prompt below it) off the screen.
+  for chunk in charWrapAnsi(shortenScreenLine(line, screenLineCols(termW)),
+                            bodyW):
     result.add "  " & chunk
 
 proc visibleOutputLines(v: StreamingView): seq[string] =
