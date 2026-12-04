@@ -1,0 +1,7 @@
+# API fold: 12 unittest modules -> 2 binaries + 5 matrix solo files.
+# The 5 matrix files stay per-file via testament so every matrix variant runs.
+# test_memory_leak mutates XDG/TMPDIR env vars, so it runs last in `pure`.
+
+api: test_api
+pure: test_prompts_compact test_api_pure test_fatprompt test_anthropic test_codeassist test_memory_leak
+solo: test_library test_plugin_agent test_plugins_turn test_vision_read test_vision_screenshot

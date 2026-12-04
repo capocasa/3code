@@ -1,0 +1,9 @@
+# Stream fold: 7 unittest modules -> 2 binaries + 2 solo files with custom .nims.
+# test_netthread_blocks and test_streaming_sse keep their per-file .nims defines
+# (NetJoinBudgetMs/netWorkerTestHooks, VerifyTimeoutMs/NonStreamTooLongMs).
+# test_http_nonstream and test_vision_wire share -d:httpStub.
+# test_streamexec mutates THREECODE_ENV_PROBE, so it runs last in `plain`.
+
+plain: test_connection_identity test_streaming_view test_streamexec
+httpstub [-d:httpStub]: test_http_nonstream test_vision_wire
+solo: test_netthread_blocks test_streaming_sse

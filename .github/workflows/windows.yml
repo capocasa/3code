@@ -17,37 +17,14 @@ concurrency:
 
 jobs:
   build:
+    # Binary build + packaging on main, tags, and manual dispatch only
+    # (branch pushes run only the parallel test jobs below, saving a runner
+    # slot on every branch push).
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     # Pinned label (windows-latest rolls to new Server releases); the
     # image still receives tool updates under the label, recorded in the
     # artifact's BUILD_INFO.
     runs-on: windows-2025
-    # One job per suite, same steps: `build` packages and never tests, the
-    # two tty jobs test and never package. The tty category splits by
-    # TTY_SHARD i/n (parallel_tty.py --shard, duration-balanced) as on
-    # linux-amd64.yml. It was 4:24 of the 9:44 job; a shard is ~2:30, so
-    # the workflow ends with the build entry's package instead of the
-    # test run. Every entry pays the setup (toolchain, deps, static
-    # OpenSSL, ~5 min) itself: that is the price of running them in
-    # parallel. Each tty job still runs one PTY test at a time, and both
-    # shards together are the category, the four stress tests included
-    # (tty_times.txt numbers are Linux ones, so a Windows shard
-    # runs longer than its balance predicts, hence the 1500 cap).
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: build
-            tty_shard: none
-            cap: 1500
-          - suite: tty-1
-            tty_shard: 1/2
-            cap: 1500
-          - suite: tty-2
-            tty_shard: 2/2
-            cap: 1500
-    name: ${{ matrix.suite }}
-    env:
-      TTY_SHARD: ${{ matrix.tty_shard }}
 
     # git-bash on the Windows runner. The Windows default (pwsh) does not
     # propagate non-zero exit codes from native exes like nimble, so a failed
@@ -70,15 +47,6 @@ jobs:
 
       - name: Install pinned C toolchain
         if: steps.cache-mingw.outputs.cache-hit != 'true'
-        # nim's Windows zip ships no C compiler, so the binary is compiled
-        # by whatever gcc is first on PATH — and the image's tool versions
-        # float with weekly image rolls. Use the same mingw64.7z Nim's own
-        # Windows CI uses (winlibs GCC 11.1.0, unchanged on that URL since
-        # 2021), pinned by sha256 like dlls.zip above: an upstream refresh
-        # must be a conscious bump. Extracted outside the checkout because
-        # config.nims embeds `git status --porcelain` in the version
-        # define — an untracked toolchain dir would mark every build
-        # "-unstaged".
         run: |
           MINGW64_SHA256=04a535d1e0880364ca9609713744f1a9a36835c4ced834cf435c4dc4eca2159a
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/mingw64.7z" \
@@ -102,9 +70,6 @@ jobs:
       - uses: jiro4989/setup-nim-action@v2
         if: steps.cache-nim.outputs.cache-hit != 'true'
         with:
-          # Exact version, not `stable`: the same commit must compile with
-          # the same compiler forever. Bump deliberately, together with
-          # regenerating nimble.lock (its `nim` entry records the version).
           nim-version: 2.4.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           parent-nim-install-directory: $HOME
@@ -123,15 +88,10 @@ jobs:
 
       - name: Install dependencies
         if: steps.cache-deps.outputs.cache-hit != 'true'
-        # nimble.lock pins every dependency to an exact revision + checksum;
-        # install honors it, so rebuilds of the same commit get identical
-        # dependency trees (bump requires -> `nimble lock` to update).
         run: |
           nimble install -y --depsOnly
 
       - name: Resolve the newest OpenSSL 3.5 release
-        # The cache key carries the resolved version, so a new patch
-        # release misses the cache and gets verified and built as before.
         id: openssl
         run: echo "version=$(sh tests/tools/fetch_openssl.sh --resolve 3.5)" >> "$GITHUB_OUTPUT"
 
@@ -146,37 +106,8 @@ jobs:
 
       - name: Build static OpenSSL (latest 3.5 LTS)
         if: steps.cache-openssl.outputs.cache-hit != 'true'
-        # 3 to 6 minutes per job, now paid by three matrix entries: the
-        # cache holds the installed archives for one resolved release.
-        # OpenSSL is linked into the exe (-d:staticSsl in config.nims),
-        # replacing the bundled DLLs the package used to ship - those were
-        # OpenSSL 1.1, end-of-life since 2023, and the dlopen design also
-        # broke the sandbox relay (LoadLibrary as the sandwall user,
-        # 0xC0000142). A static copy is frozen at build time, so instead
-        # of pinning one version forever the script resolves the newest
-        # 3.5.x release and verifies the tarball's PGP signature; the
-        # series and key fingerprint are the conscious-bump pins.
-        #
-        # Runs under the image's real MSYS2: git-bash ships a gutted perl
-        # without the core modules openssl's Configure needs, so pacman
-        # installs perl/make/gpg into C:\msys64. PATH order keeps the
-        # pinned mingw gcc first so Configure compiles with the same
-        # toolchain nim uses. OPENSSL_STATIC is exported in native form
-        # (D:/...): nim and the linker are Windows binaries.
         run: |
           MINGW_BIN="$HOME/mingw/mingw64/bin"
-          # One msys2 bash for everything. msys2's usr/bin goes FIRST so
-          # the pacman-installed perl/make win over git-bash's gutted
-          # perl (msys2 ships neither until installed; pacman itself is
-          # not on the inherited PATH, only at its absolute location),
-          # with the pinned mingw after it: msys2 has no gcc, so Configure
-          # still compiles with nim's toolchain. gpgv is pointed at
-          # git-bash's via the GPGV env override (both local gpg
-          # --import paths are unusable: msys2's exits 2 silently,
-          # git-bash's hangs under msys2 bash). pacman's install-info
-          # hook can exit 2 on a fresh prefix, so its exit is not
-          # trusted; the command -v checks gate the tools the script
-          # needs.
           /c/msys64/usr/bin/bash -c "
             set -x
             export PATH='/c/msys64/usr/bin:$MINGW_BIN:'\$PATH
@@ -184,98 +115,38 @@ jobs:
             pacman -Sy --noconfirm perl make || true
             command -v perl make
             bash -x tests/tools/fetch_openssl.sh 3.5 mingw64"
-        # Bounds a stalled openssl build (msys2 make can wedge on the
-        # jobserver); without it the job default is 360m.
         timeout-minutes: 90
 
-      - name: Point the build at static OpenSSL
-        run: |
-          echo "OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64")" >> "$GITHUB_ENV"
-          mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags
-
       - name: Compute build flags
-        # POSIX sh: runners and containers differ in the default step
-        # shell; [[ ]] fails the condition silently under `sh -e` and
-        # releases build without -d:autoUpdate (issue #49).
         run: |
           case "${GITHUB_REF}" in
             refs/tags/*)
-              # releases: release build + autoupdate
               echo "BUILD_FLAGS=-d:release -d:autoUpdate" >> "$GITHUB_ENV" ;;
             *)
-              # branch builds exist for testing: same fast debug config as
-              # the local Windows repro loop (AGENTS.md), so what CI ships
-              # for probing is what was probed locally
               echo "BUILD_FLAGS=--opt:none --debugger:native" >> "$GITHUB_ENV" ;;
           esac
 
       - name: Fetch pinned cacert.pem
-        # Pinned by checksum: cacert.pem is a mutable URL, so an upstream
-        # refresh must be a conscious bump, not silent drift. Serves two
-        # masters: embedded into the binary at compile time below
-        # (-d:embeddedCaCertPath), and staged into build/ plus
-        # SSL_CERT_FILE for the tty tests' local-TLS stub provider path
-        # (statically linked OpenSSL has no default cert store on stock
-        # Windows).
         run: |
           CACERT_SHA256=e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12
           curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
             https://curl.se/ca/cacert.pem -o cacert.pem
           echo "${CACERT_SHA256}  cacert.pem" | sha256sum -c -
-          mkdir -p build && cp cacert.pem build/
-          echo "SSL_CERT_FILE=$PWD/cacert.pem" >> "$GITHUB_ENV"
 
       - name: Build
-        # Only the `build` entry packages 3code.exe; tty shards compile only
-        # the stub binaries they actually execute via parallel_tty.py.
-        if: matrix.suite == 'build' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch')
         run: |
-          # Both Compute branches set BUILD_FLAGS; empty here means the
-          # Compute step silently failed and the release would ship
-          # without auto-update (issue #49).
           [ -n "${BUILD_FLAGS:-}" ] || {
             echo "BUILD_FLAGS empty" >&2; exit 1; }
           OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") nimble build -y -d:staticSsl -d:embeddedCaCertPath=$(cygpath -m "$PWD/cacert.pem") ${{ env.BUILD_FLAGS }}
 
-      - name: Generate nimble.paths for direct nim invocations
-        # nim disables its pkgs2 package scan whenever a nimble.lock is
-        # present (compiler/nim.nim: nimbleLockExists -> disableNimblePath;
-        # the lock means nimble passes explicit --path flags, so nim assumes
-        # nothing else needs the scan). Direct `nim c` and testament
-        # compiles then fail with "cannot open file: <dep>" — main-branch CI
-        # only works because it has no committed lock. nimble.paths
-        # (gitignored, included by config.nims) restores exactly the paths
-        # the disabled scan would have used: one --path per installed
-        # package root. Generated after `nimble build` so the main binary's
-        # path set stays the one nimble passes.
-        run: |
-          # cygpath -m: git-bash's $HOME is the MSYS form (/c/...), which
-          # the Windows-native nim.exe cannot resolve. Glob in MSYS form,
-          # emit each path as C:/... (native, forward slashes).
-          { echo '--noNimblePath'
-            for d in "$HOME"/.nimble/pkgs2/*/; do echo "--path:\"$(cygpath -m "$d")\""; done
-          } > nimble.paths
-          cat nimble.paths
-
       - name: Package (Windows) - single exe, no DLLs
-        # Packaging-only: the `build` matrix entry, on main and tags.
-        # Branch pushes run the tests and publish no binaries.
-        if: matrix.suite == 'build' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
-        # OpenSSL and the CA bundle are compiled into 3code.exe (static
-        # archives from fetch_openssl.sh, embedded cacert.pem), so the
-        # zip carries no libssl/libcrypto DLLs and no cert file; only
-        # the exe and docs ship.
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
           mkdir -p 3code-windows-amd64
           cp 3code.exe 3code-windows-amd64/
           cp README.md LICENSE 3code-windows-amd64/
-          # Capture the version from the staged binary so it can be checked
-          # without running the binary on its target OS.
           ./3code-windows-amd64/3code.exe -v > 3code-windows-amd64/VERSION
-          # Toolchain provenance: answers "same toolchain?" when comparing
-          # two builds later. gcc is the pinned mingw64.7z from the first
-          # step, so the line is stable across image rolls.
           {
             nim --version | head -1
             gcc --version | head -1
@@ -283,18 +154,11 @@ jobs:
             sha256sum 3code.exe | cut -d' ' -f1
             echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
           } > 3code-windows-amd64/BUILD_INFO
-          # Deterministic zip: Compress-Archive embeds wall-clock mtimes,
-          # and bsdtar's zip writer stores atime/ctime in the UT extra
-          # field (ctime cannot be set in userspace). Python's zipfile
-          # writes exactly what we tell it: fixed date, sorted names,
-          # normalized modes.
           cat > /tmp/mkzip.py <<'PY'
           import os, sys, zipfile
           from datetime import datetime, timezone
           src, out, epoch = sys.argv[1], sys.argv[2], int(sys.argv[3])
           dt = datetime.fromtimestamp(epoch, timezone.utc).timetuple()[:6]
-          # flat archive: members at the root, no wrapper dir, so
-          # installers need no --strip-components
           names = sorted(
               os.path.relpath(os.path.join(r, n), src).replace(os.sep, "/")
               for r, ds, fs in os.walk(src)
@@ -308,45 +172,210 @@ jobs:
           pack() { python /tmp/mkzip.py 3code-windows-amd64 3code-windows-amd64.zip "$SOURCE_DATE_EPOCH"; }
           pack
           h1=$(sha256sum 3code-windows-amd64.zip | cut -d' ' -f1)
-          find 3code-windows-amd64 ! -type l -exec touch {} +  # perturb mtimes (not symlinks: touch would create dangling targets)
+          find 3code-windows-amd64 ! -type l -exec touch {} +
           pack
           h2=$(sha256sum 3code-windows-amd64.zip | cut -d' ' -f1)
           [ "$h1" = "$h2" ] || { echo "archive not reproducible: $h1 vs $h2" >&2; exit 1; }
 
-      - name: Run tests
-        # The tty jobs only. They never package, so the old hazard is gone:
-        # ci_tests.sh rebuilds the workspace 3code.exe without BUILD_FLAGS,
-        # and Package once copied that rebuild, shipping releases with
-        # auto-update dead (issue #49).
-        # The tty shard runs via tests/tools/ci_tests.sh: log file instead of a
-        # pipe so a hung test cannot mask the rest, watchdog bounds the run
-        # and names the hung binary, exit code propagated. parallel_tty.py
-        # precompiles the stub variants the tests spawn (static OpenSSL via
-        # OPENSSL_STATIC) and the test binaries, then runs them one at a
-        # time; git-bash has no ps, so its per-test cap is the only one.
-        # Tests that hang
-        # or fail under ConPTY are disabled with `disabled: "win"` in their
-        # discard blocks (see test_tty_functional, test_spinner_race_stress,
-        # test_429_typing_during_backoff, test_interrupt_prestream_freeze,
-        # test_interrupt_network_connect, test_resize_ticker,
-        # test_broken_stdout_exit). The remaining tests pass on Windows.
-        run: |
-          OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        # 30min step for a 1500s (25min) watchdog so the cap self-reports with
-        # room to spare instead of GitHub killing the step first.
-        if: matrix.suite != 'build'
-        timeout-minutes: 30
-
       - name: Upload artifact (GitHub Actions)
-        if: matrix.suite == 'build' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v4
         with:
           name: 3code-windows-amd64
           path: 3code-windows-amd64.zip
 
-  # Deploy only once the entire build + tty-1 + tty-2 matrix is green.
+  test:
+    # Runs in parallel with `build` (and alone on branch pushes).
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: tty-1
+            tty_shard: 1/2
+            cap: 1500
+          - suite: tty-2
+            tty_shard: 2/2
+            cap: 1500
+    name: ${{ matrix.suite }}
+    env:
+      TTY_SHARD: ${{ matrix.tty_shard }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore pinned C toolchain cache
+        id: cache-mingw
+        uses: actions/cache@v4
+        with:
+          path: ~/mingw
+          key: mingw64-04a535d1e0880364ca9609713744f1a9a36835c4ced834cf435c4dc4eca2159a
+
+      - name: Install pinned C toolchain
+        if: steps.cache-mingw.outputs.cache-hit != 'true'
+        run: |
+          MINGW64_SHA256=04a535d1e0880364ca9609713744f1a9a36835c4ced834cf435c4dc4eca2159a
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/mingw64.7z" \
+            https://nim-lang.org/download/mingw64.7z
+          echo "${MINGW64_SHA256}  $RUNNER_TEMP/mingw64.7z" | sha256sum -c -
+          7z x -y -o"$(cygpath -w "$HOME/mingw")" "$RUNNER_TEMP/mingw64.7z" > /dev/null
+          rm -f "$RUNNER_TEMP/mingw64.7z"
+
+      - name: Add pinned C toolchain to PATH
+        run: |
+          cygpath -w "$HOME/mingw/mingw64/bin" >> "$GITHUB_PATH"
+          "$HOME/mingw/mingw64/bin/gcc" --version | head -1
+
+      - name: Restore Nim toolchain cache
+        id: cache-nim
+        uses: actions/cache@v4
+        with:
+          path: ~/nim-toolchain
+          key: nim-toolchain-2.4.0-${{ runner.os }}-${{ runner.arch }}
+
+      - uses: jiro4989/setup-nim-action@v2
+        if: steps.cache-nim.outputs.cache-hit != 'true'
+        with:
+          nim-version: 2.4.0
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          parent-nim-install-directory: $HOME
+          nim-install-directory: nim-toolchain
+
+      - name: Add Nim to PATH on cache hit
+        if: steps.cache-nim.outputs.cache-hit == 'true'
+        run: cygpath -w "$HOME/nim-toolchain/bin" >> "$GITHUB_PATH"
+
+      - name: Restore nimble dependencies cache
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nimble-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('nimble.lock') }}
+
+      - name: Install dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          nimble install -y --depsOnly
+
+      - name: Resolve the newest OpenSSL 3.5 release
+        id: openssl
+        run: echo "version=$(sh tests/tools/fetch_openssl.sh --resolve 3.5)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore static OpenSSL cache
+        id: cache-openssl
+        uses: actions/cache@v4
+        with:
+          path: |
+            openssl-static/mingw64
+            openssl-static/version
+          key: openssl-mingw64-${{ steps.openssl.outputs.version }}-${{ hashFiles('tests/tools/fetch_openssl.sh') }}
+
+      - name: Build static OpenSSL (latest 3.5 LTS)
+        if: steps.cache-openssl.outputs.cache-hit != 'true'
+        run: |
+          MINGW_BIN="$HOME/mingw/mingw64/bin"
+          /c/msys64/usr/bin/bash -c "
+            set -x
+            export PATH='/c/msys64/usr/bin:$MINGW_BIN:'\$PATH
+            export GPGV='/c/Program Files/Git/usr/bin/gpgv'
+            pacman -Sy --noconfirm perl make || true
+            command -v perl make
+            bash -x tests/tools/fetch_openssl.sh 3.5 mingw64"
+        timeout-minutes: 90
+
+      - name: Point the build at static OpenSSL
+        run: |
+          echo "OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64")" >> "$GITHUB_ENV"
+          mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags
+
+      - name: Fetch pinned cacert.pem
+        run: |
+          CACERT_SHA256=e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            https://curl.se/ca/cacert.pem -o cacert.pem
+          echo "${CACERT_SHA256}  cacert.pem" | sha256sum -c -
+          mkdir -p build && cp cacert.pem build/
+          echo "SSL_CERT_FILE=$PWD/cacert.pem" >> "$GITHUB_ENV"
+
+      - name: Generate nimble.paths for direct nim invocations
+        run: |
+          { echo '--noNimblePath'
+            for d in "$HOME"/.nimble/pkgs2/*/; do echo "--path:\"$(cygpath -m "$d")\""; done
+          } > nimble.paths
+          cat nimble.paths
+
+      - name: Restore ccache binary cache
+        id: cache-ccache-tool
+        uses: actions/cache@v4
+        with:
+          path: ~/ccache-tool
+          key: ccache-tool-v1-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Enable ccache for test builds
+        run: |
+          if [ ! -f "$HOME/ccache-tool/ccache.exe" ]; then
+            if ! command -v ccache >/dev/null 2>&1; then
+              choco install ccache -y --no-progress
+            fi
+            mkdir -p "$HOME/ccache-tool"
+            cp "$(command -v ccache)" "$HOME/ccache-tool/ccache.exe"
+          fi
+          mkdir -p "$HOME/ccache-bin"
+          cp "$HOME/ccache-tool/ccache.exe" "$HOME/ccache-bin/ccache.exe"
+          cp "$HOME/ccache-tool/ccache.exe" "$HOME/ccache-bin/gcc.exe"
+          cp "$HOME/ccache-tool/ccache.exe" "$HOME/ccache-bin/g++.exe"
+          cygpath -w "$HOME/ccache-bin" >> "$GITHUB_PATH"
+          {
+            echo "CCACHE_DIR=$(cygpath -m "$HOME/.ccache")"
+            echo "CCACHE_BASEDIR=$(cygpath -m "$PWD")"
+            echo "CCACHE_NOHASHDIR=1"
+            echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro"
+            echo "CCACHE_MAXSIZE=400M"
+          } >> "$GITHUB_ENV"
+          "$HOME/ccache-bin/ccache.exe" -z
+
+      - name: Restore tty stub binaries cache
+        id: cache-stubs
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/3code_stub_660b33d9ec263e99.exe
+            build/3code_stub_601b442af4130ff3.exe
+          key: tty-stubs-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**', 'tests/testdata/stub/**', 'config.nims', 'nimble.lock') }}
+
+      - name: Keep restored stubs newer than the checkout
+        if: steps.cache-stubs.outputs.cache-hit == 'true'
+        run: |
+          for f in build/3code_stub_660b33d9ec263e99.exe build/3code_stub_601b442af4130ff3.exe; do
+            [ -f "$f" ] && touch "$f"
+          done
+
+      - name: Run tests
+        run: |
+          which gcc && gcc --version | head -1
+          OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") sh tests/tools/ci_tests.sh ${{ matrix.cap }}
+        timeout-minutes: 30
+
+      - name: ccache stats
+        if: always()
+        run: ccache -s || true
+
+  # Deploy only once build AND both tty shards are green.
   deploy:
-    needs: [build]
+    needs: [build, test]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -360,4 +389,3 @@ jobs:
             https://3code.capocasa.dev/main/builds/upload.nim
           curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-windows-amd64.zip.sha256" \
             https://3code.capocasa.dev/main/builds/upload.nim
-

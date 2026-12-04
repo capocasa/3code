@@ -379,19 +379,18 @@ jobs:
           set -e
           mkdir -p build
           COMMON="-d:release --os:android --cpu:arm64 --mm:yrc -d:ssl -d:testPlainHttp -d:providerStub -d:fastStubRetries --threads:on --path:src --path:tests --clang.exe:$NDK_CLANG --clang.linkerexe:$NDK_CLANG"
-          nim c $COMMON --nimcache:build/yrc_stub_cache -o:build/3code_stub_android src/threecode.nim
-          for t in test_spinner_race_stress test_resize_ticker test_gui_join_freeze; do
-            nim c $COMMON --nimcache:build/yrc_${t}_cache -o:build/${t}_android tests/tty/${t}.nim
+          nim c $COMMON --nimcache:build/yrc_stub_cache -o:build/3code_stub_android src/threecode.nim &
+          pids="$!"
+          for t in test_spinner_race_stress test_spinner_cancel_stress test_spinner_viewport_stress test_resize_ticker test_gui_join_freeze; do
+            nim c $COMMON --nimcache:build/yrc_${t}_cache -o:build/${t}_android tests/tty/${t}.nim &
+            pids="$pids $!"
           done
+          for p in $pids; do wait "$p"; done
           file build/3code_stub_android
 
       - name: Run yrc stress tests in emulated Termux
-        # The three tests run at once, each in its own work directory
-        # (fixtures are pid-unique under TMPDIR): sequential, they were
-        # 4:45 of the job. A failed test's tail is re-emitted as an
-        # annotation: the step log is unreadable without repo access, and
-        # the tail names the failing check from the API alone (same
-        # rationale as ci_tests.sh's emit_failure_annotation).
+        # All five stress tests run concurrently inside termux-docker (each in
+        # its own work directory; fixtures are pid-unique under TMPDIR).
         run: |
           set -e
           # The image pulls started with the cross-compile step; let them
@@ -415,7 +414,7 @@ jobs:
           T=/data/data/com.termux/files/usr/tmp
           docker exec $CID mkdir -p $T $W
           docker cp build/3code_stub_android $CID:$W/3code_stub
-          tests="test_spinner_race_stress test_resize_ticker test_gui_join_freeze"
+          tests="test_spinner_race_stress test_spinner_cancel_stress test_spinner_viewport_stress test_resize_ticker test_gui_join_freeze"
           for t in $tests; do
             docker exec $CID mkdir -p $W/$t/build
             docker cp build/${t}_android $CID:$W/$t/$t

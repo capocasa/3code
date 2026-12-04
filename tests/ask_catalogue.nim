@@ -199,7 +199,7 @@ proc waitFor*(tty: TtySession; root: string; needle: string;
       return true
     if sessions and needle in sessionLogText(root):
       return true
-    sleep(40)
+    sleep(20)
   false
 
 proc waitCard*(tty: TtySession; root: string; timeoutMs = CardWaitMs): bool =
@@ -215,15 +215,32 @@ proc waitPromptIdle*(tty: TtySession; timeoutMs = 8_000): bool =
     if tty.historyText().strip.endsWith("❯"): inc quiet
     else: quiet = 0
     if quiet >= 8: return true
-    sleep(50)
+    sleep(25)
   false
+
+proc waitEffectsSettled(tty: TtySession; root, run: string; exp: AskExpect;
+    maxMs = 900) =
+  ## Wait for the follow-up "done" turn and any expected file write to land,
+  ## returning immediately once settled instead of paying a fixed 900ms sleep
+  ## on every case.
+  let deadline = epochTime() + maxMs.float / 1000.0
+  while epochTime() < deadline:
+    tty.drain(0)
+    let doneSeen = "done" in tty.historyText() or "done" in tty.cleanRaw() or
+                   "done" in sessionLogText(root)
+    let fileReady = exp.file.len == 0 or (
+      fileExists(run / exp.file) and
+      (exp.content.len == 0 or readFile(run / exp.file) == exp.content))
+    if doneSeen and fileReady:
+      tty.drain(30)
+      return
+    sleep(20)
+  tty.drain(0)
 
 proc waitSettled*(tty: TtySession; root: string; needle: string;
     timeoutMs: int): bool =
-  ## The marker wait, then a short drain so the policy write and the
-  ## tool's side effect land before the runner reads them.
-  result = waitFor(tty, root, needle, timeoutMs)
-  tty.drain(400)
+  ## Wait for the decision marker to reach the model.
+  waitFor(tty, root, needle, timeoutMs)
 
 proc runAskCase*(c: AskCase; verbose = true): AskResult =
   ## Drive one case end to end and record what happened. Never raises
@@ -244,10 +261,9 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
   result = AskResult(name: c.name, group: c.group, ok: true)
   let t0 = epochTime()
   tty.expect "❯"
-  tty.drain(200)
+  tty.drain(20)
   tty.typeText "go"
   tty.send "\n"
-  tty.drain(100)
 
   if c.expect.card.len > 0:
     result.cardSeen = waitCard(tty, root)
@@ -261,7 +277,7 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     # content is the last thing it paints), then a short drain so a
     # late card would still be caught.
     discard waitFor(tty, root, "done", CardWaitMs)
-    tty.drain(600)
+    tty.drain(150)
     result.cardSeen = "Ctrl-1  :a" in tty.historyText() or
                       "Ctrl-1  :a" in tty.cleanRaw()
     if result.cardSeen:
@@ -285,10 +301,10 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     result.markerSeen = waitSettled(tty, root, c.expect.marker, MarkerWaitMs)
     if not result.markerSeen:
       result.problems.add "marker never reached the model: " & c.expect.marker
+    waitEffectsSettled(tty, root, run, c.expect)
   elif c.expect.answer.len > 0:
     discard waitPromptIdle(tty)
-
-  tty.drain(500)
+    waitEffectsSettled(tty, root, run, c.expect)
   result.policy = policyLines(run)
   if c.expect.policy.len > 0 and result.policy != c.expect.policy:
     result.problems.add "policy is " & $result.policy & ", wanted " &

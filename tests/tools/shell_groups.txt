@@ -1,0 +1,3 @@
+# Shell fold: 4 unittest modules -> 1 binary.
+
+all: test_shell test_shell_extra test_actions_text test_actions_extra

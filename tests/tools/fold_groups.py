@@ -64,33 +64,32 @@ def spec_path(cat):
 
 
 def parse_spec(path):
-    """Return (groups, solo): groups is [(name, [module...])], in file order."""
+    """Return (groups, solo): groups is [(name, [module...], [flag...])], in file order."""
     groups, solo, seen = [], [], {}
     with open(path, encoding="utf-8") as f:
         for lineno, raw in enumerate(f, 1):
             line = raw.split("#", 1)[0].strip()
             if not line:
                 continue
-            if ":" not in line:
-                raise SystemExit(f"{path}:{lineno}: expected 'name: module...'")
-            name, rest = line.split(":", 1)
-            name, mods = name.strip(), rest.split()
-            if not name or not mods:
+            m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)(?:\s*\[([^\]]+)\])?\s*:\s*(.*)$", line)
+            if not m:
+                raise SystemExit(f"{path}:{lineno}: expected 'name [flags]: module...'")
+            name = m.group(1)
+            flags = m.group(2).split() if m.group(2) else []
+            mods = m.group(3).split()
+            if not mods:
                 raise SystemExit(f"{path}:{lineno}: empty group name or module list")
             if name == "solo":
                 solo.extend(mods)
                 continue
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-                raise SystemExit(f"{path}:{lineno}: '{name}' is not a valid "
-                                 "binary/module name")
             if any(g[0] == name for g in groups):
                 raise SystemExit(f"{path}:{lineno}: group '{name}' listed twice")
-            groups.append((name, mods))
-            for m in mods:
-                if m in seen:
-                    raise SystemExit(f"{path}:{lineno}: '{m}' is in two "
-                                     f"groups ('{seen[m]}' and '{name}')")
-                seen[m] = name
+            groups.append((name, mods, flags))
+            for mod in mods:
+                if mod in seen:
+                    raise SystemExit(f"{path}:{lineno}: '{mod}' is in two "
+                                     f"groups ('{seen[mod]}' and '{name}')")
+                seen[mod] = name
     return groups, solo
 
 
@@ -104,7 +103,7 @@ def validate(cat, groups, solo):
     files = category_files(cat)
     known = set(files)
     listed = {}
-    for name, mods in groups:
+    for name, mods, _ in groups:
         for m in mods:
             if m in listed:
                 raise SystemExit(f"fold_groups: {m} is in groups "
@@ -141,14 +140,14 @@ def binary_path(cat, group):
     return p + ".exe" if sys.platform.startswith("win") else p
 
 
-def compile_group(cat, group, mods):
+def compile_group(cat, group, mods, flags=()):
     src = group_source(cat, group, mods)
     binary = binary_path(cat, group)
     cache = os.path.join(ROOT, "build", f"fold_{cat}_{group}_cache")
     log = os.path.join(ROOT, "build", f"fold_{cat}_{group}.build.log")
     cmd = ["nim", "c", "--hints:on", "-d:testing",
-           "--nimblePath:build/deps/pkgs2", "--path:src", "--path:tests",
-           "--nimcache:" + cache, "--out:" + binary, src]
+           "--nimblePath:build/deps/pkgs2", "--path:src", "--path:tests"] + \
+          list(flags) + ["--nimcache:" + cache, "--out:" + binary, src]
     start = time.monotonic()
     with open(log, "wb") as out:
         rc = subprocess.call(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
@@ -253,7 +252,7 @@ def main():
     files = validate(cat, groups, solo)
 
     if args.list:
-        for name, mods in groups:
+        for name, mods, _ in groups:
             print(f"{name}: {' '.join(mods)}")
         if solo:
             print(f"solo: {' '.join(solo)}")
@@ -267,7 +266,8 @@ def main():
         # One group per non-solo file: the per-file baseline, through the
         # same compile flags and runner as the fold, so the comparison is
         # apples to apples.
-        groups = [(m, [m]) for m in files if m not in solo]
+        mod_flags = {m: fl for _, mods, fl in groups for m in mods}
+        groups = [(m, [m], mod_flags.get(m, [])) for m in files if m not in solo]
     elif args.only:
         wanted = [w.strip() for w in args.only.split(",") if w.strip()]
         wanted_set = set(wanted)
@@ -279,12 +279,12 @@ def main():
         groups = [g for g in groups if g[0] in wanted_set]
 
     print(f"fold_groups: {cat}: {len(groups)} groups, "
-          f"{sum(len(m) for _, m in groups)} modules, {args.jobs} compile "
+          f"{sum(len(m) for _, m, _ in groups)} modules, {args.jobs} compile "
           f"workers, timeout {args.timeout or 'off'}s", flush=True)
     results = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = [pool.submit(compile_group, cat, g, mods)
-                   for g, mods in groups]
+        futures = [pool.submit(compile_group, cat, g, mods, fl)
+                   for g, mods, fl in groups]
         for fut in as_completed(futures):
             group, rc, dur, log = fut.result()
             if rc != 0:
@@ -308,12 +308,17 @@ def main():
     if args.build_only:
         return 0
 
-    # Compile output is unordered (pool); run in spec order so a run log
-    # reads in the order the spec declares.
-    results = []
-    for g, _ in groups:
-        r = run_group(cat, g, args.timeout)
-        results.append(r)
+    # Run independent group processes in parallel, then print reports in
+    # spec order so logs stay clean and deterministic.
+    by_group = {}
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        futures = {pool.submit(run_group, cat, g, args.timeout): g
+                   for g, _, _ in groups}
+        for fut in as_completed(futures):
+            r = fut.result()
+            by_group[r["group"]] = r
+    results = [by_group[g] for g, _, _ in groups]
+    for r in results:
         report_run(r, args.quiet)
 
     total = sum(r["tests"] for r in results)
@@ -349,7 +354,7 @@ def compare(baseline_path, groups, results, files):
             base_names.setdefault(f, set()).add((suite, test))
             base_status[(f, suite, test)] = status
     diffs = 0
-    for (g, mods), r in zip(groups, results):
+    for (g, mods, _), r in zip(groups, results):
         expected = set()
         for m in mods:
             expected |= base_names.get(m, set())

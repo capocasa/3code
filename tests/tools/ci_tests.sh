@@ -124,99 +124,54 @@ run_testament() {
         --timeout "${PER_TEST_SECS:-720}"
       return $?
     fi
-    # Default selection: config and core folded, every other non-tty file
-    # in one worker pool, then tty alone. Testament still owns each pooled
-    # file's spec (matrix, disabled, exit codes), so coverage is unchanged;
-    # folds trade per-file process isolation for one compile per group and
-    # keep every assertion.
+    # Default selection: config, core, api, stream, and shell folded into
+    # domain binaries; every remaining non-tty file (plus each folded
+    # category's solo list) runs via testament r, all inside one unified
+    # worker pool (run_core_units.py) so folds and solo files overlap with
+    # zero idle barriers. Then tty runs alone.
     # The tty PTY tests stay alone: they are scheduler-sensitive, and on
     # small runners (macos-15 is 3-core) concurrent compiles starve the
     # render threads, producing load-induced frame mismatches and
     # per-test-cap kills.
+    fold_cats='core api stream shell'
     files=''
     for d in tests/*/; do
       d=${d%/}
-      [ "$d" = tests/tty ] && continue
-      # config and core are folded below: 19 and 58 compiles -> 1 and 6.
-      [ "$d" = tests/config ] && continue
-      [ "$d" = tests/core ] && continue
+      cat=${d#tests/}
+      [ "$cat" = tty ] && continue
+      [ "$cat" = config ] && continue
+      case " $fold_cats " in
+        *" $cat "*) continue ;;
+      esac
       for f in "$d"/test_*.nim; do
         [ -f "$f" ] && files="$files $f"
       done
     done
-    # Core's solo files stay per-file in the pool: the fold spec names
-    # them, so the pool list cannot drift from the spec. Fail hard if
-    # fold_groups.py rejects an unlisted test file so core is never
-    # silently skipped.
-    solo_out=$(python3 tests/tools/fold_groups.py --list-solo core) || return 2
-    for f in $solo_out; do
-      files="$files $f"
-    done
-    # The non-tty suite is a set of units: the config fold, each core
-    # fold group, each pooled file. CORE_SHARD=i/n runs only balanced
-    # subset i of n on this runner (shard_units.py over
-    # tests/tools/core_times.txt); CI spreads the suite across jobs that
-    # way. Every unit is in exactly one shard.
     units='config'
-    list_out=$(python3 tests/tools/fold_groups.py --list core) || return 2
-    for g in $(printf '%s\n' "$list_out" |
-              grep -v '^solo:' |
-              sed -n 's/^\([a-z_][a-z_0-9]*\): .*/\1/p'); do
-      units="$units core:$g"
-    done
-    if [ -n "${CORE_SHARD:-}" ]; then
-      run_units=''
-      owned=$(python3 tests/tools/shard_units.py "$CORE_SHARD" $units $files) \
-        || return 2
-      files=''
-      for u in $owned; do
-        case $u in
-          config|core:*) run_units="$run_units $u" ;;
-          *) files="$files $u" ;;
-        esac
+    for cat in $fold_cats; do
+      # Solo files stay per-file in the pool: the fold spec names them, so
+      # the pool list cannot drift from the spec. Fail hard if fold_groups.py
+      # rejects an unlisted test file so no test is ever silently skipped.
+      solo_out=$(python3 tests/tools/fold_groups.py --list-solo "$cat") || return 2
+      for f in $solo_out; do
+        files="$files $f"
       done
-      units="$run_units"
-    fi
-    # Config is proven green as one process (592 tests, 0 failures), so its
-    # 19 files become one compile. Core folds into six domain groups, one
-    # process each (1280 tests, 0 failures): grouping, not a single binary,
-    # is what keeps cross-domain state apart. Batch all core:* groups in a
-    # shard into one fold_groups.py invocation so their compiles run in
-    # parallel across its worker pool.
-    core_groups=''
-    config_pid=''
-    for u in $units; do
-      case $u in
-        config)
-          # The config fold runs alongside the core groups' compiles: its
-          # ~60s of compile-and-run used to sit in front of them, and the
-          # core shards are the ones closest to the 5-minute line on a
-          # 3-core runner. One process against the group pool's compiles.
-          python3 tests/tools/fold_category.py config \
-            --timeout "${PER_TEST_SECS:-720}" >"$CFGLOG" 2>&1 &
-          config_pid=$! ;;
-        core:*)
-          if [ -n "$core_groups" ]; then
-            core_groups="$core_groups,${u#core:}"
-          else
-            core_groups="${u#core:}"
-          fi ;;
-      esac
+      list_out=$(python3 tests/tools/fold_groups.py --list "$cat") || return 2
+      for g in $(printf '%s\n' "$list_out" |
+                grep -v '^solo:' |
+                sed -n 's/^\([a-z_][a-z_0-9]*\): .*/\1/p'); do
+        units="$units $cat:$g"
+      done
     done
-    if [ -n "$core_groups" ]; then
-      python3 tests/tools/fold_groups.py core --only "$core_groups" \
-        --timeout "${PER_TEST_SECS:-720}" || rc_all=1
+    all_units="$units $files"
+    if [ -n "${CORE_SHARD:-}" ]; then
+      all_units=$(python3 tests/tools/shard_units.py "$CORE_SHARD" $all_units) \
+        || return 2
     fi
-    if [ -n "$config_pid" ]; then
-      wait "$config_pid" || rc_all=1
-      cat "$CFGLOG"
-    fi
-    if [ -n "$files" ]; then
-      # Word-splitting is intentional: test paths contain no spaces.
-      # Shard-owned files arrive longest first, so the pool's workers all
-      # start on the heavy ones.
-      python3 tests/tools/parallel_files.py \
-        --timeout "${PER_TEST_SECS:-720}" $files || rc_all=1
+    if [ -n "$all_units" ]; then
+      # Word-splitting is intentional: unit names and test paths contain no spaces.
+      python3 tests/tools/run_core_units.py \
+        --timeout "${PER_TEST_SECS:-720}" $all_units || rc_all=1
     fi
     if [ "$tty_skip" = 0 ] && [ -n "$(ls tests/tty/t*.nim 2>/dev/null)" ]; then
       # The four stress tests (tests/tools/tty_soak.txt) ride along like
@@ -289,7 +244,7 @@ print_failures() {
     /^\[[0-9]+\/[0-9]+\] FAIL / { inpar = 1 }
     /^\[[0-9]+\/[0-9]+\] PASS / { inpar = 0 }
     /^(PASS|FAIL): fold_/    { inpar = ($1 == "FAIL:") }
-    /^fold_groups: /         { inpar = 0 }
+    /^(fold_groups|run_core_units): / { inpar = 0 }
     inpar                       { print; next }
     /^diff --git .*diffStrings_/ { indiff = 1 }
     indiff                     { print; if ($0 == "" && NR > 1) indiff = 0; next }

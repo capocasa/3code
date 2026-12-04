@@ -413,45 +413,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Four core and five tty shards, as linux-amd64.yml. Three core
-        # shards ran 4:08-4:51 on this 3-core runner and core-2 crossed
-        # the line at 5:52 in run 47016028823; four keep the core jobs
-        # at 2:29-3:13. The cost is a ninth job: when GitHub hands this
-        # repo only one or two macOS runners, a job queued past its
-        # 15-minute acquisition limit is killed (six of nine were, in run
-        # 46914364946); with the four-plus runners granted in every run
-        # since, nine start within the window.
+        # One unified parallel `core` job + three balanced `tty` shards (4
+        # test jobs, 5 total macOS jobs on main with `build`). Keeping total
+        # macOS concurrency at <=5 fits inside GitHub's macOS runner cap in a
+        # single wave instead of queuing into 3 waves (15+ minutes and 15m
+        # acquisition cancellations).
         include:
-          - suite: core-1
+          - suite: core
             tty_shard: none
-            core_shard: 1/4
-            cap: 1200
-          - suite: core-2
-            tty_shard: none
-            core_shard: 2/4
-            cap: 1200
-          - suite: core-3
-            tty_shard: none
-            core_shard: 3/4
-            cap: 1200
-          - suite: core-4
-            tty_shard: none
-            core_shard: 4/4
+            core_shard: ""
             cap: 1200
           - suite: tty-1
-            tty_shard: 1/5
+            tty_shard: 1/3
             cap: 900
           - suite: tty-2
-            tty_shard: 2/5
+            tty_shard: 2/3
             cap: 900
           - suite: tty-3
-            tty_shard: 3/5
-            cap: 900
-          - suite: tty-4
-            tty_shard: 4/5
-            cap: 900
-          - suite: tty-5
-            tty_shard: 5/5
+            tty_shard: 3/3
             cap: 900
     name: test (${{ matrix.suite }})
     env:
@@ -542,12 +521,38 @@ jobs:
           } > nimble.paths
           cat nimble.paths
 
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Enable ccache for test builds
+        run: |
+          if ! command -v ccache >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install ccache
+          fi
+          mkdir -p "$HOME/ccache-bin"
+          ln -sf "$(command -v ccache)" "$HOME/ccache-bin/clang"
+          ln -sf "$(command -v ccache)" "$HOME/ccache-bin/clang++"
+          ln -sf "$(command -v ccache)" "$HOME/ccache-bin/cc"
+          echo "$HOME/ccache-bin" >> "$GITHUB_PATH"
+          {
+            echo "CCACHE_DIR=$HOME/.ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_NOHASHDIR=1"
+            echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro"
+            echo "CCACHE_MAXSIZE=400M"
+          } >> "$GITHUB_ENV"
+          ccache -z
+
       - name: Restore tty stub binaries cache
-        # The two stub 3code variants every tty shard compiles (default and
-        # fastStubRetries; the names carry Nim's hash of the defines) are
-        # 36-63s of each shard's compile phase, rebuilt from identical
-        # sources whenever a push touches only tests. Keyed on the sources
-        # they are built from.
+        # Stub 3code variants (default, fastStubRetries, release; names carry
+        # Nim's hash of the defines) are rebuilt from identical sources when a
+        # push touches only tests. Keyed on the sources they are built from.
         if: matrix.tty_shard != 'none'
         id: cache-stubs
         uses: actions/cache@v4
@@ -555,13 +560,17 @@ jobs:
           path: |
             build/3code_stub_660b33d9ec263e99
             build/3code_stub_601b442af4130ff3
-          key: tty-stubs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**', 'tests/testdata/stub/**', 'config.nims', 'nimble.lock') }}
+            build/3code_stub_dd0fdc66f6369b39
+          key: tty-stubs-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/**', 'tests/testdata/stub/**', 'config.nims', 'nimble.lock') }}
 
       - name: Keep restored stubs newer than the checkout
         # checkout dates every source file to now; parallel_tty.py and
         # build_binary.sh decide "up to date" by mtime.
         if: matrix.tty_shard != 'none' && steps.cache-stubs.outputs.cache-hit == 'true'
-        run: touch build/3code_stub_660b33d9ec263e99 build/3code_stub_601b442af4130ff3
+        run: |
+          for f in build/3code_stub_660b33d9ec263e99 build/3code_stub_601b442af4130ff3 build/3code_stub_dd0fdc66f6369b39; do
+            [ -f "$f" ] && touch "$f"
+          done
 
       - name: Run tests
         # OPENSSL_STATIC + build/test-nimflags make the test-built 3code
@@ -583,12 +592,16 @@ jobs:
         # 5-min attribution window above the 1200s core watchdog.
         timeout-minutes: 25
 
+      - name: ccache stats
+        if: always()
+        run: ccache -s || true
+
   # Deploy only once build AND all test shards are green, matching linux-*.yml.
       - name: Verify sandbox matrix (seatbelt + wall proxy)
         # The build job's check, on the binary ci_tests.sh built for this
         # shard (same sources and sandbox code; the release build is
         # checked on main and tags).
-        if: matrix.suite == 'core-1' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch'
+        if: matrix.suite == 'core' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch'
         # End-to-end enforcement check of the shipped binary, mirroring
         # the manual stefani VM verification: the wall proxy fences
         # egress behind an allowlist, the box subprocess applies the

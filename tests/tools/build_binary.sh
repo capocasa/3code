@@ -77,7 +77,23 @@ trap 'stop 130' INT
 trap 'stop 143' TERM
 # Keep the staging name stable: Nim's link cache includes its output path.
 # The published inode is never linked into or truncated by the compiler.
-nim c "$@" "--nimcache:$out.nimcache" "--out:$staged" "$source" &
+# When building a repo stub/binary under build/, run nim from its own
+# nimcache directory so Windows linker response files
+# (`threecode_linkerArgs.txt`) never collide across parallel builds.
+src_abs=$source
+case $src_abs in
+  /*|[A-Za-z]:/*) ;;
+  *) src_abs="$PWD/$src_abs" ;;
+esac
+case $out in
+  "$root"/build/*)
+    mkdir -p "$out.nimcache"
+    (cd "$out.nimcache" && exec nim c "$@" "--nimcache:$out.nimcache" "--out:$staged" "$src_abs") &
+    ;;
+  *)
+    nim c "$@" "--nimcache:$out.nimcache" "--out:$staged" "$source" &
+    ;;
+esac
 compiler=$!
 wait "$compiler"
 compiler=''

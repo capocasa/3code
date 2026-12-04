@@ -100,35 +100,40 @@ def variants_of(path):
 
 
 def variant_secs(kind):
-    # The release stub is the long pole of a shard's compile phase on the
-    # 4-core runner (78s against ~36s for the others).
-    return 78.0 if kind == "release" else 36.0
+    # Effective wall-time weight of an extra stub variant when compiled in
+    # parallel with ccache enabled (keeps shard run times balanced instead of
+    # over-penalizing the shard that owns the release/real/quiet stubs).
+    return 20.0 if kind == "release" else 10.0
 
 
 def shard_of(paths, index, count):
     """Subset `index` (1-based) of `count` duration-balanced subsets.
 
-    Longest-processing-time: walk the tests from slowest to fastest and
-    append each to the shard with the least load so far. Deterministic, so
-    the same selection always splits the same way.
-
-    A shard's load is its run time plus its compile phase: every test
-    binary is a share of the compile pool, and the first test of a shard
-    that needs a stub variant pays that variant's whole build. Run time
-    alone split 55 tests into three equal 246s shards whose jobs ran
-    4:35, 4:43 and 5:50: the slow one carried four stub variants.
+    Longest-processing-time: walk the tests from slowest to fastest (counting
+    rare/expensive stub variants like `-d:release` or `real`/`quiet` up front
+    so a short test that drags an 80s stub compile is placed early instead of
+    stacking onto the heaviest shard) and append each to the shard whose
+    resulting total load (existing load + incremental stub compile + test
+    compile + run time) is smallest.
     """
     times = read_times(TIMES_LIST)
     loads = [0.0] * count
     shards = [[] for _ in range(count)]
     built = [set() for _ in range(count)]
     secs = lambda p: times.get(os.path.basename(p)[:-4], UNKNOWN_SECS)
-    for path in sorted(paths, key=lambda p: (-secs(p), p)):
-        i = min(range(count), key=lambda k: (loads[k], k))
-        compile_secs = COMPILE_TEST_SECS
-        for kind in variants_of(path) - built[i]:
-            built[i].add(kind)
-            compile_secs += variant_secs(kind)
+    rare_cost = lambda p: sum(
+        variant_secs(v) for v in variants_of(p)
+        if v not in ("default", "fastStubRetries")
+    )
+    for path in sorted(paths, key=lambda p: (-(secs(p) + rare_cost(p)), p)):
+        vset = variants_of(path)
+        def inc_compile(k):
+            return COMPILE_TEST_SECS + sum(
+                variant_secs(kind) for kind in (vset - built[k])
+            )
+        i = min(range(count), key=lambda k: (loads[k] + inc_compile(k), k))
+        compile_secs = inc_compile(i)
+        built[i] |= vset
         loads[i] += secs(path) + compile_secs
         shards[i].append(path)
     return sorted(shards[index - 1])
@@ -373,6 +378,8 @@ def main():
             binary += ".exe"
         if source_newer_than(binary, path, "src", "tests/tty_expect.nim",
                              "tests/stub_helpers.nim", "tests/ask_catalogue.nim",
+                             "tests/ask_matrix_runner.nim",
+                             "tests/spinner_stress_helpers.nim",
                              "tests/testdata/stub"):
             jobs.append(("test", stem,
                          ["nim", "c"] + NIMFLAGS +
@@ -397,17 +404,10 @@ def main():
         # recovery patterns in ci_tests.sh then find nothing.
         print(tail(log, n=100000), flush=True)
 
-    # Every stub variant compiles src/threecode.nim, and the Windows
-    # linker reads its arguments from one per-project file in the project
-    # dir (threecode_linkerArgs.txt), deleted after use: two stub links at
-    # once race on it ("cannot find @threecode_linkerArgs.txt"). There the
-    # stubs go one at a time, ahead of the test pool.
-    serial = [j for j in jobs if j[0] == "stub"] if os.name == "nt" else []
-    jobs = [j for j in jobs if j not in serial]
+    # build_binary.sh isolates each stub's cwd into its own nimcache dir, so
+    # Windows linker response files (`threecode_linkerArgs.txt`) never collide
+    # and all stub + test builds can share the worker pool.
     done = 0
-    for job in serial:
-        done += 1
-        report(done, *compile_one(job))
     if jobs:
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             futures = [pool.submit(compile_one, j) for j in jobs]
