@@ -2,6 +2,26 @@ Changelog
 
 Unreleased
 
+- **macOS sandbox denials are read live, not scanned for afterwards.**
+  The seatbelt backend used to sweep the unified log with `log show`
+  after a command that looked denied, which on a loaded machine
+  regularly blew past its 2s budget and reported nothing exactly when
+  the ask gate needed the kernel's word. A `/usr/bin/log stream`
+  reader now stays attached for the session, so a kernel
+  `Sandbox: ... deny(...)` line is there milliseconds after the
+  command that caused it. Three parsing gaps it exposed are closed:
+  coalesced `N duplicate report(s)` summaries are skipped (the first
+  occurrence was already logged, so they can only contaminate a later
+  command), Seatbelt's canonical `/private/{tmp,var,etc}` spellings
+  match the `/tmp`, `/var`, `/etc` the command itself printed, and
+  `process-exec*`, `file-write-unlink` and paths with spaces parse
+  into the right read/write/exec op. The reader is spawned with
+  `POSIX_SPAWN_CLOEXEC_DEFAULT` and stops with the session: it inherits
+  none of the process's descriptors, so an embedder's stdout pipe,
+  sockets and session locks are not held open behind its back.
+  (`src/threecode/streamexec.nim`, `src/threecode/sandbox.nim`,
+  `src/threecode.nim`)
+
 - **sference is a known-good provider.** `3code provider add sference
   --key sk_...` resolves the EU-hosted (AWS eu-central-1) gateway from
   the catalog at `https://api.sference.com/v1` and curates the four
