@@ -943,6 +943,11 @@ suite "sandbox ask prompt":
 
     check waitScreenGone(tty, ":a or Ctrl-1")
     check ":a or Ctrl-1" notin tty.screenText()
+    # The echo (`❯ :a`) commits on the input thread, which clears the card
+    # before the controller thread wakes from `waitAskKey`'s 20ms poll to
+    # write the policy, commit the receipt, and paint the resolution line.
+    # Wait for the resolution line before inspecting the receipt's spacing.
+    tty.expectInHistory "allowed ./vault - retrying", 10_000
     check "allowed ./vault - retrying" in tty.screenText()
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
