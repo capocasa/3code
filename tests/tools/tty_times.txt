@@ -8,8 +8,8 @@
 # from the [run i/n] lines of a full run when the suite changes shape.
 test_429_typing_during_backoff 6.7
 test_ask_answer_no_preload 16.9
-test_ask_matrix 71.2
-test_ask_matrix_tools 22.4
+test_ask_matrix 79.0
+test_ask_matrix_tools 29.0
 test_broken_stdout_exit 0.7
 test_btw_async 5.0
 test_clear_follow_prompt 2.9
@@ -31,7 +31,7 @@ test_goal_resume_prompt 0.9
 test_gui_join_freeze 11.0
 test_gui_live_basic 66.3
 test_internal_error_survives 1.4
-test_interrupt_network_connect 84.6
+test_interrupt_network_connect 54.0
 test_interrupt_prestream_freeze 2.9
 test_isearch_recall 3.3
 test_no_config_bootstrap 1.5
@@ -53,16 +53,16 @@ test_resume_position 4.0
 test_resume_replay_bytes 3.5
 test_retry_exhaustion 9.2
 test_retry_fixes 8.3
-test_sandbox_ask_prompt 22.6
+test_sandbox_ask_prompt 38.0
 test_scenario_selector 0.0
 test_selection 8.3
 test_settings_midturn 2.7
 test_shell_and_editor 12.2
 test_slurp_resize_reasoning 3.2
-test_spinner_cancel_stress 80.0
-test_spinner_race_stress 74.6
-test_spinner_reset_stress 52.0
-test_spinner_viewport_stress 45.0
+test_spinner_cancel_stress 75.0
+test_spinner_race_stress 71.0
+test_spinner_reset_stress 29.0
+test_spinner_viewport_stress 43.0
 test_startup_history_leak 0.6
 test_submit_race_real_stream 30
 test_suspend_kitty 18.6

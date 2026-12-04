@@ -413,27 +413,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One unified parallel `core` job + four balanced `tty` shards (5
-        # test jobs on branches, 6 total macOS jobs on main with `build`).
-        # Fits GitHub's 5-runner macOS cap in 1 wave on branches, and on main
-        # `build` (1m33s) frees a slot early enough for the 6th job to finish
-        # under 5m.
+        # One unified parallel `core` job + two balanced `tty` shards (with
+        # parallel_tty --run-jobs 2 on the 3-core runner). Keeping OSX at 3
+        # test jobs (4 total macOS jobs on main with `build`) fits MacCloud's
+        # concurrent runner pool in a single wave instead of paying a 5-9m
+        # second-wave queue wait.
         include:
           - suite: core
             tty_shard: none
             core_shard: ""
             cap: 1200
           - suite: tty-1
-            tty_shard: 1/4
+            tty_shard: 1/2
             cap: 900
           - suite: tty-2
-            tty_shard: 2/4
-            cap: 900
-          - suite: tty-3
-            tty_shard: 3/4
-            cap: 900
-          - suite: tty-4
-            tty_shard: 4/4
+            tty_shard: 2/2
             cap: 900
     name: test (${{ matrix.suite }})
     env:

@@ -49,7 +49,9 @@ def read_times(path):
 def default_jobs():
     cpus = os.cpu_count() or 2
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        return max(1, cpus)
+        # Non-tty folds are mostly I/O/subprocess-bound once ccache is warm,
+        # so 4 workers keeps 3-core macOS runners saturated without thrashing.
+        return max(4, cpus)
     return max(1, cpus - 1)
 
 

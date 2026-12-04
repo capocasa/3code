@@ -1,24 +1,24 @@
-# Wall seconds per non-tty unit (compile + run) for longest-processing-time
-# ordering in run_core_units.py and shard_units.py. A missing unit costs
-# balance, never a run.
-api:api 90
-tests/api/test_library.nim 88
-stream:plain 75
-core:cli 66
-config 60
-core:sandbox 56
-tests/api/test_vision_screenshot.nim 56
-core:agent 45
-stream:httpstub 45
-tests/stream/test_streaming_sse.nim 37
-api:pure 35
-tests/api/test_vision_read.nim 34
-tests/api/test_plugin_agent.nim 32
-core:session 31
-core:ui 29
-tests/api/test_plugins_turn.nim 28
-tests/stream/test_netthread_blocks.nim 24
-core:util 21
-shell:all 15
+# Wall seconds per non-tty unit (compile + run, warm ccache on CI) for
+# longest-processing-time ordering in run_core_units.py and shard_units.py.
+# A missing unit costs balance, never a run.
+core:cli 82
+api:api 80
+core:agent 71
+tests/api/test_library.nim 52
+core:ui 51
+stream:plain 49
+config 44
+core:session 37
+tests/api/test_plugin_agent.nim 33
+stream:httpstub 32
+tests/stream/test_streaming_sse.nim 32
+core:sandbox 26
+tests/api/test_vision_read.nim 26
+tests/api/test_vision_screenshot.nim 24
+tests/stream/test_netthread_blocks.nim 16
+tests/api/test_plugins_turn.nim 16
+api:pure 13
+tests/core/test_build_provenance.nim 13
 tests/install/test_install_verify.nim 13
-tests/core/test_build_provenance.nim 9
+shell:all 11
+core:util 10
