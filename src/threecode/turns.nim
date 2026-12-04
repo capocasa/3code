@@ -596,12 +596,13 @@ proc askGateDecide(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retryNoun: string): tuple[fired: bool, granted: bool, marker: string] =
   ## The interactive half of the sandbox ask gate: render the key card
-  ## (Ctrl-1 `:a` allow the path, Ctrl-2 `:f` allow its directory,
-  ## Ctrl-4 `:d` deny), count the deadline down on the deny row, and wait
-  ## for the answer - a submitted `:a`/`:f`/`:d` or a Ctrl-1/2/4 press
-  ## posted straight to the gate, or the timeout, which denies too. Allow persists an allow rule via
-  ## sandbox.grantAskAllow; deny (explicit or timeout) persists an
-  ## explicit deny rule via sandbox.grantAskDeny; both flip an ask rule
+  ## (`:a` or Ctrl-1 to allow the path, `:f` or Ctrl-2 to allow its
+  ## directory, `:d` or Ctrl-4 to deny), count the deadline down on the
+  ## deny row, and wait for the answer - a submitted `:a`/`:f`/`:d` or a
+  ## Ctrl-1/2/4 press posted straight to the gate, or the timeout, which
+  ## denies too. Allow persists an allow rule via sandbox.grantAskAllow;
+  ## deny (explicit or timeout) persists an explicit deny rule via
+  ## sandbox.grantAskDeny; both flip an ask rule
   ## that names the target exactly in place. No retry runs here:
   ## callers that have something to rerun use runAskGate, callers that
   ## ask pre-emptively (apply_patch) run their single action after all
@@ -627,11 +628,11 @@ proc askGateDecide(deniedPath: string; cmd: string;
     renderLine("")
   let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
-    "Ctrl-4  :d      deny " & shown & "  (auto-deny in " & $remainS & "s)"
+    ":d or Ctrl-4 to deny " & shown & "  (auto-deny in " & $remainS & "s)"
   renderLine("")
-  renderLine("Ctrl-1  :a      allow " & shown)
+  renderLine(":a or Ctrl-1 to allow " & shown)
   if dirShown != shown:
-    renderLine("Ctrl-2  :f      allow " & dirShown)
+    renderLine(":f or Ctrl-2 to allow " & dirShown)
   renderLine(askLine(askTimeoutMs() div 1000))
   if armed and onAskNotification != nil:
     onAskNotification(shown)
