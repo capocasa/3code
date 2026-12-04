@@ -348,7 +348,7 @@ jobs:
         if: matrix.tty_shard != 'none' && steps.cache-stubs.outputs.cache-hit == 'true'
         run: |
           for f in build/3code_stub_660b33d9ec263e99 build/3code_stub_601b442af4130ff3 build/3code_stub_dd0fdc66f6369b39; do
-            [ -f "$f" ] && touch "$f"
+            if [ -f "$f" ]; then touch "$f"; fi
           done
 
       - name: Run tests

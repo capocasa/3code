@@ -346,6 +346,7 @@ jobs:
             echo "CCACHE_DIR=$(cygpath -m "$HOME/.ccache")"
             echo "CCACHE_BASEDIR=$(cygpath -m "$PWD")"
             echo "CCACHE_NOHASHDIR=1"
+            echo "CCACHE_COMPILERCHECK=content"
             echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro"
             echo "CCACHE_MAXSIZE=400M"
           } >> "$GITHUB_ENV"
@@ -365,7 +366,7 @@ jobs:
         if: steps.cache-stubs.outputs.cache-hit == 'true'
         run: |
           for f in build/3code_stub_660b33d9ec263e99.exe build/3code_stub_601b442af4130ff3.exe; do
-            [ -f "$f" ] && touch "$f"
+            if [ -f "$f" ]; then touch "$f"; fi
           done
 
       - name: Run tests
