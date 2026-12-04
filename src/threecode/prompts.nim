@@ -4106,10 +4106,11 @@ commands:
   :sandbox readonly P  add a read-only rule (readonly P)
   :sandbox deny T     add a deny rule (deny T)
   :sandbox ask P      deny P, but a sandboxed command blocked on P
-                      raises the timed ask card (see input): :a allows
-                      the path and retries, :f allows its directory,
-                      :d or the countdown denies it; either answer
-                      persists as a rule
+                      raises the timed ask card (see input): :a or
+                      Ctrl-1 allows the path and retries, :f or Ctrl-2
+                      allows its directory, :d or Ctrl-4 (or the
+                      countdown) denies it; any answer persists as a
+                      rule
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on quit
@@ -4144,12 +4145,12 @@ input:
                 on an empty prompt pulls the last queued line back into
                 the editor
   ask answer    a sandbox ask shows the sandbox icon card
-                with a live countdown: Ctrl-1 / :a allows the path and
-                retries, Ctrl-2 / :f allows its directory, Ctrl-4 / :d
-                or the elapsed countdown denies it (every answer
-                persists as a sandbox rule); other typing reaches the
-                editor as usual
-  quick answer  while an ask waits the ctrl keys answer the card
+                with a live countdown: :a or Ctrl-1 allows the path and
+                retries, :f or Ctrl-2 allows its directory, :d or
+                Ctrl-4 denies it (as does the elapsed countdown; every
+                answer persists as a sandbox rule); other typing
+                reaches the editor as usual
+  quick answer  while an ask waits the Ctrl-1/2/4 keys answer the card
                 directly - no command is typed or echoed (rebindable in
                 [shortcuts]; kitty-protocol terminals; elsewhere the
                 press is a no-op and the typed commands remain)

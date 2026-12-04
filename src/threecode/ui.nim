@@ -635,7 +635,7 @@ proc runOauthLogin(
   ## (tokens stored via `saveTokens`). Raises InputCancelled on
   ## failure/cancel.
   hintLn signInHint, resetStyle
-  hintLn "  waiting for browser callback (ctrl+c / esc to cancel)", resetStyle
+  hintLn "  waiting for browser callback (Ctrl-C or Esc to cancel)", resetStyle
   # `login` rides into the worker through the arg record: a thread proc
   # cannot capture the enclosing proc's params.
   type OauthWorkerArg = object
@@ -1130,7 +1130,7 @@ proc promptModelsSelection(editor: var minline.LineEditor, name, url,
 
 proc promptEditProvider*(editor: var minline.LineEditor,
                         existing: ProviderRec): ProviderRec =
-  hintLn &"  editing '{existing.name}' (enter to keep; ctrl+c/esc clears line, empty line aborts)",
+  hintLn &"  editing '{existing.name}' (enter to keep; Ctrl-C or Esc clears line, empty line aborts)",
     resetStyle
   while true:
     let newName = readOptional(editor,
@@ -1190,7 +1190,7 @@ proc persistCurrent() =
 
 proc bootstrapProvider*(editor: var minline.LineEditor): Profile =
   stdout.styledWriteLine fgMagenta,
-    "no provider configured, let's add one. (ctrl+c to abort; esc clears line)",
+    "no provider configured, let's add one. (Ctrl-C to abort; Esc clears line)",
     resetStyle
   let prov = try: promptNewProvider(editor)
              except minline.InputCancelled:
@@ -2051,7 +2051,7 @@ proc cmdComputer(arg: string, prof: Profile, session: Session): string =
   # turn (runTurns owns that), so the conversation stays the single place
   # the model learns about `shot` from.
   hintLnS("computer use: on — the screenshot tool is offered from the " &
-    "next turn and a short activation note enters the chat. Esc/Ctrl-C " &
+    "next turn and a short activation note enters the chat. Ctrl-C or Esc " &
     "stays the panic button.")
 
 proc abbrevHome(p: string): string =
@@ -3277,7 +3277,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           # what the capped viewport holds and follow the rest live.
           let (fidx, fok, fnote) = startFollowRunning()
           if fok:
-            resp &"following T{fidx} live · :unshow or ctrl+8 to stop"
+            resp &"following T{fidx} live · :unshow or Ctrl-8 to stop"
           elif n > 0 and n <= session.toolLog.len:
             body.add showToolS($n, session.toolLog)  # finished meanwhile
           else:
