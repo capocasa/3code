@@ -2,6 +2,21 @@ Changelog
 
 Unreleased
 
+- **sference is a known-good provider.** `3code provider add sference
+  --key sk_...` resolves the EU-hosted (AWS eu-central-1) gateway from
+  the catalog at `https://api.sference.com/v1` and curates the four
+  open-weight chat models it serves: `zai-org/GLM-5.3`,
+  `zai-org/GLM-5.3-Flash`, `deepseek-ai/DeepSeek-V4.1-Flash-1017` and
+  `deepseek-ai/DeepSeek-V4-Flash-0731`, all 1M context. Rows pin the
+  exact catalog ids (the aliases `zai-org/GLM-5.2` and the undated
+  DeepSeek V4/V4.1 flashes carry retirement dates), take the generic
+  hosted-stack `reasoning_effort` knob the GLM 5.3 family requires, and
+  leave think-back off: this endpoint's replayed-reasoning behavior is
+  unverified. `/v1/models` is public and authoritative, but sference
+  keys are plain `sk_...`, so the wizard cannot infer the provider from
+  the key — add it by name. (`src/threecode/config.nim`,
+  `src/threecode/prompts.nim`, `docs/manual.md`)
+
 - **A long output line is shortened on screen, not wrapped row for
   row.** A single base64/blob/minified-JSON line used to wrap into
   dozens of rows in the live shell viewport and in the committed
