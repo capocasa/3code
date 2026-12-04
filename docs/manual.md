@@ -532,8 +532,8 @@ The daily keys:
 | Up / Down | history |
 | Ctrl+Arrow | move by word |
 | Ctrl+R / Ctrl+S | search history as you type |
-| Ctrl+9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; needs a kitty-protocol terminal, see below) |
-| Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 is bound to the same command; kitty-protocol terminals) |
+| Ctrl+9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; needs a kitty-protocol terminal or the Windows console, see below) |
+| Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 is bound to the same command; kitty-protocol terminals and the Windows console) |
 | Alt+E | edit the input in $VISUAL/$EDITOR |
 | Ctrl+C or Esc | cancel the running request (a typed draft survives and returns prefilled); at the idle prompt clear the input, or cancel when it is empty |
 | Ctrl+D | exit |
@@ -656,21 +656,29 @@ The commands: `cancel`, `clear`, `quit-if-empty`, `home`, `end`, `left`,
 `history-begin`, `history-end`, `set-mark`, `exchange-point-and-mark`,
 `quoted-insert`, `char-search`, `char-search-backward`,
 `delete-horizontal-space`, `tab-insert`, `retry`, `expand-shell`,
-`vi-mode`.
+`readonly-allow`, `readonly-allow-dir`, `readonly-deny`, `vi-mode`.
 
 `retry` is the `:retry` command as a key: it queues the same empty
 submit Enter on an empty prompt produces, so a fresh request goes out
 on the conversation exactly as it stands (the half-typed draft is kept
 for the next prompt). It defaults to Ctrl+9, which a terminal reports
 distinctly only when it speaks the kitty keyboard protocol (kitty,
-ghostty, foot, WezTerm, recent xterm). Elsewhere the terminal folds
-Ctrl+digit into the digit itself and the press types a 9 — the `:retry`
-command remains the spelling that works everywhere. `expand-shell`
+ghostty, foot, WezTerm, recent xterm) or when it is the Windows console
+(3code translates its key records into the kitty reports). Elsewhere the
+terminal folds Ctrl+digit into the digit itself and the press types a 9 —
+the `:retry` command remains the spelling that works everywhere. `expand-shell`
 does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool
 streams it toggles the live viewport between its capped 8-line tail and
 an expanded tail a bit less than the terminal height; with a follow
 (`:show`) running it collapses the follow first. Inert when nothing is
 streaming.
+
+The sandbox ask card's answers have keys too: `allow` (Ctrl+1),
+`allow-dir` (Ctrl+2) and `deny` (Ctrl+4), plus `readonly-allow`
+(Ctrl+Shift+1), `readonly-allow-dir` (Ctrl+Shift+2) and
+`readonly-deny` (Ctrl+Shift+4) for the read-only row. Same
+kitty-protocol caveat as Ctrl+9: elsewhere the typed `:a`/`:f`/`:d`
+and `:ra`/`:rf`/`:rd` commands are the spellings that work.
 
 Keys joined by `>` form a chord: pressed in sequence, they run the
 command once. The default `edit-in-editor` binding is exactly that:
@@ -694,7 +702,9 @@ Key names look like `CtrlC`, `AltF`, `CmdE`, `ShiftTab`, `Home`, `End`,
 terminals with the kitty keyboard protocol. Modified navigation keys take
 a prefix: `ShiftLeft`, `ShiftHome`,
 `CtrlLeft`, `CtrlRight`, `CtrlDelete`, `CtrlShiftLeft`, `CtrlShiftEnd`,
-and so on across the arrows, Home, End, and Delete. Names are
+and so on across the arrows, Home, End, and Delete. Control + Shift +
+digit has no navigation equivalent and is written `CtrlShift1` through
+`CtrlShift9` (kitty protocol, like `Ctrl1`). Names are
 case-insensitive (`ctrlc` is `CtrlC`). `Double` requires two quick
 presses, as in `DoubleESC` or `DoubleCtrlC`.
 
@@ -1578,21 +1588,25 @@ fails on an ask-protected path,
 or a `read`/`write`/`patch`/`apply_patch` call targets one, 3code puts one
 question on screen:
 
-    ? cat ~/vault/notes/x.md
+    ▤ cat ~/vault/notes/x.md
 
-      allow read access to ~/vault/notes/x.md?
-      (a) allow
-      (f) allow the entire folder
-      (d) deny in 60s
+      :a or Ctrl-1 to allow ~/vault/notes/x.md
+      :f or Ctrl-2 to allow ~/vault/notes
+      :ra or Shift-Ctrl-1 to allow read-only ~/vault/notes/x.md
+      :rf or Shift-Ctrl-2 to allow read-only ~/vault/notes
+      :d or :rd or Ctrl-4 or Shift-Ctrl-4 to deny ~/vault/notes/x.md  (auto-deny in 60s)
 
-One key answers it: `a` allows the denied path itself, `f` the whole
-folder around it (the grant is written into the active policy file, so
-it sticks for the session and beyond), `d` keeps the denial. No answer
+Type the command (`:a`, `:f`, `:d`) or press the key where the terminal
+reports it (the kitty keyboard protocol): `a` allows the denied path
+itself, `f` the whole folder around it, `ra`/`rf` write the same two
+scopes as `readonly` rules (a read passes, the write that asked stays
+denied), and `d`/`rd` keep the denial. The grant is written into the
+active policy file, so it sticks for the session and beyond. No answer
 within 60 seconds counts as `d`, and the failed call is never retried
 without an explicit grant. When the `ask` rule names the granted target
-exactly (the path for `a`, the folder for `f`), the rule itself flips to
-`allow` in its existing line; anything broader keeps its meaning and the
-allow is appended after every existing rule. The file tools ask before running (the target path is
+exactly (the path for `a`, the folder for `f`), the rule itself flips in
+its existing line; anything broader keeps its meaning and the grant is
+appended after every existing rule. The file tools ask before running (the target path is
 known exactly, so there is no failed call first); bash asks after the
 denial, because the blocked path only surfaces in the command's error
 output. Either way the model sees the decision recorded in the tool

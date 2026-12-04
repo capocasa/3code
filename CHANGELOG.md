@@ -14,6 +14,33 @@ Unreleased
   dump to a temp file keep dumping). (`src/threecode/util.nim`,
   `src/threecode/toolstream.nim`, `src/threecode/display.nim`)
 
+- **The sandbox ask card answers read-only too.** Beyond `:a`/`:f`/`:d`
+  (Ctrl-1/2/4), the card offers `:ra`/`:rf` (Shift-Ctrl-1/2): the same
+  path and directory scopes written as `readonly` rules, so a read the
+  command needed passes while the write that raised the ask stays
+  denied (a directory ask root widens the grant exactly like the allow
+  answer). `:rd` (Shift-Ctrl-4) is the read-only row's deny spelling,
+  the same rule as `:d`. Every spelling also works at the prompt with
+  `@d` or an explicit path. (`src/threecode/turns.nim`,
+  `src/threecode/ui.nim`, `src/threecode/sandbox.nim`,
+  `src/threecode/fatprompt/runtime.nim`, `src/threecode/readline.nim`,
+  `src/threecode/minline.nim`, `src/threecode/prompts.nim`,
+  `docs/reference.md`)
+
+- **Ctrl+digit works on Windows consoles.** Windows reports Ctrl+1/2/4
+  (the sandbox ask answers), Ctrl+9 (`retry`) and Ctrl+8
+  (`expand-shell`) as key records with no character of their own, so the
+  press was dropped - and Ctrl+3, which the console folds into ESC,
+  canceled the prompt instead. The console record translation now
+  reports them the way a kitty-protocol terminal does
+  (`CSI <codepoint>;<mods>u`), whatever character the host attaches to
+  the record, so the ctrl+digit bindings work in Windows Terminal,
+  PowerShell-hosted and plain conhost sessions alike. The translation
+  moved out of the platform guard, so it is pinned by unit and
+  editor-level tests on every host instead of only on Windows.
+  (`src/threecode/minline.nim`, `src/threecode/readline.nim`,
+  `tests/core/test_windows_keys.nim`)
+
 - **An answered ask card clears the screen at once.** The card's rows
   waited for the tool item to fold at turn end, so a retry that raised
   the next question within a frame painted the new card under the one

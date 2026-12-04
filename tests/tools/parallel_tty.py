@@ -298,6 +298,16 @@ def failure_excerpt(path, tail_n=40, before=25):
 
 
 def main():
+    # Test logs carry the editor's own glyphs ("\u276f", "\u25a4"). On
+    # Windows the console/locale encoding is cp1252 even when stdout is a
+    # redirected file, so a single glyph in a failure excerpt raised
+    # UnicodeEncodeError and killed the shard before the retry - the real
+    # failure never reached the log. Escape what cannot be encoded
+    # instead of dying: the excerpt keeps its ASCII and names the glyph
+    # by codepoint.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     ap = argparse.ArgumentParser()
     ap.add_argument("-j", "--jobs", type=int, default=default_jobs())
     ap.add_argument("--run-jobs", type=int, default=default_run_jobs(),
