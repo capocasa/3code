@@ -927,9 +927,10 @@ suite "sandbox ask prompt":
     tty.answerAsk ":a"
 
     check waitScreenGone(tty, ":a or Ctrl-1")
-    let screen = tty.screenText()
-    check ":a or Ctrl-1" notin screen
-    check "allowed ./vault - retrying" in screen
+    check ":a or Ctrl-1" notin tty.screenText()
+    # The resolution line rides the live viewport, which repaints on its
+    # own cadence, so wait for the row instead of sampling one frame.
+    tty.expectOnScreen "allowed ./vault - retrying", 30_000
     # The change receipt reaches the transcript on every host. Its row
     # spacing is asserted only where the screen mirrors the paint: the
     # ConPTY paint is unpaced (see `collapsedText`), and the rows the
