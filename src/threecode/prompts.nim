@@ -186,6 +186,23 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("relace", "z-ai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "z-ai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
 
+    # sference (api.sference.com/v1, EU-sovereign hosting in Europe/Berlin):
+    # an OpenAI-shaped chat surface over one catalog of open weights,
+    # with namespaced and case-sensitive `vendor/Model` ids. Rows pin the
+    # exact catalog id, never the aliases: `zai-org/GLM-5.2` resolves to
+    # GLM-5.3 weights and carries a retirement date, and the same goes
+    # for the DeepSeek V4 / V4.1 flash aliases. The 1M windows and vision
+    # marks come from the live public GET /v1/models capability flags
+    # (the dated -1017 snapshot is the one exception, noted by its row).
+    # Thinking is on by default on every model, so the generic
+    # hosted-stack `reasoning_effort` knobs apply (`none` turns it off;
+    # the GLM 5.3 family 400s on `none` and needs its default
+    # low/high/max effort).
+    # Reasoning think-back stays off (tbNone): whether this endpoint
+    # accepts `reasoning_content` replayed in history is unverified.
+    ("sference", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbNone, false, 1_000_000, false, false),
+    ("sference", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+
     # darkbloom (api.darkbloom.dev/v1): Eigen Labs' network of
     # people-owned Apple-silicon Macs serving MLX builds, hardware-
     # attested per request, behind one `sk-db-` key. GET /v1/models is
@@ -368,6 +385,14 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("relace", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     ("relace", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    # sference serves the same dated snapshots under the same ids; see
+    # the sference block in the glm section for the catalog notes. The
+    # -1017 builder snapshot stays unmarked even though sference's own
+    # /v1/models declares image_input for it: dated snapshots wait for a
+    # live image probe (see the vision notes in the manual), and
+    # `[params] vision = on` opts one in once probed.
+    ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbNone, false, 1_000_000, false, false),
+    ("sference", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbNone, false, 1_000_000, false, false),
 
     # gemini (Google first-party; bare model ids on the native
     # generativelanguage.googleapis.com/v1beta generateContent wire, with
