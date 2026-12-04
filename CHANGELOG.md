@@ -2,6 +2,20 @@ Changelog
 
 Unreleased
 
+- **Ctrl+digit works on Windows consoles.** Windows reports Ctrl+1/2/4
+  (the sandbox ask answers), Ctrl+9 (`retry`) and Ctrl+8
+  (`expand-shell`) as key records with no character of their own, so the
+  press was dropped - and Ctrl+3, which the console folds into ESC,
+  canceled the prompt instead. The console record translation now
+  reports them the way a kitty-protocol terminal does
+  (`CSI <codepoint>;<mods>u`), whatever character the host attaches to
+  the record, so the ctrl+digit bindings work in Windows Terminal,
+  PowerShell-hosted and plain conhost sessions alike. The translation
+  moved out of the platform guard, so it is pinned by unit and
+  editor-level tests on every host instead of only on Windows.
+  (`src/threecode/minline.nim`, `src/threecode/readline.nim`,
+  `tests/core/test_windows_keys.nim`)
+
 - **MiniMax-M4, Hy4 GA and the Qwen4 hostings are curated.** Each row
   was listed by the provider's live `/v1/models` at curation time.
   MiniMax-M4 is mandatory-thinking and graded: the ladder is

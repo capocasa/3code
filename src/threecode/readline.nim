@@ -90,21 +90,22 @@ const ReadlineShortcuts* = {
     "delete-horizontal-space": "",
     "tab-insert": "",
     # The browser hard-reload analogue: retry the in-flight request now.
-    # Kitty-protocol terminals report Ctrl+digit distinctly; legacy
-    # terminals fold it into the digit itself (typed as text) or the
-    # classic control bytes, so the press stays a harmless no-op there.
-    # The app installs the handler.
+    # Kitty-protocol terminals and the Windows console (whose key records
+    # 3code translates into the kitty reports) give Ctrl+digit a key of
+    # its own; legacy terminals fold it into the digit itself (typed as
+    # text) or the classic control bytes, so the press stays a harmless
+    # no-op there. The app installs the handler.
     "retry": "Ctrl9",
     # Expand/collapse the ongoing live shell viewport to a bit less than
-    # the terminal height. Same kitty-only story as Ctrl9; the app
+    # the terminal height. Same Ctrl+digit story as Ctrl9; the app
     # installs the handler.
     "expand-shell": "Ctrl5 Ctrl8",
     # Sandbox ask answers, armed only while an ask waits (the handlers
     # gate on the ask gate): fire the matching typed command. Distinct
-    # keys only on kitty-protocol terminals; legacy terminals fold
-    # Ctrl+digit into the digit itself, the classic control bytes, or
-    # on Windows consoles the Ctrl+letter byte, so the presses stay
-    # harmless no-ops there and the typed :allow/:deny remain.
+    # keys on kitty-protocol terminals and the Windows console; legacy
+    # terminals fold Ctrl+digit into the digit itself or the classic
+    # control bytes, so the presses stay harmless no-ops there and the
+    # typed :allow/:deny remain.
     "allow": "Ctrl1",
     "allow-dir": "Ctrl2",
     "deny": "Ctrl4"

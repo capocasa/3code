@@ -202,6 +202,176 @@ var inputInterceptHook*: proc(b: int): bool {.closure.}
 var pollStdinNowHook*: proc(): bool {.closure.}
   ## Override for tests; nil means use real pollStdinNow().
 
+# The Windows console delivers keys as INPUT_RECORDs (see the
+# `when defined(windows)` block below); the translation from one record
+# to the VT byte grammar every other platform's terminal sends is plain
+# arithmetic over a key's (virtual key, UTF-16 char, control-key state,
+# down/up) tuple. It lives outside the platform guard so it is compiled
+# and pinned by tests on every host; only the record unpacking is
+# Windows-only. Virtual-key codes for letters and digits equal ASCII.
+
+const
+  shiftPressed* = 0x0010'i32
+  leftAltPressed* = 0x0002'i32
+  rightAltPressed* = 0x0001'i32
+  leftCtrlPressed* = 0x0008'i32
+  rightCtrlPressed* = 0x0004'i32
+  vkHome = 0x24'i32
+  vkEnd = 0x23'i32
+  vkPrior = 0x21'i32
+  vkNext = 0x22'i32
+  vkLeft = 0x25'i32
+  vkUp = 0x26'i32
+  vkRight = 0x27'i32
+  vkDown = 0x28'i32
+  vkInsert = 0x2D'i32
+  vkDelete = 0x2E'i32
+  vkEscape = 0x1B'i32
+  vkDigit0 = 0x30'i32
+  vkDigit9 = 0x39'i32
+  vkA = 0x41'i32
+  vkZ = 0x5A'i32
+
+proc consoleModParam(mods: int32): int =
+  ## kitty CSI-u modifier parameter: 1 + shift(1) + alt(2) + ctrl(4).
+  1 + (if (mods and shiftPressed) != 0: 1 else: 0) +
+      (if (mods and (leftAltPressed or rightAltPressed)) != 0: 2 else: 0) +
+      (if (mods and (leftCtrlPressed or rightCtrlPressed)) != 0: 4 else: 0)
+
+proc csiSeq(body: string): seq[int] =
+  ## `ESC [ <body>` as the byte sequence the editor's decoder reads.
+  result = @[27, '['.ord]
+  for ch in body: result.add ch.ord
+
+proc navSeq(vk: int32; mods: int32): seq[int] =
+  ## CSI translation for a charless navigation key, matching the
+  ## KEYSEQS grammar: `CSI 1;<mod><dir>` / `CSI <n>;<mod>~`, with the
+  ## `;1` omitted when no modifier is held.
+  let m = consoleModParam(mods)
+  if vk == vkEscape: return @[27]
+  var body: string
+  case vk
+  of vkUp: body = "A"
+  of vkDown: body = "B"
+  of vkRight: body = "C"
+  of vkLeft: body = "D"
+  of vkHome: body = "H"
+  of vkEnd: body = "F"
+  of vkInsert: body = "2~"
+  of vkDelete: body = "3~"
+  of vkPrior: body = "5~"
+  of vkNext: body = "6~"
+  else: return @[]
+  if m > 1:
+    if body.len == 1:
+      body = "1;" & $m & body      # CSI 1;<mod><letter>
+    else:
+      body = body[0 ..< ^1] & ';' & $m & body[^1 .. ^1]  # CSI n;<mod>~
+  csiSeq(body)
+
+var lastCtlDown: int32 = -1
+  ## Char of the most recent control-char key-DOWN whose key-UP has
+  ## not been seen yet. conhost under VT input delivers control chars
+  ## in three shapes - paired down+up (Enter), down-only (a CSI's ESC
+  ## passed through as char records), up-only (Ctrl-C, whose down is
+  ## consumed by conhost's ctrl-C handling) - so a byte is emitted on
+  ## the DOWN, and on an UP only when no matching DOWN preceded it.
+
+var pendingHighSurrogate: int32 = 0
+  ## UTF-16 high surrogate (0xD800..0xDBFF) waiting for its low surrogate
+  ## (0xDC00..0xDFFF) from the next KEY_EVENT_RECORD so non-BMP characters
+  ## (emoji) decode to valid UTF-8 instead of unpaired surrogates.
+
+var lastSynthDownVk: int32 = -1
+  ## Virtual key of the last Ctrl+digit reported on its key-DOWN (see
+  ## `consoleKeyVtBytes`), whose key-UP must not report the folded
+  ## control char a second time.
+
+proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool): seq[int] =
+  ## One console key event translated to the VT byte grammar the editor
+  ## decodes. Printables ride their key-DOWN; control chars follow
+  ## `lastCtlDown`'s pairing rule; navigation keys become CSI sequences
+  ## with modifier params; Ctrl+digit chords become kitty-protocol
+  ## `CSI <codepoint> ; <mods> u` reports. Key-ups of printables,
+  ## modifier-only presses and non-key events carry no bytes.
+  # Windows AltGr sets rightAltPressed + leftCtrlPressed to type
+  # international printables (@, {, }, [, ], \, |, ~, €): never treat
+  # AltGr as an ESC-prefixed Alt chord, nor as a Ctrl chord.
+  let isAltGr = (mods and rightAltPressed) != 0 and
+                (mods and leftCtrlPressed) != 0
+  let hasAlt = (mods and (leftAltPressed or rightAltPressed)) != 0 and not isAltGr
+  let hasCtrl = (mods and (leftCtrlPressed or rightCtrlPressed)) != 0 and
+                not isAltGr
+  if down and hasCtrl and not hasAlt and vk >= vkDigit0 and vk <= vkDigit9:
+    # Ctrl+<digit> is a chord with no legacy encoding, so the console
+    # hands it over with whatever character it has - 0 for most of the
+    # row, the classic C0 fold (ESC for Ctrl+3) for the rest, and the
+    # unmodified digit on hosts that decode keys through Win32 input
+    # mode. Reporting the character would drop the press or, for Ctrl+3,
+    # cancel the line with its ESC, so report it the way a
+    # kitty-protocol terminal does instead: `CSI <codepoint> ; <mods> u`
+    # (the codepoint of '1' is 49). That is the spelling the ctrl+digit
+    # bindings (ask answers, retry, expand-shell) are written for, and
+    # Windows consoles never answer the kitty push themselves - this proc
+    # is the translation - so the terminal alone could not deliver them.
+    # The virtual key is the digit row on every layout, so this can never
+    # swallow a printable key: no keyboard layout puts text on Ctrl+digit.
+    lastSynthDownVk = vk
+    return csiSeq($vk & ";" & $consoleModParam(mods) & "u")
+  if ch != 0 and ch >= 32:
+    if not down: return @[]
+    # Pair UTF-16 surrogates across consecutive KEY_EVENT_RECORDs.
+    if ch >= 0xD800 and ch <= 0xDBFF:
+      pendingHighSurrogate = ch
+      return @[]
+    var codepoint = ch
+    if ch >= 0xDC00 and ch <= 0xDFFF:
+      if pendingHighSurrogate != 0:
+        codepoint = 0x10000 + ((pendingHighSurrogate - 0xD800) shl 10) + (ch - 0xDC00)
+        pendingHighSurrogate = 0
+      else:
+        return @[]  # stray unpaired low surrogate
+    else:
+      pendingHighSurrogate = 0
+    if hasAlt:
+      result = @[27]
+      if codepoint > 0x7F:
+        for b in toUTF8(Rune(codepoint)):
+          result.add b.ord
+      else:
+        result.add codepoint.int
+      return result
+    if codepoint > 0x7F:
+      result = @[]
+      for b in toUTF8(Rune(codepoint)):
+        result.add b.ord
+      return result
+    return @[codepoint.int]
+  if ch != 0 and ch < 32:
+    if down:
+      lastCtlDown = ch
+      lastSynthDownVk = -1
+      return @[ch.int]
+    if vk == lastSynthDownVk:
+      # Up of a synthesized Ctrl+digit whose up record still carries the
+      # folded control char (Ctrl+3 -> ESC): already reported on the down.
+      lastSynthDownVk = -1
+      return @[]
+    if ch == lastCtlDown:
+      lastCtlDown = -1              # this up closes its down: already sent
+      return @[]
+    return @[ch.int]                # up without a down (conhost quirk)
+  if ch == 0 and down:
+    # Charless Ctrl+<letter>: some conhost builds deliver the control
+    # code only as the virtual key with Ctrl held (no UnicodeChar).
+    # Reconstruct it; `lastCtlDown` keeps a later char-carrying up
+    # from doubling the byte.
+    if vk >= vkA and vk <= vkZ and hasCtrl and not hasAlt:
+      lastCtlDown = vk - vkA + 1
+      return @[(vk - vkA + 1).int]
+  if not down or ch != 0: return @[]  # never emit navSeq on key-up
+  navSeq(vk, mods)
+
 when defined(windows):
   import winlean
 
@@ -238,22 +408,6 @@ when defined(windows):
       ## bKeyDown@4, wRepeatCount@8, wVirtualKeyCode@10, UnicodeChar@14,
       ## dwControlKeyState@16. Same layout the color probe in util.nim
       ## parses; verified against 64-bit ABI padding.
-    shiftPressed = 0x0010'i32
-    leftAltPressed = 0x0002'i32
-    rightAltPressed = 0x0001'i32
-    leftCtrlPressed = 0x0008'i32
-    rightCtrlPressed = 0x0004'i32
-    vkHome = 0x24'i32
-    vkEnd = 0x23'i32
-    vkPrior = 0x21'i32
-    vkNext = 0x22'i32
-    vkLeft = 0x25'i32
-    vkUp = 0x26'i32
-    vkRight = 0x27'i32
-    vkDown = 0x28'i32
-    vkInsert = 0x2D'i32
-    vkDelete = 0x2E'i32
-    vkEscape = 0x1B'i32
 
   type ConsoleRecord = array[32, uint8]
     ## One INPUT_RECORD, size-padded for direct field access.
@@ -272,117 +426,12 @@ when defined(windows):
     int32(rec[16]) or (int32(rec[17]) shl 8) or (int32(rec[18]) shl 16) or
         (int32(rec[19]) shl 24)
 
-  proc navSeq(vk: int32; mods: int32): seq[int] =
-    ## CSI translation for a charless navigation key, matching the
-    ## KEYSEQS grammar: `CSI 1;<mod><dir>` / `CSI <n>;<mod>~`, with the
-    ## `;1` omitted when no modifier is held.
-    let m = 1 +
-        (if (mods and shiftPressed) != 0: 1 else: 0) +
-        (if (mods and (leftAltPressed or rightAltPressed)) != 0: 2 else: 0) +
-        (if (mods and (leftCtrlPressed or rightCtrlPressed)) != 0: 4 else: 0)
-    if vk == vkEscape: return @[27]
-    var body: string
-    case vk
-    of vkUp: body = "A"
-    of vkDown: body = "B"
-    of vkRight: body = "C"
-    of vkLeft: body = "D"
-    of vkHome: body = "H"
-    of vkEnd: body = "F"
-    of vkInsert: body = "2~"
-    of vkDelete: body = "3~"
-    of vkPrior: body = "5~"
-    of vkNext: body = "6~"
-    else: return @[]
-    if m > 1:
-      if body.len == 1:
-        body = "1;" & $m & body      # CSI 1;<mod><letter>
-      else:
-        body = body[0 ..< ^1] & ';' & $m & body[^1 .. ^1]  # CSI n;<mod>~
-    result = @[27, '['.ord]
-    for ch in body: result.add ch.ord
-
-  var lastCtlDown: int32 = -1
-    ## Char of the most recent control-char key-DOWN whose key-UP has
-    ## not been seen yet. conhost under VT input delivers control chars
-    ## in three shapes - paired down+up (Enter), down-only (a CSI's ESC
-    ## passed through as char records), up-only (Ctrl-C, whose down is
-    ## consumed by conhost's ctrl-C handling) - so a byte is emitted on
-    ## the DOWN, and on an UP only when no matching DOWN preceded it.
-
-  var pendingHighSurrogate: int32 = 0
-    ## UTF-16 high surrogate (0xD800..0xDBFF) waiting for its low surrogate
-    ## (0xDC00..0xDFFF) from the next KEY_EVENT_RECORD so non-BMP characters
-    ## (emoji) decode to valid UTF-8 instead of unpaired surrogates.
-
   proc recordVtBytes(rec: ptr ConsoleRecord): seq[int] =
-    ## One KEY_EVENT record translated to the VT byte grammar the
-    ## editor decodes. Printables ride their key-DOWN; control chars
-    ## follow `lastCtlDown`'s pairing rule; charless navigation keys
-    ## become CSI sequences with modifier params. Key-ups of
-    ## printables, modifier-only presses and non-key events carry no
-    ## bytes.
+    ## One KEY_EVENT record translated to the VT byte grammar the editor
+    ## decodes (`consoleKeyVtBytes`); non-key events carry no bytes.
     if int32(uint16(rec[0])) != keyEventRecord: return @[]
-    let ch = recordChar(rec)
-    let down = recordKeyDown(rec)
-    if ch != 0 and ch >= 32:
-      if not down: return @[]
-      # Pair UTF-16 surrogates across consecutive KEY_EVENT_RECORDs.
-      if ch >= 0xD800 and ch <= 0xDBFF:
-        pendingHighSurrogate = ch
-        return @[]
-      var codepoint = ch
-      if ch >= 0xDC00 and ch <= 0xDFFF:
-        if pendingHighSurrogate != 0:
-          codepoint = 0x10000 + ((pendingHighSurrogate - 0xD800) shl 10) + (ch - 0xDC00)
-          pendingHighSurrogate = 0
-        else:
-          return @[]  # stray unpaired low surrogate
-      else:
-        pendingHighSurrogate = 0
-      let mods = recordModifiers(rec)
-      # Windows AltGr sets rightAltPressed + leftCtrlPressed to type
-      # international printables (@, {, }, [, ], \, |, ~, €): never treat
-      # AltGr as an ESC-prefixed Alt chord.
-      let isAltGr = (mods and rightAltPressed) != 0 and
-                    (mods and leftCtrlPressed) != 0
-      let hasAlt = (mods and (leftAltPressed or rightAltPressed)) != 0 and not isAltGr
-      if hasAlt:
-        result = @[27]
-        if codepoint > 0x7F:
-          for b in toUTF8(Rune(codepoint)):
-            result.add b.ord
-        else:
-          result.add codepoint.int
-        return result
-      if codepoint > 0x7F:
-        result = @[]
-        for b in toUTF8(Rune(codepoint)):
-          result.add b.ord
-        return result
-      return @[codepoint.int]
-    if ch != 0 and ch < 32:
-      if down:
-        lastCtlDown = ch
-        return @[ch.int]
-      if ch == lastCtlDown:
-        lastCtlDown = -1              # this up closes its down: already sent
-        return @[]
-      return @[ch.int]                # up without a down (conhost quirk)
-    if ch == 0 and down:
-      # Charless Ctrl+<letter>: some conhost builds deliver the control
-      # code only as the virtual key with Ctrl held (no UnicodeChar).
-      # Reconstruct it; `lastCtlDown` keeps a later char-carrying up
-      # from doubling the byte.
-      let vk = recordVk(rec)
-      let mods = recordModifiers(rec)
-      if vk >= 0x41 and vk <= 0x5A and
-          (mods and (leftCtrlPressed or rightCtrlPressed)) != 0 and
-          (mods and (leftAltPressed or rightAltPressed)) == 0:
-        lastCtlDown = vk - 0x41 + 1
-        return @[(vk - 0x41 + 1).int]
-    if not down or ch != 0: return @[]  # never emit navSeq on key-up
-    navSeq(recordVk(rec), recordModifiers(rec))
+    consoleKeyVtBytes(recordVk(rec), recordChar(rec), recordModifiers(rec),
+                      recordKeyDown(rec))
 
   var vtPending: Deque[int]
     ## Translated console bytes not yet returned by `getchr`. Owned by

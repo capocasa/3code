@@ -152,9 +152,9 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Ctrl+] | jump to the next occurrence of the next typed character |
 | Ctrl+@ or Alt+Space | set the mark (binds `exchange-point-and-mark` to swap back) |
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts |
-| Ctrl+9 | send the current state as a request, like Enter on an empty prompt; the `retry` shortcut, distinct on kitty-protocol terminals only (legacy terminals type the digit) |
-| Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height; the `expand-shell` shortcut (Ctrl+5 is bound to it too; kitty-protocol terminals, inert when nothing streams) |
-| Ctrl+1 | answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals; inert elsewhere) - the decision is posted to the gate, nothing is typed or echoed |
+| Ctrl+9 | send the current state as a request, like Enter on an empty prompt; the `retry` shortcut, distinct on kitty-protocol terminals and the Windows console (legacy terminals type the digit) |
+| Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height; the `expand-shell` shortcut (Ctrl+5 is bound to it too; kitty-protocol terminals and the Windows console, inert when nothing streams) |
+| Ctrl+1 | answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals and the Windows console; inert elsewhere) - the decision is posted to the gate, nothing is typed or echoed |
 | Ctrl+2 | answer it with the directory grant (`:f`) (same reachability) |
 | Ctrl+4 | answer it with `:deny` (same reachability) |
 | Alt+P / Alt+N | history search completed at Enter |
