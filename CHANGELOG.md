@@ -2,6 +2,19 @@ Changelog
 
 Unreleased
 
+- **A live viewport taller than the terminal no longer duplicates lines.**
+  The volatile block (live content, running shell viewport, footer, editor)
+  is repainted in place by walking up from the caret; when the output tail
+  wrapped into more rows than the terminal held, that walk clamped at the
+  top row while the row separators below still advanced the cursor, so
+  every 80ms tick scrolled the screen and pushed the rows that had changed
+  (the rotating command symbol, the elapsed counter) into a fresh scroll
+  position — a wall of repeated command lines in scrollback. A width
+  resize triggered it by re-wrapping long output into more rows. The block
+  is now clipped to the terminal height: the banner, the newest output,
+  the footer and the editor the caret lives in stay, the oldest rows go.
+  (`src/threecode/engine.nim`)
+
 - **The elision hint names the expanders.** The truncated live shell tail
   reads `... N lines omitted · ctrl+8 or :show to expand`: ctrl+8 (ctrl+5
   stays bound to the same `expand-shell` command) opens the running
