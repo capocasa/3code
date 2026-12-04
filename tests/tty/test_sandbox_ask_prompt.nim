@@ -932,13 +932,11 @@ suite "sandbox ask prompt":
     check "allowed ./vault - retrying" in screen
     block:
       let raw = tty.cleanRaw()
-      let tail = if raw.len > 500: raw[raw.len - 500 .. ^1] else: raw
-      var shown = ""
-      for ch in tail:
-        if ch == '\n': shown.add "\\n"
-        elif ch == '\r': shown.add "\\r"
-        else: shown.add ch
-      echo "  RAW-TAIL|", shown, "|"
+      var marks = ""
+      for probe in ["\u25a4", "-ask ./vault", "+allow ./vault",
+                    "allowed ./vault - retrying"]:
+        marks.add "\"" & probe & "\" " & $(probe in raw) & "  "
+      echo "  PROBES ", marks
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
     check blankRowsBelow(tty, "\u276f :a") == 1
