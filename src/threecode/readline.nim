@@ -107,6 +107,12 @@ const ReadlineShortcuts* = {
     # harmless no-ops there and the typed :allow/:deny remain.
     "allow": "Ctrl1",
     "allow-dir": "Ctrl2",
-    "deny": "Ctrl4"
+    "deny": "Ctrl4",
+    # The read-only twins on Shift+Ctrl+digit: same arming, same
+    # kitty-only story; they answer with a readonly grant (`:ra`/`:rf`)
+    # or the plain deny (`:rd`).
+    "readonly-allow": "CtrlShift1",
+    "readonly-allow-dir": "CtrlShift2",
+    "readonly-deny": "CtrlShift4"
   }.toTable
 

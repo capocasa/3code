@@ -4179,9 +4179,10 @@ commands:
   :sandbox ask P      deny P, but a sandboxed command blocked on P
                       raises the timed ask card (see input): :a or
                       Ctrl-1 allows the path and retries, :f or Ctrl-2
-                      allows its directory, :d or Ctrl-4 (or the
-                      countdown) denies it; any answer persists as a
-                      rule
+                      allows its directory, :ra or Shift-Ctrl-1 and
+                      :rf or Shift-Ctrl-2 the same scopes read-only,
+                      :d/:rd or Ctrl-4/Shift-Ctrl-4 (or the countdown)
+                      denies it; any answer persists as a rule
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on quit
@@ -4194,6 +4195,12 @@ commands:
   :allow-dir [P]      the spelled-out form of :f
   :d [P]              deny P / @d likewise - the deny twin of :a
   :deny [P]           the spelled-out form of :d
+  :ra [P]             allow P read-only (bare: @d) - reads pass, the
+                      write that asked stays denied; the read-only
+                      twin of :a
+  :rf [P]             allow P's directory read-only (bare: the
+                      waiting ask's directory); the twin of :f
+  :rd [P]             the read-only row's deny spelling; same as :d
   (T is a path or a host; P a path. Project paths write as ./foo,
   home paths as ~/foo; a bare word is a host. Policy words: allow,
   readonly, deny, ask; see .sandbox)
@@ -4217,14 +4224,16 @@ input:
                 the editor
   ask answer    a sandbox ask shows the sandbox icon card
                 with a live countdown: :a or Ctrl-1 allows the path and
-                retries, :f or Ctrl-2 allows its directory, :d or
-                Ctrl-4 denies it (as does the elapsed countdown; every
-                answer persists as a sandbox rule); other typing
-                reaches the editor as usual
-  quick answer  while an ask waits the Ctrl-1/2/4 keys answer the card
-                directly - no command is typed or echoed (rebindable in
-                [shortcuts]; kitty-protocol terminals; elsewhere the
-                press is a no-op and the typed commands remain)
+                retries, :f or Ctrl-2 allows its directory, :ra or
+                Shift-Ctrl-1 and :rf or Shift-Ctrl-2 the same scopes
+                read-only, :d/:rd or Ctrl-4/Shift-Ctrl-4 denies it (as
+                does the elapsed countdown; every answer persists as a
+                sandbox rule); other typing reaches the editor as usual
+  quick answer  while an ask waits the Ctrl-1/2/4 and Shift-Ctrl-1/2/4
+                keys answer the card directly - no command is typed or
+                echoed (rebindable in [shortcuts]; kitty-protocol
+                terminals; elsewhere the press is a no-op and the typed
+                commands remain)
   arrows        full cursor navigation across lines and visual wraps
   ctrl+arrow    word-by-word jumps (also crosses logical lines)
   home / end    jump to start / end of the current logical line

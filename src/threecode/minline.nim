@@ -3155,6 +3155,8 @@ proc normalizeKeyToken(token: string): string =
   for d in '0' .. '9':
     if t == "ctrl" & d:
       return "ctrl+" & d
+    if t == "ctrlshift" & d:
+      return "ctrl+shift+" & d
   if t == "ctrlshiftleft": return "ctrl+shift+left"
   if t == "ctrlshiftright": return "ctrl+shift+right"
   if t == "ctrlshiftup": return "ctrl+shift+up"

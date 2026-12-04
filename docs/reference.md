@@ -93,6 +93,9 @@ policy and its ask answers, or the turn's own conduct (`:streaming`,
 | `:allow [P]` / `:deny [P]` | spelled-out forms of `:a`/`:d`: allow/deny P (bare: `@d`, the path the waiting ask named) |
 | `:f [P]` | allow P's directory (basename shaved when P names a file); the bare form answers the waiting ask with the directory grant |
 | `:allow-dir [P]` | the spelled-out form of `:f` |
+| `:ra [P]` | allow P read-only (bare: `@d`, the path the waiting ask named): the read-only twin of `:a` |
+| `:rf [P]` | allow P's directory read-only: the read-only twin of `:f` |
+| `:rd [P]` | the read-only row's deny spelling; same as `:d` |
 | `:retry` | send the current state as a request, like Enter on an empty prompt |
 | `:retry list` | show patient-retry mode |
 | `:retry on/off` | toggle patient retry of 429/5xx/network errors |

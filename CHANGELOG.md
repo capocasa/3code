@@ -2,6 +2,19 @@ Changelog
 
 Unreleased
 
+- **The sandbox ask card answers read-only too.** Beyond `:a`/`:f`/`:d`
+  (Ctrl-1/2/4), the card offers `:ra`/`:rf` (Shift-Ctrl-1/2): the same
+  path and directory scopes written as `readonly` rules, so a read the
+  command needed passes while the write that raised the ask stays
+  denied (a directory ask root widens the grant exactly like the allow
+  answer). `:rd` (Shift-Ctrl-4) is the read-only row's deny spelling,
+  the same rule as `:d`. Every spelling also works at the prompt with
+  `@d` or an explicit path. (`src/threecode/turns.nim`,
+  `src/threecode/ui.nim`, `src/threecode/sandbox.nim`,
+  `src/threecode/fatprompt/runtime.nim`, `src/threecode/readline.nim`,
+  `src/threecode/minline.nim`, `src/threecode/prompts.nim`,
+  `docs/reference.md`)
+
 - **MiniMax-M4, Hy4 GA and the Qwen4 hostings are curated.** Each row
   was listed by the provider's live `/v1/models` at curation time.
   MiniMax-M4 is mandatory-thinking and graded: the ladder is

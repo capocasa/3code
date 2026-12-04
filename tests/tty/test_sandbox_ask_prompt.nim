@@ -485,6 +485,31 @@ suite "sandbox ask prompt":
     tty.expect "\u276f"
     echo "  PASS: scripted denial shows the card"
 
+  test "scripted denial card offers the read-only answers":
+    # Runs on every host: the card's read-only rows, and `:ra` writing
+    # a readonly rule (widened to the ask root) plus the retry marker.
+    let root = newFixture("card_ro")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 20_000)
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    runShellCmd(tty, scriptedDenial())
+
+    tty.expectInHistory ":ra or Shift-Ctrl-1 to allow read-only ./vault/out.txt", 30_000
+    tty.expectInHistory ":rf or Shift-Ctrl-2 to allow read-only ./vault", 30_000
+    tty.expectInHistory ":d or :rd or Ctrl-4 or Shift-Ctrl-4 to deny ./vault/out.txt", 30_000
+    tty.answerAsk ":ra"
+    tty.expectInHistory "allowed read-only ./vault - retrying", 30_000
+    # The `:!` run's output goes to scrollback, so the model-visible
+    # marker lands there (no model turn to record it).
+    tty.expectInHistory "[sandbox ask: sandbox readonly ./vault; command retried]", 30_000
+    check policyLines(root) ==
+      @["deny /", "allow ./", "deny ./locked", "readonly ./vault"]
+    tty.expect "\u276f"
+    echo "  PASS: read-only answer grants and retries"
+
   test "piped denial with a zero pipeline exit still shows the card":
     # `fenced-prog ... | tail` reports the last leg's exit code, so a
     # real sandbox denial can arrive wrapped in a zero exit. The gate
