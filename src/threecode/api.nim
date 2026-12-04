@@ -2927,6 +2927,21 @@ proc applyMinimaxReasoning(p: Profile, body: JsonNode) =
   ## the official Anthropic-compatible format, which the harness
   ## already relies on for the round-trip (the assistant message must
   ## come back with reasoning preserved on history replay).
+  ##
+  ## M4 (v4) is different: thinking is mandatory and graded. The
+  ## OpenAI-compatible surface takes a top-level `reasoning_effort`
+  ## low/medium/high/xhigh/max (no `off`/`none`, which 400), OpenRouter
+  ## normalizes the same levels to `reasoning.effort`, and
+  ## `reasoning_split` is rejected by some hosts (venice), while the
+  ## default already returns `reasoning_content`.
+  if p.family == "minimax" and p.version == "4":
+    if p.reasoning notin ["low", "medium", "high", "xhigh", "max"]:
+      return
+    if providerOf(p) == "openrouter":
+      body["reasoning"] = %*{"effort": p.reasoning}
+    else:
+      body["reasoning_effort"] = %p.reasoning
+    return
   case p.reasoning
   of "off":
     body["chat_template_kwargs"] = %*{"enable_thinking": false}
@@ -3004,7 +3019,10 @@ proc applyQwenReasoning(p: Profile, body: JsonNode) =
   ## `reasoning_effort` (low/high/xhigh) alongside `enable_thinking`, and
   ## `enable_thinking=false` cuts thinking entirely. OpenRouter normalizes
   ## the same levels to `reasoning.effort`, and `reasoning.enabled=false`
-  ## turns it off.
+  ## turns it off. Every other host (fireworks, together, deepinfra,
+  ## novita, venice, cheaperinference, the gateways) takes only the
+  ## top-level `reasoning_effort`; `none` is the off level there, and a
+  ## top-level `enable_thinking` is rejected by several of them.
   if p.family == "qwen" and p.version == "4":
     if p.reasoning == "": return
     if providerOf(p) == "openrouter":
@@ -3012,12 +3030,15 @@ proc applyQwenReasoning(p: Profile, body: JsonNode) =
         body["reasoning"] = %*{"enabled": false}
       else:
         body["reasoning"] = %*{"enabled": true, "effort": p.reasoning}
-    else:
+    elif providerOf(p) in ["qwen", "qwen-cn", "qwen-us"]:
       if p.reasoning == "off":
         body["enable_thinking"] = %false
       else:
         body["enable_thinking"] = %true
         body["reasoning_effort"] = %p.reasoning
+    else:
+      let effort = if p.reasoning == "off": "none" else: p.reasoning
+      body["reasoning_effort"] = %effort
     return
   if providerOf(p) in ["qwen", "qwen-cn", "qwen-us"]:
     case p.reasoning
@@ -3058,11 +3079,28 @@ proc applyHy3Reasoning(p: Profile, body: JsonNode) =
   ## - OpenRouter: normalized `reasoning.effort` (same three levels).
   ## Hy4 (v4) reuses this surface but its template accepts only `high`
   ## (default) and `no_think`; the level set is gated in
-  ## `knownGoodReasonings`. The first-party `tencent` route rides the
-  ## else branch below.
-  ## Empty `p.reasoning` means "no wire param" — the server default
-  ## (`no_think`) applies, which is the intended cheap path.
+  ## `knownGoodReasonings`. Empty `p.reasoning` means "no wire param" —
+  ## the server default (`no_think`) applies, which is the intended
+  ## cheap path. Hy4's off level differs by host: OpenRouter takes
+  ## `reasoning.enabled=false` (`no_think` is not a valid effort there),
+  ## the vLLM and gateway surfaces take top-level `reasoning_effort`
+  ## with `none` for no_think (verified on novita, together,
+  ## cheaperinference, fireworks, deepinfra and venice), and tencent's
+  ## first-party route keeps the chat-template kwarg verbatim.
   if p.reasoning == "": return
+  if p.family == "hy" and p.version == "4":
+    case providerOf(p)
+    of "openrouter":
+      if p.reasoning == "no_think":
+        body["reasoning"] = %*{"enabled": false}
+      else:
+        body["reasoning"] = %*{"effort": p.reasoning}
+    of "tencent":
+      body["chat_template_kwargs"] = %*{"reasoning_effort": p.reasoning}
+    else:
+      let effort = if p.reasoning == "no_think": "none" else: p.reasoning
+      body["reasoning_effort"] = %effort
+    return
   case providerOf(p)
   of "openrouter":
     body["reasoning"] = %*{"effort": p.reasoning}

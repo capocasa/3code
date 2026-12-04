@@ -22,6 +22,13 @@ suite "modelname: normalizeModelName":
     check normalizeModelName("qwen3.8-27b") == "qwen-3.8-27b"
     check normalizeModelName("glm5.3-flash") == "glm-5.3-flash"
 
+  test "qwen4 and minimax m4":
+    check normalizeModelName("qwen4-max") == "qwen4-max"
+    check normalizeModelName("alibaba/qwen4-max") == "qwen4-max"
+    check normalizeModelName("qwen4-35b-a3b") == "qwen4-35b-a3b"
+    check normalizeModelName("minimax-m4") == "minimax-m4"
+    check normalizeModelName("MiniMax-M4") == "minimax-m4"
+
   test "v-prefixed version":
     check normalizeModelName("deepseek-v4-flash") == "deepseek4-flash"
 

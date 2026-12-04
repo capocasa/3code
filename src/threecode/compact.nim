@@ -48,9 +48,10 @@ proc contextWindowFor*(model: string): int =
   elif "glm" in m: 200_000
   elif "mistral-large-4" in m: 524_288
   elif "mistral" in m or "mixtral" in m: 262_144
-  elif "minimax-m3" in m: 1_000_000
+  elif "minimax-m4" in m or "minimax-m3" in m: 1_000_000
   elif "space-bunny" in m: 1_000_000
   elif "minimax" in m: 204_800
+  elif "hy4" in m: 1_048_576
   elif "hy3" in m or "hunyuan" in m: 262_144
   else: 128_000
 

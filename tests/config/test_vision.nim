@@ -44,11 +44,11 @@ suite "vision: known-good curation":
   test "every combo row carries the vision field":
     # Arity is compile-checked; what matters is the seeded rows: every
     # known-good row of a multimodal model, minus the probe exceptions.
-    # 336 as of opencodego glm-5.4.
+    # 384 as of the Qwen4/Hy4/MiniMax-M4 hostings.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 336
+    check visionRows == 384
 
   test "glm-5.3-flash is vision on the first-party gateways":
     check knownGoodVision("zai", "glm-5.3-flash")
