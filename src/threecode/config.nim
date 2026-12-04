@@ -627,7 +627,7 @@ const
               "api_continue_fd", "gui_live", "stub_responses",
               "http_stub_responses", "stub_sandbox",
               "stub_verify_delay_ms", "screenshot_src", "geometry_audit",
-              "config_write_trace", "btw_trace"]
+              "config_write_trace", "btw_trace", "term_rows"]
   ThinkBackValues = ["none", "turn", "all"]
   SearchEngines = ["exa", "parallel", "brave"]
   # `light` is the canonical light-background value; `bright` is the

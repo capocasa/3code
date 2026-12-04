@@ -233,6 +233,14 @@ proc geometryAudit(tag: string; rows: int) =
     discard
 
 
+proc termRows(): int =
+  ## The live terminal's row count. A PTY-less unit test cannot ask the tty,
+  ## so the harness's `[test] term_rows` pins it; the volatile block's fit
+  ## budget and the rebreak window's row budget both key off this.
+  let pinned = runtime.num("term_rows", 0)
+  if pinned > 0: return pinned
+  try: terminalHeight() except CatchableError: 0
+
 proc refreshEditorWidth(ed: var minline.LineEditor) =
   let w = try: terminalWidth() except CatchableError: 0
   if w > 0:
@@ -457,8 +465,60 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   # pointer back into the engine, detonating on a later paint. That was
   # the vrText SIGSEGV on resize churn during a live viewport stream.
   # Materialize counted copies before anything destroys the fields.
-  let liveRows = @(newLiveRows)
-  let viewportRows = @(newViewportRows)
+  var liveRows = @(newLiveRows)
+  var viewportRows = @(newViewportRows)
+
+  # The volatile block has to fit on the screen. A taller block cannot be
+  # repainted in place: the walk-up clamps at the screen top while the row
+  # separators below still advance the cursor, so every repaint scrolls the
+  # screen once past the bottom and the rows that change between ticks (the
+  # rotating command symbol, the elapsed counter) land in a fresh scroll
+  # position each time — a wall of duplicated rows in scrollback. A width
+  # resize triggers it as soon as long output lines re-wrap into more rows
+  # than the terminal holds (the viewport caps logical lines, not rows).
+  # Keep the block's bottom (the footer and the editor the caret lives in)
+  # and drop the oldest content rows off the top: the terminal would have
+  # scrolled them away anyway.
+  var liveGap = newLiveGap
+  var viewportGap = newViewportGap
+  var bannerRows = newViewportBannerRows
+  var pinnedRows = e.pinnedEchoBlockRows(width)
+  let termH = termRows()
+  var clipped = false
+  if termH > 0:
+    let edRows = if edPtr != nil: max(1, minline.renderedRows(edPtr[])) else: 0
+    let contentRows = liveRows.len + viewportRows.len + pinnedRows.len +
+      (if liveRows.len > 0 and liveGap: 1 else: 0) +
+      (if viewportRows.len > 0 and viewportGap: 1 else: 0)
+    # The editor rows are never dropped: the caret sits in them.
+    var drop = min(contentRows + footerRowsAboveEditor + edRows - termH,
+      contentRows)
+    if drop > 0:
+      clipped = true
+      proc cutRows(rows: var seq[string]; first, count: int) =
+        if count > 0:
+          rows = rows[0 ..< first] & rows[first + count .. ^1]
+      proc takeTop(rows: var seq[string]; n: var int) =
+        let k = min(n, rows.len)
+        rows.cutRows(0, k)
+        n -= k
+      takeTop(liveRows, drop)
+      if liveRows.len == 0: liveGap = false
+      # Keep the viewport's banner rows (they name the running command):
+      # the ancient output rows go first, the banner's tail only if the
+      # banner itself no longer fits above the footer.
+      if drop > 0 and viewportRows.len > bannerRows:
+        let k = min(drop, viewportRows.len - bannerRows)
+        viewportRows.cutRows(bannerRows, k)
+        drop -= k
+      if drop > 0:
+        let before = viewportRows.len
+        takeTop(viewportRows, drop)
+        bannerRows = max(0, bannerRows - (before - viewportRows.len))
+      if viewportRows.len == 0:
+        viewportGap = false
+        bannerRows = 0
+      takeTop(pinnedRows, drop)
 
   # Physical caret row at entry: every paint parks the cursor at the
   # editor's caret (editor top + `renderRow`), the same invariant the
@@ -494,9 +554,9 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
       (if entryCaretRow >= 0: min(entryCaretRow, prevEdRows - 1)
        else: prevEdRows - 1)
     let newAbove = liveRows.len + viewportRows.len +
-      (if liveRows.len > 0 and newLiveGap: 1 else: 0) +
-      (if viewportRows.len > 0 and newViewportGap: 1 else: 0) +
-      e.pinnedEchoBlockRows(width).len +
+      (if liveRows.len > 0 and liveGap: 1 else: 0) +
+      (if viewportRows.len > 0 and viewportGap: 1 else: 0) +
+      pinnedRows.len +
       (if edPtr != nil: sections.len - 1 + edPtr[].freshCaretRowAbove()
        else: sections.len)
     resizeErase = max(prevAbove, newAbove)
@@ -564,19 +624,18 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   var prevH = physH
   # New block, top-down.
   var cur: seq[VolatileRow]
-  if liveRows.len > 0 and newLiveGap:
+  if liveRows.len > 0 and liveGap:
     cur.add vrText("")
   for row in liveRows:
     cur.add vrText(row)
-  if viewportRows.len > 0 and newViewportGap:
+  if viewportRows.len > 0 and viewportGap:
     cur.add vrText("")
   for row in viewportRows:
     cur.add vrText(row)
   # The pinned queue rides at the block's bottom, above the footer: new
   # live/viewport rows stack above it, so streaming growth never buries
   # the waiting prompts.
-  let newPinnedRows = e.pinnedEchoBlockRows(width)
-  for row in newPinnedRows:
+  for row in pinnedRows:
     cur.add vrText(row)
   cur.add sections
   var newEdModel: seq[string]
@@ -625,6 +684,11 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
         edPtr[].prevRowSpans = newEdModel
         break
   let blockH = max(cur.len, 1)
+  if clipped:
+    # A clipped block needs neither a growth scroll nor a shrink blanker:
+    # the rows the old model counted above the screen top were never held
+    # by the screen, so the paint anchors on the block as it now fits.
+    prevH = blockH
   # Rebreak window: on a width change the committed rows that share the
   # screen with the volatile block are re-rendered at the new width above
   # the block, in this same frame. Committed rows are hard-wrapped at the
@@ -638,7 +702,7 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   var windowRows: seq[string] = @[]
   var windowCover = 0
   if resized and transcriptTailRows != nil:
-    let termH = try: terminalHeight() except CatchableError: 0
+    let termH = termRows()
     if termH > blockH + 1:
       windowRows = transcriptTailRows(width, termH - 1 - blockH)
     if windowRows.len > 0:
@@ -754,7 +818,11 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   # geometry (a blanked gap row with the prompt one row off — the
   # wizard-bootstrap lost-prompt race). Compare everything as missing
   # and rewrite the full block, exactly like the resize path.
-  let diffValid = not blockGrew and not absorbShrink
+  # A clipped block is rewritten whole: the rows above the kept tail were
+  # dropped by the clip, so the previous model's row `i` is not this
+  # block's row `i` and a "row unchanged" skip would leave stale rows on
+  # screen.
+  let diffValid = not blockGrew and not absorbShrink and not clipped
   const Missing = "\x01MISSING"
   for i in 0 ..< blockH:
     let text =
@@ -836,11 +904,11 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
     inc storedFt
   e.lastVolatileRows.add newEdModel
   e.liveContentRows = liveRows
-  e.liveContentHasGap = newLiveGap
+  e.liveContentHasGap = liveGap
   e.toolViewportRows = viewportRows
-  e.toolViewportHasGap = newViewportGap
-  e.toolViewportBannerRows = newViewportBannerRows
-  e.paintedPinnedRows = newPinnedRows
+  e.toolViewportHasGap = viewportGap
+  e.toolViewportBannerRows = bannerRows
+  e.paintedPinnedRows = pinnedRows
 
 
 # Row 0 is the tool banner (command line); the rest is streaming bash
