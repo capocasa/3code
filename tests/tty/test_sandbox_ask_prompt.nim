@@ -918,6 +918,9 @@ suite "sandbox ask prompt":
 
     check waitScreenGone(tty, ":a or Ctrl-1")
     check ":a or Ctrl-1" notin tty.screenText()
+    echo "ROWS-BEGIN"
+    for r in tty.rows(): echo "[" & r & "]"
+    echo "ROWS-END"
     check "allowed ./vault - retrying" in tty.screenText()
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
