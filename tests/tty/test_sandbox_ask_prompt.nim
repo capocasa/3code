@@ -179,9 +179,10 @@ proc restrictBaselineBites(): bool =
     (tmp / ".sandbox").quoteShell & " restrict -- " & cmd
   try:
     let r = execCmdEx(quoted)
+    let lo = r.output.toLowerAscii
     restrictBaselineCache =
       if r.exitCode != 0 and not fileExists(probe) and
-          "denied" in r.output.toLowerAscii: 1 else: 0
+          ("denied" in lo or "not permitted" in lo): 1 else: 0
   except CatchableError:
     restrictBaselineCache = 0
   try:
@@ -213,9 +214,10 @@ proc landlockBites(): bool =
     (tmp / ".sandbox").quoteShell & " restrict -- " & cmd
   try:
     let r = execCmdEx(quoted)
+    let lo = r.output.toLowerAscii
     landlockBitesCache =
       if r.exitCode != 0 and not fileExists(probe) and
-          "denied" in r.output.toLowerAscii: 1 else: 0
+          ("denied" in lo or "not permitted" in lo): 1 else: 0
   except CatchableError:
     landlockBitesCache = 0
   try:
@@ -249,12 +251,13 @@ proc bashSandboxWorks(): bool =
     (tmp / ".sandbox").quoteShell & " restrict -- " & cmd
   try:
     let r = execCmdEx(quoted)
-    # "denied" separates a real confinement denial (posix "Permission
-    # denied"/"Operation not permitted", windows "Access is denied")
-    # from a restrict that failed to launch the child at all.
+    let lo = r.output.toLowerAscii
+    # "denied" / "not permitted" separates a real confinement denial
+    # (posix "Permission denied"/"Operation not permitted", windows
+    # "Access is denied") from a restrict that failed to launch the child at all.
     bashBackendCache =
       if r.exitCode != 0 and not fileExists(probe) and
-          "denied" in r.output.toLowerAscii: 1 else: 0
+          ("denied" in lo or "not permitted" in lo): 1 else: 0
   except CatchableError:
     bashBackendCache = 0
   try: removeDir(tmp) except CatchableError: discard
@@ -663,9 +666,11 @@ suite "sandbox ask prompt":
       let tty = startAskSession(root, 20_000)
       defer: tty.close()
 
+      const denyText = when defined(macosx): "Operation not permitted"
+                       else: "Permission denied"
       tty.expect "\u276f"
       runShellCmd(tty, "echo x > ../outside/armed.txt")
-      tty.expectInHistory "Permission denied", 10_000
+      tty.expectInHistory denyText, 10_000
       tty.drain(300)
       check not fileExists(root / "outside" / "armed.txt")
 
@@ -678,7 +683,7 @@ suite "sandbox ask prompt":
       tty.send ":sandbox on\n"
       tty.expectInHistory "▤ on  ", 10_000
       runShellCmd(tty, "echo x > ../outside/rearmed.txt")
-      tty.expectInHistory "Permission denied", 10_000
+      tty.expectInHistory denyText, 10_000
       tty.drain(300)
       check not fileExists(root / "outside" / "rearmed.txt")
       tty.expect "\u276f"
@@ -879,7 +884,9 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "echo x > locked/out.txt")
 
-      tty.expectInHistory "Permission denied"
+      const hardDenyText = when defined(macosx): "Operation not permitted"
+                           else: "Permission denied"
+      tty.expectInHistory hardDenyText
       tty.expectNo ":a or Ctrl-1"
       tty.drain(300)
       check not fileExists(root / "run" / "locked" / "out.txt")

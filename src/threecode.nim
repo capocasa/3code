@@ -384,6 +384,8 @@ proc cleanup() {.noconv.} =
   restoreCancelTermios()
   when defined(posix):
     sandbox.stopWall()
+  when defined(macosx):
+    streamexec.stopSeatbeltStream()
   # Final best-effort save of the prompt draft so a kill/power-off/SIGTERM
   # never loses a half-typed prompt. flushDraftNow uses tryAcquire inside so it
   # is safe to call from a signal handler on any thread. Mid-typing saves are
@@ -1002,6 +1004,8 @@ proc main() =
       if isatty(1.cint) != 0:
         let resetModes = "\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?2004l\x1b[<1u"
         discard posix.write(1.cint, unsafeAddr resetModes[0], resetModes.len)
+      when defined(macosx):
+        streamexec.stopSeatbeltStream()
       discard posix.raise(sig)
     # SIGTERM/SIGHUP handler is strictly async-signal-safe: records the
     # signal atomically and wakes any blocked turn/tool so the main
@@ -1009,6 +1013,8 @@ proc main() =
     # terminal restore) in normal context and re-raises the signal. A
     # second signal escalates immediately to fatalSignalRestore.
     proc signalCleanup(sig: cint) {.noconv, gcsafe.} =
+      when defined(macosx):
+        streamexec.stopSeatbeltStream()
       if recordTermSignal(sig):
         requestTurnInterruptFromSignal()
       else:
