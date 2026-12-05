@@ -1601,7 +1601,9 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   ##    target;
   ## 3. a write or exec was denied (the command could not have been
   ##    trying to do nothing);
-  ## 4. a read of an existing ask-covered file, uncorroborated.
+  ## 4. a read of an existing ask-covered file, uncorroborated (on macOS
+  ## the traversal probe of the ask-coverage DIRECTORY stands in for it:
+  ## Seatbelt denies the metadata lookup before the read is attempted).
   ## Phantom probes of nonexistent paths are dropped first, and a
   ## denial that hit a hard rule instead of an ask is reported as
   ## `hardDenied` for the policy hint.
@@ -1641,6 +1643,8 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
          pathMentionedIn(e.path, cmd)):
       hardDenied = true
 
+  when defined(macosx):
+    var metaProbe = ""
   var best: array[1 .. 4, DenyEvent]
   var hasTier: array[1 .. 4, bool]
   let mut = bashMutationPath(cmd)
@@ -1651,7 +1655,18 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
       elif e.op in {doWrite, doExec}: 3
       elif e.op == doRead: 4
       else: 0
-    if tier == 0: continue
+    if tier == 0:
+      when defined(macosx):
+        # Seatbelt denies the traversal probe of an ask-covered DIRECTORY
+        # before the read inside it is attempted (`cd vault && cat k.txt`
+        # dies on the metadata lookup of `vault`), so a successful command
+        # that only probed the directory reports no read at all. Remember
+        # it for the skipped-access notice the success path paints; it
+        # never becomes a question, so a stray `ls` cannot pop a card.
+        if metaProbe.len == 0 and e.op == doMeta and
+            dirExists(resolveRawPath(e.path)):
+          metaProbe = e.path
+      continue
     if not hasTier[tier] or opRank[e.op] >= opRank[best[tier].op]:
       best[tier] = e
       hasTier[tier] = true
@@ -1669,6 +1684,10 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if hasTier[4]:
       return AskVerdict(kind: avOptionalNotice, path: best[4].path,
                         hardDenied: hardDenied)
+    when defined(macosx):
+      if metaProbe.len > 0:
+        return AskVerdict(kind: avOptionalNotice, path: metaProbe,
+                          hardDenied: hardDenied)
     return AskVerdict(hardDenied: hardDenied)
 
   for tier in 1 .. 4:

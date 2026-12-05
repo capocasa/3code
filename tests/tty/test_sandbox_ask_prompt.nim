@@ -992,10 +992,23 @@ suite "sandbox ask prompt":
         # the command line, so no tier corroborates the read.
         runShellCmd(tty, "sh -c 'cd vault && cat k.txt 2>/dev/null; exit 0'")
 
-        tty.expectInHistory "\u25a4 skipped ./vault/k.txt", 30_000
-        tty.expect "\u276f"
-        tty.expectNeverInHistory ":sandbox readonly"
-        echo "  PASS: optional read notice names the path once"
+        when defined(macosx):
+          # Seatbelt denies the TRAVERSAL probe of the ask-covered
+          # directory (the mask makes `cd vault` fail with ENOTDIR), and
+          # the shell's own error line names `vault`, so the denial is
+          # corroborated here: the card is the designed answer, and only
+          # it can settle the question. The quiet notice for an
+          # uncorroborated directory probe is pinned in
+          # tests/core/test_sandbox_ask.nim.
+          tty.expectInHistory ":a or Ctrl-1 to allow ./vault", 30_000
+          tty.answerAsk ":d"
+          tty.expectInHistory "denied; not retried", 30_000
+          echo "  PASS: optional read probe asks on macOS (corroborated cd error)"
+        else:
+          tty.expectInHistory "\u25a4 skipped ./vault/k.txt", 30_000
+          tty.expect "\u276f"
+          tty.expectNeverInHistory ":sandbox readonly"
+          echo "  PASS: optional read notice names the path once"
 
       else:
         skip()

@@ -612,6 +612,22 @@ suite "ask necessity":
       check v.kind == avAsk
       check v.path == ev.path
 
+  when defined(macosx):
+    test "an uncorroborated probe of an ask-covered directory is a notice":
+      # Seatbelt denies the traversal metadata lookup of an ask-covered
+      # DIRECTORY before any read inside it is attempted, so a command
+      # that only probed the directory reports no read event at all. With
+      # nothing corroborating it (no output, no mention in the command)
+      # that is a skipped access: the quiet notice, never a question.
+      let (base, proj) = newFixture("metadir")
+      defer: removeDir(base)
+      withPolicy(proj):
+        let v = sandbox.detectAskNecessity("somecmd", "", 0,
+          @[sandbox.DenyEvent(op: doMeta, call: "stat", path: proj / "vault")])
+        check v.kind == avOptionalNotice
+        check v.path == proj / "vault"
+        check not v.hardDenied
+
   test "uncorroborated metadata probe alone asks nothing":
     let (base, proj) = newFixture("meta")
     defer: removeDir(base)
