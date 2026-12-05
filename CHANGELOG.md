@@ -2,6 +2,22 @@ Changelog
 
 Unreleased
 
+- **Sandbox ask grants for not-yet-existing bash targets and Windows
+  MSYS `Is a directory` denials.** Answering `:a` for a sandboxed bash
+  command creating a new file under the `ask /` default floor used to
+  record a file-only rule that NTFS ACLs and Linux Landlock silently
+  skip because the file does not exist yet, leaving the retried command
+  denied; bash grants for missing targets now widen to the nearest
+  existing ask-covered ancestor directory (never a filesystem root, and
+  never over an explicit readonly/deny parent), while in-process file
+  tools and existing-file grants keep exact file scope. On Windows,
+  MSYS2/Git-Bash also reports `Is a directory` when a sandboxed write
+  hits an existing regular file in an ungranted directory; the ask gate
+  now verifies the path on the host and raises the ask (or hard-deny
+  hint) whenever the target is actually a regular file.
+  (`src/threecode/sandbox.nim`, `src/threecode/turns.nim`,
+  `tests/core/test_sandbox_ask.nim`)
+
 - **Windows: an accepted sandbox ask now grants the permission the bash
   child actually needs.** The bash child (MSYS2/Git-Bash) names
   `C:\dir\file` as `/c/dir/file`, so the ask gate judged a path the
