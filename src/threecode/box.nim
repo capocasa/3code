@@ -435,7 +435,11 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     let pol = parsePolicy(combined, projectDir) &
                 (if hiddenRules.len > 0: hiddenRules
                  else: guardRules(projectDir))
-    let r = pol.resolve()
+    # Canonicalize path rule roots before last-wins resolution so
+    # symlink-equivalent rules (macOS `/tmp/x` vs `/private/tmp/x`, or a
+    # symlinked dir and its target) match and supersede each other the
+    # same way `sandbox.checkRawPath` and the OS backends see them.
+    let r = canonicalRules(pol).resolve()
     writable.add r.writable
     readonly.add r.readonly
     denied.add r.denied
@@ -466,8 +470,7 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
         block notARoot:
           for w in writable:
             try:
-              if absolutePath(sd).normalizedPath ==
-                  absolutePath(w).normalizedPath: break notARoot
+              if resolveRawPath(sd) == resolveRawPath(w): break notARoot
             except CatchableError: discard
           maskRo.add sd
   # Explicit --deny args union with the policy's denies: the backends
@@ -484,12 +487,12 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
   # namespaces the attempt printed a degrade notice into the fenced
   # command's output. Narrowed keeps enforce identically on all three
   # backends; dropped keeps were unreachable by construction.
-  # Cleaned absolute form for the reachability comparison only; the
-  # entries themselves pass through unchanged, and no symlink
-  # resolution happens here (policy targets match as written).
   proc absNorm(p: string): string =
-    try: result = absolutePath(p).normalizedPath
-    except CatchableError: result = p
+    let r = resolveRawPath(p)
+    if r.len > 0: r
+    else:
+      try: absolutePath(p).normalizedPath
+      except CatchableError: p
   var kept: seq[string]
   for d in denied:
     let dn = absNorm(d)
@@ -501,7 +504,7 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
         if isPathUnder(dn, absNorm(root)): meaningful = true; break
     if not meaningful:
       for root in baselineRead:
-        if isPathUnder(dn, root): meaningful = true; break
+        if isPathUnder(dn, absNorm(root)): meaningful = true; break
     if not meaningful: continue
     kept.add d
   denied = kept
