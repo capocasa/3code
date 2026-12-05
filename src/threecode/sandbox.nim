@@ -1031,12 +1031,14 @@ proc renderSandbox*(p: Policy): string =
       result.add label & "  " & r.host & suffix & "\n"
 
 proc targetKey(target: string; projectDir: string): string =
-  ## The identity a rule line is matched on, mirroring sandwall's
-  ## replaceAccess: paths compare on their normalized absolute form
-  ## (so `./foo` and `<proj>/foo` are the same rule), hosts on the
-  ## (host, port) pair.
+  ## The identity a rule line is matched on: paths compare on their
+  ## canonical symlink-resolved form (so `./foo`, `<proj>/foo`, macOS
+  ## `/tmp/x` vs `/private/tmp/x`, and a symlink vs its target all
+  ## identify the same rule), hosts on the (host, port) pair.
   if classifyTarget(target) == rkPath:
-    "\x01" & normalizePolicyPath(target, projectDir)
+    let norm = normalizePolicyPath(target, projectDir)
+    let resolved = resolveRawPath(norm)
+    "\x01" & (if resolved.len > 0: resolved else: norm)
   else:
     try:
       let (h, p) = parseHost(target)
@@ -1075,6 +1077,29 @@ proc upsertRule(text, target, verb: string; projectDir: string): string =
       result.add raw & "\n"
   if not replaced:
     result.add verb & (if target.len > 0: " " & target else: "") & "\n"
+
+proc replaceRuleAtEnd(text, target, verb: string; projectDir: string): string =
+  ## `text` with every existing rule matching `target` (by canonical
+  ## `targetKey`) removed and `verb target` appended at the end. Like
+  ## `sandwall.replaceAccess`, except symlink-equivalent paths collapse
+  ## to one rule instead of leaving a stale `ask`/`deny` line behind the
+  ## new grant.
+  let key = targetKey(target, projectDir)
+  var lines = text.splitLines
+  if lines.len > 0 and lines[^1].len == 0: lines.setLen(lines.len - 1)
+  result = ""
+  for raw in lines:
+    let line = raw.strip(leading = true, trailing = false)
+    var isMatch = false
+    if line.len > 0 and line[0] != '#':
+      let first = line.split(Whitespace, 1)[0]
+      if first in ["allow", "deny", "readonly", "ask"]:
+        let rest = line[first.len .. ^1].strip(leading = true, trailing = false)
+        if targetKey(rest, projectDir) == key:
+          isMatch = true
+    if not isMatch:
+      result.add raw & "\n"
+  result.add verb & (if target.len > 0: " " & target else: "") & "\n"
 
 proc policyLinesFromText(text: string): seq[string] =
   result = text.splitLines()
@@ -1146,7 +1171,7 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
   try:
     let text = if fileExists(sandboxFile): readFile(sandboxFile) else: ""
     let newText =
-      if atEnd: sandwall.replaceAccess(text, t, word, getCurrentDir())
+      if atEnd: replaceRuleAtEnd(text, t, word, getCurrentDir())
       else: upsertRule(text, t, word, getCurrentDir())
     writeFile(sandboxFile, newText)
   except CatchableError:

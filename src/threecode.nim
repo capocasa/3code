@@ -311,11 +311,13 @@ when defined(macosx):
   var
     notifyThread: Thread[NotifyJob]
     notifyThreadStarted = false
+    notifyThreadBusy: Atomic[bool]
 
   proc notifyThreaded(job: NotifyJob) {.thread, gcsafe.} =
     ## Runs the macOS notification helper on a managed worker thread with
     ## shared-heap body bytes (never sharing ORC JsonNodes or stack
     ## Thread handles across threads).
+    defer: notifyThreadBusy.store(false, moRelease)
     var (title, body) = ("", "")
     if job.bodyBuf != nil:
       body = newString(job.bodyLen)
@@ -331,24 +333,29 @@ when defined(macosx):
 proc notifyDesktop(title, body: string) {.gcsafe.} =
   ## Fire-and-forget desktop notification. The macOS backend compiles and
   ## runs a Swift helper on first use; a consent-waiting helper must never
-  ## park the controller, so the call rides a reusable worker thread.
+  ## park the controller, so the call rides a reusable worker thread and
+  ## skips when the previous worker is still busy.
   ## Linux's dbus path is a fast direct call and stays synchronous.
   if body.len == 0: return
   when defined(macosx):
     {.cast(gcsafe).}:
       if notifyThreadStarted:
+        if notifyThreadBusy.load(moAcquire):
+          return
         joinThread(notifyThread)
         notifyThreadStarted = false
       let buf = cast[cstring](allocShared0(body.len + 1))
       copyMem(buf, unsafeAddr body[0], body.len)
       let tbuf = cast[cstring](allocShared0(title.len + 1))
       copyMem(tbuf, unsafeAddr title[0], title.len)
+      notifyThreadBusy.store(true, moRelease)
       try:
         createThread(notifyThread, notifyThreaded,
                      NotifyJob(bodyBuf: buf, bodyLen: body.len,
                                titleBuf: tbuf, titleLen: title.len))
         notifyThreadStarted = true
       except CatchableError:
+        notifyThreadBusy.store(false, moRelease)
         deallocShared(buf)
         deallocShared(tbuf)
   else:

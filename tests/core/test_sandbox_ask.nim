@@ -796,6 +796,80 @@ suite "msys eisdir misclassification":
       check rDeny.askPath == ""
       check rDeny.hardDenied
 
+when defined(posix):
+  suite "symlinked ask rules":
+    # On macOS Seatbelt reports canonical paths (/private/tmp/..., or a
+    # symlink's target) while user policies name the symlink (/tmp/...,
+    # ./linkdir). Rule replacement and box resolution must match on the
+    # canonical path so an accepted grant lifts the ask instead of
+    # leaving the original ask rule behind to keep denying the retry.
+    test "granting a file under a symlinked folder ask replaces the ask rule":
+      let (base, proj) = newFixture("symlink_dir")
+      defer: removeDir(base)
+      let realDir = proj / "realdir"
+      let linkDir = proj / "linkdir"
+      createDir(realDir)
+      writeFile(realDir / "k.txt", "secret\n")
+      createSymlink(realDir, linkDir)
+      writeFile(proj / ".sandbox", "ask /\nallow ./\nask ./linkdir\n")
+      withPolicy(proj):
+        check sandbox.askCoveredPath(realDir / "k.txt")
+        check sandbox.grantAskAllow(realDir / "k.txt")
+        let text = readFile(proj / ".sandbox")
+        check "ask ./linkdir" notin text
+        check "allow ./realdir" in text
+        let resolved = sandbox.canonicalRules(sandbox.parsePolicy(text, proj)).resolve()
+        check resolved.denied.len == 0
+        check sandbox.checkRawPath(linkDir / "k.txt", needsWrite = true).allowed
+
+    test "granting a symlinked file ask flips it in place":
+      let (base, proj) = newFixture("symlink_file_a")
+      defer: removeDir(base)
+      let realDir = proj / "realdir"
+      let linkDir = proj / "linkdir"
+      createDir(realDir)
+      writeFile(realDir / "k.txt", "secret\n")
+      createSymlink(realDir, linkDir)
+      writeFile(proj / ".sandbox", "ask /\nallow ./\nask ./linkdir/k.txt\n")
+      withPolicy(proj):
+        check sandbox.askCoveredPath(realDir / "k.txt")
+        check sandbox.grantAskAllow(realDir / "k.txt")
+        let text = readFile(proj / ".sandbox")
+        check "ask ./linkdir/k.txt" notin text
+        check "allow ./realdir/k.txt" in text
+        let resolved = sandbox.canonicalRules(sandbox.parsePolicy(text, proj)).resolve()
+        check resolved.denied.len == 0
+
+    test "folder grant supersedes a symlinked file ask in canonical resolve":
+      let (base, proj) = newFixture("symlink_file_f")
+      defer: removeDir(base)
+      let realDir = proj / "realdir"
+      let linkDir = proj / "linkdir"
+      createDir(realDir)
+      writeFile(realDir / "k.txt", "secret\n")
+      createSymlink(realDir, linkDir)
+      writeFile(proj / ".sandbox", "ask /\nallow ./\nask ./linkdir/k.txt\n")
+      withPolicy(proj):
+        check sandbox.grantAskAllow(sandbox.dirComponent(realDir / "k.txt"))
+        let text = readFile(proj / ".sandbox")
+        check "allow ./realdir" in text
+        let resolved = sandbox.canonicalRules(sandbox.parsePolicy(text, proj)).resolve()
+        check resolved.denied.len == 0
+        check sandbox.checkRawPath(linkDir / "k.txt", needsWrite = true).allowed
+
+    test "removeRule clears a symlinked rule by its canonical path":
+      let (base, proj) = newFixture("symlink_clear")
+      defer: removeDir(base)
+      let realDir = proj / "realdir"
+      let linkDir = proj / "linkdir"
+      createDir(realDir)
+      createSymlink(realDir, linkDir)
+      writeFile(proj / ".sandbox", "ask /\nallow ./\nask ./linkdir\n")
+      withPolicy(proj):
+        check sandbox.removeRule(proj / ".sandbox", realDir)
+        let text = readFile(proj / ".sandbox")
+        check "ask ./linkdir" notin text
+
 when defined(windows):
   suite "msys drive spellings":
     # A Windows bash child (MSYS2/Git-Bash) names `C:\dir\file` as
