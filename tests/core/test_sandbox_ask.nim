@@ -682,6 +682,120 @@ suite "ask necessity":
       let v2 = sandbox.detectAskNecessity("cat vault/nope.txt", "", 1, @[missing])
       check v2.kind == avNone
 
+suite "missing-file bash grant widening":
+  test "widenMissing lifts a non-existent target under ask / to its existing parent dir":
+    # OS-level bash backends (Landlock on Linux, NTFS ACLs on Windows)
+    # cannot attach a write rule to a file that does not exist yet, and
+    # creating the file requires write access on its parent directory.
+    # Under `ask /` the ask root is `/`, so widening to the nearest
+    # existing ask-covered ancestor directory is the narrowest grant
+    # that lets a retried bash command create the file.
+    let (base, proj) = newFixture("widenmissing")
+    defer: removeDir(base)
+    let outside = base / "outside"
+    createDir(outside)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      let missing = outside / "new.txt"
+      check sandbox.grantAskAllow(missing, widenMissing = true)
+      let expectedDir = sandbox.askPathDisplay(outside)
+      check sandbox.lastGrantDisplayPath() == expectedDir
+      let text = readFile(proj / ".sandbox")
+      check ("allow " & expectedDir & "\n") in text
+      check "new.txt" notin text
+      check sandbox.checkRawPath(missing, needsWrite = true).allowed
+
+  test "widenMissing walks up through missing subdirs and stops before filesystem root":
+    let (base, proj) = newFixture("widennested")
+    defer: removeDir(base)
+    let outside = base / "outside"
+    createDir(outside)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      let deep = outside / "a" / "b" / "new.txt"
+      check sandbox.grantAskAllow(deep, widenMissing = true)
+      let expectedDir = sandbox.askPathDisplay(outside)
+      check sandbox.lastGrantDisplayPath() == expectedDir
+      check ("allow " & expectedDir & "\n") in readFile(proj / ".sandbox")
+      # A missing file directly under a filesystem root must never widen
+      # to `/` or `C:\`.
+      let rootMissing =
+        when defined(windows): "C:\\3code_never_exists_root_test.txt"
+        else: "/3code_never_exists_root_test.txt"
+      check sandbox.grantAskAllow(rootMissing, widenMissing = true)
+      let text = readFile(proj / ".sandbox")
+      check "allow /\n" notin text
+      check "allow C:\\\n" notin text
+      check "3code_never_exists_root_test.txt" in text
+
+  test "widenMissing keeps file scope for existing files, default callers, and non-ask parents":
+    let (base, proj) = newFixture("widenkeep")
+    defer: removeDir(base)
+    let outside = base / "outside"
+    createDir(outside)
+    let existing = outside / "existing.txt"
+    writeFile(existing, "old")
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      # Existing file: OS backends can grant the file directly.
+      check sandbox.grantAskAllow(existing, widenMissing = true)
+      check sandbox.lastGrantDisplayPath() == sandbox.askPathDisplay(existing)
+      # In-process tool default (widenMissing = false): missing file keeps exact scope.
+      let toolTarget = outside / "tool.txt"
+      check sandbox.grantAskAllow(toolTarget)
+      check sandbox.lastGrantDisplayPath() == sandbox.askPathDisplay(toolTarget)
+    # A missing file whose parent is explicitly readonly must not widen
+    # over the parent's readonly rule.
+    let roParent = base / "roparent"
+    createDir(roParent)
+    writeFile(proj / ".sandbox",
+      "ask /\nallow ./\nreadonly " & roParent & "\nask " & (roParent / "sub") & "\n")
+    withPolicy(proj):
+      let subTarget = roParent / "sub" / "new.txt"
+      check sandbox.grantAskAllow(subTarget, widenMissing = true)
+      let text = readFile(proj / ".sandbox")
+      check ("allow " & sandbox.askPathDisplay(roParent) & "\n") notin text
+
+suite "msys eisdir misclassification":
+  test "extractWindowsEisdirPath classifies Is a directory on an existing regular file":
+    let (base, proj) = newFixture("eisdir")
+    defer: removeDir(base)
+    let outside = base / "outside"
+    createDir(outside)
+    let existing = outside / "existing.txt"
+    writeFile(existing, "old")
+    let locked = base / "lockedfile"
+    createDir(locked)
+    let lockedFile = locked / "secret.txt"
+    writeFile(lockedFile, "no")
+    writeFile(proj / ".sandbox", "ask /\nallow ./\ndeny " & locked & "\n")
+    withPolicy(proj):
+      # Redirect denial on existing ask-covered regular file.
+      let r1 = sandbox.extractWindowsEisdirPath(
+        "cmd.sh: line 4: " & existing & ": Is a directory\n")
+      check r1.askPath == existing
+      check not r1.hardDenied
+      # Coreutils quoted form (`touch: setting times of '...': Is a directory`).
+      let r2 = sandbox.extractWindowsEisdirPath(
+        "touch: setting times of '" & existing & "': Is a directory\n")
+      check r2.askPath == existing
+      check not r2.hardDenied
+      # Genuine directory: must NOT be misclassified as a sandbox denial.
+      let rDir = sandbox.extractWindowsEisdirPath(
+        "cmd.sh: line 4: " & outside & ": Is a directory\n")
+      check rDir.askPath == ""
+      check not rDir.hardDenied
+      # Non-existent path: not an existing-file EISDIR misclassification.
+      let rMiss = sandbox.extractWindowsEisdirPath(
+        "cmd.sh: line 4: " & (outside / "missing.txt") & ": Is a directory\n")
+      check rMiss.askPath == ""
+      check not rMiss.hardDenied
+      # Hard-denied existing regular file: flags hardDenied, never asks.
+      let rDeny = sandbox.extractWindowsEisdirPath(
+        "cmd.sh: line 4: " & lockedFile & ": Is a directory\n")
+      check rDeny.askPath == ""
+      check rDeny.hardDenied
+
 when defined(windows):
   suite "msys drive spellings":
     # A Windows bash child (MSYS2/Git-Bash) names `C:\dir\file` as
@@ -759,3 +873,23 @@ when defined(windows):
         let text = readFile(proj / ".sandbox")
         check ("allow " & outside & "\n") in text
         check "/c/" notin text
+
+    test "detectAskNecessity catches MSYS Is a directory on an existing ask-covered file":
+      let (base, proj) = newFixture("msyseisdir")
+      defer: removeDir(base)
+      let outside = base / "outside"
+      createDir(outside)
+      let existing = outside / "existing.txt"
+      writeFile(existing, "old")
+      writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+      withPolicy(proj):
+        let mp = msys(existing)
+        let v = sandbox.detectAskNecessity(
+          "echo hi > " & mp,
+          "cmd.sh: line 4: " & mp & ": Is a directory\n", 1, @[])
+        check v.kind == avAsk
+        check v.path == mp
+        let vDir = sandbox.detectAskNecessity(
+          "echo hi > " & msys(outside),
+          "cmd.sh: line 4: " & msys(outside) & ": Is a directory\n", 1, @[])
+        check vDir.kind == avNone

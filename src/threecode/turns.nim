@@ -677,7 +677,8 @@ proc askGateDecide(deniedPath: string; cmd: string;
       if key in {'a', 'r'}: target else: sandbox.dirComponent(target)
     let wrote =
       if readOnly: sandbox.grantAskReadOnly(allowTarget)
-      else: sandbox.grantAskAllow(allowTarget)
+      else: sandbox.grantAskAllow(allowTarget,
+        widenMissing = (retryNoun == "command"))
     if wrote:
       granted = true
       # The grant may widen to the ask root; the receipt, the
