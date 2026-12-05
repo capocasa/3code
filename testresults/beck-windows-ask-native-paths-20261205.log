@@ -1,0 +1,44 @@
+== 3code on beck (Windows 11 Microsoft Windows [Version 10.0.26200.9974])
+binary: 0.9.0-windows2-f00b4e14 (the fix's merge commit; the Windows path
+code is identical at main's tip fa25cca1 - later commits touch macOS notice
+handling and tests only)
+
+== 1. box: the same command under three policies
+no grant                                     -> DENIED  (Access is denied.)
+grant allow /c/Users/admin/sbtest/vault      -> DENIED  (Access is denied.)
+grant allow C:\Users\admin\sbtest\vault      -> ALLOWED  ()
+
+== 2. real TUI: an ask on an absolute path outside the project and home
+policy before:
+  |deny /
+  |allow C:\Users\admin\cardemo3\run
+  |ask C:\Users\admin\shared\askdemo3
+  |
+bash writes:   /c/Users/admin/shared/askdemo3/x.txt
+native target: C:\Users\admin\shared\askdemo3\x.txt
+ask card lines:
+  > :a or Ctrl-1 to allow C:\Users\admin\shared\askdemo3\x.txt
+  > :a or Ctrl-1 to allow C:\Users\admin\shared\askdemo3\x.txt
+  > :f or Ctrl-2 to allow C:\Users\admin\shared\askdemo3
+retry marker:  true
+file written:  true
+policy after:
+  |deny /
+  |allow C:\Users\admin\cardemo3\run
+  |allow C:\Users\admin\shared\askdemo3
+  |
+
+== 3. Windows-gated unit suite (tests/core/test_sandbox_ask.nim) run on beck
+[Suite] msys drive spellings
+  [OK] resolveRawPath maps the drive spelling onto the native path
+  [OK] a native ask rule covers the msys spelling
+  [OK] the grant opens the native path the bash child touched
+  [OK] the ask card names an absolute target in native drive form
+  [OK] an absolute grant records the native drive path
+
+== reading
+The bash child names C:\my\path as /c/my/path; the ask gate, the grant and
+the policy file all carry the native C:\my\path, so the retried command is
+granted. Before the fix the grant was recorded as /c/my/path, which Windows
+reads as <current drive>:\c\my\path - a path the child never touched, so the
+permission was never granted (row 2 above).
