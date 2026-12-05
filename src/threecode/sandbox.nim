@@ -1543,6 +1543,27 @@ proc extractNoStrerrorAskPath*(rawOut: string): string =
         return p
   ""
 
+proc extractWindowsEisdirPath*(rawOut: string):
+    tuple[askPath: string, hardDenied: bool] =
+  ## MSYS2 / Git-Bash on Windows translates `STATUS_ACCESS_DENIED` to
+  ## `EISDIR` (`Is a directory`) when a sandboxed command tries to write
+  ## (`>` or `touch`) an existing regular file inside an ungranted
+  ## directory. Check from the unsandboxed parent whether the named path
+  ## is actually a regular file on disk (`fileExists and not dirExists`):
+  ## genuine directory errors never match, an ask-covered regular file
+  ## triggers the ask gate, and a hard-denied/readonly regular file flags
+  ## `hardDenied` so the deny hint fires instead of confusing the model.
+  for line in rawOut.splitLines():
+    let t = pathBeforePhrase(line, "is a directory")
+    if t.len > 0 and pathLike(t):
+      let resolved = resolveRawPath(t)
+      if resolved.len > 0 and fileExists(resolved) and not dirExists(resolved):
+        let access = canonicalRules(current).checkPath(resolved)
+        if access == akAsk:
+          return (t, false)
+        elif access in {akDeny, akReadOnly}:
+          result.hardDenied = true
+
 proc pathMentionedIn*(path, text: string): bool =
   ## Whether `text` (command or output) names `path` in any of its
   ## spellings: as given, canonical, display-contracted (`./x`,
@@ -1681,6 +1702,11 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
       let p = deniedAskPath(cmd, rawOut)
       if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
       hardDenied = true
+    when defined(windows):
+      let eisdir = extractWindowsEisdirPath(rawOut)
+      if eisdir.askPath.len > 0:
+        return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
+      if eisdir.hardDenied: hardDenied = true
     if hasTier[4]:
       return AskVerdict(kind: avOptionalNotice, path: best[4].path,
                         hardDenied: hardDenied)
@@ -1696,11 +1722,42 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     let p = deniedAskPath(cmd, rawOut)
     if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
     return AskVerdict(hardDenied: true)
+  when defined(windows):
+    let eisdir = extractWindowsEisdirPath(rawOut)
+    if eisdir.askPath.len > 0:
+      return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
+    if eisdir.hardDenied: return AskVerdict(hardDenied: true)
   let p = extractNoStrerrorAskPath(rawOut)
   if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
   AskVerdict(hardDenied: hardDenied)
 
-proc grantAskAccess*(target: string; access: AccessKind): bool =
+func isFilesystemRoot(p: string): bool =
+  ## True for `/` (POSIX) or a Windows drive/UNC root (`\`, `C:\`, `\\host\share`).
+  if p.len == 0: return true
+  when defined(windows):
+    if p == "\\" or p == "/": return true
+    if p.len >= 2 and p.len <= 3 and p[1] == ':': return true
+    if p.startsWith("\\\\"):
+      let rest = p[2..^1].strip(leading = false, trailing = true, chars = {'\\'})
+      if rest.count('\\') <= 1: return true
+    false
+  else:
+    p == "/"
+
+proc nearestExistingParentDir(resolved: string): string =
+  ## Nearest existing ancestor directory of a not-yet-existing canonical
+  ## path, or "" when walking up hits a filesystem root (`/` or `C:\`).
+  var cur = parentDir(resolved)
+  while cur.len > 0:
+    if dirExists(cur):
+      return if isFilesystemRoot(cur): "" else: cur
+    let next = parentDir(cur)
+    if next == cur: break
+    cur = next
+  ""
+
+proc grantAskAccess*(target: string; access: AccessKind;
+    widenMissing = false): bool =
   ## Persist `<verb> <target>` into the current directory's policy file
   ## and reload, so the grant outlives the session and the retried bash
   ## child (which re-reads the file at launch) enforces it. Accepting or
@@ -1738,6 +1795,18 @@ proc grantAskAccess*(target: string; access: AccessKind): bool =
   if not exact and access in {akWritable, akReadOnly} and root.len > 1 and
       dirExists(root):  # root.len > 1: never widen past the `ask /` floor
     grantPath = root
+  elif widenMissing and not exact and access == akWritable and
+      resolved.len > 0 and not fileExists(resolved) and not dirExists(resolved):
+    # OS-level bash backends (Landlock on Linux, NTFS ACLs on Windows)
+    # cannot attach a write rule to a file that does not exist yet, and
+    # creating the file requires write access on its existing parent
+    # directory. Under `ask /` the root check above deliberately skips
+    # widening to `/`, so widen to the nearest existing ask-covered
+    # ancestor directory instead (never to a filesystem root, and never
+    # over an explicit readonly/deny parent).
+    let parent = nearestExistingParentDir(resolved)
+    if parent.len > 0 and canonicalRules(current).checkPath(parent) == akAsk:
+      grantPath = parent
   let before = policyLinesOf(f)
   result =
     if exact: appendRule(f, target, access)
@@ -1752,10 +1821,12 @@ proc grantAskAccess*(target: string; access: AccessKind): bool =
     when defined(posix):
       syncWallProxyPolicy(cwd)
 
-proc grantAskAllow*(target: string): bool =
+proc grantAskAllow*(target: string; widenMissing = false): bool =
   ## `grantAskAccess` for the allow answer: the denied path (or its
-  ## covering ask root) becomes writable.
-  grantAskAccess(target, akWritable)
+  ## covering ask root, or nearest existing ask-covered parent directory
+  ## when `widenMissing` is set for an OS-level bash write of a
+  ## not-yet-existing path) becomes writable.
+  grantAskAccess(target, akWritable, widenMissing = widenMissing)
 
 proc grantAskReadOnly*(target: string): bool =
   ## `grantAskAccess` for the read-only answer: the denied path (or its
