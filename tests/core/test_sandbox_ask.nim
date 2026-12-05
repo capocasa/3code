@@ -736,6 +736,19 @@ when defined(windows):
         check "/c/" notin text
         check sandbox.checkRawPath(target, needsWrite = true).allowed
 
+    test "the ask card names an absolute target in native drive form":
+      # The question the user answers must read exactly the way the policy
+      # file records it: a drive path in its native spelling, never the
+      # drive-relative `/c/...` the bash child printed.
+      let (base, proj) = newFixture("msyscard")
+      defer: removeDir(base)
+      writeFile(proj / ".sandbox",
+        "deny /\nallow " & proj & "\nask C:\\Windows\\Temp\\3code_asktest\n")
+      withPolicy(proj):
+        check sandbox.askCoveredPath("/c/Windows/Temp/3code_asktest/k.txt")
+        check sandbox.askPathDisplay("/c/Windows/Temp/3code_asktest/k.txt") ==
+          "C:\\Windows\\Temp\\3code_asktest\\k.txt"
+
     test "an absolute grant records the native drive path":
       let (base, proj) = newFixture("msysabs")
       defer: removeDir(base)
