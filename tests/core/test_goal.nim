@@ -539,6 +539,17 @@ suite "goal check loop (canned verdicts, no provider)":
     let r = runGoalCheck(prof, goalMode, "ship it", "", "")
     check r.ok
     check r.verdict.kind == gvkNone
+    check not r.emptyReply
+
+  test "an empty verifier reply is flagged for the retry loop":
+    goalCheckHook = proc (p: Profile, preamble, prompt: string):
+        tuple[ok: bool, text: string, err: string] =
+      (true, "", "")
+    defer: goalCheckHook = nil
+    let r = runGoalCheck(prof, goalMode, "ship it", "", "")
+    check r.ok
+    check r.verdict.kind == gvkNone
+    check r.emptyReply
 
 suite "verifier steps in scrollback":
   test "the check is a dim quote block led by the verdict icon":

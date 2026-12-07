@@ -1111,10 +1111,15 @@ proc ephemeralStatusBytes*(label: string): string =
   ## work ends — the only committed row that un-commits.
   GreyFg & label & Reset & "\r\n"
 
-proc commitEphemeralStatus*(label: string; messages: JsonNode) =
-  let bytes = ephemeralStatusBytes(label)
+proc commitEphemeralBytes*(bytes: string; messages: JsonNode) =
+  ## Commit an already-styled transient line (a retry notice in the
+  ## error tier) under the ephemeral slot `eraseEphemeralStatus`
+  ## un-commits.
   termengine.noteNonMessageTail(bytes, messages.len)
   commitTranscriptBytes(bytes, true)
+
+proc commitEphemeralStatus*(label: string; messages: JsonNode) =
+  commitEphemeralBytes(ephemeralStatusBytes(label), messages)
 
 proc eraseEphemeralStatus*(messages: JsonNode) =
   ## Walk the ephemeral line (its separator blank included) back off the
@@ -2317,20 +2322,52 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         continue
       # The turn's work is done; the verifier side call runs and its
       # reply is the whole display: a verdict icon row in scrollback,
-      # nothing before or after it.
-      let check = runGoalCheck(p, mode, modeText, buildGoalEvidence(messages),
+      # nothing before or after it. An empty reply - no verdict line and
+      # no prose - gets the empty-assistant-reply treatment: the same
+      # capped backoff and the same call again, with a transient magenta
+      # notice that un-commits when the next attempt starts. Nothing from
+      # a retry attempt reaches the .3log; the step that persists is the
+      # verdict that ends the loop.
+      let goalEvidence = buildGoalEvidence(messages)
+      var check = runGoalCheck(p, mode, modeText, goalEvidence,
                                session.modeSnapshot, session.readCache)
-      # The check's tokens are real spend on the session's account:
-      # ledger them and add them onto the token bar's total — the bar
-      # must never end up holding the check's numbers in place of the
-      # turn's.
-      accountSideCallUsage(session, messages, check.usage,
-                           contextWindowFor(p))
-      if isInterrupted():
-        onTurnInterrupted()
-        interruptRetiresMode(session, mode, messages)
-        turnEnded = true
-        return true
+      var verifierRetries = 0
+      while true:
+        # The check's tokens are real spend on the session's account:
+        # ledger them and add them onto the token bar's total — the bar
+        # must never end up holding the check's numbers in place of the
+        # turn's.
+        accountSideCallUsage(session, messages, check.usage,
+                             contextWindowFor(p))
+        if isInterrupted():
+          onTurnInterrupted()
+          interruptRetiresMode(session, mode, messages)
+          turnEnded = true
+          return true
+        if not check.emptyReply: break
+        if verifierRetries >= MaxEmptyRetries:
+          # The verifier never answered. The goal stays armed, and the
+          # turn is left owed so a reopen picks the work back up.
+          session.goalNotified = false
+          commitHarnessNotice(
+            errLnS("no verdict line in the reply - giving up after " &
+              $MaxEmptyRetries & " retries"), messages)
+          break
+        inc verifierRetries
+        commitEphemeralBytes(errLnS(
+          "no verdict line in the reply, retrying..."), messages)
+        incEmptyRetryLevel()
+        if emptyReplyWait():
+          eraseEphemeralStatus(messages)
+          saveSessionReported(session, messages)
+          onTurnInterrupted()
+          turnEnded = true
+          return true
+        eraseEphemeralStatus(messages)
+        debugOut &"runTurns: " & mode.name & " empty verdict retry " &
+          $verifierRetries & "/" & $MaxEmptyRetries
+        check = runGoalCheck(p, mode, modeText, goalEvidence,
+                             session.modeSnapshot, session.readCache)
       # Duty 2, update discipline: work happened (content-aware: the
       # session change log grew) but the mode file is byte-identical to
       # its turn-start snapshot -> the mechanical note. It rides with a
@@ -2386,9 +2423,10 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         sendBack(fb, mode.name & " check feedback, continuing")
         continue
       else:
-        # No verdict line: the side call already painted its red ✗ step
-        # (the transports substitute a retry note when the reply carried
-        # no prose at all), so nothing further belongs in scrollback.
+        # No verdict line but the verifier said something: the side call
+        # painted its red ✗ step, so nothing further belongs in
+        # scrollback. An empty reply was handled above (retried, then a
+        # final notice when the retries ran out).
         if note.len > 0:
           sendBack(note, mode.name & " update discipline (no verdict)")
           continue

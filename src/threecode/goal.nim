@@ -63,6 +63,13 @@ type
                    ## account exactly like a main call's (ledger, token
                    ## bar) — zero when the call failed or ran through
                    ## the test seam
+    emptyReply*: bool  ## the verifier came back with no verdict line
+                       ## and no prose: nothing to paint and nothing to
+                       ## judge, the side-call twin of an empty
+                       ## assistant reply. The caller retries it with
+                       ## the same backoff and gives the transient
+                       ## notice; a check that merely omits the verdict
+                       ## but says something is not empty.
 
 const VerifierPreamble* = """You are verifying progress toward a goal. You get the goal text, an
 evidence summary of the agent's last turn (harness-built from the
@@ -1100,13 +1107,7 @@ proc runVerifierSideCall(p: Profile, preamble, prompt: string;
     msg = callModel(p, convo, usage, 0, toolsOverride = newJArray())
   except ApiError as e:
     return (false, "", e.msg)
-  let text = msg{"content"}.getStr("")
-  let v = parseVerdict(text)
-  var prose = stripVerdictLine(text)
-  if v.kind == gvkNone and prose.strip.len == 0:
-    prose = "no verdict line in the reply; retrying next turn"
-  emitGoalStep(prose, v.kind)
-  (true, text, "")
+  (true, msg{"content"}.getStr(""), "")
 
 # ---------- decision verifier (System One) ----------
 
@@ -1224,11 +1225,12 @@ proc runDecisionCheck(p: Profile; m: ModeDesc; modeText, evidence,
       buildSessionDiff(cache)), decisionQuestions(), usage)
     let answers = resp{"answers"}
     let v = verdictFromDecision(answers)
-    var line = decisionSummaryLine(answers)
-    if v.kind == gvkNone and line.len == 0:
-      line = "no readable decision answers; retrying next turn"
-    emitGoalStep(line, v.kind)
-    GoalCheckResult(ok: true, verdict: v, usage: usage)
+    let line = decisionSummaryLine(answers)
+    let empty = v.kind == gvkNone and line.strip.len == 0
+    if not empty:
+      emitGoalStep(line, v.kind)
+    GoalCheckResult(ok: true, verdict: v, usage: usage,
+                    emptyReply: empty)
   except ApiError as e:
     GoalCheckResult(ok: false, err: e.msg)
 
@@ -1283,4 +1285,9 @@ proc runGoalCheck*(p: Profile; m: ModeDesc; modeText, evidence,
     else: runVerifierSideCall(vp, preamble, prompt, usage)
   if not ok:
     return GoalCheckResult(ok: false, err: err)
-  GoalCheckResult(ok: true, verdict: parseVerdict(text), usage: usage)
+  let v = parseVerdict(text)
+  let prose = stripVerdictLine(text)
+  let empty = v.kind == gvkNone and prose.strip.len == 0
+  if not empty:
+    emitGoalStep(prose, v.kind)
+  GoalCheckResult(ok: true, verdict: v, usage: usage, emptyReply: empty)
