@@ -199,35 +199,6 @@ suite "grant":
       check sandbox.checkRawPath(proj / "vault" / "x",
         needsWrite = true).allowed
 
-  test "readonly grant lets reads through and keeps the write denied":
-    # The readonly answer lifts the ask for reads (a directory ask root
-    # widens like the allow answer) and the write stays denied.
-    let (base, proj) = newFixture("rogrant")
-    defer: removeDir(base)
-    withPolicy(proj):
-      check sandbox.grantAskReadOnly(proj / "vault" / "k.txt")
-      let text = readFile(proj / ".sandbox")
-      check "readonly ./vault" in text
-      check "ask ./vault" notin text
-      check sandbox.checkRawPath(proj / "vault" / "k.txt",
-        needsWrite = false).allowed
-      check not sandbox.checkRawPath(proj / "vault" / "new.txt",
-        needsWrite = true).allowed
-
-  test "readonly grant flips an exact file ask in place":
-    let (base, proj) = newFixture("roexact")
-    defer: removeDir(base)
-    writeFile(proj / ".sandbox", "deny /\nallow ./\nask ./vault/k.txt\n")
-    withPolicy(proj):
-      check sandbox.grantAskReadOnly(proj / "vault" / "k.txt")
-      let text = readFile(proj / ".sandbox")
-      check "readonly ./vault/k.txt" in text
-      check "ask ./vault/k.txt" notin text
-      check sandbox.checkRawPath(proj / "vault" / "k.txt",
-        needsWrite = false).allowed
-      check not sandbox.checkRawPath(proj / "vault" / "k.txt",
-        needsWrite = true).allowed
-
   test "grant materializes local .3code/sandbox from ancestor policy without editing parent":
     let base = getTempDir() / ("3code_asktest_anc_" & $getCurrentProcessId())
     if dirExists(base): removeDir(base)
@@ -406,21 +377,6 @@ suite "subpath allow widening":
       check sandbox.checkRawPath(proj / "vault" / "k.txt",
         needsWrite = true).allowed
 
-  test "a readonly grant under a directory ask grants the ask root":
-    # A readonly subpath rule cannot pierce the kernel mask either, so
-    # the read-only answer widens to the ask root the same way.
-    let (base, proj) = newFixture("rowiden")
-    defer: removeDir(base)
-    withPolicy(proj):
-      check sandbox.grantAskReadOnly(proj / "vault" / "k.txt")
-      let text = readFile(proj / ".sandbox")
-      check "readonly ./vault" in text
-      check "ask ./vault" notin text
-      check sandbox.checkRawPath(proj / "vault" / "k.txt",
-        needsWrite = false).allowed
-      check not sandbox.checkRawPath(proj / "vault" / "new.txt",
-        needsWrite = true).allowed
-
 suite "spelled ask-answer commands":
   test "askAnswerOf accepts :allow, :allow-dir, :deny and keeps deferrals":
     # The gate answers only bare forms; any explicit path defers like
@@ -431,14 +387,15 @@ suite "spelled ask-answer commands":
     check askAnswerOf(":f") == 'A'
     check askAnswerOf(":deny") == 'd'
     check askAnswerOf(":d") == 'd'
-    check askAnswerOf(":rd") == 'd'
-    check askAnswerOf(":ra") == 'r'
-    check askAnswerOf(":rf") == 'R'
-    check askAnswerOf(":sandbox readonly @d") == 'r'
+    check askAnswerOf(":sandbox allow @d") == 'a'
+    check askAnswerOf(":sandbox deny @d") == 'd'
+    check askAnswerOf(":rd") == '\0'
+    check askAnswerOf(":ra") == '\0'
+    check askAnswerOf(":rf") == '\0'
+    check askAnswerOf(":sandbox readonly @d") == '\0'
     check askAnswerOf(":allow ./x") == '\0'
     check askAnswerOf(":allow-dir ./x") == '\0'
     check askAnswerOf(":deny ./x") == '\0'
-    check askAnswerOf(":ra ./x") == '\0'
     check askAnswerOf(":sandbox allow ./x") == '\0'
 
 suite "ask answers never ride the draft":
@@ -448,11 +405,10 @@ suite "ask answers never ride the draft":
     # prompt in this session and, via the draft sidecar, a new
     # session's startup - after the decision was already sent.
     for cmd in [":a", ":allow", ":f", ":allow-dir", ":d", ":deny",
-                ":ra", ":rf", ":rd",
-                " :a ", ":sandbox allow @d", ":sandbox deny @d",
-                ":sandbox readonly @d"]:
+                " :a ", ":sandbox allow @d", ":sandbox deny @d"]:
       check isAskAnswerLine(cmd)
-    for notAns in ["", "hello", ":a ./x", ":ra ./x", ":sandbox allow ./x",
+    for notAns in ["", "hello", ":a ./x", ":ra", ":rf", ":rd",
+                   ":sandbox readonly @d", ":sandbox allow ./x",
                    ":model", "explain :a"]:
       check not isAskAnswerLine(notAns)
 

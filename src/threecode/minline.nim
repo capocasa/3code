@@ -152,16 +152,17 @@ var terminalRestoreSuppressed* = false
   ## restore would splice escape garbage into their output stream.
 
 when defined(posix):
-  const kittyKeyboardOn* = "\e[>1u"
-    ## Push the kitty keyboard protocol's disambiguate flag. Terminals
-    ## without the protocol ignore the push, so it is unconditionally
-    ## safe; terminals with it start reporting modifier chords that have
-    ## no legacy encoding (notably the macOS Command key, as `super`) as
-    ## `CSI <key> ; <mods> u` sequences. Every push must be balanced by
-    ## a pop before the terminal is handed to anything else (suspend,
-    ## $VISUAL, exit): a shell or editor that never opted in would see
-    ## CSI u bytes instead of Ctrl keys.
-  const kittyKeyboardOff* = "\e[<1u"
+  const kittyKeyboardOn* = "\e[>4;2m\e[>1u"
+    ## Enable xterm `modifyOtherKeys=2` and push the kitty keyboard
+    ## protocol's disambiguate flag. Terminals with the kitty protocol
+    ## prefer the pushed flag (reporting modifier chords like Ctrl+digit
+    ## and macOS Command as `CSI <key> ; <mods> u`); terminals that only
+    ## speak `modifyOtherKeys` (older iTerm2, tmux `extended-keys`, xterm,
+    ## VS Code) report the same chords as `CSI 27 ; <mods> ; <key> ~`;
+    ## terminals without either silently ignore both private CSI sequences.
+    ## Every push must be balanced by `kittyKeyboardOff` before the
+    ## terminal is handed to anything else (suspend, $VISUAL, exit).
+  const kittyKeyboardOff* = "\e[<1u\e[>4;0m"
 
 proc restoreTerminal*() {.noconv.} =
   ## Single point of terminal restore. Registered once as an exit proc
@@ -3957,17 +3958,67 @@ proc modifiedKeyName(base: string; modParam: int): string =
   of 9: "cmd+" & base
   else: ""
 
-proc dispatchKittyKey(ed: var LineEditor, nums: seq[int]) =
-  ## Decode a kitty keyboard protocol `CSI <key> ; <mods> u` report into
-  ## a key name and dispatch it. Modifier bits (param minus 1): 1 shift,
-  ## 2 alt, 4 ctrl, 8 super (the Command key on macOS). Plain Enter,
-  ## Tab, text, and plain arrows keep their legacy encodings under the
-  ## disambiguate flag, so they never arrive here.
+proc handleIsearchKey(ed: var LineEditor; c1: int): bool
+
+func kittyKeyBase(key: int): string =
+  ## Map a Unicode/kitty/modifyOtherKeys key codepoint to the internal
+  ## key name base used by DISPATCH/KEYMAP.
+  case key
+  of 2: "insert"
+  of 3: "delete"
+  of 7: "home"
+  of 8: "end"
+  of 127: "backspace"
+  of 29, 93: "]"
+  of 46: "."
+  of 47: "/"
+  of 48..57: $key.char
+  of 57399..57408: $(48 + (key - 57399)).char  # kitty numpad KP_0..KP_9
+  of 60: "<"
+  of 64: "@"
+  of 62: ">"
+  of 65..90: $(key + 32).char  # uppercase ASCII from modifyOtherKeys+Shift
+  of 95: "_"
+  of 97..122: $key.char
+  else: ""
+
+proc dispatchKittyKey(ed: var LineEditor, nums: seq[int];
+                      baseLayoutKey = 0) =
+  ## Decode a kitty keyboard protocol `CSI <key> ; <mods> u` report (or an
+  ## xterm modifyOtherKeys `CSI 27 ; <mods> ; <key> ~` report mapped to the
+  ## same `(key, mods)` pair) into a key name and dispatch it. Modifier
+  ## bits (param minus 1): 1 shift, 2 alt, 4 ctrl, 8 super (the Command
+  ## key on macOS). Plain Enter, Tab, text, and plain arrows keep their
+  ## legacy encodings under the disambiguate flag, so they never arrive
+  ## here unless reported by modifyOtherKeys.
   if nums.len == 0: return
   let key = nums[0]
   let bits = (if nums.len > 1: nums[1] else: 1) - 1
+  let modMask = bits and 0x0F
+  if ed.isearchActive:
+    if key == 27 and modMask == 0:
+      isearchAccept(ed)
+      return
+    if modMask == 4:
+      let low = if key in 65..90: key + 32 else: key
+      case low
+      of 103:  # Ctrl-G: abort isearch
+        isearchAbort(ed)
+        return
+      of 114:  # Ctrl-R: step backward
+        discard handleIsearchKey(ed, 18)
+        return
+      of 115:  # Ctrl-S: step forward
+        discard handleIsearchKey(ed, 19)
+        return
+      of 119:  # Ctrl-W: pull word into query
+        discard handleIsearchKey(ed, 23)
+        return
+      else: discard
+    isearchAccept(ed)
   if key == 27:
-    runEscCommands(ed)
+    if modMask == 0:
+      runEscCommands(ed)
     return
   if key == 13:
     var name = ""
@@ -3981,30 +4032,21 @@ proc dispatchKittyKey(ed: var LineEditor, nums: seq[int]) =
     discard dispatchKeyName(ed,
       if (bits and 1) != 0: "shift-tab" else: "tab")
     return
+  var base = ""
   if key == 32:
     # Shift+Space stays a space: kitty-protocol terminals report it as
-    # `CSI 32;2 u` (space has no shifted glyph to send as text), and the
-    # generic decode below has no printable fallback, so without this
-    # the press vanished instead of typing.
+    # `CSI 32;2 u` (space has no shifted glyph to send as text), and
+    # modifyOtherKeys sends `CSI 27;2;32 ~`. Keep other modifiers (such
+    # as Alt+Space = set-mark) flowing into key dispatch below.
     if bits == 0 or bits == 1:
       ed.printChar(32)
-    return
-  var base = ""
-  case key
-  of 2: base = "insert"
-  of 3: base = "delete"
-  of 7: base = "home"
-  of 8: base = "end"
-  of 127: base = "backspace"
-  of 29: base = "]"
-  of 47: base = "/"
-  of 48..57: base = $key.char
-  of 60: base = "<"
-  of 64: base = "@"
-  of 62: base = ">"
-  of 95: base = "_"
-  of 97..122: base = $key.char
-  else: return                  # F-keys, keypad, keypad-enter: nothing bound
+      return
+    base = "space"
+  else:
+    base = kittyKeyBase(key)
+    if base.len == 0 and baseLayoutKey > 0:
+      base = kittyKeyBase(baseLayoutKey)
+    if base.len == 0: return    # F-keys, keypad-enter, etc.: nothing bound
   var prefix = ""
   if (bits and 4) != 0: prefix.add "ctrl+"
   if (bits and 2) != 0: prefix.add "alt+"
@@ -4014,11 +4056,10 @@ proc dispatchKittyKey(ed: var LineEditor, nums: seq[int]) =
   var name = prefix & base
   if (bits and 4) != 0 and (bits and 1) != 0 and (bits and 2) == 0 and
       (bits and 8) == 0:
-    # ctrl+shift+letter is a distinct key under this protocol (retry
-    # lives on the kitty-only ctrl+shift spellings). When nothing binds
-    # the distinct name, the
-    # shift bit drops and the press keeps its readline ctrl+letter
-    # meaning, so C-S-e still ends the line on a kitty-protocol terminal.
+    # ctrl+shift+letter is a distinct key under this protocol. When nothing
+    # binds the distinct name, the shift bit drops and the press keeps its
+    # readline ctrl+letter meaning, so C-S-e still ends the line on a
+    # kitty-protocol terminal.
     if dispatchKeyName(ed, "ctrl+shift+" & base):
       return
     name = "ctrl+" & base
@@ -4072,6 +4113,10 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
             break
       r
 
+  template acceptIsearchIfActive() =
+    if ed.isearchActive:
+      isearchAccept(ed)
+
   let c2 = escCh()
   if c2 < 0:
     ed.canceled = true
@@ -4084,6 +4129,7 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
   var s = @[c1.Key, c2.Key]
   for (seq, keyName) in SEQCMDS:
     if s == seq:
+      acceptIsearchIfActive()
       discard dispatchKeyName(ed, keyName)
       return false
   when defined(windows):
@@ -4100,21 +4146,23 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
         of 83: "delete"
         else: ""
       if pairName.len > 0:
+        acceptIsearchIfActive()
         discard dispatchKeyName(ed, pairName)
         return false
-  if s == KEYSEQS["left"]:   ed.back();             return false
-  if s == KEYSEQS["right"]:  ed.forward();          return false
-  if s == KEYSEQS["up"]:     KEYMAP["up"](ed);      return false
-  if s == KEYSEQS["down"]:   KEYMAP["down"](ed);    return false
-  if s == KEYSEQS["home"]:   ed.goToStart();        return false
-  if s == KEYSEQS["end"]:    ed.goToEnd();          return false
-  if s == KEYSEQS["delete"]: ed.deleteNext();       return false
-  if s == KEYSEQS["insert"]: KEYMAP["insert"](ed);  return false
+  if s == KEYSEQS["left"]:   acceptIsearchIfActive(); ed.back();             return false
+  if s == KEYSEQS["right"]:  acceptIsearchIfActive(); ed.forward();          return false
+  if s == KEYSEQS["up"]:     acceptIsearchIfActive(); KEYMAP["up"](ed);      return false
+  if s == KEYSEQS["down"]:   acceptIsearchIfActive(); KEYMAP["down"](ed);    return false
+  if s == KEYSEQS["home"]:   acceptIsearchIfActive(); ed.goToStart();        return false
+  if s == KEYSEQS["end"]:    acceptIsearchIfActive(); ed.goToEnd();          return false
+  if s == KEYSEQS["delete"]: acceptIsearchIfActive(); ed.deleteNext();       return false
+  if s == KEYSEQS["insert"]: acceptIsearchIfActive(); KEYMAP["insert"](ed);  return false
   # Everything below is POSIX-specific (ESC + CR for Alt/Shift+Enter,
   # CSI ``ESC [`` sequences, XMod, bracketed paste, kitty
   # extensions). Windows' 0/224 prefixes have no further structure.
   if c1 != 27: return false
   if c2 == 13:
+    acceptIsearchIfActive()
     discard dispatchKeyName(ed, "alt+enter")
     return false
   # Alt+<key> two-byte sequences: ESC followed by the key's byte.
@@ -4131,16 +4179,18 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
   elif c2 == 32: altName = "alt+space"   # M-SPC (set-mark)
   elif c2 in 32..126 and c2 notin StructuralTail:
     altName = "alt+" & c2.char.toLowerAscii
-  if altName.len > 0 and dispatchKeyName(ed, altName):
-    return false
-  if altName.len > 0 and KEYMAP.hasKey(altName):
-    KEYMAP[altName](ed)
-    return false
-  # ESC + printable letter with no KEYMAP binding: treat the ESC as a bare
-  # cancel and put the letter back so the readLine loop prints it instead
-  # of swallowing it. Structural tails (CSI, SS3, digit/~) fall through to
-  # their own handlers below.
   if altName.len > 0:
+    if ed.isearchActive:
+      isearchAccept(ed)
+    if dispatchKeyName(ed, altName):
+      return false
+    if KEYMAP.hasKey(altName):
+      KEYMAP[altName](ed)
+      return false
+    # ESC + printable letter with no KEYMAP binding: treat the ESC as a bare
+    # cancel and put the letter back so the readLine loop prints it instead
+    # of swallowing it. Structural tails (CSI, SS3, digit/~) fall through to
+    # their own handlers below.
     ed.escPutback = c2
     ed.canceled = true
     raise newException(InputCancelled, "")
@@ -4164,24 +4214,29 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
     s.add c3.Key
     for (seq, keyName) in SEQCMDS:
       if s == seq:
+        acceptIsearchIfActive()
         discard dispatchKeyName(ed, keyName)
         return false
-    if s == KEYSEQS["right"]:  ed.forward(); return false
-    if s == KEYSEQS["left"]:   ed.back();    return false
-    if s == KEYSEQS["up"]:     KEYMAP["up"](ed);   return false
-    if s == KEYSEQS["down"]:   KEYMAP["down"](ed); return false
-    if s == KEYSEQS["home"]:   ed.goToStart(); return false
-    if s == KEYSEQS["end"]:    ed.goToEnd();   return false
+    if s == KEYSEQS["right"]:  acceptIsearchIfActive(); ed.forward(); return false
+    if s == KEYSEQS["left"]:   acceptIsearchIfActive(); ed.back();    return false
+    if s == KEYSEQS["up"]:     acceptIsearchIfActive(); KEYMAP["up"](ed);   return false
+    if s == KEYSEQS["down"]:   acceptIsearchIfActive(); KEYMAP["down"](ed); return false
+    if s == KEYSEQS["home"]:   acceptIsearchIfActive(); ed.goToStart(); return false
+    if s == KEYSEQS["end"]:    acceptIsearchIfActive(); ed.goToEnd();   return false
     if c3 == 90:
+      acceptIsearchIfActive()
       # Shift+Tab: reverse completion
       discard dispatchKeyName(ed, "shift-tab")
       return false
     if c3 in 48..57:
-      # Numeric CSI: `Pm ; Pm` parameters then a final byte. Legacy `~`
-      # keys, xterm modifyOtherKeys, bracketed paste, modified arrows,
-      # and kitty CSI u reports all share this shape, so parse the
-      # parameters once and dispatch on (params, final).
+      # Numeric CSI: `Pm[:Ps...] ; Pm[:Ps...]` parameters then a final byte.
+      # Legacy `~` keys, xterm modifyOtherKeys, bracketed paste, modified
+      # arrows, and kitty CSI u reports (with optional `:` subparameters
+      # for shifted/base-layout keys and event types) all share this shape,
+      # so parse once and dispatch on (params, final).
       var nums: seq[int]
+      var subs: seq[seq[int]]
+      var curSubs: seq[int]
       var n = 0
       var haveNum = false
       var ch = c3
@@ -4189,22 +4244,38 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
         if ch >= 48 and ch <= 57:
           n = n * 10 + (ch - 48)
           haveNum = true
+        elif ch == 58:
+          curSubs.add(if haveNum: n else: 0)
+          n = 0
+          haveNum = false
         elif ch == 59:
-          nums.add(if haveNum: n else: 1)
+          curSubs.add(if haveNum: n else: 1)
+          nums.add curSubs[0]
+          subs.add curSubs
+          curSubs = @[]
           n = 0
           haveNum = false
         else:
           break
         ch = escCh()
         if ch < 0: return false
-      if haveNum: nums.add n
+      if haveNum or curSubs.len > 0:
+        curSubs.add(if haveNum: n else: 0)
+        nums.add curSubs[0]
+        subs.add curSubs
       let first = if nums.len > 0: nums[0] else: -1
       case ch
       of 117:
-        # kitty keyboard protocol: `CSI <key> ; <mods> u`
-        dispatchKittyKey(ed, nums)
+        # kitty keyboard protocol: `CSI <key>[:<shifted>[:<base>]] ; <mods>[:<event>] u`
+        # Event type 3 is a key release; ignore it so keys never double-fire.
+        if subs.len >= 2 and subs[1].len >= 2 and subs[1][1] == 3:
+          return false
+        let baseLayout =
+          if subs.len >= 1 and subs[0].len >= 3: subs[0][2] else: 0
+        dispatchKittyKey(ed, nums, baseLayout)
         return false
       of 65, 66, 67, 68, 72, 70:
+        if ed.isearchActive: isearchAccept(ed)
         # `CSI [1 ;] <mod> <dir>`: modified (or explicit-1 plain)
         # arrows / home / end. The bare `CSI <dir>` forms already
         # matched the plain KEYSEQS comparisons above.
@@ -4233,6 +4304,7 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
       of 126:
         case first
         of 200:
+          if ed.isearchActive: isearchAccept(ed)
           # bracketed paste start: ESC [ 200 ~
           ed.chordBuf = @[]  # a paste abandons any pending chord prefix
           let paste = readBracketedPaste(ed)
@@ -4270,8 +4342,10 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
               ed.insertText(clean)
           return false
         of 2:
+          if ed.isearchActive: isearchAccept(ed)
           discard dispatchKeyName(ed, "insert")
         of 3:
+          if ed.isearchActive: isearchAccept(ed)
           # `CSI 3 ; <mod> ~`: (modified) delete
           if nums.len == 2:
             let keyName = modifiedKeyName("delete", nums[1])
@@ -4281,13 +4355,11 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
             discard dispatchKeyName(ed, "delete")
         of 27:
           # xterm modifyOtherKeys: ESC [ 27 ; <mod> ; <key> ~
-          if nums.len == 3 and nums[2] == 13:
-            let keyName = modifiedKeyName("enter", nums[1])
-            if keyName.len > 0:
-              discard dispatchKeyName(ed, keyName)
-          elif nums.len == 3 and nums[2] == 32 and nums[1] == 2:
-            # Shift+Space under modifyOtherKeys: still a space.
-            ed.printChar(32)
+          # Same keycode + (1 + modifier bitmask) encoding as kitty CSI u,
+          # so route through `dispatchKittyKey` (handles Ctrl+1/2/4/5/8/9,
+          # Shift+Enter, Shift+Space, Ctrl+letter, Alt+letter, etc.).
+          if nums.len == 3:
+            dispatchKittyKey(ed, @[nums[2], nums[1]])
         else: discard  # page keys, F-keys: nothing bound
         return false
       else:
@@ -4300,9 +4372,14 @@ proc handleIsearchKey(ed: var LineEditor; c1: int): bool =
   ## search. False = the search has ended (accept or abort) and the key
   ## should process itself against the resulting buffer: Enter accepts
   ## and then submits, exactly like readline's RET.
-  if c1 == 27 and not ed.hasPendingEscapeTail():
-    isearchAccept(ed)
-    return true
+  if c1 == 27:
+    if not ed.hasPendingEscapeTail():
+      isearchAccept(ed)
+      return true
+    # Escape sequence (arrows, Alt+key, or kitty/modifyOtherKeys ESC/Ctrl-G/
+    # Ctrl-R/Ctrl-S/Ctrl-W): let `handleEscape` decode it before deciding
+    # whether to stay in isearch or accept and act on the recalled match.
+    return false
   if c1 == 7:  # C-g
     isearchAbort(ed)
     return true

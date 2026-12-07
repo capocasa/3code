@@ -184,7 +184,7 @@ proc cardAllowRow*(history, raw: string): string =
   ## a card that only ever painted (asked and answered between two
   ## history commits) is still in the raw byte log.
   for line in (history & "\n" & raw).splitLines:
-    if ":a or Ctrl-1" in line:
+    if "Ctrl-1 or :a" in line:
       return line.strip
 
 proc waitFor*(tty: TtySession; root: string; needle: string;
@@ -203,7 +203,7 @@ proc waitFor*(tty: TtySession; root: string; needle: string;
   false
 
 proc waitCard*(tty: TtySession; root: string; timeoutMs = CardWaitMs): bool =
-  waitFor(tty, root, ":a or Ctrl-1", timeoutMs, sessions = false)
+  waitFor(tty, root, "Ctrl-1 or :a", timeoutMs, sessions = false)
 
 proc waitPromptIdle*(tty: TtySession; timeoutMs = 8_000): bool =
   ## A quiet prompt row: the turn ended. Used to settle no-ask cases
@@ -278,8 +278,8 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     # late card would still be caught.
     discard waitFor(tty, root, "done", CardWaitMs)
     tty.drain(150)
-    result.cardSeen = ":a or Ctrl-1" in tty.historyText() or
-                      ":a or Ctrl-1" in tty.cleanRaw()
+    result.cardSeen = "Ctrl-1 or :a" in tty.historyText() or
+                      "Ctrl-1 or :a" in tty.cleanRaw()
     if result.cardSeen:
       result.cardLine = cardAllowRow(tty.historyText(), tty.cleanRaw())
       result.problems.add "asked when it should not have: " & result.cardLine
@@ -399,11 +399,6 @@ proc askCases*(): seq[AskCase] =
     allow(v, "sandbox allow ./vault; command retried", answer = ":f",
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = ":f grants the directory component")
-  result.add askCase("bash-readonly", "bash",
-    bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
-    allow(v, "sandbox readonly ./vault; command retried", answer = ":ra",
-          policy = @["deny /", "allow ./", "readonly ./vault", "deny ./locked"]),
-    note = ":ra grants the ask root read-only and retries")
   result.add askCase("bash-deny", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
     deny(v, "sandbox deny ./vault/out.txt; not retried",

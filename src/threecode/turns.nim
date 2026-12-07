@@ -597,17 +597,14 @@ proc askGateDecide(deniedPath: string; cmd: string;
     retryNoun: string; clearCard: proc() = nil):
     tuple[fired: bool, granted: bool, marker: string] =
   ## The interactive half of the sandbox ask gate: render the key card
-  ## (`:a` or Ctrl-1 to allow the path, `:f` or Ctrl-2 to allow its
-  ## directory, `:ra`/Shift-Ctrl-1 and `:rf`/Shift-Ctrl-2 the same two
-  ## grants read-only, `:d`/`:rd` or Ctrl-4/Shift-Ctrl-4 to deny),
-  ## count the deadline down on the deny row, and wait for the answer -
-  ## a submitted answer or a key press posted straight to the gate, or
-  ## the timeout, which denies too. Allow persists an allow rule via
-  ## sandbox.grantAskAllow, read-only a readonly rule via
-  ## sandbox.grantAskReadOnly (reads pass, the write stays denied),
-  ## deny (explicit or timeout) an explicit deny rule via
-  ## sandbox.grantAskDeny; all flip an ask rule
-  ## that names the target exactly in place. No retry runs here:
+  ## (`Ctrl-1 or :a` to allow the path, `Ctrl-2 or :f` to allow its
+  ## directory, `Ctrl-4 or :d` to deny), count the deadline down on the
+  ## countdown row, and wait for the answer - a submitted answer or a
+  ## key press posted straight to the gate, or the timeout, which denies
+  ## too. Allow persists an allow rule via sandbox.grantAskAllow, deny
+  ## (explicit or timeout) an explicit deny rule via sandbox.grantAskDeny;
+  ## both flip an ask rule that names the target exactly in place. No
+  ## retry runs here:
   ## callers that have something to rerun use runAskGate, callers that
   ## ask pre-emptively (apply_patch) run their single action after all
   ## asks are decided. The marker records the decision for the tool
@@ -637,20 +634,13 @@ proc askGateDecide(deniedPath: string; cmd: string;
     renderLine("")
   let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
-    ":d or :rd or Ctrl-4 or Shift-Ctrl-4 to deny " & shown &
-      "  (auto-deny in " & $remainS & "s)"
+    "auto-deny in " & $remainS & "s"
   renderLine("")
-  renderLine(":a or Ctrl-1 to allow " & shown)
+  renderLine("Ctrl-1 or :a      allow " & shown)
   if dirShown != shown:
-    renderLine(":f or Ctrl-2 to allow " & dirShown)
-  # The read-only row: the same two scopes with a readonly rule, for a
-  # read the user wants to let through without granting writes. The
-  # deny spelling rides the countdown row so the card keeps one deny
-  # line and the countdown stays the row `updateLine` repaints.
+    renderLine("Ctrl-2 or :f      allow " & dirShown)
+  renderLine("Ctrl-4 or :d      deny  " & shown)
   renderLine("")
-  renderLine(":ra or Shift-Ctrl-1 to allow read-only " & shown)
-  if dirShown != shown:
-    renderLine(":rf or Shift-Ctrl-2 to allow read-only " & dirShown)
   renderLine(askLine(askTimeoutMs() div 1000))
   if armed and onAskNotification != nil:
     onAskNotification(shown)
@@ -667,28 +657,21 @@ proc askGateDecide(deniedPath: string; cmd: string;
   # output after any retry (each side sees what was decided and
   # whether a retry happened).
   var granted = false
-  if key in {'a', 'A', 'r', 'R'}:
-    # 'A' (:allow-dir) and 'R' (:rf) widen the grant to the path's
-    # directory: an existing directory stays itself, a file's basename
-    # is shaved. 'r'/'R' write the same scope as a readonly rule, so a
-    # read passes and the write that triggered the ask stays denied.
-    let readOnly = key in {'r', 'R'}
+  if key in {'a', 'A'}:
+    # 'A' (:allow-dir) widens the grant to the path's directory: an
+    # existing directory stays itself, a file's basename is shaved.
     let allowTarget =
-      if key in {'a', 'r'}: target else: sandbox.dirComponent(target)
-    let wrote =
-      if readOnly: sandbox.grantAskReadOnly(allowTarget)
-      else: sandbox.grantAskAllow(allowTarget,
-        widenMissing = (retryNoun == "command"))
+      if key == 'a': target else: sandbox.dirComponent(target)
+    let wrote = sandbox.grantAskAllow(allowTarget,
+      widenMissing = (retryNoun == "command"))
     if wrote:
       granted = true
       # The grant may widen to the ask root; the receipt, the
       # resolution line and the marker name the rule actually written.
       let grantedShown = sandbox.lastGrantDisplayPath()
-      let verb = if readOnly: "readonly" else: "allow"
-      commitSandboxChangeItem(verb, grantedShown)
-      renderLine("· allowed " & (if readOnly: "read-only " else: "") &
-        grantedShown & " - retrying")
-      marker = "sandbox " & verb & " " & grantedShown &
+      commitSandboxChangeItem("allow", grantedShown)
+      renderLine("· allowed " & grantedShown & " - retrying")
+      marker = "sandbox allow " & grantedShown &
         "; " & retryNoun & " retried"
     else:
       renderLine("· policy update failed; not retried")
