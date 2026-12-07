@@ -227,10 +227,20 @@ suite "prompts: defaultReasoningsFor":
   test "level-based families still use ReasoningLevels":
     check defaultReasoningsFor("openai", "gpt-oss-1", "gpt-oss") ==
       @["low", "medium", "high"]
-    check defaultReasoningsFor("deepseek", "deepseek-v4-pro", "deepseek") ==
-      @["low", "medium", "high"]
     check defaultReasoningsFor("nebius", "deepseek-ai/DeepSeek-V3.2", "deepseek") ==
       @["low", "medium", "high"]
+
+  test "deepseek exposes off/low/high/max on V4 and off/low/medium/high on V3":
+    check defaultReasoningsFor("deepseek", "deepseek-flash", "deepseek") ==
+      @["off", "low", "high", "max"]
+    check defaultReasoningsFor("deepseek", "deepseek-v4-pro", "deepseek") ==
+      @["off", "low", "high", "max"]
+    check defaultReasoningsFor("deepinfra", "deepseek-ai/DeepSeek-V4.1-Flash",
+      "deepseek") == @["off", "low", "high", "max"]
+    check defaultReasoningsFor("bedrock", "deepseek.v3.2", "deepseek") ==
+      @["off", "low", "medium", "high"]
+    check knownGoodReasoning("deepseek", "deepseek-flash") == "low"
+    check knownGoodReasoning("deepseek", "deepseek-v4-pro") == "high"
 
   test "minimax exposes off/on (same binary knob as kimi/longcat)":
     check defaultReasoningsFor("minimax", "MiniMax-M3", "minimax") ==
@@ -556,8 +566,10 @@ suite "compact: contextWindowFor":
   test "claude returns 200000":
     check contextWindowFor("claude-3.5-sonnet") == 200_000
 
-  test "deepseek returns 128000":
+  test "deepseek returns 128000 for V3 and 1000000 for V4/flash":
     check contextWindowFor("deepseek-v3") == 128_000
+    check contextWindowFor("deepseek-flash") == 1_000_000
+    check contextWindowFor("deepseek-v4-pro") == 1_000_000
 
   test "gemini returns 1000000":
     check contextWindowFor("gemini-2.0-pro") == 1_000_000
@@ -834,6 +846,25 @@ suite "meta requests: google native wire":
     check body{"model"}.getStr == "gemini-4-argon"
     check body{"project"}.getStr == "proj-1"
     check body{"request"}{"contents"}[0]{"parts"}[0]{"text"}.getStr == "hi"
+
+  test "deepseek summarizer disables thinking while :btw keeps cache-prefix effort":
+    let ds = Profile(name: "deepseek.deepseek-flash", model: "deepseek-flash",
+                     family: "deepseek", reasoning: "high",
+                     url: "https://api.deepseek.com/v1", key: "k")
+    let hist = %*[
+      {"role": "system", "content": "sys"},
+      {"role": "user", "content": "hi"},
+      {"role": "assistant", "content": "hello"}
+    ]
+    let sumReq = buildMetaRequest(ds, hist, "summarize", "", SummarizeMaxTokens)
+    let sumBody = parseJson(sumReq.body)
+    check sumBody{"thinking"}{"type"}.getStr == "disabled"
+    check not sumBody.hasKey("reasoning_effort")
+    let btwReq = buildBtwRequest(ds, hist, "what did we do?")
+    let btwBody = parseJson(btwReq.body)
+    check btwBody{"thinking"}{"type"}.getStr == "enabled"
+    check btwBody{"reasoning_effort"}.getStr == "high"
+    check btwBody{"messages"}[2]{"reasoning_content"}.getStr == ""
 
 suite "prompts: golden fixtures":
   test "every family prompt matches its golden fixture":

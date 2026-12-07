@@ -364,6 +364,51 @@ when defined(providerStub):
       "override was " & $lastStubMaxTokensOverride() & " (budget raised before demote)"
     echo "OK"
 
+  proc deepseekReasoningStop() =
+    # A reasoning-only empty reply with finish_reason "stop" well below the
+    # output cap is NOT budget starvation: it must steer while preserving the
+    # assistant's reasoning_content in history, never discard it or demote
+    # reasoning effort.
+    let profile = Profile(name: "deepseek.deepseek-flash", url: "stub://",
+      key: "k", family: "deepseek", model: "deepseek-flash", reasoning: "high")
+    var r = newPromptRun(profile)
+    discard runTurnsInteractive(r.profile, r.messages, r.session)
+
+    let lastAssistant = r.messages[^1]
+    doAssert lastAssistant{"role"}.getStr == "assistant"
+    doAssert "RECOVERED_AFTER_STEER" in lastAssistant{"content"}.getStr,
+      "content: " & lastAssistant{"content"}.getStr
+    doAssert lastStubReasoningEffort() == "high",
+      "effort was " & lastStubReasoningEffort() & " (falsely demoted on stop)"
+    doAssert lastStubMaxTokensOverride() == 0,
+      "override was " & $lastStubMaxTokensOverride() & " (budget raised on stop)"
+    var keptReasoning = false
+    for m in r.messages:
+      if m{"role"}.getStr == "assistant" and
+         "deep analysis" in m{"reasoning_content"}.getStr:
+        keptReasoning = true
+    doAssert keptReasoning, "reasoning_content from empty stop reply was discarded"
+    echo "OK"
+
+  proc deepseekLengthDemote() =
+    # Genuine finish_reason "length" on DeepSeek V4 Pro at effort high must
+    # step one rung down DeepSeek's real ladder (high -> low, NOT the old
+    # medium alias that mapped right back to high on first-party DeepSeek).
+    let profile = Profile(name: "deepseek.deepseek-v4-pro", url: "stub://",
+      key: "k", family: "deepseek", model: "deepseek-v4-pro", reasoning: "high")
+    var r = newPromptRun(profile)
+    discard runTurnsInteractive(r.profile, r.messages, r.session)
+
+    let lastAssistant = r.messages[^1]
+    doAssert lastAssistant{"role"}.getStr == "assistant"
+    doAssert "RECOVERED_AFTER_DEMOTE" in lastAssistant{"content"}.getStr,
+      "content: " & lastAssistant{"content"}.getStr
+    doAssert lastStubReasoningEffort() == "low",
+      "effort was " & lastStubReasoningEffort() & " (expected low)"
+    doAssert lastStubMaxTokensOverride() == 0,
+      "override was " & $lastStubMaxTokensOverride() & " (budget raised before demote)"
+    echo "OK"
+
 
 proc emptyResend() =
   let profile = Profile(name: "nebius.zai-org/GLM-5.2", url: "stub://",
@@ -591,6 +636,8 @@ when isMainModule:
     of "loop-steer": loopSteer()
     of "loop-giveup": loopGiveup()
     of "empty-demote-ladder": emptyDemoteLadder()
+    of "deepseek-reasoning-stop": deepseekReasoningStop()
+    of "deepseek-length-demote": deepseekLengthDemote()
     of "empty-resend": emptyResend()
     of "size400": size400()
     else:

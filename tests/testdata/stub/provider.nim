@@ -290,6 +290,8 @@ proc stubUsage(node: JsonNode, content: string): Usage =
       u{"cachedTokens"}.getInt(
         u{"cached_tokens"}.getInt(
           u{"prompt_cache_hit_tokens"}.getInt(0)))
+    result.reasoningTokens =
+      u{"reasoningTokens"}.getInt(u{"reasoning_tokens"}.getInt(0))
     if result.totalTokens == 0:
       result.totalTokens = result.promptTokens + result.completionTokens
     return

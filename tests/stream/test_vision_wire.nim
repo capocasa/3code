@@ -42,9 +42,9 @@ suite "vision content on the wire (deepseek)":
 
   test "first-party deepseek sends image blocks with its thinking knobs":
     # deepseek.deepseek-flash is curated vision; its request carries
-    # thinking.type + temperature 0.0 and backfills reasoning_content on
-    # assistant history. None of that may flatten the image content
-    # array.
+    # thinking.type + reasoning_effort (omitting temperature by default)
+    # and backfills reasoning_content on assistant history. None of that
+    # may flatten the image content array.
     okReply("tc_vision_ds_first.json")
     let p = Profile(name: "deepseek.deepseek-flash",
                     url: "https://api.deepseek.com/v1", key: "k",
@@ -53,8 +53,9 @@ suite "vision content on the wire (deepseek)":
     var usage: Usage
     discard callModel(p, imageTurn(), usage, 0)
     let body = parseJson(lastHttpStubBody)
-    check body{"thinking"}{"type"}.getStr == "disabled"
-    check body{"temperature"}.getFloat == 0.0
+    check body{"thinking"}{"type"}.getStr == "enabled"
+    check body{"reasoning_effort"}.getStr == "low"
+    check not body.hasKey("temperature")
     let msgs = body{"messages"}
     check msgs.len == 3
     check msgs[1]{"reasoning_content"}.getStr == ""
@@ -66,19 +67,20 @@ suite "vision content on the wire (deepseek)":
     check content[1]{"type"}.getStr == "image_url"
     check content[1]{"image_url"}{"url"}.getStr == dataUri
 
-  test "hosted deepseek (vLLM surface) sends image blocks too":
-    # The hosted stacks get reasoning_effort instead of thinking.type;
+  test "hosted deepseek (openrouter surface) sends image blocks too":
+    # OpenRouter takes normalized reasoning.effort instead of thinking.type;
     # same invariant for the image content.
     okReply("tc_vision_ds_hosted.json")
     let p = Profile(name: "openrouter.deepseek/deepseek-v4.1-flash",
                     url: "https://openrouter.ai/api/v1", key: "k",
                     model: "deepseek/deepseek-v4.1-flash",
-                    family: "deepseek", reasoning: "low")
+                    family: "deepseek", reasoning: "off")
     var usage: Usage
     discard callModel(p, imageTurn(), usage, 0)
     let body = parseJson(lastHttpStubBody)
-    check body{"reasoning_effort"}.getStr == "none"
+    check body{"reasoning"}{"effort"}.getStr == "none"
     check body{"thinking"} == nil
+    check not body.hasKey("temperature")
     let content = body{"messages"}[2]{"content"}
     check content.kind == JArray
     check content[1]{"image_url"}{"url"}.getStr == dataUri

@@ -1,4 +1,4 @@
-import std/[json, strutils, tables, unittest]
+import std/[json, options, strutils, tables, unittest]
 import threecode/[api, oauth, prompts, types, util]
 
 suite "api: parseUsage":
@@ -221,31 +221,60 @@ suite "api: applyReasoning — gpt-oss":
     check body{"reasoning_effort"}.getStr == "high"
 
 suite "api: applyReasoning — deepseek":
-  test "first-party low disables thinking, sets temperature 0":
+  test "first-party off disables thinking and omits temperature":
     var body = %*{"stream": true}
-    let p = Profile(name: "deepseek.model", family: "deepseek", model: "model",
-                    reasoning: "low")
+    let p = Profile(name: "deepseek.deepseek-flash", family: "deepseek",
+                    model: "deepseek-flash", reasoning: "off")
+    applyGenerationDefaults(p, body)
     applyReasoning(p, body)
     check body{"thinking"}{"type"}.getStr == "disabled"
-    check body{"temperature"}.getFloat == 0.0
+    check not body.hasKey("reasoning_effort")
+    check not body.hasKey("temperature")
+    check body{"max_tokens"}.getInt == 131_072
 
-  test "first-party medium enables thinking, effort medium":
-    var body = %*{"stream": true}
-    let p = Profile(name: "deepseek.model", family: "deepseek", model: "model",
-                    reasoning: "medium")
-    applyReasoning(p, body)
-    check body{"thinking"}{"type"}.getStr == "enabled"
-    check body{"reasoning_effort"}.getStr == "medium"
-    check body{"temperature"}.getFloat == 0.0
+  test "first-party low/high/max enable thinking with matching effort":
+    for level in ["low", "high", "max"]:
+      var body = %*{"stream": true}
+      let p = Profile(name: "deepseek.deepseek-flash", family: "deepseek",
+                      model: "deepseek-flash", reasoning: level)
+      applyGenerationDefaults(p, body)
+      applyReasoning(p, body)
+      check body{"thinking"}{"type"}.getStr == "enabled"
+      check body{"reasoning_effort"}.getStr == level
+      check not body.hasKey("temperature")
 
-  test "first-party high enables thinking, effort high":
-    var body = %*{"stream": true}
-    let p = Profile(name: "deepseek.model", family: "deepseek", model: "model",
-                    reasoning: "high")
-    applyReasoning(p, body)
-    check body{"thinking"}{"type"}.getStr == "enabled"
-    check body{"reasoning_effort"}.getStr == "high"
-    check body{"temperature"}.getFloat == 0.0
+  test "first-party legacy medium maps to high and explicit temperature survives":
+    block legacyMedium:
+      var body = %*{"stream": true}
+      let p = Profile(name: "deepseek.deepseek-v4-pro", family: "deepseek",
+                      model: "deepseek-v4-pro", reasoning: "medium")
+      applyReasoning(p, body)
+      check body{"thinking"}{"type"}.getStr == "enabled"
+      check body{"reasoning_effort"}.getStr == "high"
+    block explicitTempOverrideSurvives:
+      var body = %*{"stream": true}
+      let p = Profile(name: "deepseek.deepseek-flash", family: "deepseek",
+                      model: "deepseek-flash", reasoning: "off",
+                      params: ModelParams(temperature: some(0.0)))
+      applyGenerationDefaults(p, body)
+      applyReasoning(p, body)
+      check body{"temperature"}.getFloat == 0.0
+
+  test "openrouter uses normalized reasoning.effort (off -> none, max -> xhigh)":
+    for (level, wireEffort) in [("off", "none"), ("low", "low"),
+                                ("high", "high"), ("max", "xhigh")]:
+      var body = %*{"stream": true}
+      let p = Profile(name: "openrouter.deepseek/deepseek-v4.1-flash",
+                      family: "deepseek",
+                      model: "deepseek/deepseek-v4.1-flash",
+                      reasoning: level)
+      applyGenerationDefaults(p, body)
+      applyReasoning(p, body)
+      check body{"reasoning"}{"effort"}.getStr == wireEffort
+      check not body.hasKey("reasoning_effort")
+      check not body.hasKey("thinking")
+      check not body.hasKey("temperature")
+      check body{"max_tokens"}.getInt == 131_072
 
   test "hosted stack sets only reasoning_effort":
     var body = %*{"stream": true}
@@ -307,9 +336,16 @@ suite "api: applyReasoning — neuralwatt":
     block deepseek:
       var body = %*{"stream": true}
       let p = Profile(name: "neuralwatt.deepseek-v4.1-flash", family: "deepseek",
-                      model: "deepseek-v4.1-flash", reasoning: "low")
+                      model: "deepseek-v4.1-flash", reasoning: "off")
       applyReasoning(p, body)
       check body{"reasoning_effort"}.getStr == "none"
+      check not body.hasKey("thinking")
+    block deepseekLow:
+      var body = %*{"stream": true}
+      let p = Profile(name: "neuralwatt.deepseek-v4.1-flash", family: "deepseek",
+                      model: "deepseek-v4.1-flash", reasoning: "low")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "low"
       check not body.hasKey("thinking")
 
 suite "api: applyReasoning — relace":
@@ -338,24 +374,25 @@ suite "api: applyReasoning — relace":
       check not body.hasKey("thinking")
       check not body.hasKey("chat_template_kwargs")
 
-  test "deepseek low maps to none, high passes through":
-    block low:
+  test "deepseek off maps to none, low/high/max pass through":
+    block offTier:
       var body = %*{"stream": true}
       let p = Profile(name: "relace.deepseek-ai/DeepSeek-V4.1-Flash",
                       family: "deepseek",
                       model: "deepseek-ai/DeepSeek-V4.1-Flash",
-                      reasoning: "low")
+                      reasoning: "off")
       applyReasoning(p, body)
       check body{"reasoning_effort"}.getStr == "none"
       check not body.hasKey("thinking")
-    block high:
+    for level in ["low", "high", "max"]:
       var body = %*{"stream": true}
       let p = Profile(name: "relace.deepseek-ai/DeepSeek-V4.1-Flash",
                       family: "deepseek",
                       model: "deepseek-ai/DeepSeek-V4.1-Flash",
-                      reasoning: "high")
+                      reasoning: level)
       applyReasoning(p, body)
-      check body{"reasoning_effort"}.getStr == "high"
+      check body{"reasoning_effort"}.getStr == level
+      check not body.hasKey("thinking")
 
   test "kimi k3 on rides the vLLM enable_thinking bool":
     var body = %*{"stream": true}
