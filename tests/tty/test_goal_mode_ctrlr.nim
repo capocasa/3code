@@ -437,6 +437,56 @@ suite "goal mode (interactive)":
     check sessionLogHas(root, "goal_check verdict=satisfied")
     tty.expectAlive()
 
+  test "an empty verifier reply retries with backoff and leaves no ✗ row":
+    let root = newFixture("goal_empty_verdict_retry")
+    writeConfiguredProvider(root)
+    # The verifier's first reply carries no verdict and no prose: the
+    # check treats it like an empty assistant reply - a transient
+    # magenta notice, the empty-reply backoff, then the same call again.
+    writeFile(root / "run" / "stub_responses.json", $(%*[
+      reply("WORK_TURN_ONE"),
+      reply(""),
+      reply("all good\nVERDICT: SATISFIED"),
+    ]))
+    let stub = ensureStubBinary()
+    let tty = newTtySession(stub,
+                            args = ["-x", "-i"],
+                            cwd = root / "run",
+                            env = stubEnv(root, root / "run" / "stub_responses.json"))
+    defer:
+      tty.writeFrameArtifact(root / "frames.txt")
+      tty.close()
+
+    tty.expect "\u276f"
+    tty.send ":goal retry an empty check"
+    tty.send "\n"
+    tty.expectInHistory "⚑ retry an empty check"
+    tty.expectInHistory "WORK_TURN_ONE"
+    # The notice is painted on screen in the error tier while the check
+    # backs off. Wait for it to land rather than just appear in the byte
+    # stream: the same rows are asserted gone after the retry.
+    var noticeSeen = false
+    var noticeAt = 0.0
+    let noticeDeadline = epochTime() + 5.0
+    while epochTime() < noticeDeadline:
+      tty.drain(0)
+      if tty.rowContaining("no verdict line in the reply, retrying...") >= 0:
+        noticeSeen = true
+        noticeAt = epochTime()
+        break
+      tty.drain(20)
+    check noticeSeen
+    check "\x1b[35mno verdict line in the reply, retrying..." in tty.raw
+    # The retry follows on the empty-reply backoff - the first wait is
+    # 2s - and its verdict is the only row left behind: the notice
+    # un-committed when the next attempt started.
+    tty.expectInHistory "\u2713", 15_000
+    check epochTime() - noticeAt >= 1.0
+    tty.drain(300)
+    check tty.rowContaining("no verdict line in the reply") == -1
+    check sessionLogHas(root, "goal_check verdict=satisfied")
+    tty.expectAlive()
+
 suite "goal mode mid-turn detection (interactive)":
   test "the agent writing goal.md arms nothing":
     let root = newFixture("goal_midturn_file_inert")
