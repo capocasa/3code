@@ -2,6 +2,26 @@ Changelog
 
 Unreleased
 
+- **DeepSeek V4 rows retuned and empty-reply recovery no longer
+  misreads reasoning-only stops as starvation.** The V4/V4.1 known-good
+  rows drop the pinned 0.2 temperature (DeepSeek owns its sampling
+  while thinking; an explicit `[params]` override still rides through),
+  raise max output to 131072 on V4 Pro/Flash and 16384 on V3.2, and
+  V4 Pro rows move to effort `high` where live verification showed
+  `low` starves; V4 models now report a 1M context window for
+  compaction. The compaction summarizer call explicitly disables
+  thinking on DeepSeek so its 500-token budget goes to the summary
+  instead of chain-of-thought, and assistant history sent to meta
+  calls is backfilled with the `reasoning_content` field first-party
+  R1-style endpoints require. An empty reply is only treated as
+  budget-starved when the reply actually hit the output ceiling
+  (`finish_reason: length` or completion tokens at the sent cap); a
+  reasoning-only `stop` reply below the cap now steers instead of
+  discarding its reasoning and demoting effort, and reasoning tokens
+  accumulate in session usage. (`src/threecode/prompts.nim`,
+  `src/threecode/api.nim`, `src/threecode/compact.nim`,
+  `src/threecode/turns.nim`)
+
 - **Sandbox ask grants for not-yet-existing bash targets and Windows
   MSYS `Is a directory` denials.** Answering `:a` for a sandboxed bash
   command creating a new file under the `ask /` default floor used to
