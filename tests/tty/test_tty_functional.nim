@@ -1288,11 +1288,11 @@ suite "terminal visual contract":
     tty.expectTokenBar(["○"])
     # Turn 2: a reply whose only content is the marker line. It paints
     # nothing, so to the user it is an empty reply: runTurns must say WHY
-    # it is returning (the recovery notice) and resend, never commit the
+    # it is returning (the recovery steer) and resend, never commit the
     # bookkeeping as a one-character reply, never a floating receipt,
     # never the raw marker.
     tty.send "again\n"
-    tty.expectInHistory "finished by length, retrying"
+    tty.expectInHistory "Your last reply came back empty"
     tty.expectNeverInHistory "[checkpoint 1]"
     tty.expectNeverInHistory "● ["
     tty.expectInHistory "● Second turn recovered."
@@ -1313,6 +1313,7 @@ suite "terminal visual contract":
        "content": repeat("[checkpoint 3]\n", 40) & "[",
        "contentChunks": [repeat("[checkpoint 3]\n", 20),
                          repeat("[checkpoint 3]\n", 20), "["],
+       "finish_reason": "length",
        "usage": {"promptTokens": 900, "completionTokens": 2082,
                  "totalTokens": 2982, "cachedTokens": 0}},
       {"role": "assistant",

@@ -1118,16 +1118,25 @@ suite "api request shaping":
       model: "z-ai/glm-5.3")) == 131_072
     check maxOutputTokensFor(Profile(name: "openrouter.deepseek/deepseek-v4-flash",
       model: "deepseek/deepseek-v4-flash")) == 384_000
+    check maxOutputTokensFor(Profile(name: "deepseek.deepseek-flash",
+      model: "deepseek-flash", family: "deepseek", version: "4.1")) == 384_000
+    check maxOutputTokensFor(Profile(name: "deepseek.deepseek-flash",
+      model: "deepseek-flash")) == 384_000
     # Everything else falls back to the context window.
     check maxOutputTokensFor(Profile(name: "zai.glm-5.1",
       model: "glm-5.1")) == 200_000
 
-  test "glm-5.3/5.3-flash and deepseek-v4-flash carry raised budgets":
+  test "glm-5.3/5.3-flash and deepseek-v4 carry raised budgets":
     # These reasoning models burn the old 8k/4k budgets on thinking alone
     # and starve into empty "length" replies.
     check knownGoodGeneration("zai", "glm-5.3-flash").maxTokens == 65_536
     check knownGoodGeneration("openrouter", "z-ai/glm-5.3").maxTokens == 65_536
-    check knownGoodGeneration("openrouter", "deepseek/deepseek-v4-flash").maxTokens == 65_536
+    check knownGoodGeneration("openrouter", "deepseek/deepseek-v4-flash").maxTokens == 131_072
+    check knownGoodGeneration("deepseek", "deepseek-flash").maxTokens == 131_072
+    check knownGoodGeneration("deepseek", "deepseek-v4-pro").maxTokens == 131_072
+    check knownGoodGeneration("deepseek", "deepseek-flash").temperature < 0.0
+    check knownGoodGeneration("deepseek", "deepseek-v4-pro").temperature < 0.0
+    check knownGoodGeneration("deepinfra", "deepseek-ai/DeepSeek-V4.1-Flash").temperature < 0.0
 
   test "grok known-good: isKnownGood + context windows":
     check isKnownGood(Profile(name: "xai.grok-4.5", model: "grok-4.5"))
@@ -2340,6 +2349,60 @@ suite "runTurns empty-content auto-handling":
   "stream": false
 }]""")
     let (runOut, runCode) = execCmdEx(probeCommand("empty-demote-ladder"),
+                                      workingDir = probeDir)
+    check runCode == 0
+    if runCode != 0:
+      checkpoint runOut
+    check "retrying with lower reasoning effort" in runOut
+    check "token budget" notin runOut
+
+  test "runTurns steers (preserving reasoning) on reasoning-only stop below cap":
+    # DeepSeek occasionally ends a turn with reasoning_content and empty
+    # content under finish_reason "stop" well below max_tokens. Treating
+    # reasoningTokens > 0 as length starvation discarded the full reasoning
+    # channel and demoted effort; it must steer instead, keeping the
+    # reasoning in history and leaving effort unchanged.
+    let probeDir = getTempDir() / ("tc_ds_reasoning_stop_" & $getCurrentProcessId())
+    createDir(probeDir)
+    defer:
+      try: removeDir(probeDir) except OSError: discard
+    writeFile(probeDir / "stub_responses.json", """[{
+  "role": "assistant",
+  "content": "",
+  "reasoning_content": "deep analysis of all five files",
+  "stream": false,
+  "finish_reason": "stop",
+  "usage": {"promptTokens": 200, "completionTokens": 1500, "reasoningTokens": 1500, "totalTokens": 1700}
+},{
+  "role": "assistant",
+  "content": "RECOVERED_AFTER_STEER",
+  "stream": false
+}]""")
+    let (runOut, runCode) = execCmdEx(probeCommand("deepseek-reasoning-stop"),
+                                      workingDir = probeDir)
+    check runCode == 0
+    if runCode != 0:
+      checkpoint runOut
+    check "finished by length" notin runOut
+    check "retrying with lower reasoning effort" notin runOut
+    check "Your last reply came back empty" in runOut
+
+  test "runTurns demotes deepseek V4 along off/low/high/max (high -> low)":
+    let probeDir = getTempDir() / ("tc_ds_length_demote_" & $getCurrentProcessId())
+    createDir(probeDir)
+    defer:
+      try: removeDir(probeDir) except OSError: discard
+    writeFile(probeDir / "stub_responses.json", """[{
+  "role": "assistant",
+  "content": "",
+  "stream": false,
+  "finish_reason": "length"
+},{
+  "role": "assistant",
+  "content": "RECOVERED_AFTER_DEMOTE",
+  "stream": false
+}]""")
+    let (runOut, runCode) = execCmdEx(probeCommand("deepseek-length-demote"),
                                       workingDir = probeDir)
     check runCode == 0
     if runCode != 0:

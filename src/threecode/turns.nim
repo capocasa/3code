@@ -1554,6 +1554,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
     session.usage.completionTokens += usage.completionTokens
     session.usage.totalTokens += usage.totalTokens
     session.usage.cachedTokens += usage.cachedTokens
+    session.usage.reasoningTokens += usage.reasoningTokens
     session.lastPromptTokens = usage.promptTokens
     if isInterrupted():
       saveSessionReported(session, messages)
@@ -1618,12 +1619,23 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         endTurnAfterTranscriptAppend(failed = true)
         turnEnded = true
         break
+      # Only treat an empty reply as budget-starved when it actually hit
+      # the output ceiling: `finish_reason == "length"`, or the provider
+      # returned as many completion tokens as the request's cap allowed
+      # (some endpoints report `"stop"` even when cut at `max_tokens`).
+      # Comparing against `sentMaxTokens > 0` avoids falsely matching
+      # uncatalogued models (`maxTokens == 0`), and we do NOT treat
+      # `usage.reasoningTokens > 0` alone as length starvation: a
+      # reasoning-only `"stop"` reply well below the cap falls through to
+      # `steerAttempts`, preserving its `reasoning_content` in history and
+      # prompt cache instead of discarding it and demoting effort.
+      let sentMaxTokens =
+        if maxTokensOverride > 0: maxTokensOverride
+        else: knownGoodGeneration(wire).maxTokens
       let budgetStarved =
         finishReason == "length" or
-        usage.completionTokens >= knownGoodGeneration(wire).maxTokens or
-        usage.reasoningTokens > 0
+        (sentMaxTokens > 0 and usage.completionTokens >= sentMaxTokens)
       if budgetStarved and lengthEscalations < MaxLengthEscalations:
-        inc lengthEscalations
         # A forced-thinking model that spent the whole budget on reasoning
         # and returned nothing will usually do it again at 2x the budget:
         # the thinking scales with effort, not with headroom. Demote the
@@ -1635,39 +1647,46 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         # entry at a time: a hardcoded high -> low sent Mistral (none/high
         # only) a value its API rejects with 400, turning the recovery
         # into a dead turn. Budget bumps are also clamped by the model's
-        # real output cap (131k on GLM-5.3), so a starved turn at the cap
-        # would otherwise just re-derive the same override and burn
-        # identical retries.
+        # real output cap (131k on GLM-5.3, 384k on DeepSeek-V4); if
+        # neither effort nor budget can move further, fall through to
+        # steering instead of burning identical retries at the cap.
         var demoted = false
+        var nextReasoning = wire.reasoning
         block demote:
           let ladder = defaultReasoningsFor(providerOf(wire), wire.model,
             wire.family)
           let idx = ladder.find(wire.reasoning)
           if idx <= 0: break demote
-          wire.reasoning = ladder[idx - 1]
+          nextReasoning = ladder[idx - 1]
           demoted = true
+        var nextBudget = maxTokensOverride
         if not demoted:
-          let cur =
-            if maxTokensOverride > 0: maxTokensOverride
-            else: knownGoodGeneration(wire).maxTokens
-          let bumped = min(cur * 2, maxOutputTokensFor(wire))
-          maxTokensOverride = max(maxTokensOverride, bumped)
-        let backoff = emptyReplyBackoffS()
-        let lengthNotice = errLnS(
-          (if demoted: "finished by length, retrying with lower " &
-            "reasoning effort" else: "finished by length, retrying with " &
-            humanTokens(maxTokensOverride) & " token budget") & " in " &
-            $backoff & "s")
-        termengine.noteNonMessageTail(lengthNotice, messages.len)
-        commitTranscriptBytes(lengthNotice, true)
-        incEmptyRetryLevel()
-        if emptyReplyWait():
-          saveSessionReported(session, messages)
-          onTurnInterrupted()
-          turnEnded = true
-          return true
-        debugOut &"runTurns: empty length-retry {lengthEscalations}/{MaxLengthEscalations} max_tokens={maxTokensOverride} reasoning={wire.reasoning}"
-        continue
+          let cap = maxOutputTokensFor(wire)
+          let bumped =
+            if sentMaxTokens > 0: min(sentMaxTokens * 2, cap)
+            else: min(max(usage.completionTokens * 2, 16_384), cap)
+          if bumped > sentMaxTokens:
+            nextBudget = max(maxTokensOverride, bumped)
+        if demoted or nextBudget > maxTokensOverride:
+          inc lengthEscalations
+          if demoted: wire.reasoning = nextReasoning
+          else: maxTokensOverride = nextBudget
+          let backoff = emptyReplyBackoffS()
+          let lengthNotice = errLnS(
+            (if demoted: "finished by length, retrying with lower " &
+              "reasoning effort" else: "finished by length, retrying with " &
+              humanTokens(maxTokensOverride) & " token budget") & " in " &
+              $backoff & "s")
+          termengine.noteNonMessageTail(lengthNotice, messages.len)
+          commitTranscriptBytes(lengthNotice, true)
+          incEmptyRetryLevel()
+          if emptyReplyWait():
+            saveSessionReported(session, messages)
+            onTurnInterrupted()
+            turnEnded = true
+            return true
+          debugOut &"runTurns: empty length-retry {lengthEscalations}/{MaxLengthEscalations} max_tokens={maxTokensOverride} reasoning={wire.reasoning}"
+          continue
       if steerAttempts < MaxSteerAttempts:
         inc steerAttempts
         # Append the empty assistant turn (so the exchange stays paired) plus
