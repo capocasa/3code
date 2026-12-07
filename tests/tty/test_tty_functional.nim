@@ -1238,6 +1238,48 @@ suite "terminal visual contract":
       if r.strip == "W".repeat(12): inc tails
     check tails == 2
 
+  test "a reply that opens with a fenced block keeps its streamed lines":
+    # Token-level chunks deliver a bare "\n" as its own chunk. The leading
+    # blank-line strip keyed on the markdown state's `firstEmit`, which a
+    # reply that opens with a fenced block keeps true while the block
+    # streams (the fence is buffered, nothing is emitted yet). Every
+    # newline inside the fence was therefore dropped, the lines glued into
+    # one, the block never closed, the end-of-turn commit rendered nothing,
+    # and the body that had painted as live content vanished, leaving only
+    # the token receipt (field report: a `sudo umount` answer whose bodies
+    # flashed and disappeared, correct again after resume).
+    let root = newFixture("fence_first_stream")
+    writeConfiguredProvider(root)
+    const body = "```bash\nsudo umount /mnt\nsudo cryptsetup close bitlocker\n```\n\n" &
+      "(If you used dislocker instead: `sudo umount /media/bitlocker-mnt && sudo dislocker -u /media/bitlocker`.)"
+    var chunks: seq[JsonNode] = @[]
+    for ch in body: chunks.add %($ch)
+    writeStubResponses(root, %*[
+      {"role": "assistant", "content": body, "contentChunks": chunks,
+       "usage": {"promptTokens": 10, "completionTokens": 50,
+                 "totalTokens": 60, "cachedTokens": 0}}
+    ])
+    let tty = startStub(root)
+    defer: tty.close()
+    tty.expect "❯"
+    tty.send "unmount\n"
+    tty.expect "dislocker"
+    tty.expect "❯"
+    tty.drain(50)
+    # Every streamed row is in scrollback, in order: the bullet, both fence
+    # rows, the prose, then the receipt flush below it.
+    let fenceRow = tty.rowContaining("sudo umount /mnt")
+    let secondRow = tty.rowContaining("sudo cryptsetup close bitlocker")
+    let proseRow = tty.rowContaining("If you used dislocker instead")
+    let receiptRow = tty.rowContaining("↓50")
+    check tty.rowContaining("●") >= 0
+    check fenceRow >= 0
+    check secondRow == fenceRow + 1
+    check proseRow > secondRow
+    check receiptRow > proseRow
+    # The glued, never-closed block never committed as raw fence text.
+    check tty.rowContaining("```bash") < 0
+
   test "streamed checkpoint markers never paint, not even as bare bullets":
     # Kimi dmail tagging prefixes the first assistant message with
     # `[checkpoint N]\n`. Three artifacts when the marker streams in

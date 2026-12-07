@@ -2159,7 +2159,15 @@ proc feedContent*(s: var LiveMarkdownStream, chunk: string, slurpedNow: int) =
     # `pendingBlank` coalescing below (interior breaks commit, trailing
     # breaks are dropped at `finishContent`).
     var chunk = chunk
-    if s.md.firstEmit:
+    # Only the reply's leading padding is dropped: `started` flips on the
+    # first visible paint/commit. The markdown state's `firstEmit` is not
+    # that signal - a reply that opens with a fenced block (or any other
+    # buffered construct) leaves it true while the block streams, so keying
+    # the strip on it ate every newline of the block, glued the lines into
+    # one, and committed nothing (the glued text parsed as an unclosed
+    # fence): the streamed body flashed as live content and then vanished,
+    # leaving only the token receipt.
+    if not s.started:
       while chunk.len > 0 and (chunk[0] == '\n' or chunk[0] == '\r'):
         chunk.delete 0 .. 0
     var data = s.utf8Pending & chunk
