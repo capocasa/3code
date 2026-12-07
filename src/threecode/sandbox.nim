@@ -129,10 +129,10 @@ proc defaultPolicyText*(): string =
   ## ~/.ssh private keys, default-named or not, stay closed, but a
   ## blocked path offers the ask gate's one-key grant instead of a
   ## silent denial. Windows ships no
-  ## VCS config rules: streamexec seeds the bash child's redirected
-  ## HOME with a gitconfig copy instead, because the child runs as a
-  ## separate user and git's ownership check would otherwise reject
-  ## every repo.
+  ## VCS config rules: streamexec points GIT_CONFIG_GLOBAL at a seeded
+  ## gitconfig copy instead (keeping HOME at the real user profile),
+  ## because the child runs as a separate user and git's ownership check
+  ## would otherwise reject every repo.
   defaults.defaultPolicyText
 
 proc storePolicyPath*(dir: string): string =

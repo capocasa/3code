@@ -54,10 +54,10 @@
 ## (~/.config/3code/sandbox, like RIPGREP_CONFIG_PATH).
 ##
 ## Windows keeps the same shape with its temp location; VCS config
-## is handled by the caller (streamexec seeds the bash child's
-## redirected HOME with a copy of the real ~/.gitconfig, because the
-## child runs as a separate user and git's ownership check would
-## otherwise reject every repo).
+## is handled by the caller (streamexec points GIT_CONFIG_GLOBAL at a
+## seeded copy of the real ~/.gitconfig in the per-run temp dir, keeping
+## HOME at the real user profile while satisfying git's ownership check
+## for the separate sandbox user).
 
 when defined(windows):
   const defaultPolicyText* = """

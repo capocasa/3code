@@ -1201,33 +1201,15 @@ export DEBIAN_FRONTEND=noninteractive
       # the entire environment (including SYSTEMROOT, WINDIR, etc.)
       # which would cause bash to fail.
       putenv("MSYSTEM", "MSYS")
-      # HOME for the sandboxed child is the per-run tmp: sandwall cannot
-      # read the invoking user's profile. HISTFILE is discarded so bash
-      # never writes history there. Do not rewrite USERPROFILE: Nim
-      # getHomeDir / collapseHome must keep pointing at the real user.
-      putenv("HOME", tmp)
-      # The sandbox account cannot read the invoking user's profile,
-      # and HOME now points at the per-run tmp, so git would see no
-      # global config at all: every commit dies for want of user.email
-      # and the user's autocrlf and aliases vanish. Seed the tmp HOME
-      # with a copy of the real global config, parent-side where it is
-      # readable (POSIX instead ships `readonly ~/.gitconfig` in the
-      # default policy). tmp is ACE-stamped writable by restrict before
-      # the child starts, so the copy is visible there like cmd.sh.
-      try:
-        let gc = getHomeDir() / ".gitconfig"
-        if fileExists(gc): copyFile(gc, tmp / ".gitconfig")
-        # The child runs as the separate sandbox user, so every project
-        # repo reads as "dubious ownership" to git (a different SID owns
-        # the worktree) and every git command dies at the door. The
-        # sandbox itself is the ownership trust boundary on this path,
-        # so the seeded copy disables the check for the child only.
-        # safe.directory only takes effect from protected (global)
-        # config, and this file is exactly the child's global config.
-        var f = open(tmp / ".gitconfig", fmAppend)
-        f.write("\n[safe]\n\tdirectory = *\n")
-        f.close()
-      except CatchableError: discard
+      # Keep HOME pointing at the real user profile (trailing slash stripped
+      # so MSYS bash maps `C:\Users\admin` -> `/c/Users/admin` cleanly).
+      # Redirecting HOME into the per-run `tmp` broke `~` expansion in bash
+      # (`cd ~/proj`, `ls ~/proj`, `~/.tool` all resolved into the empty
+      # temp dir holding only cmd.sh/stdin). HISTFILE is discarded so bash
+      # never writes history there.
+      let realHome = getHomeDir().strip(leading = false, chars = {'\\', '/'})
+      if realHome.len > 0:
+        putenv("HOME", realHome)
       putenv("HISTFILE", "/dev/null")
       putenv("HISTSIZE", "0")
       putenv("CHERE_INVOKING", "1")
@@ -1238,7 +1220,9 @@ export DEBIAN_FRONTEND=noninteractive
       # `bin\bash.exe` launcher ignores this and builds its own PATH, so
       # the same line is correct for both.
       let bashBin = b.parentDir
-      putenv("PATH", bashBin & ";" & getEnv("PATH"))
+      let curPath = getEnv("PATH")
+      if not curPath.startsWith(bashBin & ";") and curPath != bashBin:
+        putenv("PATH", bashBin & ";" & curPath)
       # bash stats /tmp at startup and warns "could not find /tmp,
       # please create!" when it is missing. A full Git for Windows
       # install ships <root>\tmp; a stripped MinGit-style tree does
@@ -1272,6 +1256,28 @@ export DEBIAN_FRONTEND=noninteractive
         # capture the named-pipe pump instead.
         if sandboxEnabled and sandbox.active and sandbox.procboxExe.len > 0:
           discard sandbox.reloadIfChanged(getCurrentDir())
+          # The sandbox account cannot read the invoking user's profile, and
+          # its different SID makes every project repo look like "dubious
+          # ownership" to git. Keep HOME at the real user profile above so
+          # `~` resolves normally in bash, and point git alone at a seeded
+          # global config in `tmp` via GIT_CONFIG_GLOBAL: git skips
+          # `~/.gitconfig` (avoiding EACCES on an ungranted profile), keeps
+          # the user's real identity/aliases, and trusts worktrees under the
+          # sandbox trust boundary.
+          let prevGitGlobal = getEnv("GIT_CONFIG_GLOBAL")
+          let hadGitGlobal = existsEnv("GIT_CONFIG_GLOBAL")
+          let gitConfigPath = tmp / ".gitconfig"
+          try:
+            let gc = getHomeDir() / ".gitconfig"
+            if fileExists(gc): copyFile(gc, gitConfigPath)
+            var f = open(gitConfigPath, fmAppend)
+            f.write("\n[safe]\n\tdirectory = *\n")
+            f.close()
+            putenv("GIT_CONFIG_GLOBAL", gitConfigPath)
+          except CatchableError: discard
+          defer:
+            if hadGitGlobal: putenv("GIT_CONFIG_GLOBAL", prevGitGlobal)
+            else: delEnv("GIT_CONFIG_GLOBAL")
           var fenced = false
           if sandbox.wallProxyNeeded(sandbox.current):
             # The cached startup resolution (enum when the token is
