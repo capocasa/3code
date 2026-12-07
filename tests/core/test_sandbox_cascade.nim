@@ -459,6 +459,80 @@ suite "single active policy file":
     finally:
       setCurrentDir(oldCwd)
 
+  test ":sandbox status lines omit unconfined and built-in default tails":
+    proc stripAnsi(s: string): string =
+      var i = 0
+      while i < s.len:
+        if s[i] == '\x1b' and i + 1 < s.len and s[i + 1] == '[':
+          i += 2
+          while i < s.len and s[i] notin {'@'..'~'}: inc i
+          if i < s.len: inc i
+        else:
+          result.add s[i]
+          inc i
+    let (home, projDir) = newFixture("statuslines")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    var messages = %* []
+    var session = Session()
+    var prof = Profile()
+    var editor: minline.LineEditor
+    let oldCwd = getCurrentDir()
+    let prevEnabled = sandboxEnabled
+    let prevActive = sandbox.active
+    setCurrentDir(projDir)
+    try:
+      # No policy file on disk -> built-in default: bare `▤ on`
+      let rOnDef = handleCommandResult(":sandbox on", messages,
+                                       session, prof, editor)
+      check rOnDef.ok
+      check stripAnsi(rOnDef.body).strip == "▤ on"
+      let rShowDef = handleCommandResult(":sandbox", messages,
+                                         session, prof, editor)
+      check rShowDef.ok
+      check stripAnsi(rShowDef.body).splitLines[0] == "▤ on"
+      check "built-in default" notin rShowDef.body
+
+      # Off -> bare `▤ off` for both `:sandbox off` and `:sandbox`
+      let rOff = handleCommandResult(":sandbox off", messages,
+                                     session, prof, editor)
+      check rOff.ok
+      check stripAnsi(rOff.body).strip == "▤ off"
+      check "unconfined" notin rOff.body
+      let rShowOff = handleCommandResult(":sandbox", messages,
+                                         session, prof, editor)
+      check rShowOff.ok
+      check stripAnsi(rShowOff.body).strip == "▤ off"
+      check "unconfined" notin rShowOff.body
+
+      # With a policy file on disk -> `▤ on  <path>`
+      let repoFile = repoPolicyPath(projDir)
+      writeFile(repoFile, "ask /\nallow ./\n")
+      let rOnFile = handleCommandResult(":sandbox on", messages,
+                                        session, prof, editor)
+      check rOnFile.ok
+      check stripAnsi(rOnFile.body).strip.startsWith("▤ on  ")
+      check ".3code" in stripAnsi(rOnFile.body)
+      let rShowFile = handleCommandResult(":sandbox", messages,
+                                          session, prof, editor)
+      check rShowFile.ok
+      check stripAnsi(rShowFile.body).splitLines[0].startsWith("▤ on  ")
+
+      # `:f` writes an allow rule for the parent directory; `:ra`/`:rf`/`:rd` are gone
+      let rFolder = handleCommandResult(":f ./work/foo.txt", messages,
+                                        session, prof, editor)
+      check rFolder.ok
+      check rFolder.body == "▤ +allow work\r\n"
+      check "allow work\n" in readFile(repoFile)
+      for dead in [":ra", ":rf", ":rd"]:
+        let rd = handleCommandResult(dead, messages, session, prof, editor)
+        check not rd.ok
+    finally:
+      sandboxEnabled = prevEnabled
+      if not prevActive: sandbox.disarm()
+      setCurrentDir(oldCwd)
+
   test "renderSandbox contracts project and home paths":
     let (home, projDir) = newFixture("contract")
     defer:

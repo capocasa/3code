@@ -1806,18 +1806,18 @@ proc grantAskAccess*(target: string; access: AccessKind;
   let resolved = resolveRawPath(target)
   let root = if resolved.len > 0: askRuleRoot(resolved) else: ""
   let exact = resolved.len > 0 and root == resolved
-  # An allow or readonly grant under a directory ask rule must land on
-  # the root itself: on Linux the ask DIRECTORY is enforced with a mount
-  # mask over the whole subtree and no subpath rule pierces it, so the
-  # narrowed grant persists but the retry is denied anyway - permission
-  # chosen, access still denied. The root is the narrowest grant that
-  # lifts the fence, so a grant whose target sits strictly inside the
-  # ask root widens to the root (the deny answer keeps its file scope: a
-  # hard file deny needs no fence to lift). The `ask /` default floor is
+  # An allow grant under a directory ask rule must land on the root
+  # itself: on Linux the ask DIRECTORY is enforced with a mount mask over
+  # the whole subtree and no subpath rule pierces it, so the narrowed
+  # grant persists but the retry is denied anyway - permission chosen,
+  # access still denied. The root is the narrowest grant that lifts the
+  # fence, so a grant whose target sits strictly inside the ask root
+  # widens to the root (the deny answer keeps its file scope: a hard
+  # file deny needs no fence to lift). The `ask /` default floor is
   # exempt: it is a catch-all, not a planted mask, and widening to /
   # would grant the machine.
   var grantPath = target
-  if not exact and access in {akWritable, akReadOnly} and root.len > 1 and
+  if not exact and access == akWritable and root.len > 1 and
       dirExists(root):  # root.len > 1: never widen past the `ask /` floor
     grantPath = root
   elif widenMissing and not exact and access == akWritable and
@@ -1852,12 +1852,6 @@ proc grantAskAllow*(target: string; widenMissing = false): bool =
   ## when `widenMissing` is set for an OS-level bash write of a
   ## not-yet-existing path) becomes writable.
   grantAskAccess(target, akWritable, widenMissing = widenMissing)
-
-proc grantAskReadOnly*(target: string): bool =
-  ## `grantAskAccess` for the read-only answer: the denied path (or its
-  ## covering ask root) becomes readable but not writable, so a read is
-  ## let through while the write that triggered the ask stays denied.
-  grantAskAccess(target, akReadOnly)
 
 proc grantAskDeny*(target: string): bool =
   ## `grantAskAccess` for the deny answer: an explicit `deny` rule for

@@ -657,16 +657,17 @@ The commands: `cancel`, `clear`, `quit-if-empty`, `home`, `end`, `left`,
 `history-begin`, `history-end`, `set-mark`, `exchange-point-and-mark`,
 `quoted-insert`, `char-search`, `char-search-backward`,
 `delete-horizontal-space`, `tab-insert`, `retry`, `expand-shell`,
-`readonly-allow`, `readonly-allow-dir`, `readonly-deny`, `vi-mode`.
+`allow`, `allow-dir`, `deny`, `vi-mode`.
 
 `retry` is the `:retry` command as a key: it queues the same empty
 submit Enter on an empty prompt produces, so a fresh request goes out
 on the conversation exactly as it stands (the half-typed draft is kept
 for the next prompt). It defaults to Ctrl+9, which a terminal reports
-distinctly only when it speaks the kitty keyboard protocol (kitty,
-ghostty, foot, WezTerm, recent xterm) or when it is the Windows console
+distinctly when it speaks the kitty keyboard protocol (kitty, ghostty,
+foot, WezTerm, iTerm2), xterm `modifyOtherKeys` (iTerm2, xterm, tmux
+with `extended-keys`, VS Code), or when it is the Windows console
 (3code translates its key records into the kitty reports). Elsewhere the
-terminal folds Ctrl+digit into the digit itself and the press types a 9 —
+terminal folds Ctrl+digit into the digit itself or drops it —
 the `:retry` command remains the spelling that works everywhere. `expand-shell`
 does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool
 streams it toggles the live viewport between its capped 8-line tail and
@@ -675,11 +676,10 @@ an expanded tail a bit less than the terminal height; with a follow
 streaming.
 
 The sandbox ask card's answers have keys too: `allow` (Ctrl+1),
-`allow-dir` (Ctrl+2) and `deny` (Ctrl+4), plus `readonly-allow`
-(Ctrl+Shift+1), `readonly-allow-dir` (Ctrl+Shift+2) and
-`readonly-deny` (Ctrl+Shift+4) for the read-only row. Same
-kitty-protocol caveat as Ctrl+9: elsewhere the typed `:a`/`:f`/`:d`
-and `:ra`/`:rf`/`:rd` commands are the spellings that work.
+`allow-dir` (Ctrl+2) and `deny` (Ctrl+4). Same protocol caveat as
+Ctrl+9 (and on macOS, ensure Mission Control does not capture Ctrl+1/2/4
+for switching Desktops): elsewhere the typed `:a`/`:f`/`:d` commands are
+the spellings that work.
 
 Keys joined by `>` form a chord: pressed in sequence, they run the
 command once. The default `edit-in-editor` binding is exactly that:
@@ -1591,17 +1591,16 @@ question on screen:
 
     ▤ cat ~/vault/notes/x.md
 
-      :a or Ctrl-1 to allow ~/vault/notes/x.md
-      :f or Ctrl-2 to allow ~/vault/notes
-      :ra or Shift-Ctrl-1 to allow read-only ~/vault/notes/x.md
-      :rf or Shift-Ctrl-2 to allow read-only ~/vault/notes
-      :d or :rd or Ctrl-4 or Shift-Ctrl-4 to deny ~/vault/notes/x.md  (auto-deny in 60s)
+      Ctrl-1 or :a      allow ~/vault/notes/x.md
+      Ctrl-2 or :f      allow ~/vault/notes
+      Ctrl-4 or :d      deny  ~/vault/notes/x.md
+
+      auto-deny in 60s
 
 Type the command (`:a`, `:f`, `:d`) or press the key where the terminal
-reports it (the kitty keyboard protocol): `a` allows the denied path
-itself, `f` the whole folder around it, `ra`/`rf` write the same two
-scopes as `readonly` rules (a read passes, the write that asked stays
-denied), and `d`/`rd` keep the denial. The grant is written into the
+reports it (kitty keyboard protocol or xterm `modifyOtherKeys`): `a`
+allows the denied path itself, `f` the whole folder around it, and `d`
+keeps the denial. The grant is written into the
 active policy file, so it sticks for the session and beyond. No answer
 within 60 seconds counts as `d`, and the failed call is never retried
 without an explicit grant. When the `ask` rule names the granted target

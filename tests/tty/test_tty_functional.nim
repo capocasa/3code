@@ -4641,22 +4641,27 @@ max-tokens = "8192"
     tty.drain(200)
     # --- :sandbox off disarms the running session live; a bare :sandbox
     # names the off state. ---
+    let offCount0 = tty.countInHistory("▤ off")
     tty.send ":sandbox off"
     tty.send "\n"
-    tty.expectInHistory "▤ off  (this session runs unconfined)"
+    tty.expectNewInHistory "▤ off", offCount0
+    tty.expectNeverInHistory "runs unconfined"
     tty.drain(200)
+    let offCount1 = tty.countInHistory("▤ off")
     tty.send ":sandbox"
     tty.send "\n"
-    tty.expectInHistory "▤ off  (run unconfined)"
+    tty.expectNewInHistory "▤ off", offCount1
+    tty.expectNeverInHistory "(run unconfined)"
     tty.drain(200)
     # --- Re-arm after a disarm: the session must fence again. ---
     tty.send ":sandbox on"
     tty.send "\n"
     tty.expectInHistory "▤ on  "
     tty.drain(300)
+    let offCount2 = tty.countInHistory("▤ off")
     tty.send ":sandbox off"
     tty.send "\n"
-    tty.expectInHistory "▤ off  (this session runs unconfined)"
+    tty.expectNewInHistory "▤ off", offCount2
     tty.expect "❯"
     tty.expectAlive()
 

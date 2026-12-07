@@ -136,7 +136,7 @@ suite "ask answers never preload":
         # The ask card first: the answer key is only read while the gate is
         # up, and on Windows the stub command takes longer than the 200ms
         # drain above, so answering early loses the key to the 20s timeout.
-        tty.expectInHistory ":a or Ctrl-1 to allow ./vault/out.txt", 30_000
+        tty.expectInHistory "Ctrl-1 or :a      allow ./vault/out.txt", 30_000
         # Type the answer into the buffer but answer with the key, not Enter.
         tty.typeText ":a"
         # Ctrl-1 in the kitty keyboard protocol: CSI 49;5u (key '1', ctrl).

@@ -1009,7 +1009,7 @@ proc main() =
       # on balanced paints - a crash mid-paint would otherwise leave the
       # terminal swallowing output until the next reset.
       if isatty(1.cint) != 0:
-        let resetModes = "\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?2004l\x1b[<1u"
+        let resetModes = "\x1b[?2026l\x1b[?25h\x1b[0m\x1b[?2004l\x1b[<1u\x1b[>4;0m"
         discard posix.write(1.cint, unsafeAddr resetModes[0], resetModes.len)
       when defined(macosx):
         streamexec.stopSeatbeltStream()

@@ -253,16 +253,18 @@ proc flushFrame*(s: TtySession; force = false) =
 
 proc stripCsiWithIntermediates(bytes: string): string =
   ## ttty's lightweight CSI parser does not consume intermediate bytes
-  ## such as the space in DECSCUSR (`ESC[ q`), which leaves the final
-  ## byte as visible text. Strip those unsupported CSI forms before feeding
-  ## the visual grid; raw bytes are still retained unchanged on the session.
+  ## such as the space in DECSCUSR (`ESC[ q`) or private parameter
+  ## prefixes `<`, `=`, `>` (kitty keyboard push/pop, modifyOtherKeys),
+  ## which leaves trailing bytes as visible text. Strip those unsupported
+  ## CSI forms before feeding the visual grid; raw bytes are still
+  ## retained unchanged on the session.
   var i = 0
   while i < bytes.len:
     if bytes[i] == '\x1b' and i + 1 < bytes.len and bytes[i + 1] == '[':
       var j = i + 2
       var hasIntermediate = false
       while j < bytes.len and bytes[j] notin {'@'..'~'}:
-        if bytes[j] in {' '..'/'}:
+        if bytes[j] in {' '..'/', '<', '=', '>'}:
           hasIntermediate = true
         inc j
       if j < bytes.len and hasIntermediate:

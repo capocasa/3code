@@ -33,7 +33,7 @@ const CommandNames* = @[":help", ":tokens", ":clear", ":goal"] & CyberCommandNam
                       ":verifier",
                       ":show", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
                       ":version", ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir",
-                      ":deny", ":ra", ":rf", ":rd", ":retry", ":private",
+                      ":deny", ":retry", ":private",
                       ":quit", ":exit"] & ComputerCommandNames
 
 proc canonicalCommandName*(name: string): tuple[canon, ambig: string] =
@@ -183,8 +183,7 @@ proc classifyCommand*(cmd: string): CommandKind =
     # verbs append to the sandbox file and reload, so they mutate.
     if parts.len == 0 or (parts.len == 1 and parts[0] == "show"): ckSafeImmediate
     else: ckMutating
-  of ":a", ":f", ":d", ":allow", ":allow-dir", ":deny",
-     ":ra", ":rf", ":rd":
+  of ":a", ":f", ":d", ":allow", ":allow-dir", ":deny":
     # Ask-answer shorthands for `:sandbox allow|deny @d`: policy writes
     # plus a model message, so they queue behind a turn like the verbs
     # they expand to - except while an ask is armed, where the command
@@ -2061,11 +2060,17 @@ proc abbrevHome(p: string): string =
   if p.startsWith(home): "~" / p[home.len ..^ 1] else: p
 
 proc activePolicyLabel(): string =
-  ## The governing policy file when one exists on disk, or "built-in
-  ## default" when no repo/ancestor/user file exists and the shipped
-  ## in-memory default governs.
+  ## The governing policy file when one exists on disk, or "" when no
+  ## repo/ancestor/user file exists and the shipped in-memory default governs.
   let p = sandbox.activePolicyPath(getCurrentDir())
-  if fileExists(p): abbrevHome(p) else: "built-in default"
+  if fileExists(p): abbrevHome(p) else: ""
+
+proc sandboxOnLine(): string =
+  ## Status line for an active sandbox: `▤ on` for the built-in default,
+  ## or `▤ on  <path>` when a policy file on disk governs.
+  let label = activePolicyLabel()
+  if label.len > 0: util.SandboxChangeIcon & " on  " & label
+  else: util.SandboxChangeIcon & " on"
 
 proc cmdSandboxSettingSelect(target: string): string =
   case target.toLowerAscii
@@ -2089,20 +2094,20 @@ proc cmdSandboxSettingSelect(target: string): string =
     if sandboxEnabled: "on" else: "off")
   if sandboxEnabled:
     sandbox.arm(getCurrentDir())
-    return hintLnS(util.SandboxChangeIcon & " on  " & activePolicyLabel())
+    return hintLnS(sandboxOnLine())
   sandbox.disarm()
-  result = hintLnS(util.SandboxChangeIcon & " off  (this session runs unconfined)")
+  result = hintLnS(util.SandboxChangeIcon & " off")
 
 proc sandboxStatusLine(): string =
   ## One-line enabled/disabled state that leads every `:sandbox` dump:
-  ## the setting and, when the running session enforces, the governing
-  ## policy file.
+  ## the setting and, when a policy file on disk governs an active
+  ## session, its path.
   if not sandboxEnabled:
-    util.SandboxChangeIcon & " off  (run unconfined)"
+    util.SandboxChangeIcon & " off"
   elif not sandbox.active:
     util.SandboxChangeIcon & " on  (session not armed; :sandbox on arms it)"
   else:
-    util.SandboxChangeIcon & " on  " & activePolicyLabel()
+    sandboxOnLine()
 
 proc nearestCommand(name: string): string =
   var bestDist = high(int)
@@ -2870,9 +2875,8 @@ proc modeVerbResult*(m: ModeDesc; parts: seq[string]; arg: string;
 
 proc askAnswerOf*(cmd: string): char =
   ## The ask-gate answer a submitted command carries: the bare shortcuts
-  ## (`:a` allow, `:f` allow-dir, `:ra` read-only allow, `:rf` read-only
-  ## allow-dir, `:d`/`:rd` deny), whose argument is `@d` by definition,
-  ## and the explicit `:sandbox allow|readonly|deny @d` spellings.
+  ## (`:a` allow, `:f` allow-dir, `:d` deny), whose argument is `@d` by
+  ## definition, and the explicit `:sandbox allow|deny @d` spellings.
   ## '\0' for anything else: `:a <path>` answers with a path the waiting
   ## ask did not name, so it defers like the ordinary mutating command it
   ## is and runs after the turn.
@@ -2892,16 +2896,11 @@ proc askAnswerOf*(cmd: string): char =
     # 'A': allow the directory component; the waiting gate widens the
     # grant to the parent dir (basename shaved when the ask names a file).
     if arg.len == 0: 'A' else: '\0'
-  of ":d", ":deny", ":rd":
+  of ":d", ":deny":
     if arg.len == 0: 'd' else: '\0'
-  of ":ra":
-    if arg.len == 0: 'r' else: '\0'
-  of ":rf":
-    if arg.len == 0: 'R' else: '\0'
   of ":sandbox", ":sb":
     let toks = arg.splitWhitespace()
     if toks == @["allow", "@d"]: 'a'
-    elif toks == @["readonly", "@d"]: 'r'
     elif toks == @["deny", "@d"]: 'd'
     else: '\0'
   else:
@@ -3249,18 +3248,15 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
         ok = false
         respErr "unknown :sandbox verb: " & verb &
           "  (show, on, off, allow, readonly, deny, ask, clear, edit)"
-    of ":a", ":f", ":d", ":allow", ":allow-dir", ":deny",
-       ":ra", ":rf", ":rd":
+    of ":a", ":f", ":d", ":allow", ":allow-dir", ":deny":
       # `:a`/`:allow` is `:sandbox allow @d`, `:f`/`:allow-dir` allows
       # the path's directory (basename shaved when the path names a
-      # file), their `:ra`/`:rf` twins write the same scopes as readonly
-      # rules, and `:d`/`:deny`/`:rd` are the deny answers - the last
-      # path an ask requested; an explicit path stands in for @d.
+      # file), and `:d`/`:deny` is `:sandbox deny @d` - the last path
+      # an ask requested; an explicit path stands in for @d.
       let access =
-        if name in [":a", ":allow"]: "allow"
-        elif name in [":ra", ":rf"]: "readonly"
+        if name in [":a", ":allow", ":f", ":allow-dir"]: "allow"
         else: "deny"
-      if name in [":f", ":allow-dir", ":rf"]:
+      if name in [":f", ":allow-dir"]:
         let raw = if arg.len > 0: arg else: sandbox.lastAskDisplayPath()
         if raw.len == 0:
           ok = false

@@ -2030,24 +2030,73 @@ suite "minline editor: selection":
     minline.CommandProcs.del("allow")
     minline.CommandProcsAll.del("allow")
 
-  test "CSI u ctrl+shift+digit keys bind (read-only ask-answer defaults)":
-    # CSI 49;6 u = ctrl+shift+1. DefaultShortcuts binds the readonly
-    # allow answer to CtrlShift1; the press dispatches it only when a
-    # handler is installed, and the following text stays untouched.
-    var fired = false
-    let roKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
-      fired = true
-    minline.CommandProcs["readonly-allow"] = roKey
-    minline.CommandProcsAll["readonly-allow"] = roKey
+  test "xterm modifyOtherKeys ctrl+digit keys bind (ctrl+1/2/4/8/9)":
+    # Older iTerm2, xterm, tmux (`extended-keys`), and VS Code report
+    # Ctrl+digit as `CSI 27 ; 5 ; <ascii> ~` instead of kitty CSI u.
+    var fired: seq[string]
+    proc makeCb(tag: string): minline.KeyCallback =
+      result = proc(ed: var minline.LineEditor) =
+        fired.add tag
+    for name in ["allow", "allow-dir", "deny", "expand-shell", "retry"]:
+      let cb = makeCb(name)
+      minline.CommandProcs[name] = cb
+      minline.CommandProcsAll[name] = cb
     var ed = initEditor()
     let d = newDriver()
-    d.push @[27, 91, 52, 57, 59, 54, 117]  # CSI 49;6 u = ctrl+shift+1
+    d.push @[27, 91, 50, 55, 59, 53, 59, 52, 57, 126]  # CSI 27;5;49 ~ (ctrl+1)
+    d.push @[27, 91, 50, 55, 59, 53, 59, 53, 48, 126]  # CSI 27;5;50 ~ (ctrl+2)
+    d.push @[27, 91, 50, 55, 59, 53, 59, 53, 50, 126]  # CSI 27;5;52 ~ (ctrl+4)
+    d.push @[27, 91, 50, 55, 59, 53, 59, 53, 54, 126]  # CSI 27;5;56 ~ (ctrl+8)
+    d.push @[27, 91, 50, 55, 59, 53, 59, 53, 55, 126]  # CSI 27;5;57 ~ (ctrl+9)
     d.pushString "x"
     d.push Enter
     check d.run(ed, prompt = "> ") == "x"
-    check fired
-    minline.CommandProcs.del("readonly-allow")
-    minline.CommandProcsAll.del("readonly-allow")
+    check fired == @["allow", "allow-dir", "deny", "expand-shell", "retry"]
+    for name in ["allow", "allow-dir", "deny", "expand-shell", "retry"]:
+      minline.CommandProcs.del(name)
+      minline.CommandProcsAll.del(name)
+
+  test "CSI u subparameters (event type, base layout key) and numpad digits":
+    # `CSI 49;5:1 u` (press) fires, `CSI 49;5:3 u` (release) is ignored,
+    # `CSI 38::49;5 u` (non-US layout base key '1') fires, and
+    # `CSI 57400;5 u` (kitty numpad KP_1) fires.
+    var fires = 0
+    let allowKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      inc fires
+    minline.CommandProcs["allow"] = allowKey
+    minline.CommandProcsAll["allow"] = allowKey
+    var ed = initEditor()
+    let d = newDriver()
+    d.push @[27, 91, 52, 57, 59, 53, 58, 49, 117]          # CSI 49;5:1 u
+    d.push @[27, 91, 52, 57, 59, 53, 58, 51, 117]          # CSI 49;5:3 u (release)
+    d.push @[27, 91, 51, 56, 58, 58, 52, 57, 59, 53, 117]  # CSI 38::49;5 u
+    d.push @[27, 91, 53, 55, 52, 48, 48, 59, 53, 117]      # CSI 57400;5 u
+    d.pushString "z"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "z"
+    check fires == 3
+    minline.CommandProcs.del("allow")
+    minline.CommandProcsAll.del("allow")
+
+  test "isearch accepts on kitty ESC and aborts on modifyOtherKeys Ctrl+G":
+    var ed = initEditor()
+    ed.history.entries.addLast "alpha beta"
+    let d = newDriver()
+    d.push CtrlR
+    d.pushString "alp"
+    d.push KittyEsc     # CSI 27 u accepts the match without clearing
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "alpha beta"
+
+    var ed2 = initEditor()
+    ed2.history.entries.addLast "alpha beta"
+    let d2 = newDriver()
+    d2.pushString "draft"
+    d2.push @[27, 91, 50, 55, 59, 53, 59, 49, 49, 52, 126]  # CSI 27;5;114 ~ (ctrl+r)
+    d2.pushString "alp"
+    d2.push @[27, 91, 50, 55, 59, 53, 59, 49, 48, 51, 126]  # CSI 27;5;103 ~ (ctrl+g)
+    d2.push Enter
+    check d2.run(ed2, prompt = "> ") == "draft"
 
   test "ctrl+x cuts the selection":
     var ed = initEditor()
