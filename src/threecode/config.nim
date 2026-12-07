@@ -2387,6 +2387,7 @@ const ProviderCatalog*: seq[(string, string)] = @[
   ("deepinfra",   "https://api.deepinfra.com/v1/openai"),
   ("deepseek",    "https://api.deepseek.com/v1"),
   ("engy",        "https://api.engy.ai/v1"),
+  ("entrim",      "https://api.entrim.ai/v1"),
   ("fireworks",   "https://api.fireworks.ai/inference/v1"),
   ("friendli",    "https://api.friendli.ai/serverless/v1"),
   ("google",      "https://generativelanguage.googleapis.com/v1beta"),

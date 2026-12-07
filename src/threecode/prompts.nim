@@ -1529,6 +1529,33 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("jarvislabs", "deepseek-v4.1-flash-1017-cyber", "deepseek", "4.1", "flash-1017-cyber", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("jarvislabs", "nemotron-3.5-super-vl-120b-a12b-nvfp4", "nemotron", "3.5", "super-vl", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("jarvislabs", "qwen-3.8-27b-fp8", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+
+    # entrim (api.entrim.ai/v1): EU-owned serverless inference on GPUs in
+    # their own data center, OpenAI-compatible chat/completions, prepaid
+    # credits, no training on API data. `GET /v1/models` is the whole
+    # catalog and it is short: the GLM-5.3 pair, the DeepSeek V4.1 Flash
+    # snapshot, and Qwen3.8-27B (its embedding sibling has no family and
+    # stays experimental). Ids are namespaced catalog ids, so persisted
+    # config repairs back through the generic wire table. GLM-5.3 is
+    # still flagged beta on /v1/models. No live image probe yet, so every
+    # row starts vision-off (`[params] vision = "on"` opts in after you
+    # have probed it).
+    ("entrim", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+
+    # inceptron (api.inceptron.io/v1): another EU host (Sweden) on its
+    # own GPUs, same shape as entrim. The DeepSeek V4 Flash row lives in
+    # the deepseek block above; these are the rest of its catalog. Its
+    # /v1/models declares image input for the DeepSeek V4.1 snapshot and
+    # the Kimi pair, but no live image probe backs that here, so vision
+    # stays off until one does.
+    ("inceptron", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("inceptron", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("inceptron", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("inceptron", "moonshotai/Kimi-K2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
+    ("inceptron", "moonshotai/Kimi-K2.7-Code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
   ]
     ## (provider, model, family, version, variant, reasoning, temperature,
     ## maxTokens, thinkBack, contextWindow) tuples.
