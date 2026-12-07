@@ -2,6 +2,17 @@ Changelog
 
 Unreleased
 
+- **Goal mode retries an empty verifier reply like an empty assistant
+  reply.** A check that came back with no verdict line and no prose used
+  to paint a red `✗` quote row and leave the turn idle; it now shows the
+  magenta notice `no verdict line in the reply, retrying...` in the
+  ephemeral row slot, waits on the same capped backoff an empty
+  assistant reply uses, and resends the check. The notice un-commits
+  when the next attempt starts, so the retry leaves no row behind; only
+  the final verdict (or the give-up notice after the retry cap) stays in
+  scrollback. (`src/threecode/goal.nim`, `src/threecode/turns.nim`,
+  `tests/core/test_goal.nim`, `tests/tty/test_goal_mode_ctrlr.nim`)
+
 - **DeepSeek V4 rows retuned and empty-reply recovery no longer
   misreads reasoning-only stops as starvation.** The V4/V4.1 known-good
   rows drop the pinned 0.2 temperature (DeepSeek owns its sampling
