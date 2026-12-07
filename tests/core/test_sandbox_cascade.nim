@@ -29,10 +29,16 @@ when defined(windows):
   const opt = "C:\\opt"
   const varDir = "C:\\var"
   const proj = "C:\\proj"
+  const allRoot = "*:\\"
+  const relCur = ".\\"
+  const relSep = "\\"
 else:
   const opt = "/opt"
   const varDir = "/var"
   const proj = "/proj"
+  const allRoot = "/"
+  const relCur = "./"
+  const relSep = "/"
 
 proc pollutingAncestorSlot(): string =
   ## The first existing policy slot at or above the temp root, "" when
@@ -251,9 +257,9 @@ suite "single active policy file":
     finally:
       setCurrentDir(oldCwd)
     let text = readFile(repoFile)
-    check text.contains("allow ./src/foo.nim\n")
-    check text.contains("allow ./build/out\n")
-    check text.contains("deny ~/dl\n")
+    check text.contains("allow " & relCur & "src" & relSep & "foo.nim\n")
+    check text.contains("allow " & relCur & "build" & relSep & "out\n")
+    check text.contains("deny ~" & relSep & "dl\n")
     check text.contains("readonly " & varDir & "\n")
     check projDir notin text.splitLines[^4..^1].join("\n")
 
@@ -298,7 +304,7 @@ suite "single active policy file":
     finally:
       setCurrentDir(oldCwd)
     check readFile(repoFile) ==
-      "allow ./\ndeny ./foo\ndeny " & varDir & "\n"
+      "allow ./\ndeny " & relCur & "foo\ndeny " & varDir & "\n"
 
   test "appendRule collapses stacked duplicates for one target":
     # Files edited by the old strip-and-append behavior can carry two
@@ -453,9 +459,9 @@ suite "single active policy file":
       let r = handleCommandResult(":sandbox allow ./work", messages,
                                   session, prof, editor)
       check r.ok
-      check r.body == "▤ +allow ./work\r\n"
+      check r.body == "▤ +allow " & relCur & "work\r\n"
       check readFile(repoFile) ==
-        "ask " & opt & "\nallow ./work\n"
+        "ask " & opt & "\nallow " & relCur & "work\n"
     finally:
       setCurrentDir(oldCwd)
 
@@ -545,19 +551,20 @@ suite "single active policy file":
     setCurrentDir(projDir)
     try:
       let s = renderSandbox(loadPolicy(projDir))
-      check s.contains("./.git")
+      check s.contains(relCur & ".git")
       check not s.contains(projDir)
-      check s.contains("~/x")
+      check s.contains("~" & relSep & "x")
       check s.contains(varDir)
-      # The project-dir rule renders with its explicit `./` target: the
-      # bare verb parses to the same rule but reads in the dump as if
-      # the directory the session started in fell out of the policy
-      # (Windows report, issue 21). The root rule keeps the portable
-      # `/` spelling it was written with, on every OS.
-      check "allow     ./\n" in s
-      check "deny      /\n" in s
+      # The project-dir rule renders with its explicit `./` (`.\` on
+      # Windows) target: the bare verb parses to the same rule but reads
+      # in the dump as if the directory the session started in fell out
+      # of the policy (Windows report, issue 21). The universal root
+      # renders as `/` on POSIX and `*:\` on Windows.
+      check ("allow     " & relCur & "\n") in s
+      check ("deny      " & allRoot & "\n") in s
       when defined(windows):
-        check "deny \\\n" notin s
+        check "deny      \\\n" notin s
+        check "deny      /\n" notin s
     finally:
       setCurrentDir(oldCwd)
 
@@ -630,7 +637,7 @@ suite "single active policy file":
       sandbox.current = sandbox.loadPolicy(projDir)
       let (ok, reason) = checkRawPath(target, needsWrite = true)
       check not ok
-      check "./locked" in reason
+      check (relCur & "locked") in reason
       check (projDir / "locked") notin reason
     finally:
       sandbox.active = wasActive

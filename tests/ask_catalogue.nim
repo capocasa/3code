@@ -76,6 +76,26 @@ type
     ms*: int
     skipped*: bool
 
+func nativeDisplay*(s: string): string =
+  ## On Windows, 3code displays and writes policy paths with native `\`.
+  when defined(windows):
+    s.replace("./", ".\\")
+     .replace("vault/", "vault\\")
+     .replace("vault2/", "vault2\\")
+     .replace("locked/", "locked\\")
+  else:
+    s
+
+func nativePolicyLine*(line: string): string =
+  ## Map portable POSIX policy lines in the catalogue to native Windows
+  ## policy syntax (`*:\`, `.\...`) on Windows builds.
+  when defined(windows):
+    if line == "deny /": return "deny *:\\"
+    if line == "ask /": return "ask *:\\"
+    nativeDisplay(line)
+  else:
+    line
+
 proc baselinePolicy*(): seq[string] =
   @["deny /", "allow ./", "ask ./vault", "deny ./locked"]
 
@@ -248,7 +268,16 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
   ## failure (no prompt, no session log) still fails the run loudly.
   let (root, run) = newAskFixture(c.name)
   defer: removeDir(root)
-  writePolicy(run, if c.policy.len > 0: c.policy else: baselinePolicy())
+  let rawPolicy = if c.policy.len > 0: c.policy else: baselinePolicy()
+  var initPolicy: seq[string]
+  for line in rawPolicy:
+    initPolicy.add nativePolicyLine(line)
+  writePolicy(run, initPolicy)
+  let wantCard = nativeDisplay(c.expect.card)
+  let wantMarker = nativeDisplay(c.expect.marker)
+  var wantPolicy: seq[string]
+  for line in c.expect.policy:
+    wantPolicy.add nativePolicyLine(line)
   let timeoutMs = if c.expect.timeoutMs > 0: c.expect.timeoutMs
                   else: AskDefaultTimeoutMs
   writeFile(run / "stub_responses.json", $(%*[c.call, {"content": "done"}]))
@@ -265,13 +294,13 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
   tty.typeText "go"
   tty.send "\n"
 
-  if c.expect.card.len > 0:
+  if wantCard.len > 0:
     result.cardSeen = waitCard(tty, root)
     if result.cardSeen:
       result.cardLine = cardAllowRow(tty.historyText(), tty.cleanRaw())
       result.bannerSeen = "▤ " in tty.historyText()
     else:
-      result.problems.add "card never appeared (wanted " & c.expect.card & ")"
+      result.problems.add "card never appeared (wanted " & wantCard & ")"
   else:
     # No card expected: wait for the turn to finish (the stub's closing
     # content is the last thing it paints), then a short drain so a
@@ -284,9 +313,9 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
       result.cardLine = cardAllowRow(tty.historyText(), tty.cleanRaw())
       result.problems.add "asked when it should not have: " & result.cardLine
 
-  if c.expect.card.len > 0 and result.cardSeen and c.expect.card notin result.cardLine:
+  if wantCard.len > 0 and result.cardSeen and wantCard notin result.cardLine:
     result.problems.add "card named '" & result.cardLine & "', wanted '" &
-      c.expect.card & "'"
+      wantCard & "'"
 
   if c.expect.draft.len > 0:
     tty.typeText c.expect.draft
@@ -297,18 +326,18 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     submitAnswer(tty, c.expect.answer,
                  if c.expect.rushed: 0 else: 80)
 
-  if c.expect.marker.len > 0:
-    result.markerSeen = waitSettled(tty, root, c.expect.marker, MarkerWaitMs)
+  if wantMarker.len > 0:
+    result.markerSeen = waitSettled(tty, root, wantMarker, MarkerWaitMs)
     if not result.markerSeen:
-      result.problems.add "marker never reached the model: " & c.expect.marker
+      result.problems.add "marker never reached the model: " & wantMarker
     waitEffectsSettled(tty, root, run, c.expect)
   elif c.expect.answer.len > 0:
     discard waitPromptIdle(tty)
     waitEffectsSettled(tty, root, run, c.expect)
   result.policy = policyLines(run)
-  if c.expect.policy.len > 0 and result.policy != c.expect.policy:
+  if wantPolicy.len > 0 and result.policy != wantPolicy:
     result.problems.add "policy is " & $result.policy & ", wanted " &
-      $c.expect.policy
+      $wantPolicy
   if c.expect.file.len > 0:
     let p = run / c.expect.file
     if not fileExists(p):

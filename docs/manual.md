@@ -1692,12 +1692,21 @@ The target type is determined by its first character:
 ==============  ==============================================
 Start           Target
 ==============  ==============================================
-``/``           absolute path
-``X:``          Windows drive path
-``~``           path under the home directory
-``.``           path relative to the project directory
+``/``           absolute path (POSIX), or all drives on Windows
+``*:\``         all drives and network shares (Windows)
+``X:``          Windows drive path (e.g. ``C:\Tools``)
+``\\``          Windows UNC share (e.g. ``\\server\share``)
+``~``           path under the home directory (``~/`` or ``~\``)
+``.``           path relative to the project directory (``./`` or ``.\``)
 letter/digit    hostname or IP address, with an optional port
 ==============  ==============================================
+
+On Windows, write native Windows paths (``*:\`` for all drives, ``.\``,
+``~\...``, ``C:\...``). POSIX and Git-Bash spellings (``/``, ``./``, ``~/``,
+``/c/...``) are also accepted on input so pasted bash paths and shared
+policies still work, though mixing styles in one file is discouraged. If you
+commit ``.3code/sandbox`` to a repository shared across Windows, macOS, and
+Linux, use portable ``/`` paths (``ask /``, ``allow ./``, ``~/...``).
 
 Paths are intentionally explicit. Use `./foo` for a project-relative path. An
 access word on its own means the project directory itself:
@@ -1765,16 +1774,16 @@ open.
 On Windows, the built-in policy is:
 
 ```
-ask /
-allow ~/AppData/Local/Temp
-readonly ~/.ssh/config
-readonly ~/.ssh/known_hosts
-allow ./
+ask *:\
+allow ~\AppData\Local\Temp
+readonly ~\.ssh\config
+readonly ~\.ssh\known_hosts
+allow .\
 ```
 
 Windows grants network capability when no host rules are present. The same
-`ask /` floor and `~/.ssh` rules apply; Windows OpenSSH keeps its keys in
-`~/.ssh` too.
+all-drives floor (``ask *:\``) and ``~\.ssh`` rules apply; Windows OpenSSH
+keeps its keys in ``~\.ssh`` too.
 
 When no policy file exists, the built-in default is materialized into a
 per-run temporary file for the Bash sandbox; nothing is written into the

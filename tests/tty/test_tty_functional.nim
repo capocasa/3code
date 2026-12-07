@@ -4625,18 +4625,21 @@ max-tokens = "8192"
     # config: the toggle is a per-directory setting.
     check "sandbox = \"on\"" in readFile(root / "run" / ".3code" / "config")
     check "sandbox = \"on\"" notin readFile(root / "xdg" / "3code" / "config")
+    const
+      wantRootRule = when defined(windows): "deny      *:\\" else: "deny      /"
+      wantProjRule = when defined(windows): "allow     .\\" else: "allow     ./"
     tty.send ":sandbox"
     tty.send "\n"
     tty.expectNewInHistory "▤ on  ", armedCount
-    tty.expectInHistory "deny      /"
+    tty.expectInHistory wantRootRule
     tty.expectNeverInHistory "sandbox not active"
     tty.drain(200)
-    let denyCount = tty.countInHistory("deny      /")
-    let allowCount = tty.countInHistory("allow     ./")
+    let denyCount = tty.countInHistory(wantRootRule)
+    let allowCount = tty.countInHistory(wantProjRule)
     tty.send ":sandbox show"
     tty.send "\n"
-    tty.expectNewInHistory "deny      /", denyCount
-    tty.expectNewInHistory "allow     ./", allowCount
+    tty.expectNewInHistory wantRootRule, denyCount
+    tty.expectNewInHistory wantProjRule, allowCount
     tty.drain(200)
     # --- :sandbox off disarms the running session live; a bare :sandbox
     # names the off state. ---

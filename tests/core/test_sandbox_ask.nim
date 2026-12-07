@@ -11,9 +11,16 @@ discard """
 """
 import std/[unittest, os, strutils]
 import threecode/sandbox
+import threecode/util
 import threecode/dirsettings
 import threecode/ui
 import threecode/fatprompt/runtime
+
+const
+  relSep = when defined(windows): "\\" else: "/"
+  relCur = "." & relSep
+  relVault = relCur & "vault"
+  etcHostsShown = when defined(windows): "\\etc\\hosts" else: "/etc/hosts"
 
 proc newFixture(name: string): tuple[base, proj: string] =
   let base = getTempDir() / ("3code_asktest_" & name & "_" & $getCurrentProcessId())
@@ -182,7 +189,7 @@ suite "grant":
       check sandbox.grantAskAllow(root)
       # file rewritten: ask replaced by allow for that target
       let text = readFile(proj / ".sandbox")
-      check "allow ./vault" in text
+      check ("allow " & relVault) in text
       # in-memory policy reloaded: the path is writable now
       check sandbox.checkRawPath(proj / "vault" / "new.txt",
         needsWrite = true).allowed
@@ -223,7 +230,7 @@ suite "grant":
       let text = readFile(localPol)
       check "ask /" in text
       check "allow ./" in text
-      check "allow /etc/hosts" in text
+      check ("allow " & etcHostsShown) in text
       # Parent policy is completely untouched.
       check readFile(parentPol) == parentText
       check sandbox.activePolicyPath(sub) == localPol
@@ -248,7 +255,7 @@ suite "grant":
       check sandbox.grantAskAllow("/etc/hosts")
       let localPol = sub / ".3code" / "sandbox"
       check fileExists(localPol)
-      check "allow /etc/hosts" in readFile(localPol)
+      check ("allow " & etcHostsShown) in readFile(localPol)
       check readFile(parentPol) == parentText
       check sandbox.activePolicyPath(sub) == localPol
 
@@ -273,7 +280,7 @@ suite "grant":
       check fileExists(localPol)
       let text = readFile(localPol)
       check "ask /" in text
-      check "deny /etc/hosts" in text
+      check ("deny " & etcHostsShown) in text
       check readFile(parentPol) == parentText
       check not sandbox.askCoveredPath("/etc/hosts")
 
@@ -305,7 +312,7 @@ suite "grant":
         let localPol = sandbox.repoPolicyPath(proj)
         check localPol != userPol
         check fileExists(localPol)
-        check "allow /etc/hosts" in readFile(localPol)
+        check ("allow " & etcHostsShown) in readFile(localPol)
         # User/system policy is completely untouched.
         check readFile(userPol) == userText
         check sandbox.activePolicyPath(proj) == localPol
@@ -347,8 +354,8 @@ suite "grant":
         check sandbox.askCoveredPath("/etc/hosts")
         check sandbox.grantAskAllow("/etc/hosts")
         let text = readFile(sandbox.repoPolicyPath(proj))
-        check "allow ./" in text
-        check "allow /etc/hosts" in text
+        check ("allow " & relCur) in text
+        check ("allow " & etcHostsShown) in text
         check sandbox.checkRawPath("/etc/hosts", needsWrite = false).allowed
 
 suite "allow-dir path shaping":
@@ -372,7 +379,7 @@ suite "subpath allow widening":
     withPolicy(proj):
       check sandbox.grantAskAllow(proj / "vault" / "k.txt")
       let text = readFile(proj / ".sandbox")
-      check "allow ./vault" in text
+      check ("allow " & relVault) in text
       check "ask ./vault" notin text
       check sandbox.checkRawPath(proj / "vault" / "k.txt",
         needsWrite = true).allowed
@@ -826,6 +833,88 @@ when defined(posix):
         let text = readFile(proj / ".sandbox")
         check "ask ./linkdir" notin text
 
+suite "windows path consistency helpers":
+  # Pure helpers shared across platforms so Windows policy parsing,
+  # formatting, and MSYS translation stay verified on POSIX CI too.
+  test "msysDrivePath and toMsysDrivePath round-trip drive spellings":
+    check util.msysDrivePath("/c/Windows/System32") == "C:\\Windows\\System32"
+    check util.msysDrivePath("\\d\\repos\\app") == "D:\\repos\\app"
+    check util.msysDrivePath("/c") == "C:\\"
+    check util.msysDrivePath("/c/") == "C:\\"
+    check util.msysDrivePath("/") == "/"
+    check util.msysDrivePath("/dev/null") == "/dev/null"
+    check util.msysDrivePath("\\Users\\me") == "\\Users\\me"
+    check util.msysDrivePath("\\\\server\\share") == "\\\\server\\share"
+    check util.msysDrivePath("C:\\Windows") == "C:\\Windows"
+    check util.toMsysDrivePath("C:\\Windows\\System32") == "/c/Windows/System32"
+    check util.toMsysDrivePath("d:/repos/app") == "/d/repos/app"
+    check util.toMsysDrivePath("C:\\") == "/c/"
+    check util.toMsysDrivePath("\\\\server\\share") == ""
+    check util.toMsysDrivePath("/tmp/x") == ""
+
+  test "isWinAllDrivesTarget recognizes all-drives root spellings only":
+    check sandbox.isWinAllDrivesTarget("*:\\")
+    check sandbox.isWinAllDrivesTarget("*:/")
+    check sandbox.isWinAllDrivesTarget("*:")
+    check not sandbox.isWinAllDrivesTarget("*")
+    check not sandbox.isWinAllDrivesTarget("C:\\")
+    check not sandbox.isWinAllDrivesTarget("/")
+
+  test "winPolicyTargetForSandwall normalizes native and MSYS targets":
+    check sandbox.winPolicyTargetForSandwall("*:\\") == "/"
+    check sandbox.winPolicyTargetForSandwall("*:/") == "/"
+    check sandbox.winPolicyTargetForSandwall("\\") == "/"
+    check sandbox.winPolicyTargetForSandwall("/") == "/"
+    check sandbox.winPolicyTargetForSandwall("/c/Tools/nim") == "C:\\Tools\\nim"
+    check sandbox.winPolicyTargetForSandwall("\\c\\Tools\\nim") == "C:\\Tools\\nim"
+    check sandbox.winPolicyTargetForSandwall("c:\\Tools\\nim") == "C:\\Tools\\nim"
+    check sandbox.winPolicyTargetForSandwall("d:/data") == "D:/data"
+    check sandbox.winPolicyTargetForSandwall("\\\\nas\\share\\proj") == "//nas/share/proj"
+    check sandbox.winPolicyTargetForSandwall(".\\vault") == ".\\vault"
+    check sandbox.winPolicyTargetForSandwall("~\\AppData\\Local\\Temp") == "~\\AppData\\Local\\Temp"
+    check sandbox.winPolicyTargetForSandwall("*") == "*"
+    check sandbox.winPolicyTargetForSandwall("example.com:443") == "example.com:443"
+
+  test "preprocessWindowsPolicyText rewrites rules while preserving comments and hosts":
+    let raw = """
+# Windows policy
+ask *:\
+allow ~\AppData\Local\Temp
+allow /c/Tools/nim
+deny \\nas\share\secrets
+allow .\
+allow github.com:443
+"""
+    let outText = sandbox.preprocessWindowsPolicyText(raw)
+    check "# Windows policy\n" in outText
+    check "ask /\n" in outText
+    check "allow ~\\AppData\\Local\\Temp\n" in outText
+    check "allow C:\\Tools\\nim\n" in outText
+    check "deny //nas/share/secrets\n" in outText
+    check "allow .\\\n" in outText
+    check "allow github.com:443\n" in outText
+
+  test "formatWindowsPolicyPath emits native Windows paths and contracts case-insensitively":
+    let proj = "C:\\Users\\Admin\\work\\proj"
+    let home = "C:\\Users\\Admin\\"
+    check sandbox.formatWindowsPolicyPath("\\", proj, home) == "*:\\"
+    check sandbox.formatWindowsPolicyPath("/", proj, home) == "*:\\"
+    check sandbox.formatWindowsPolicyPath("*:\\", proj, home) == "*:\\"
+    check sandbox.formatWindowsPolicyPath(proj, proj, home) == ".\\"
+    check sandbox.formatWindowsPolicyPath("c:\\users\\admin\\work\\proj\\vault\\k.txt", proj, home) ==
+      ".\\vault\\k.txt"
+    check sandbox.formatWindowsPolicyPath("/c/users/admin/work/proj/vault/k.txt", proj, home) ==
+      ".\\vault\\k.txt"
+    check sandbox.formatWindowsPolicyPath("C:\\Users\\Admin", proj, home) == "~"
+    check sandbox.formatWindowsPolicyPath("/c/users/admin/AppData/Local/Temp", proj, home) ==
+      "~\\AppData\\Local\\Temp"
+    check sandbox.formatWindowsPolicyPath("c:/Windows/Temp/k.txt", proj, home) ==
+      "C:\\Windows\\Temp\\k.txt"
+    check sandbox.formatWindowsPolicyPath("/d/repos/foo", proj, home) ==
+      "D:\\repos\\foo"
+    check sandbox.formatWindowsPolicyPath("//nas/share/dir", proj, home) ==
+      "\\\\nas\\share\\dir"
+
 when defined(windows):
   suite "msys drive spellings":
     # A Windows bash child (MSYS2/Git-Bash) names `C:\dir\file` as
@@ -847,11 +936,13 @@ when defined(windows):
       check sandbox.resolveRawPath("/c/Windows/System32") ==
         "C:\\Windows\\System32"
       check sandbox.resolveRawPath("\\c\\Windows") == "C:\\Windows"
+      check sandbox.resolveRawPath("*:\\") == "\\"
       # Everything that is not a drive spelling keeps its meaning: the
       # native path itself, the universal root, a POSIX-shaped device
       # path (a single letter is not enough - `dev` is longer), a
       # genuinely drive-relative path, and a UNC share.
       check sandbox.resolveRawPath("C:\\Windows") == "C:\\Windows"
+      check sandbox.resolveRawPath("c:\\Windows") == "C:\\Windows"
       check sandbox.resolveRawPath("/") == "\\"
       check sandbox.resolveRawPath("/dev/null") == "\\dev\\null"
       check sandbox.resolveRawPath("\\Users\\me") == "\\Users\\me"
@@ -863,12 +954,57 @@ when defined(windows):
       withPolicy(proj):
         let target = proj / "vault" / "k.txt"
         check sandbox.askCoveredPath(msys(target))
-        check sandbox.askPathDisplay(msys(target)) == "./vault/k.txt"
+        check sandbox.askPathDisplay(msys(target)) == ".\\vault\\k.txt"
         # The denial scrape hands the path back in the form the child
         # printed it; the grant resolves it to the native path.
         check sandbox.deniedAskPath("touch " & msys(target),
           "touch: cannot touch '" & msys(target) & "': Permission denied\n") ==
           msys(target)
+
+    test "ask *:\\ covers all drives, UNC shares, and MSYS paths":
+      let (base, proj) = newFixture("winalldrives")
+      defer: removeDir(base)
+      writeFile(proj / ".sandbox", "ask *:\\\nallow .\\\n")
+      withPolicy(proj):
+        check sandbox.askCoveredPath("C:\\Tools\\nim\\bin\\nim.exe")
+        check sandbox.askCoveredPath("D:\\repos\\other\\x.txt")
+        check sandbox.askCoveredPath("/c/Tools/nim/bin/nim.exe")
+        check sandbox.askCoveredPath("\\\\nas\\share\\file.txt")
+        check not sandbox.askCoveredPath(proj / "inside.txt")
+
+    test "ask C:\\ never widens a single grant to the whole C: drive":
+      let (base, proj) = newFixture("windriveroot")
+      defer: removeDir(base)
+      let outside = base / "outside"
+      createDir(outside)
+      let f = outside / "item.txt"
+      writeFile(f, "x")
+      writeFile(proj / ".sandbox", "ask C:\\\nallow .\\\n")
+      withPolicy(proj):
+        check sandbox.grantAskAllow(f)
+        let text = readFile(proj / ".sandbox")
+        check "allow C:\\\n" notin text
+        check ("allow " & sandbox.askPathDisplay(f) & "\n") in text
+
+    test "hand-written /c/... and mixed case rules resolve and collapse cleanly":
+      let (base, proj) = newFixture("winmixed")
+      defer: removeDir(base)
+      writeFile(proj / ".sandbox",
+        "ask *:\\\nallow /c/Tools/Nim\ndeny c:\\tools\\nim\n")
+      withPolicy(proj):
+        let res = sandbox.canonicalRules(sandbox.current).resolve()
+        check res.writable.len == 0
+        check not sandbox.checkRawPath("C:\\Tools\\Nim\\bin", needsWrite = false).allowed
+        check sandbox.removeRule(proj / ".sandbox", "/c/TOOLS/nim")
+        check "Tools" notin readFile(proj / ".sandbox")
+
+    test "pathMentionedIn matches MSYS spellings and differing case":
+      let (base, proj) = newFixture("winmention")
+      defer: removeDir(base)
+      withPolicy(proj):
+        let p = "C:\\Windows\\Temp\\Sample.txt"
+        check sandbox.pathMentionedIn(p, "cat /c/windows/temp/sample.txt")
+        check sandbox.pathMentionedIn(p, "cannot open c:/Windows/Temp/Sample.txt")
 
     test "the grant opens the native path the bash child touched":
       let (base, proj) = newFixture("msysgrant")

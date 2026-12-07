@@ -66,7 +66,8 @@ from std/hashes import hash
 export sandwall.AccessKind, sandwall.Rule,
        sandwall.RuleKind, sandwall.parsePolicy, sandwall.checkPath,
        sandwall.renderPolicy, sandwall.resolve,
-       sandwall.Resolved
+       sandwall.Resolved, sandwall.isWinAllDrivesTarget,
+       sandwall.formatWindowsPolicyPath, sandwall.isFilesystemRoot
 
 const embeddedDenyShimPath {.strdefine.}: string = ""
   ## Build-time path to the compiled deny shim (config.nims builds it
@@ -701,6 +702,46 @@ proc guardRules*(projectDir: string): seq[Rule] =
   result.add Rule(access: akDeny, kind: rkPath, hidden: true,
                   path: privateSessionDir())
 
+func winPolicyTargetForSandwall*(target: string): string =
+  ## Legacy compatibility helper retained for unmodified unit tests;
+  ## `sandwall` now parses these Windows spellings directly.
+  let t = target.strip()
+  if t.len == 0:
+    return ""
+  if isWinAllDrivesTarget(t) or t == "\\":
+    return "/"
+  if t.startsWith("\\\\"):
+    return t.replace('\\', '/')
+  let msys = msysDrivePath(t)
+  if msys != t:
+    return msys
+  if t.len >= 2 and t[0] in {'a'..'z'} and t[1] == ':':
+    return t[0].toUpperAscii & t[1 .. ^1]
+  if t.startsWith("\\"):
+    return "/" & t[1 .. ^1].replace('\\', '/')
+  t
+
+func preprocessWindowsPolicyText*(text: string): string =
+  ## Legacy compatibility helper retained for unmodified unit tests;
+  ## `sandwall.parsePolicy` now handles Windows spellings directly.
+  var lines = text.splitLines()
+  if lines.len > 0 and lines[^1].len == 0:
+    lines.setLen(lines.len - 1)
+  for raw in lines:
+    let line = raw.strip(leading = true, trailing = false)
+    if line.len == 0 or line[0] == '#':
+      result.add raw & "\n"
+    else:
+      let first = line.split(Whitespace, 1)[0]
+      if first in ["allow", "deny", "readonly", "ask"]:
+        let rest = line[first.len .. ^1].strip()
+        if rest.len > 0:
+          result.add first & " " & winPolicyTargetForSandwall(rest) & "\n"
+        else:
+          result.add first & "\n"
+      else:
+        result.add raw & "\n"
+
 proc loadPolicy*(projectDir: string): Policy =
   ## Load the active policy file and remember its path and mtime for
   ## reloadIfChanged. Guard rules (`hiddenRules`) are appended last so
@@ -709,7 +750,7 @@ proc loadPolicy*(projectDir: string): Policy =
   lastPolicyPath = p
   lastMtime = mtimeOf(p)
   result = sandwall.parsePolicy(readPolicyText(projectDir),
-                               activePolicyRoot(projectDir))
+                                activePolicyRoot(projectDir))
   result.add hiddenRules
 
 proc reloadIfChanged*(projectDir: string): bool =
@@ -763,26 +804,6 @@ proc sandboxPathInCwd*(): string =
   ## The repo-level policy file for the current working directory.
   repoPolicyPath(getCurrentDir())
 
-when defined(windows):
-  proc msysDrivePath(p: string): string =
-    ## Rewrite the MSYS2/Git-Bash drive spelling to the native one:
-    ## `/c/dir/file` - what a bash child prints in its denials, and what
-    ## the model writes in bash commands - becomes `C:\dir\file`.
-    ## Windows reads the unconverted form as drive-RELATIVE (a leading
-    ## `\c\...` means `<current drive>:\c\...`), so the ask gate would
-    ## judge a path the child never touched: coverage misses the rule
-    ## that already allows the real file, and a grant lands on a path
-    ## that does not exist, so the retry stays denied. Anything that is
-    ## not `<sep><letter><sep>` is returned unchanged (`/`, `/dev/null`,
-    ## `\Users\me` - a genuinely drive-relative path - and the UNC
-    ## `\\server\share`).
-    if p.len < 2 or p[0] notin {'/', '\\'} or
-        p[1] notin {'a'..'z', 'A'..'Z'}:
-      return p
-    if p.len > 2 and p[2] notin {'/', '\\'}: return p
-    result = p[1].toUpperAscii & ":\\"
-    if p.len > 3: result.add p[3 .. ^1].replace('/', '\\')
-
 proc resolveRawPath*(p: string): string =
   ## Canonical form of `p`: ~-expanded, absolute, and resolved
   ## left-to-right with symlinks expanded BEFORE collapsing `..`
@@ -792,12 +813,14 @@ proc resolveRawPath*(p: string): string =
   ## OS `open()` follows `link` first and escapes the policy. Write
   ## targets may not exist yet, so once a component does not exist on
   ## disk the remaining tail is appended lexically. Empty for empty input.
-  ## On Windows the MSYS drive spelling is mapped first, so a path from a
-  ## bash child and the native path the policy names resolve alike.
+  ## On Windows the MSYS drive spelling and `*:\` universal root are
+  ## mapped first, so a path from a bash child and the native path the
+  ## policy names resolve alike.
   if p.len == 0: return ""
   var q = p
   if q.startsWith("~"): q = expandTilde(q)
   when defined(windows):
+    if isWinAllDrivesTarget(q): return "\\"
     q = msysDrivePath(q)
   var abs = try: absolutePath(q) except CatchableError: q
   when defined(windows):
@@ -806,11 +829,12 @@ proc resolveRawPath*(p: string): string =
     var rest = abs
     if rest.len >= 2 and rest[1] == ':':
       # Drive-letter root (e.g. C:\ or C:)
+      let drive = rest[0].toUpperAscii
       if rest.len >= 3 and rest[2] == '\\':
-        root = rest[0 .. 2]
+        root = drive & ":\\"
         rest = rest[3 .. ^1]
       else:
-        return abs.normalizedPath
+        return drive & abs[1 .. ^1].normalizedPath
     elif rest.startsWith("\\\\"):
       # UNC root \\server\share\
       let s1 = rest.find('\\', 2)
@@ -825,7 +849,7 @@ proc resolveRawPath*(p: string): string =
         return abs.normalizedPath
     elif rest.startsWith("\\"):
       # Drive-relative / POSIX-shaped root (`\` or `\etc\hosts`, including
-      # the universal policy root `ask /` / `deny /`). Keep the leading `\`.
+      # the universal policy root `ask *:\` / `ask /`). Keep the leading `\`.
       root = "\\"
       rest = rest[1 .. ^1]
     var stack: seq[string] = @[]
@@ -852,7 +876,7 @@ proc resolveRawPath*(p: string): string =
           inc linkDepth
           var tRest = target
           if tRest.len >= 3 and tRest[1] == ':' and tRest[2] == '\\':
-            root = tRest[0 .. 2]
+            root = tRest[0].toUpperAscii & ":\\"
             stack.setLen(0)
             tRest = tRest[3 .. ^1]
           elif tRest.startsWith("\\\\"):
@@ -903,25 +927,12 @@ proc resolveRawPath*(p: string): string =
     return "/" & stack.join("/")
 
 
-when defined(windows):
-  proc nativeDriveForm(p: string): string =
-    ## An absolute Windows path in its native spelling (`C:\dir\file`):
-    ## what the ask card names and what the policy file records, so the
-    ## two read the same and match what a Windows user writes by hand.
-    ## The `./x` and `~/x` contraction forms keep their '/' separators -
-    ## those are the portable spellings a shared policy file carries.
-    if (p.len >= 2 and p[1] == ':') or p.startsWith("//"):
-      p.replace('/', '\\')
-    else:
-      p
-
 proc contractPolicyPath*(resolved: string): string =
   ## The user-facing and policy-file form of an absolute cleaned path:
-  ## under the cwd as the portable relative form (`foo`, `./x`), under
-  ## home as `~/...`, else absolute. Display and rule writes only.
-  result = sandwall.contractPath(resolved, getCurrentDir())
-  when defined(windows):
-    result = nativeDriveForm(result)
+  ## under the cwd as the relative form (`./x` on POSIX, `.\x` on Windows),
+  ## under home as `~/...` (`~\...` on Windows), universal root as `/`
+  ## (`*:\` on Windows), else absolute. Display and rule writes only.
+  sandwall.contractPath(resolved, getCurrentDir())
 
 proc canonicalRules*(rules: Policy): Policy =
   ## The policy with every path rule root run through resolveRawPath,
@@ -931,7 +942,8 @@ proc canonicalRules*(rules: Policy): Policy =
   ## when its path reaches through a symlink (macOS /var -> /private/var
   ## makes getTempDir and every fixture under it such a case). Rules
   ## stay literal in `current` so :sandbox rendering shows the paths the
-  ## user wrote; only the comparison in checkRawPath sees canonical form.
+  ## user wrote; only comparisons and backend resolution see canonical
+  ## form.
   result = rules
   for i in 0 ..< result.len:
     if result[i].kind == rkPath:
@@ -1011,34 +1023,19 @@ proc renderSandbox*(p: Policy): string =
   ## the project dir, `~/x` under home, absolute otherwise - with
   ## native separators on Windows, where the card and the file carry
   ## them too.
-  var shown = 0
-  for r in p:
-    if not r.hidden: inc shown
-  if shown == 0: return "(no sandbox rules)"
-  for r in p:
-    if r.hidden: continue
-    let label =
-      case r.access
-      of akDeny: "deny    "
-      of akReadOnly: "readonly"
-      of akWritable: "allow   "
-      of akAsk: "ask     "
-    case r.kind
-    of rkPath:
-      result.add label & "  " & contractPolicyPath(r.path) & "\n"
-    of rkHost:
-      let suffix = if r.port == 0: "" else: ":" & $r.port
-      result.add label & "  " & r.host & suffix & "\n"
+  sandwall.renderPolicy(p, getCurrentDir())
 
 proc targetKey(target: string; projectDir: string): string =
   ## The identity a rule line is matched on: paths compare on their
   ## canonical symlink-resolved form (so `./foo`, `<proj>/foo`, macOS
-  ## `/tmp/x` vs `/private/tmp/x`, and a symlink vs its target all
-  ## identify the same rule), hosts on the (host, port) pair.
+  ## `/tmp/x` vs `/private/tmp/x`, Windows `C:\Foo` vs `/c/foo`, `*:\`
+  ## vs `/`, and a symlink vs its target all identify the same rule),
+  ## hosts on the (host, port) pair.
   if classifyTarget(target) == rkPath:
     let norm = normalizePolicyPath(target, projectDir)
     let resolved = resolveRawPath(norm)
-    "\x01" & (if resolved.len > 0: resolved else: norm)
+    let pathKey = if resolved.len > 0: resolved else: norm
+    "\x01" & pathRuleKey(pathKey)
   else:
     try:
       let (h, p) = parseHost(target)
@@ -1163,10 +1160,6 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
     of akAsk: "ask"
   var t = argPath
   if t.len > 0 and classifyTarget(t) == rkPath:
-    when defined(windows):
-      # A raw `/c/...` (typed at the prompt, or scraped from a denial)
-      # must land on the native path, not the drive-relative reading.
-      t = msysDrivePath(t)
     t = contractPolicyPath(normalizePolicyPath(t, getCurrentDir()))
   try:
     let text = if fileExists(sandboxFile): readFile(sandboxFile) else: ""
@@ -1592,14 +1585,19 @@ proc extractWindowsEisdirPath*(rawOut: string):
 proc pathMentionedIn*(path, text: string): bool =
   ## Whether `text` (command or output) names `path` in any of its
   ## spellings: as given, canonical, display-contracted (`./x`,
-  ## `~/y`), or relative to the cwd.
+  ## `~/y`, or `.\x`, `~\y` on Windows), MSYS drive spelling on Windows,
+  ## or relative to the cwd.
   if path.len == 0 or text.len == 0: return false
   if path in text: return true
   let r = resolveRawPath(path)
   if r.len == 0: return false
   if r in text: return true
   when defined(windows):
-    if r.replace('\\', '/') in text: return true
+    let textLow = text.toLowerAscii
+    if r.toLowerAscii in textLow: return true
+    if r.replace('\\', '/').toLowerAscii in textLow: return true
+    let mp = toMsysDrivePath(r)
+    if mp.len > 0 and mp.toLowerAscii in textLow: return true
   when defined(macosx):
     # Seatbelt reports canonical /private/{tmp,var,etc} paths while commands
     # and error output normally spell them /tmp, /var, /etc.
@@ -1607,13 +1605,22 @@ proc pathMentionedIn*(path, text: string): bool =
       if r == pfx or r.startsWith(pfx & "/"):
         if r["/private".len ..^ 1] in text: return true
   let d = askPathDisplay(path)
-  if d.len > 0 and d in text: return true
-  let cwd = getCurrentDir()
-  if r.startsWith(cwd & DirSep):
-    let rel = r[cwd.len + 1 ..^ 1]
-    if rel in text: return true
+  if d.len > 0:
+    if d in text: return true
     when defined(windows):
-      if rel.replace('\\', '/') in text: return true
+      if d.toLowerAscii in textLow or d.replace('\\', '/').toLowerAscii in textLow:
+        return true
+  let cwd = getCurrentDir()
+  when defined(windows):
+    let cwdPrefix = (if cwd.endsWith(DirSep): cwd else: cwd & DirSep).toLowerAscii
+    if r.toLowerAscii.startsWith(cwdPrefix):
+      let rel = r[cwdPrefix.len ..^ 1]
+      if rel.toLowerAscii in textLow or rel.replace('\\', '/').toLowerAscii in textLow:
+        return true
+  else:
+    if r.startsWith(cwd & DirSep):
+      let rel = r[cwd.len + 1 ..^ 1]
+      if rel in text: return true
   false
 
 proc pathExistsOnHost*(path: string): bool =
@@ -1756,19 +1763,6 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
   AskVerdict(hardDenied: hardDenied)
 
-func isFilesystemRoot(p: string): bool =
-  ## True for `/` (POSIX) or a Windows drive/UNC root (`\`, `C:\`, `\\host\share`).
-  if p.len == 0: return true
-  when defined(windows):
-    if p == "\\" or p == "/": return true
-    if p.len >= 2 and p.len <= 3 and p[1] == ':': return true
-    if p.startsWith("\\\\"):
-      let rest = p[2..^1].strip(leading = false, trailing = true, chars = {'\\'})
-      if rest.count('\\') <= 1: return true
-    false
-  else:
-    p == "/"
-
 proc nearestExistingParentDir(resolved: string): string =
   ## Nearest existing ancestor directory of a not-yet-existing canonical
   ## path, or "" when walking up hits a filesystem root (`/` or `C:\`).
@@ -1805,7 +1799,7 @@ proc grantAskAccess*(target: string; access: AccessKind;
     if not ensureRepoPolicy(cwd): return false
   let resolved = resolveRawPath(target)
   let root = if resolved.len > 0: askRuleRoot(resolved) else: ""
-  let exact = resolved.len > 0 and root == resolved
+  let exact = resolved.len > 0 and pathRuleKey(root) == pathRuleKey(resolved)
   # An allow grant under a directory ask rule must land on the root
   # itself: on Linux the ask DIRECTORY is enforced with a mount mask over
   # the whole subtree and no subpath rule pierces it, so the narrowed
@@ -1813,12 +1807,12 @@ proc grantAskAccess*(target: string; access: AccessKind;
   # access still denied. The root is the narrowest grant that lifts the
   # fence, so a grant whose target sits strictly inside the ask root
   # widens to the root (the deny answer keeps its file scope: a hard
-  # file deny needs no fence to lift). The `ask /` default floor is
-  # exempt: it is a catch-all, not a planted mask, and widening to /
-  # would grant the machine.
+  # file deny needs no fence to lift). A filesystem root (`ask /`,
+  # `ask *:\`, `ask C:\`, `ask \\host\share`) is exempt: widening to it
+  # would grant the whole drive or machine.
   var grantPath = target
-  if not exact and access == akWritable and root.len > 1 and
-      dirExists(root):  # root.len > 1: never widen past the `ask /` floor
+  if not exact and access == akWritable and not isFilesystemRoot(root) and
+      dirExists(root):
     grantPath = root
   elif widenMissing and not exact and access == akWritable and
       resolved.len > 0 and not fileExists(resolved) and not dirExists(resolved):

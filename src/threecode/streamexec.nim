@@ -1306,7 +1306,7 @@ export DEBIAN_FRONTEND=noninteractive
                 $int(sandbox.wallProxyPort()),
                 getEnv("GIT_SSH_COMMAND", ""), ""):
               putenv(k, v)
-          let resolved = sandbox.current.resolve()
+          let resolved = sandbox.canonicalRules(sandbox.current).resolve()
           var writable = resolved.writable
           var readonly = resolved.readonly
           if fenced: writable.add tmp else: readonly.add tmp

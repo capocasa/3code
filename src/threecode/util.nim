@@ -3,6 +3,8 @@ import streamhttp
 import runtime
 import types
 import threecode/unicodewidth
+from sandwall/paths import msysDrivePath, toMsysDrivePath
+export msysDrivePath, toMsysDrivePath
 when defined(posix):
   import std/posix except Time
   import std/termios
@@ -714,6 +716,8 @@ proc resolvePath*(path: string): string =
   if path.len == 0: return ""
   var p = path
   if p.startsWith("~"): p = expandTilde(p)
+  when defined(windows):
+    p = msysDrivePath(p)
   try: absolutePath(p) except CatchableError: p
 
 proc isCommandPrefix*(c: char): bool =
@@ -974,7 +978,9 @@ proc fileLinkUrl*(path, baseDir: string): string =
     else:
       return ""
   var p = path
-  if p.startsWith("~/"):
+  when defined(windows):
+    p = msysDrivePath(p)
+  if p.startsWith("~/") or (defined(windows) and p.startsWith("~\\")):
     p = getHomeDir() / p[2 ..^ 1]
   elif not p.isAbsolute:
     p = (if baseDir.len > 0: baseDir else: getCurrentDir()) / p

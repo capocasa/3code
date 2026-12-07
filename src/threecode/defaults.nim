@@ -61,11 +61,11 @@
 
 when defined(windows):
   const defaultPolicyText* = """
-ask /
-allow ~/AppData/Local/Temp
-readonly ~/.ssh/config
-readonly ~/.ssh/known_hosts
-allow ./
+ask *:\
+allow ~\AppData\Local\Temp
+readonly ~\.ssh\config
+readonly ~\.ssh\known_hosts
+allow .\
 """
 elif defined(macosx):
   const defaultPolicyText* = """

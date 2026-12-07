@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="nimdoc.out.css?v=2.4.0">
+<link rel="stylesheet" type="text/css" href="nimdoc.out.css?v=2.4.2">
 
 <!-- JS -->
-<script type="text/javascript" src="dochack.js?v=2.4.0"></script>
+<script type="text/javascript" src="dochack.js?v=2.4.2"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -125,7 +125,7 @@
 <tr><td><tt class="docutils literal"><span class="pre">:private on/off</span></tt></td><td>toggle private mode for this session (bar recolors)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:private allow X [M]</span></tt></td><td>trust provider X, optionally one model, with private data</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:prompt</span></tt></td><td>show the active system prompt (compiled-in, or the <a class="reference external" href="manual.html#system-prompt-override">file override</a> if one matched)</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:show [N]</span></tt></td><td>show the full output of tool call N (default: last)</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:show [N]</span></tt></td><td>print tool call N's full output into scrollback (default: the latest; a negative N counts back from it, so -1 is the call before the latest, -2 the one before that)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:cmd [N]</span></tt></td><td>show the full command of bash tool call N (default: last), the multiline text the banner previews</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:cmd N edit</span></tt></td><td>open that command in $VISUAL/$EDITOR (<tt class="docutils literal"><span class="pre">vi</span></tt>/<tt class="docutils literal"><span class="pre">notepad</span></tt> fallback)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:log</span></tt></td><td>list all tool calls this session</td></tr>
@@ -173,6 +173,7 @@
 <tr><td>Ctrl+@ or Alt+Space</td><td>set the mark (binds <tt class="docutils literal"><span class="pre">exchange-point-and-mark</span></tt> to swap back)</td></tr>
 <tr><td>Ctrl+R / Ctrl+S</td><td>incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts</td></tr>
 <tr><td>Ctrl+9</td><td>send the current state as a request, like Enter on an empty prompt; the <tt class="docutils literal"><span class="pre">retry</span></tt> shortcut, distinct on kitty-protocol terminals and the Windows console (legacy terminals type the digit)</td></tr>
+<tr><td>Ctrl+8</td><td>expand/collapse the running shell viewport to a bit less than the terminal height; the <tt class="docutils literal"><span class="pre">expand-shell</span></tt> shortcut (Ctrl+5 is bound to it too; kitty-protocol terminals and the Windows console, inert when nothing streams)</td></tr>
 <tr><td>Ctrl+1</td><td>answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals and the Windows console; inert elsewhere) - the decision is posted to the gate, nothing is typed or echoed</td></tr>
 <tr><td>Ctrl+2</td><td>answer it with the directory grant (<tt class="docutils literal"><span class="pre">:f</span></tt>) (same reachability)</td></tr>
 <tr><td>Ctrl+4</td><td>answer it with <tt class="docutils literal"><span class="pre">:deny</span></tt> (same reachability)</td></tr>
@@ -181,7 +182,7 @@
 <tr><td>Ctrl+L</td><td>clear the screen</td></tr>
 <tr><td>Alt+E</td><td>edit the input buffer in $VISUAL/$EDITOR</td></tr>
 <tr><td>Ctrl+X Ctrl+E</td><td>same (emacs edit-and-execute-command)</td></tr>
-<tr><td>Ctrl+C</td><td>clear current input; cancel the turn when it is empty</td></tr>
+<tr><td>Ctrl+C</td><td>cancel the running request; at the idle prompt clear the current input, or cancel when it is empty</td></tr>
 <tr><td>Esc</td><td>same as Ctrl+C</td></tr>
 <tr><td>Ctrl+D</td><td>exit</td></tr>
 </table>
@@ -227,7 +228,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <tr><td><tt class="docutils literal"><span class="pre">current</span></tt></td><td><tt class="docutils literal"><span class="pre">PROVIDER[.MODEL]</span></tt></td><td>the default for directories without their own pick; <tt class="docutils literal"><span class="pre">-m</span></tt> overrides it. <tt class="docutils literal"><span class="pre">:provider</span></tt>/<tt class="docutils literal"><span class="pre">:model</span></tt> stick in the directory's <tt class="docutils literal"><span class="pre">.3code</span></tt> store instead: they cascade from the nearest store up the parent chain, and this value is the floor</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">notify</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default on)</td><td>desktop notification when a turn ends; off on Termux</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">streaming</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default on)</td><td>SSE streaming; <tt class="docutils literal"><span class="pre">off</span></tt> uses plain request/response, the reliable fallback for providers with flaky SSE</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">sandbox</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default on)</td><td>filesystem sandbox enforcement; <tt class="docutils literal"><span class="pre">off</span></tt> also silences the Windows host-rules warning. This file is the only place that may disable the sandbox: a project's <tt class="docutils literal"><span class="pre">.3code/config</span></tt> can turn it on but never off (and never silence <tt class="docutils literal"><span class="pre">sandbox_wall_warn</span></tt>)</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">sandbox</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default on)</td><td>filesystem sandbox enforcement; <tt class="docutils literal"><span class="pre">off</span></tt> also silences the Windows host-rules warning. This file is the only place that may disable the sandbox globally: a project's <tt class="docutils literal"><span class="pre">.3code/config</span></tt> can turn it on but never off (and never silence <tt class="docutils literal"><span class="pre">sandbox_wall_warn</span></tt>). <tt class="docutils literal"><span class="pre">:sandbox on/off</span></tt> writes this switch into the current directory's own store instead of here, so the choice follows the directory (in project mode an off only lasts the session)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">sandbox_enabled</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt></td><td>alias for <tt class="docutils literal"><span class="pre">sandbox</span></tt> in the user config; in a store, <tt class="docutils literal"><span class="pre">sandbox</span></tt> wins when both are set</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">dirconfig</span></tt></td><td><tt class="docutils literal"><span class="pre">project</span></tt>/<tt class="docutils literal"><span class="pre">user</span></tt> (default project)</td><td>where directory-specific settings stores live: a <tt class="docutils literal"><span class="pre">.3code/</span></tt> directory in each project, or a per-directory directory under <tt class="docutils literal"><span class="pre">~/.config/3code/dirs/</span></tt>. Only in <tt class="docutils literal"><span class="pre">user</span></tt> mode may a store's <tt class="docutils literal"><span class="pre">[settings]</span></tt> carry a per-directory <tt class="docutils literal"><span class="pre">sandbox = off</span></tt>; project stores may tighten (on) but never weaken (off) the sandbox and its warning. Settings cascade nearest-wins for everything else (<tt class="docutils literal"><span class="pre">current</span></tt>, ...)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">patient_retry</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default on)</td><td>long backoff for 429/5xx/network errors (see <a class="reference external" href="manual.html#patient-retry">patient retry</a>); <tt class="docutils literal"><span class="pre">patient-retry</span></tt> spelling accepted</td></tr>
@@ -300,7 +301,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <tr><td><tt class="docutils literal"><span class="pre">termdbg</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td>arm terminal-model probes, logged to this path, for rendering bug reports</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">force_sync_output</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt> re-enables DEC 2026 synchronized repaints (off by default)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">ask_timeout_ms</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td>ask-gate wait cap in ms (default 60000)</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">google_project</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td>Code Assist project id override for <tt class="docutils literal"><span class="pre">geminicli</span></tt>/<tt class="docutils literal"><span class="pre">google</span></tt></td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">google_project</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td>Code Assist project id override for <tt class="docutils literal"><span class="pre">geminicli</span></tt></td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">sync_ms</span></tt></td><td><tt class="docutils literal"><span class="pre">[plugins]</span></tt></td><td>sync-hook deadline override in ms (default 2000)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">tool_ms</span></tt></td><td><tt class="docutils literal"><span class="pre">[plugins]</span></tt></td><td>plugin tool-exec default timeout in ms (default 120000)</td></tr>
 </table><p>A <tt class="docutils literal"><span class="pre">[test]</span></tt> section exists for the test harness (stub responses, the frame channel ids); it changes without notice and belongs in throwaway configs, not a user config. The full audit of what replaced each removed environment variable — including the installers' and the test tooling's former knobs — is recorded in <a class="reference external" href="env-to-config.html">env-to-config</a>.</p>
@@ -318,7 +319,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-11-25 09:49:40 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-07 19:48:16 UTC</small>
       </div>
     </div>
   </div>
