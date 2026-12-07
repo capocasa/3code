@@ -241,6 +241,37 @@ suite "config: new known-good providers":
       if combo.provider == "jarvislabs" and combo.model == "glm-5.3-flash":
         check combo.contextWindow == 1_000_000
 
+  test "entrim and inceptron ride the hosted catalog ids":
+    check catalogUrl("entrim") == "https://api.entrim.ai/v1"
+    check catalogUrl("inceptron") == "https://api.inceptron.io/v1"
+    let entrim = curatedFor("entrim")
+    check "zai-org/GLM-5.3" in entrim
+    check "zai-org/GLM-5.3-Flash" in entrim
+    check "deepseek-ai/DeepSeek-V4.1-Flash-1017" in entrim
+    check "Qwen/Qwen3.8-27B" in entrim
+    check knownGoodFamily("entrim", "zai-org/GLM-5.3") == "glm"
+    check knownGoodTags("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017") ==
+      ("deepseek", "4.1", "flash-1017")
+    check knownGoodReasoning("entrim", "zai-org/GLM-5.3-Flash") == "low"
+
+  test "entrim and inceptron config ids repair to the wire ids":
+    # Config persists the normalized id; the author prefix must come
+    # back before the request goes out.
+    check knownGoodWireModel("entrim", "glm-5.3-flash") ==
+      "zai-org/GLM-5.3-Flash"
+    check knownGoodWireModel("entrim", "deepseek-4.1-flash-1017") ==
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    check knownGoodWireModel("entrim", "qwen-3.8-27b") == "Qwen/Qwen3.8-27B"
+    check knownGoodWireModel("inceptron", "kimi-k2.7-code") ==
+      "moonshotai/Kimi-K2.7-Code"
+    check knownGoodWireModel("inceptron", "glm-5.3") == "zai-org/GLM-5.3"
+
+  test "entrim and inceptron rows start vision-off":
+    # Both declare image input for some models on /v1/models, but no
+    # live image probe backs it yet; `[params] vision = on` opts in.
+    check not knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+    check not knownGoodVision("inceptron", "moonshotai/Kimi-K2.6")
+
   test "ergo rows ride the always-reasons ladder":
     check knownGoodFamily("bedrock", "global.amazon.ergo-1.0") == "ergo"
     check knownGoodTags("bedrock", "us.amazon.ergo-1.0") == ("ergo", "1", "0")

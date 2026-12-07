@@ -449,7 +449,8 @@ Where to point 3code when data must stay under EU jurisdiction.
 | --- | --- | --- |
 | ★ greenpt | EU | **quantized**; my EU pick anyway |
 | nebius | EU (Netherlands) | |
-| inceptron | EU (Sweden) | zero data retention, EU residency |
+| entrim | EU (own data center) | GPU host serving GLM-5.3 / 5.3-flash, DeepSeek V4.1 flash and Qwen3.8-27B on an OpenAI-compatible API; no training on API data, prepaid credits |
+| inceptron | EU (Sweden) | zero data retention, EU residency; GLM-5.3 / 5.3-flash, the DeepSeek V4 / V4.1 flash snapshots, Kimi K2.6 and K2.7 Code |
 | ovh | France | no training, billing-only retention |
 | scaleway | France | |
 | sference | EU (AWS eu-central-1) | open-weight coding line (GLM-5.3 / 5.3-flash, DeepSeek V4.1 / V4 flash), exact catalog ids with no moving `latest` alias; 1M context; thinking on by default; 50% off between 22:00 and 06:00 Europe/Berlin; keys are plain `sk_...` with no identifying prefix, so add it by name (`3code provider add sference --key ...`) |
