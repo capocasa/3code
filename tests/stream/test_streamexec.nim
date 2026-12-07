@@ -282,6 +282,17 @@ suite "streamexec: callback is optional":
     check code == 0
     check rawOut == "hello\n"
 
+  test "HOME stays at the real user home, never a per-run 3code_bash temp dir":
+    # Regression lock for Windows bash redirecting HOME into the per-run
+    # `3code_bash_*` temp dir: `~` expanded to `/tmp/3code_bash_*` (with
+    # only cmd.sh/stdin) instead of the user's real home directory.
+    let act = Action(kind: akBash, body: "echo \"$HOME\"")
+    let (rawOut, code, _) = runStreamingBash(act, nil)
+    check code == 0
+    let gotHome = rawOut.strip
+    check gotHome.len > 0
+    check "3code_bash_" notin gotHome
+
 suite "streamexec: file mutation snapshot":
   test "before-content snapshot for mutation commands":
     let tmpDir = getTempDir() / "3code_test_stream_" & $getCurrentProcessId()
