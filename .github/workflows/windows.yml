@@ -139,6 +139,68 @@ jobs:
             echo "BUILD_FLAGS empty" >&2; exit 1; }
           OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") nimble build -y -d:staticSsl -d:embeddedCaCertPath=$(cygpath -m "$PWD/cacert.pem") ${{ env.BUILD_FLAGS }}
 
+      # SignPath test signing for every non-tag build (main and manual
+      # dispatch). The `test-signing` policy uses a test certificate whose
+      # root Windows does not have, so this proves the signing pipeline end
+      # to end without shipping a signature users can be expected to trust;
+      # "unknown publisher" prompts remain. Tag builds skip this until the
+      # release policy and its certificate are wired up.
+      #
+      # Signing happens before packaging so BUILD_INFO's sha256 and the zip
+      # describe the bytes users actually download.
+      #
+      # The token is the repository secret SIGNPATH_API_TOKEN (an API token
+      # for a SignPath CI user with submitter rights on `test-signing` only).
+      # Without it the step leaves the exe unsigned, so forks and local
+      # runs work.
+      - name: Sign 3code.exe (SignPath, test certificate)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: 44ac97e2-39c7-4ce1-b5ff-3249b37bff78
+          SIGNPATH_PROJECT_SLUG: 3code
+          SIGNPATH_SIGNING_POLICY_SLUG: test-signing
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $PWD '3code.exe'
+          $report = Join-Path $PWD '3code-signing.txt'
+          if (-not $env:SIGNPATH_API_TOKEN) {
+            [IO.File]::WriteAllText($report, "unsigned: SIGNPATH_API_TOKEN not set`n")
+            Write-Host 'no SIGNPATH_API_TOKEN; leaving 3code.exe unsigned'
+            exit 0
+          }
+          Install-Module -Name SignPath -RequiredVersion 4.4.6 `
+            -Repository PSGallery -Scope CurrentUser -Force
+          Import-Module SignPath -RequiredVersion 4.4.6
+          $signed = Join-Path $PWD '3code-signed.exe'
+          Submit-SigningRequest `
+            -InputArtifactPath $exe `
+            -OutputArtifactPath $signed `
+            -OrganizationId $env:SIGNPATH_ORGANIZATION_ID `
+            -ProjectSlug $env:SIGNPATH_PROJECT_SLUG `
+            -SigningPolicySlug $env:SIGNPATH_SIGNING_POLICY_SLUG `
+            -ApiToken $env:SIGNPATH_API_TOKEN `
+            -WaitForCompletion -WaitForCompletionTimeoutInSeconds 900 -Force
+          Move-Item -Force $signed $exe
+          # The test certificate's chain does not terminate in a trusted
+          # root on the runner, so Status is UntrustedRoot, not Valid. What
+          # must hold is that a signature exists and still matches the
+          # bytes: HashMismatch means the download was corrupted.
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -in 'NotSigned', 'HashMismatch') {
+            throw "3code.exe came back from SignPath unsigned or corrupt ($($sig.Status))"
+          }
+          Write-Host "signature: $($sig.Status), signer: $($sig.SignerCertificate.Subject)"
+          $lines = @(
+            "signed via SignPath ($env:SIGNPATH_SIGNING_POLICY_SLUG)"
+            "signature status: $($sig.Status) (test certificate, not trusted by Windows)"
+            "signer: $($sig.SignerCertificate.Subject)"
+            "signer SHA-256: $($sig.SignerCertificate.GetCertHashString('SHA256'))"
+            "timestamped: $([bool]$sig.TimeStamperCertificate)"
+          )
+          [IO.File]::WriteAllText($report, ($lines -join "`n") + "`n")
+
       - name: Package (Windows) - single exe, no DLLs
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         run: |
@@ -153,6 +215,11 @@ jobs:
             echo "openssl $(cat openssl-static/version) source-built (mingw64)"
             sha256sum 3code.exe | cut -d' ' -f1
             echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
+            if [ -f 3code-signing.txt ]; then
+              cat 3code-signing.txt
+            else
+              echo "signing: none (tag build)"
+            fi
           } > 3code-windows-amd64/BUILD_INFO
           cat > /tmp/mkzip.py <<'PY'
           import os, sys, zipfile
