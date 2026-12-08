@@ -146,7 +146,10 @@ jobs:
       # artifact config, policy, download, Authenticode, timestamp) against the
       # exact same 3code.exe a main build produces. Distributed builds (main,
       # tags) stay unsigned until the release certificate is wired up with a
-      # `release-signing` policy.
+      # `release-signing` policy. A release policy without manual approval is
+      # exactly what SignPath Foundation terms forbid for a certificate issued
+      # to SignPath Foundation ("every release needs manual approval"), so main
+      # runs unsigned here rather than auto-signed on every push.
       #
       # Signing happens before packaging so BUILD_INFO's sha256 and the zip
       # describe the bytes users actually download.
