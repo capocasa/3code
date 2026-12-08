@@ -178,10 +178,10 @@ jobs:
       - name: Upload unsigned 3code.exe for SignPath
         id: upload-unsigned
         if: steps.signpath-prep.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: unsigned-3code-${{ github.run_id }}-${{ github.run_attempt }}
           path: 3code.exe
+          archive: false
           retention-days: 1
 
       - name: Sign 3code.exe (SignPath)
@@ -201,6 +201,7 @@ jobs:
           project-slug: 3code
           signing-policy-slug: ${{ steps.signpath-prep.outputs.policy }}
           github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          skip-decompress: true
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: ${{ runner.temp }}/signpath-signed
