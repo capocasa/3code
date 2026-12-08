@@ -1,8 +1,8 @@
 discard """
-  ## Runs on Windows too: with ENABLE_VIRTUAL_TERMINAL_INPUT the editor
-  ## reads raw VT sequences (ReadFile) from the ConPTY, so the same CSI
-  ## modifier bytes drive selection there. Verified live on Windows 11;
-  ## the legacy pair-code path is covered in
+  ## Runs on Windows too: the editor reads the console's key records and
+  ## translates them into the same CSI modifier bytes, so the identical
+  ## byte/record shapes drive selection there. Verified live on Windows
+  ## 11; the legacy pair-code path is covered in
   ## tests/core/test_windows_keys.nim.
 """
 ## Keyboard selection end-to-end: Shift+Arrow extends a reverse-video

@@ -12,9 +12,6 @@ when defined(posix):
 when defined(windows):
   import std/winlean
   const
-    ENABLE_PROCESSED_INPUT = 0x0001'i32
-    ENABLE_LINE_INPUT = 0x0002'i32
-    ENABLE_ECHO_INPUT = 0x0004'i32
     CTRL_C_EVENT = 0'i32
     CTRL_BREAK_EVENT = 1'i32
   proc getConsoleMode(h: Handle; mode: ptr int32): int32 {.stdcall,
@@ -24,7 +21,6 @@ when defined(windows):
   proc setConsoleCtrlHandler(handlerRoutine: pointer; add: WinBool):
       WinBool {.stdcall, dynlib: "kernel32",
       importc: "SetConsoleCtrlHandler".}
-  proc conioKbhit(): cint {.header: "<conio.h>", importc: "_kbhit".}
   proc c_isatty(fd: cint): cint {.header: "<io.h>", importc: "_isatty".}
 import ../runtime
 import ../types, ../util, ../compact, ../display, ../minline,
@@ -436,11 +432,6 @@ when defined(posix):
 when defined(windows):
   var inputOrigConsoleMode: int32 = 0
   var inputOrigConsoleModeValid = false
-  var vtInputEnabled = false
-    ## Set when the console accepted ENABLE_VIRTUAL_TERMINAL_INPUT: keys
-    ## arrive as VT escape bytes (ESC-prefixed sequences) instead of
-    ## `_getch` 0/224 pairs, so the editor decodes them with the same
-    ## KEYSEQS tables every other platform uses.
 
 proc restoreInputTermios*() {.noconv.} =
   ## Restore stdin's termios to the snapshot the input thread captured
@@ -2610,8 +2601,7 @@ proc runInHandoffTerminal*(command: string): int {.gcsafe.} =
       restoreInputTermios()
       termui.withTerminalLockDroppedForJoin:
         result = execShellCmd(command)
-      discard setConsoleMode(h, rawMode and not
-        (ENABLE_LINE_INPUT or ENABLE_ECHO_INPUT))
+      discard setConsoleMode(h, minline.consoleRawInputMode(rawMode))
       inputOrigConsoleModeValid = hadCookedSnapshot
   finally:
     installInterruptHook()
@@ -2832,10 +2822,7 @@ proc inputThreadProc() {.thread.} =
             return minline.wizardSentinel
           # Drop keys queued before the first readline settled (an arrow
           # pressed while the app was booting); see the posix branch above
-          # for the full rationale. Console keys arrive as two-byte
-          # `<prefix>, <key>` pairs via `_getch`, so whole pairs are
-          # drained; a real typed byte ends the drain and is kept. Under
-          # VT input there are no pairs: an ESC-prefixed sequence drains
+          # for the full rationale. An ESC-prefixed sequence drains
           # through the same structural-tail charset the posix drain
           # uses, so `ESC [ 1 ; 2 D` never leaks a ghost `[1;2D`. The
           # charset is hex-heavy (OSC 11 `rgb:` replies), so structural
@@ -2849,26 +2836,14 @@ proc inputThreadProc() {.thread.} =
             let drainDeadline = epochTime() + 0.5
             var inSeq = false
             while epochTime() < drainDeadline and
-                (if vtInputEnabled: minline.consoleVtByteReady()
-                 else: conioKbhit() != 0):
+                minline.consoleVtByteReady():
               let first = getchr().int
               if first in minline.ESCAPES:
-                if not vtInputEnabled:
-                  # The pair's tail can trail its prefix by a scheduler
-                  # tick; without the wait a lone tail byte would surface
-                  # as a ghost character in the fresh prompt.
-                  let tailDeadline = epochTime() + 0.05
-                  while epochTime() < tailDeadline and conioKbhit() == 0:
-                    sleep(1)
-                  if conioKbhit() != 0:
-                    discard getchr()
-                else:
-                  inSeq = true
+                inSeq = true
                 continue
-              if vtInputEnabled:
-                if inSeq and structuralTailByte(first):
-                  continue
-                inSeq = false
+              if inSeq and structuralTailByte(first):
+                continue
+              inSeq = false
               drainedChar = first
               break
             startupDrainDone = true
@@ -2881,13 +2856,13 @@ proc inputThreadProc() {.thread.} =
             result = drainedChar
             drainedChar = -1
             return result
-          if vtInputEnabled:
+          if minline.consoleKeyRecords():
             # Readiness loop instead of a blocking getchr so pauses in
             # typing keep ticking the draft debounce, mirroring the POSIX
             # poll timeout above. `consoleVtByteReady` is the honest
             # "getchr returns a byte right now" probe; `_kbhit` counts
-            # charless records (key-ups), so the legacy-console path below
-            # must keep its blocking read.
+            # charless records (key-ups), which a blocking read would
+            # park on forever.
             # Re-check the wizard sentinel inside the loop: the main
             # thread posts a wizard request right after this readLineWith
             # submitted the `:provider edit` line, and this loop is where
@@ -2906,14 +2881,12 @@ proc inputThreadProc() {.thread.} =
               maybeSaveDraft()
               sleep(50)
             return -1
-          # Legacy console: no honest readiness probe. Tick the debounce
+          # Piped stdin: no readiness probe to poll. Tick the debounce
           # just before parking in the blocking read — the buffer has been
           # untouched since the pause began, so a settled, sentence-complete
           # draft saves here; a fast typist is still inside the window.
           # A wizard request posted before this point still lands; one
-          # posted mid-read waits for the next keystroke, the price of
-          # having no honest readiness probe on a legacy console (ConPTY
-          # and Windows Terminal enable VT input, so this path is rare).
+          # posted mid-read waits for the next byte off the pipe.
           if wizardRequestPosted.load(moAcquire):
             return minline.wizardSentinel
           maybeSaveDraft()
@@ -3151,8 +3124,8 @@ proc inputThreadProc() {.thread.} =
         termui.writeRaw("\x1b[?2004h" & minline.kittyKeyboardOn)
 
     when defined(windows):
-      # Raw input: clear line/echo so keystrokes are delivered to `_getch`
-      # unedited/unechoed, and clear `ENABLE_PROCESSED_INPUT` too. With
+      # Raw input: clear line/echo so the key records carry every keystroke
+      # unedited and unechoed, and clear `ENABLE_PROCESSED_INPUT` too. With
       # processed input on, conhost turns 0x03 into a CTRL_C_EVENT; in a
       # real console that fires `consoleCtrlHandler` below, but under
       # ConPTY (ssh sessions, the tty harness) the event mechanism is inert
@@ -3166,17 +3139,16 @@ proc inputThreadProc() {.thread.} =
       if getConsoleMode(h, addr mode) != 0:
         inputOrigConsoleMode = mode
         inputOrigConsoleModeValid = true
-        # ENABLE_VIRTUAL_TERMINAL_INPUT makes the console deliver keys as
-        # VT escape sequences (arrows `ESC [ X`, modified keys
-        # `CSI 1;<mod>X`), the same byte grammar every other platform
-        # sends, so Shift/Ctrl+arrow selection works cross-platform with
-        # one decoder. Windows Terminal accepts the flag; legacy conhost
-        # (pre-1607) rejects it and the editor keeps the `_getch` codes.
-        discard setConsoleMode(h, (mode or 0x0200'i32) and not
-          (ENABLE_PROCESSED_INPUT or ENABLE_LINE_INPUT or ENABLE_ECHO_INPUT))
-        var now: int32 = 0
-        if getConsoleMode(h, addr now) != 0:
-          vtInputEnabled = (now and 0x0200'i32) != 0
+        # Keys are read as INPUT_RECORDs and translated to the VT grammar
+        # in-process (`minline.consoleKeyVtBytes`), so the console must NOT
+        # be in VT input mode: under ENABLE_VIRTUAL_TERMINAL_INPUT conhost
+        # re-encodes every key into a VT byte sequence and a chord with no
+        # legacy encoding has nothing to encode into, so it is dropped
+        # outright - Ctrl+1/2/4 (the sandbox ask answers), Ctrl+9 and
+        # Ctrl+Space never reached the app, and Ctrl+3 folded to a bare ESC
+        # that cancelled the prompt. The record read keeps the virtual key
+        # and the control-key state, which is what the translator needs.
+        discard setConsoleMode(h, minline.consoleRawInputMode(mode))
       # Route Ctrl-C / Ctrl-Break (real console) straight to the turn-
       # interrupt path via the console control handler.
       discard setConsoleCtrlHandler(
