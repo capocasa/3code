@@ -1338,7 +1338,7 @@ switched to a browser while a long turn grinds. It is on by default where
 supported; toggle it with `:notify on|off` or the `notify` setting. On
 Termux there is no notification service, so the setting does nothing.
 
-The terminal tab title also reports state: a `3` brand plus a spinner
+The terminal tab title also reports state: a `3code` brand plus a spinner
 glyph while a turn runs, then a checkmark (or an ✗ when you cancelled)
 when it ends. The project directory rides along for wide tabs. Toggle it
 with `:tab-title on|off` or the `tab-title` setting.
@@ -1780,11 +1780,14 @@ allow ~\AppData\Local\Temp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
+allow *
 ```
 
-Windows grants network capability when no host rules are present. The same
-all-drives floor (``ask *:\``) and ``~\.ssh`` rules apply; Windows OpenSSH
-keeps its keys in ``~\.ssh`` too.
+Windows rides the same wall proxy, and its kernel fence blocks every
+non-loopback connect for the sandbox user, so the trailing `allow *` is not
+decoration: without a host rule the proxy never runs and the fenced child
+has no network at all. The same all-drives floor (``ask *:\``) and
+``~\.ssh`` rules apply; Windows OpenSSH keeps its keys in ``~\.ssh`` too.
 
 When no policy file exists, the built-in default is materialized into a
 per-run temporary file for the Bash sandbox; nothing is written into the
@@ -1990,10 +1993,12 @@ unmatched hosts denied. With only `deny` host rules, unmatched hosts remain
 allowed. This is the small detail that decides whether you have made an
 allowlist or a blocklist.
 
-On Linux and macOS, fenced commands reach the network through a local CONNECT
-and SOCKS5 allowlist proxy. Linux puts the command in a network namespace;
-macOS confines it to loopback with Seatbelt. 3code sets the standard proxy
-variables for the child process, and routes the proxy-unaware clients
+On Linux, macOS and Windows, fenced commands reach the network through a
+local CONNECT and SOCKS5 allowlist proxy. Linux puts the command in a
+network namespace, macOS confines it to loopback with Seatbelt, and the
+Windows kernel fence blocks every non-loopback connect by the sandbox user.
+3code sets the standard proxy variables for the child process, and routes
+the proxy-unaware clients
 itself: git gets an SSH proxy command, and ``ssh`` is shadowed by a wrapper
 that tunnels through the wall proxy (``rsync`` and anything scripting
 ``ssh`` spawn it from PATH and ride along). Local hostnames such as
@@ -2041,6 +2046,14 @@ Without that setup, 3code warns and runs the command without a network fence.
 That is safer than pretending the fence exists. Set `sandbox_wall_warn = off`
 in `[settings]` if you no longer need the warning. `3code unsetup` removes the
 firewall filters; it is safe to run repeatedly.
+
+Windows tools that do not read the proxy variables work too: 3code writes
+the wall proxy into the sandbox user's own Windows proxy settings before
+each command, so schannel-based clients (``curl.exe``, git over https,
+PowerShell) reach HTTPS hosts and can fetch the certificate revocation
+lists crypt32 insists on. Without that the fetch would die on the loopback
+fence and every https connection would fail with
+``CRYPT_E_REVOCATION_OFFLINE``.
 
 ### Editing the policy
 

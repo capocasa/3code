@@ -1249,6 +1249,10 @@ export DEBIAN_FRONTEND=noninteractive
       let posixStdin = toPosixPath(stdinPath)
       # Use bash -c to source the script and exit
       let bashCmd = &"source \"{posixScript}\" <\"{posixStdin}\" 2>&1; exit"
+      # A fenced Windows child runs a preamble before the script: the
+      # wall proxy published in its own registry (see the fenced block
+      # below). Every other build runs the plain script.
+      var childCmd = bashCmd
       when defined(windows):
         # Windows cannot confine this process; restrict only stamps
         # ACLs. Re-execing 3code.exe just to call restrict+CPLW pays a
@@ -1306,6 +1310,15 @@ export DEBIAN_FRONTEND=noninteractive
                 $int(sandbox.wallProxyPort()),
                 getEnv("GIT_SSH_COMMAND", ""), ""):
               putenv(k, v)
+            # schannel-based tools (curl.exe, git over https, PowerShell)
+            # hand certificate validation to crypt32, whose CRL/OCSP
+            # fetch reads the proxy from Windows configuration and
+            # ignores every env var above; unproxied behind the WFP fence
+            # that fetch dies CRYPT_E_REVOCATION_OFFLINE and https fails
+            # outright. Publish the wall proxy in the child's own HKCU,
+            # which the profile-loaded logon makes writable.
+            childCmd = sandwallWall.wallProxyRegPreamble(
+              sandbox.wallProxyPort()) & bashCmd
           let resolved = sandbox.canonicalRules(sandbox.current).resolve()
           var writable = resolved.writable
           var readonly = resolved.readonly
@@ -1332,7 +1345,7 @@ export DEBIAN_FRONTEND=noninteractive
           startToolCancelWatcher(0)
           startToolTimeoutWatcher(cap)
           try:
-            inProcCode = int(runSandboxed(writable, [b, "-c", bashCmd],
+            inProcCode = int(runSandboxed(writable, [b, "-c", childCmd],
                                           read = readonly,
                                           denied = resolved.denied))
           except CatchableError as e:

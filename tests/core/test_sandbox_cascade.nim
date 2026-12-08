@@ -78,9 +78,11 @@ suite "single active policy file":
     check s.checkPath("/") == akAsk
     when defined(windows):
       check s.checkPath(getHomeDir() / "AppData" / "Local" / "Temp") == akWritable
-      # No host rules: the AppContainer child gets its internet
-      # capability only when the policy carries none.
-      check s.resolve().hosts.len == 0
+      # The WFP fence blocks every non-loopback connect for the
+      # sandbox user, so the wall proxy is the only egress and it
+      # only runs when the policy names a host: the wildcard rule is
+      # what makes the built-in Windows policy mean "open network".
+      check s.resolve().hosts.len == 1
     else:
       # bash needs /tmp for heredocs (and the model drops scratch files
       # there by the system prompt) are writable out of the box.

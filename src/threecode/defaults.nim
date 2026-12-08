@@ -57,7 +57,13 @@
 ## is handled by the caller (streamexec points GIT_CONFIG_GLOBAL at a
 ## seeded copy of the real ~/.gitconfig in the per-run temp dir, keeping
 ## HOME at the real user profile while satisfying git's ownership check
-## for the separate sandbox user).
+## for the separate sandbox user). The trailing `allow *` is not
+## optional there, unlike the POSIX line it mirrors: the WFP fence
+## installed by `3code setup` blocks every non-loopback connect for the
+## sandbox user at the kernel, so egress exists only through the wall
+## proxy, and the proxy only runs when the policy names a host. A
+## Windows child with no host rules is not "open network", it is
+## airgapped.
 
 when defined(windows):
   const defaultPolicyText* = """
@@ -66,6 +72,7 @@ allow ~\AppData\Local\Temp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
+allow *
 """
 elif defined(macosx):
   const defaultPolicyText* = """
