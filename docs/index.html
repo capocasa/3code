@@ -300,7 +300,8 @@ nimble install https://github.com/capocasa/3code</pre></p>
 <table border="1" class="docutils"><tr><th>provider</th><th>hosting</th><th>notes</th></tr>
 <tr><td>★ greenpt</td><td>EU</td><td><strong>quantized</strong>; my EU pick anyway</td></tr>
 <tr><td>nebius</td><td>EU (Netherlands)</td><td></td></tr>
-<tr><td>inceptron</td><td>EU (Sweden)</td><td>zero data retention, EU residency</td></tr>
+<tr><td>entrim</td><td>EU (own data center)</td><td>GPU host serving GLM-5.3 / 5.3-flash, DeepSeek V4.1 flash and Qwen3.8-27B on an OpenAI-compatible API; no training on API data, prepaid credits</td></tr>
+<tr><td>inceptron</td><td>EU (Sweden)</td><td>zero data retention, EU residency; GLM-5.3 / 5.3-flash, the DeepSeek V4 / V4.1 flash snapshots, Kimi K2.6 and K2.7 Code</td></tr>
 <tr><td>ovh</td><td>France</td><td>no training, billing-only retention</td></tr>
 <tr><td>scaleway</td><td>France</td><td></td></tr>
 <tr><td>sference</td><td>EU (AWS eu-central-1)</td><td>open-weight coding line (GLM-5.3 / 5.3-flash, DeepSeek V4.1 / V4 flash), exact catalog ids with no moving <tt class="docutils literal"><span class="pre">latest</span></tt> alias; 1M context; thinking on by default; 50% off between 22:00 and 06:00 Europe/Berlin; keys are plain <tt class="docutils literal"><span class="pre">sk_...</span></tt> with no identifying prefix, so add it by name (<tt class="docutils literal"><span class="pre">3code provider add sference --key ...</span></tt>)</td></tr>
@@ -945,7 +946,7 @@ Arguments: --acp</pre></p>
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-07 19:48:13 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-08 09:05:53 UTC</small>
       </div>
     </div>
   </div>
