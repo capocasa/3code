@@ -164,10 +164,22 @@ jobs:
           mkdir -p 3code-termux-arm64
           cp 3code-android 3code-termux-arm64/3code
           cp tlscheck-android 3code-termux-arm64/tlscheck
-          # Can't run the android binary on the x86 host; version comes
-          # from the nimble file (tag releases) or the short SHA.
-          grep -m1 '^version' threecode.nimble | cut -d'"' -f2 > 3code-termux-arm64/VERSION
-          git rev-parse --short=8 HEAD >> 3code-termux-arm64/VERSION
+          # Can't run the android binary on the x86 host, so the version
+          # string is assembled here with the same git probes
+          # src/threecode/buildversion.nim uses: nimble version, then
+          # `-<branch>-<short8>` unless HEAD is exactly a tag, then
+          # `-unstaged` when tracked sources differ from HEAD. The smoke
+          # job asserts this file matches the binary's own --version.
+          base=$(grep -m1 '^version' threecode.nimble | cut -d'"' -f2)
+          if git describe --tags --exact-match HEAD >/dev/null 2>&1; then
+            ver="$base"
+          else
+            ver="$base-$(git branch --show-current)-$(git rev-parse --short=8 HEAD)"
+            if [ -n "$(git status --porcelain=v1 --untracked-files=no)" ]; then
+              ver="$ver-unstaged"
+            fi
+          fi
+          printf '%s\n' "$ver" > 3code-termux-arm64/VERSION
           {
             nim --version | head -1
             "${NDK_CLANG}" --version | head -1
@@ -229,6 +241,15 @@ jobs:
             'mkdir -p ~/.config/3code && printf "[settings]\nallow_root = on\n" > ~/.config/3code/config'
           docker exec -t $CID \
             /data/data/com.termux/files/usr/tmp/3code --version
+          # VERSION is assembled on the x86 host (the android binary cannot
+          # run there) and must agree with what the binary itself reports;
+          # the branch/commit suffix is the part that drifts.
+          built=$(docker exec $CID \
+            /data/data/com.termux/files/usr/tmp/3code --version | tr -d '\r')
+          [ "$built" = "$(cat VERSION)" ] || {
+            echo "VERSION file says '$(cat VERSION)', binary reports '$built'" >&2
+            exit 1
+          }
           # --help exits 2 (ExitUsage) by design; assert it runs at all.
           docker exec -t $CID sh -c \
             '/data/data/com.termux/files/usr/tmp/3code --help > /dev/null; \
