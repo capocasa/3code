@@ -8,10 +8,18 @@
 import std/[strutils, os, osproc]
 
 proc sh(cmd: string): string {.compileTime.} =
-  ## gorge equivalent: empty output on failure; stderr is dropped so error
-  ## text can never be mistaken for real output.
+  ## Empty output unless `cmd` succeeded. The exit code decides, not the
+  ## output: staticExec merges stderr into its result, so `git describe`
+  ## failing with "fatal: no tag exactly matches" used to read as a tag
+  ## match (that is what made Windows builds report plain 0.9.0). The
+  ## `2>/dev/null` this used to append is not cmd.exe syntax either, so on
+  ## Windows the command never ran at all.
   try:
-    result = staticExec(cmd & " 2>/dev/null").strip()
+    let (outp, code) = gorgeEx(cmd)
+    if code == 0:
+      # Trailing only: a porcelain status line starts with the staging
+      # column, which is a space for the common " M path" record.
+      return outp.strip(leading = false)
   except CatchableError:
     discard
 
@@ -55,11 +63,12 @@ const CtStage* = if unstagedFromPorcelain(sh("git status --porcelain=v1 --untrac
 type Parts = tuple[branch, commit, stage: string]
 
 proc shIn(dir, cmd: string): string =
-  ## Empty output when git is missing or dir is not a repo.
+  ## Empty output when git is missing or dir is not a repo. execCmdEx merges
+  ## stderr into its output, so like `sh` this trusts the exit code only.
   try:
-    let (outp, code) = execCmdEx(cmd & " 2>/dev/null", workingDir = dir)
+    let (outp, code) = execCmdEx(cmd, workingDir = dir)
     if code == 0:
-      return outp.strip()
+      return outp.strip(leading = false)
   except CatchableError:
     discard
 
@@ -68,7 +77,10 @@ proc liveParts(): Parts =
   ## report whatever repo it happens to sit in, so the exe's work tree must
   ## be the very tree the binary was compiled from.
   let dir = getAppDir()
-  if shIn(dir, "git rev-parse --show-toplevel") != buildToplevel():
+  # git prints forward slashes even on Windows, currentSourcePath does not:
+  # compare normalized paths or every Windows build falls back to the
+  # compile-time values.
+  if cmpPaths(shIn(dir, "git rev-parse --show-toplevel"), buildToplevel()) != 0:
     return (CtBranch, CtCommit, CtStage)
   let tag = shIn(dir, "git describe --tags --exact-match HEAD")
   result.branch = if tag == "": "-" & shIn(dir, "git branch --show-current") else: ""
