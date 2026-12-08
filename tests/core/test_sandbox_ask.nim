@@ -759,6 +759,139 @@ suite "msys eisdir misclassification":
       check rDeny.askPath == ""
       check rDeny.hardDenied
 
+suite "relative paths after cd and bare names":
+  test "cd shifts the base directory for scraped relative denial paths":
+    let (base, proj) = newFixture("cdrel")
+    defer: removeDir(base)
+    let outside = base / "outside"
+    let sub = outside / "Users" / "admin"
+    createDir(sub)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      let cmd = "cd " & outside &
+        " && ls Users/admin; echo ---; ls Users/admin/AppData 2>/dev/null | head -30"
+      let rawOut = "ls: cannot open directory 'Users/admin': Permission denied\n---\n"
+      let v = sandbox.detectAskNecessity(cmd, rawOut, 0, @[])
+      check v.kind == avAsk
+      check sandbox.askCanonical(v.path) == expandFilename(sub)
+
+  test "bare single-component relative names scrape with and without cd":
+    let (base, proj) = newFixture("barename")
+    defer: removeDir(base)
+    let outside = base / "outside"
+    createDir(outside / "secret")
+    writeFile(outside / "note.txt", "x")
+    withPolicy(proj):
+      # Without cd: bare directory name under ask ./vault.
+      let p1 = sandbox.deniedAskPath("ls vault",
+        "ls: cannot open directory 'vault': Permission denied\n")
+      check p1.len > 0
+      check sandbox.askCanonical(p1) == expandFilename(proj / "vault")
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      # With cd: bare directory and file names resolve against the cd target.
+      let p2 = sandbox.deniedAskPath("cd " & outside & " && ls secret",
+        "ls: cannot open directory 'secret': Permission denied\n")
+      check p2.len > 0
+      check sandbox.askCanonical(p2) == expandFilename(outside / "secret")
+      let p3 = sandbox.deniedAskPath("cd " & outside & " && cat note.txt",
+        "cat: note.txt: Permission denied\n")
+      check p3.len > 0
+      check sandbox.askCanonical(p3) == expandFilename(outside / "note.txt")
+
+  test "cd target resolves dot, chained cd failures, and multiple cd dirs":
+    let (base, proj) = newFixture("cdmulti")
+    defer: removeDir(base)
+    let dirA = base / "dirA"
+    let dirB = base / "dirB"
+    createDir(dirA / "sub")
+    createDir(dirB / "sub")
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      # Bare '.' after cd resolves to the cd target, not cwd.
+      let pDot = sandbox.deniedAskPath("cd " & dirA & " && ls",
+        "ls: cannot open directory '.': Permission denied\n")
+      check pDot.len > 0
+      check sandbox.askCanonical(pDot) == expandFilename(dirA)
+      # Failed second cd resolves against the first cd, not itself.
+      let pCd = sandbox.deniedAskPath("cd " & dirA & " && cd sub && ls",
+        "bash: cd: sub: Permission denied\n")
+      check pCd.len > 0
+      check sandbox.askCanonical(pCd) == expandFilename(dirA / "sub")
+      # Statement-matched dir beats an earlier cd.
+      let pMulti = sandbox.deniedAskPath(
+        "cd " & dirA & " && ls a; cd " & dirB & " && ls sub",
+        "ls: cannot open directory 'sub': Permission denied\n")
+      check pMulti.len > 0
+      check sandbox.askCanonical(pMulti) == expandFilename(dirB / "sub")
+
+  test "cd applies to mutations, subshells, multiline, pushd, and shell wrappers":
+    let (base, proj) = newFixture("cdforms")
+    defer: removeDir(base)
+    let outside = base / "outside"
+    createDir(outside / "sub")
+    writeFile(outside / "existing.txt", "old")
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      # Redirect mutation with no path in stderr.
+      let pMut = sandbox.deniedAskPath(
+        "cd " & outside & " && echo hi > out.txt",
+        "Access is denied.\n")
+      check pMut.len > 0
+      check sandbox.askCanonical(pMut) == expandFilename(outside) / "out.txt"
+      # Multiline command.
+      let pLine = sandbox.deniedAskPath(
+        "cd " & outside & "\nls sub",
+        "ls: cannot open directory 'sub': Permission denied\n")
+      check pLine.len > 0
+      check sandbox.askCanonical(pLine) == expandFilename(outside / "sub")
+      # Subshell and pushd and bash -c.
+      let pSub = sandbox.deniedAskPath(
+        "(cd " & outside & " && ls sub)",
+        "ls: cannot open directory 'sub': Permission denied\n")
+      check pSub.len > 0
+      check sandbox.askCanonical(pSub) == expandFilename(outside / "sub")
+      let pPush = sandbox.deniedAskPath(
+        "pushd " & outside & " && ls sub",
+        "ls: cannot open directory 'sub': Permission denied\n")
+      check pPush.len > 0
+      check sandbox.askCanonical(pPush) == expandFilename(outside / "sub")
+      let pWrap = sandbox.deniedAskPath(
+        "bash -c \"cd " & outside & " && ls sub\"",
+        "ls: cannot open directory 'sub': Permission denied\n")
+      check pWrap.len > 0
+      check sandbox.askCanonical(pWrap) == expandFilename(outside / "sub")
+      # Relative EISDIR and strerror-less open failures after cd.
+      let rEisdir = sandbox.extractWindowsEisdirPath(
+        "cmd.sh: line 4: existing.txt: Is a directory\n",
+        "cd " & outside & " && echo x > existing.txt")
+      check rEisdir.askPath.len > 0
+      check sandbox.askCanonical(rEisdir.askPath) ==
+        expandFilename(outside / "existing.txt")
+      let pNoStr = sandbox.extractNoStrerrorAskPath(
+        "cannot open: existing.txt [IOError]\n",
+        "cd " & outside & " && tool")
+      check pNoStr.len > 0
+      check sandbox.askCanonical(pNoStr) ==
+        expandFilename(outside / "existing.txt")
+
+  test "bare non-path prefixes never false-positive and hard denies stay silent":
+    let (base, proj) = newFixture("bareneg")
+    defer: removeDir(base)
+    let outside = base / "outside"
+    createDir(outside / "locked")
+    writeFile(proj / ".sandbox",
+      "ask /\nask ./\ndeny " & (outside / "locked") & "\n")
+    withPolicy(proj):
+      check sandbox.deniedAskPath("sh -c x", "sh: Permission denied\n") == ""
+      check sandbox.deniedAskPath("mystery", "error: Permission denied\n") == ""
+      check sandbox.deniedAskPath("somecmd", "somecmd: Operation not permitted\n") == ""
+      check sandbox.deniedAskPath("echo error: Permission denied",
+        "error: Permission denied\n") == ""
+      # Hard-denied target after cd must not fall back to ask-covered cwd.
+      check sandbox.deniedAskPath("cd " & outside & " && ls locked",
+        "ls: cannot open directory 'locked': Permission denied\n") == ""
+
 when defined(posix):
   suite "symlinked ask rules":
     # On macOS Seatbelt reports canonical paths (/private/tmp/..., or a
@@ -1059,3 +1192,23 @@ when defined(windows):
           "echo hi > " & msys(outside),
           "cmd.sh: line 4: " & msys(outside) & ": Is a directory\n", 1, @[])
         check vDir.kind == avNone
+
+    test "detectAskNecessity catches relative path denials after cd /c":
+      let (base, proj) = newFixture("winrelcd")
+      defer: removeDir(base)
+      writeFile(proj / ".sandbox", "ask *:\\\nallow .\\\n")
+      withPolicy(proj):
+        let cmd =
+          "cd /c && ls Users/admin; echo ---; " &
+          "ls Users/admin/AppData/Local 2>/dev/null | head -30"
+        let rawOut =
+          "ls: cannot open directory 'Users/admin': Permission denied\n---\n"
+        let v = sandbox.detectAskNecessity(cmd, rawOut, 0, @[])
+        check v.kind == avAsk
+        check sandbox.askCanonical(v.path) == "C:\\Users\\admin"
+        # Single `&` separator (cmd.exe style) works too.
+        let vAmp = sandbox.detectAskNecessity(
+          "cmd /c \"cd /d C:\\ & dir Users\\admin\"",
+          "dir: Users\\admin: Access is denied.\n", 1, @[])
+        check vAmp.kind == avAsk
+        check sandbox.askCanonical(vAmp.path) == "C:\\Users\\admin"

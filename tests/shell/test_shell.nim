@@ -51,6 +51,15 @@ suite "shell: splitStatements":
     let r = splitStatements("echo hello")
     check r.len == 1
 
+  test "splits on newlines and standalone ampersand without breaking redirects":
+    check splitStatements("cd /c\nls Users").len == 2
+    check splitStatements("cd /c & ls Users").len == 2
+    check splitStatements("ls foo 2>&1").len == 1
+    check splitStatements("ls foo &> out.txt").len == 1
+    check splitStatements("cd /d C:\\ & dir Users", cmdExe = true).len == 2
+    check shellTokens("cd /d C:\\Users", cmdExe = true) ==
+      @["cd", "/d", "C:\\Users"]
+
 suite "shell: bashMutationPath":
   test "detects output redirect":
     check bashMutationPath("echo hi > /tmp/out.txt") == "/tmp/out.txt"

@@ -7,10 +7,11 @@
 
 import std/strutils
 
-proc shellTokens*(s: string): seq[string] =
+proc shellTokens*(s: string; cmdExe = false): seq[string] =
   ## Tokenize a shell snippet by whitespace, honoring single + double quotes.
-  ## Backslash-escapes the next character outside quotes. Not a real shell
-  ## parser — used only for path extraction for the read cache.
+  ## Backslash-escapes the next character outside quotes unless `cmdExe` is
+  ## true (Windows `cmd.exe` keeps backslashes literal). Not a real shell
+  ## parser — used only for path extraction for the read cache and sandbox.
   var cur = ""
   var quote: char = '\0'
   var i = 0
@@ -23,20 +24,21 @@ proc shellTokens*(s: string): seq[string] =
     elif c in {'\'', '"'}:
       quote = c
       inc i
-    elif c == '\\' and i + 1 < s.len:
-      cur.add s[i+1]
+    elif not cmdExe and c == '\\' and i + 1 < s.len:
+      cur.add s[i + 1]
       i += 2
-    elif c in {' ', '\t', '\n'}:
+    elif c in {' ', '\t', '\n', '\r'}:
       if cur.len > 0: result.add cur; cur = ""
       inc i
     else:
       cur.add c; inc i
   if cur.len > 0: result.add cur
 
-proc splitStatements*(cmd: string): seq[string] =
-  ## Split on top-level `;`, `&&`, `||`, `|` (not inside quotes). Pipeline
-  ## stages count as separate statements so `tee`/`sed -i` mid-pipeline
-  ## still get extracted. Background `&` is left alone.
+proc splitStatements*(cmd: string; cmdExe = false): seq[string] =
+  ## Split on top-level `;`, `\n`, `&&`, `||`, `|`, and standalone `&`
+  ## (not inside quotes; redirection forms like `2>&1` and `&>` stay intact).
+  ## Pipeline stages count as separate statements so `tee`/`sed -i`
+  ## mid-pipeline still get extracted.
   result.add ""
   var quote: char = '\0'
   var i = 0
@@ -46,26 +48,90 @@ proc splitStatements*(cmd: string): seq[string] =
       result[^1].add c
       if c == quote: quote = '\0'
       inc i
-      continue
-    if c in {'\'', '"'}:
+    elif not cmdExe and c == '\\' and i + 1 < cmd.len:
+      if cmd[i + 1] == '\n':
+        i += 2
+      elif cmd[i + 1] == '\r' and i + 2 < cmd.len and cmd[i + 2] == '\n':
+        i += 3
+      else:
+        result[^1].add c
+        result[^1].add cmd[i + 1]
+        i += 2
+    elif c in {'\'', '"'}:
       quote = c
       result[^1].add c
       inc i
-      continue
-    if c == ';':
+    elif c == ';' or c == '\n':
       result.add ""
       inc i
-      continue
-    if (c == '&' or c == '|') and i + 1 < cmd.len and cmd[i+1] == c:
+    elif (c == '&' or c == '|') and i + 1 < cmd.len and cmd[i + 1] == c:
       result.add ""
       i += 2
-      continue
-    if c == '|':
+    elif c == '|':
       result.add ""
       inc i
-      continue
-    result[^1].add c
-    inc i
+    elif c == '&' and not (i > 0 and cmd[i - 1] in {'>', '<'}) and
+        not (i + 1 < cmd.len and cmd[i + 1] == '>'):
+      result.add ""
+      inc i
+    else:
+      result[^1].add c
+      inc i
+
+proc bashMutationInStmt*(raw: openArray[string]): string =
+  ## Best-effort: return the first file path that a single tokenized shell
+  ## statement would mutate, or "" if no mutation pattern matches.
+  if raw.len == 0: return ""
+  var toks: seq[string]
+  var i = 0
+  while i < raw.len:
+    let t = raw[i]
+    if t == ">" or t == ">>":
+      if i + 1 < raw.len: return raw[i + 1]
+      i += 2
+    elif t.startsWith(">") and t.len > 1 and t[1] != '&':
+      return if t.startsWith(">>"): t[2..^1] else: t[1..^1]
+    elif t == "<" or t == "2>" or t == "&>" or t == "2>>":
+      i += 2
+    elif t.startsWith("<") or t.startsWith("2>") or t.startsWith("&>"):
+      inc i
+    else:
+      toks.add t
+      inc i
+  if toks.len == 0: return ""
+  case toks[0]
+  of "sed", "perl":
+    var inPlace = false
+    for t in toks[1..^1]:
+      if t == "-i" or t.startsWith("-i.") or t.startsWith("-i'") or
+         t.startsWith("-i\""):
+        inPlace = true
+        break
+    if inPlace:
+      for j in countdown(toks.len - 1, 1):
+        if not toks[j].startsWith("-"): return toks[j]
+  of "ed", "ex":
+    # Line editors that read a script and write the file. `ed -s file`
+    # / `ex -s -c '…' file` etc. — last positional is the file. Also the
+    # zero-positional case (`ed file`); short flags like `-s`, `-c CMD`,
+    # `-G`, `-V`, `-p PROMPT` get filtered by the leading-dash check.
+    for j in countdown(toks.len - 1, 1):
+      let t = toks[j]
+      if not t.startsWith("-") and not (j >= 2 and toks[j - 1] in ["-c", "-p"]):
+        return t
+  of "tee":
+    for t in toks[1..^1]:
+      if not t.startsWith("-"): return t
+  of "cp", "mv":
+    var last = ""
+    for t in toks[1..^1]:
+      if not t.startsWith("-"): last = t
+    if last.len > 0: return last
+  of "rm", "touch":
+    for t in toks[1..^1]:
+      if not t.startsWith("-"): return t
+  else: discard
+  ""
 
 proc bashMutationPath*(cmd: string): string =
   ## Best-effort: return the first file path that this bash command would
@@ -80,62 +146,8 @@ proc bashMutationPath*(cmd: string): string =
   ## - `cp/mv path... DEST` (destination is the last positional)
   ## - `rm path`, `touch path`
   for stmt in splitStatements(cmd):
-    let raw = shellTokens(stmt.strip)
-    if raw.len == 0: continue
-    var toks: seq[string]
-    var i = 0
-    while i < raw.len:
-      let t = raw[i]
-      if t == ">" or t == ">>":
-        if i + 1 < raw.len: return raw[i+1]
-        i += 2
-        continue
-      if t.startsWith(">") and t.len > 1 and t[1] != '&':
-        return if t.startsWith(">>"): t[2..^1] else: t[1..^1]
-      if t == "<" or t == "2>" or t == "&>" or t == "2>>":
-        i += 2
-        continue
-      if t.startsWith("<") or t.startsWith("2>") or t.startsWith("&>"):
-        inc i
-        continue
-      toks.add t
-      inc i
-    if toks.len == 0: continue
-    case toks[0]
-    of "sed", "perl":
-      var inPlace = false
-      for t in toks[1..^1]:
-        if t == "-i" or t.startsWith("-i.") or t.startsWith("-i'") or
-           t.startsWith("-i\""):
-          inPlace = true; break
-      if inPlace:
-        for j in countdown(toks.len - 1, 1):
-          if not toks[j].startsWith("-"): return toks[j]
-    of "ed", "ex":
-      # Line editors that read a script and write the file. `ed -s file`
-      # / `ex -s -c '…' file` etc. — last positional is the file. Also the
-      # zero-positional case (`ed file`); short flags like `-s`, `-c CMD`,
-      # `-G`, `-V`, `-p PROMPT` get filtered by the leading-dash check.
-      for j in countdown(toks.len - 1, 1):
-        let t = toks[j]
-        if t.startsWith("-"): continue
-        # ex uses `-c CMD` — skip the value if the previous token is `-c`.
-        if j >= 2 and toks[j-1] in ["-c", "-p"]: continue
-        return t
-    of "tee":
-      for t in toks[1..^1]:
-        if t.startsWith("-"): continue
-        return t
-    of "cp", "mv":
-      var last = ""
-      for t in toks[1..^1]:
-        if not t.startsWith("-"): last = t
-      if last.len > 0: return last
-    of "rm", "touch":
-      for t in toks[1..^1]:
-        if t.startsWith("-"): continue
-        return t
-    else: discard
+    let mut = bashMutationInStmt(shellTokens(stmt.strip))
+    if mut.len > 0: return mut
   ""
 
 proc bashReadPath*(cmd: string): tuple[path: string, fullFile: bool] =

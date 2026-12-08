@@ -60,7 +60,7 @@ import util
 import dirsettings
 import config
 import terminal
-from shell import bashMutationPath
+from shell import bashMutationInStmt, shellTokens, splitStatements
 from std/hashes import hash
 
 export sandwall.AccessKind, sandwall.Rule,
@@ -804,7 +804,7 @@ proc sandboxPathInCwd*(): string =
   ## The repo-level policy file for the current working directory.
   repoPolicyPath(getCurrentDir())
 
-proc resolveRawPath*(p: string): string =
+proc resolveRawPath*(p: string; baseDir = ""): string =
   ## Canonical form of `p`: ~-expanded, absolute, and resolved
   ## left-to-right with symlinks expanded BEFORE collapsing `..`
   ## (matching OS kernel lookup semantics). Collapsing `..` lexically
@@ -813,6 +813,8 @@ proc resolveRawPath*(p: string): string =
   ## OS `open()` follows `link` first and escapes the policy. Write
   ## targets may not exist yet, so once a component does not exist on
   ## disk the remaining tail is appended lexically. Empty for empty input.
+  ## When `baseDir` is non-empty and absolute, relative paths resolve
+  ## against `baseDir` instead of `getCurrentDir()`.
   ## On Windows the MSYS drive spelling and `*:\` universal root are
   ## mapped first, so a path from a bash child and the native path the
   ## policy names resolve alike.
@@ -822,7 +824,12 @@ proc resolveRawPath*(p: string): string =
   when defined(windows):
     if isWinAllDrivesTarget(q): return "\\"
     q = msysDrivePath(q)
-  var abs = try: absolutePath(q) except CatchableError: q
+  var abs =
+    try:
+      if baseDir.len > 0 and isAbsolute(baseDir): absolutePath(q, baseDir)
+      else: absolutePath(q)
+    except CatchableError:
+      q
   when defined(windows):
     abs = abs.replace('/', '\\')
     var root = ""
@@ -1449,7 +1456,327 @@ proc parseSeatbeltDenyLine*(line: string): tuple[ok: bool, ev: DenyEvent] =
   ev.err = "Operation not permitted"
   (true, ev)
 
-proc pathBeforePhrase(line, phrase: string): string =
+func barePathToken(s: string): bool =
+  ## Single-component relative name (`vault`, `admin`, `note.txt`) with no
+  ## separator, not a flag, and no shell/error punctuation. Callers verify
+  ## host existence or quote+argument corroboration so reporter prefixes
+  ## like `sh:` or `error:` never match.
+  if s.len == 0 or s[0] == '-': return false
+  for c in s:
+    if c in Whitespace or c in {':', ';', '|', '&', '<', '>', '\'', '"', '\0'}:
+      return false
+  true
+
+func isRelativeRawPath(p: string): bool =
+  ## Whether `p` depends on a working directory (not absolute, not `~`,
+  ## not a Windows drive/UNC/all-drives root).
+  if p.len == 0: return false
+  if p[0] in {'/', '\\', '~'}: return false
+  if isWinAllDrivesTarget(p): return false
+  if p.len >= 2 and p[0] in {'a'..'z', 'A'..'Z'} and p[1] == ':':
+    return false
+  true
+
+type
+  ShellStmt = object
+    dir: string
+    tokens: seq[string]
+
+  ShellWalkState = object
+    curDir: string
+    prevDir: string
+    dirStack: seq[string]
+    subshellStack: seq[tuple[curDir, prevDir: string]]
+    stmts: seq[ShellStmt]
+
+func shellCmdBaseName(tok: string): string =
+  ## Lowercase command basename with any `.exe` suffix stripped.
+  var i = tok.len - 1
+  while i >= 0 and tok[i] notin {'/', '\\'}:
+    dec i
+  result = tok[i + 1 .. ^1].toLowerAscii
+  if result.endsWith(".exe"):
+    result.setLen(result.len - 4)
+
+func skipCmdPrefixes(toks: openArray[string]): int =
+  ## Index of the command word after leading `VAR=val` assignments and
+  ## `builtin`/`command`/`env` wrappers.
+  result = 0
+  while result < toks.len:
+    let t = toks[result]
+    let eq = t.find('=')
+    if eq > 0 and t[0] notin {'-', '/', '\\', '.'}:
+      inc result
+    elif t in ["builtin", "command", "env"]:
+      inc result
+    else:
+      break
+
+func isDirChangeCmd(toks: openArray[string]): bool =
+  let idx = skipCmdPrefixes(toks)
+  idx < toks.len and shellCmdBaseName(toks[idx]) in ["cd", "chdir", "pushd", "popd"]
+
+proc applyDirChange(state: var ShellWalkState; toks: openArray[string];
+    cmdExe: bool) =
+  let idx = skipCmdPrefixes(toks)
+  if idx >= toks.len: return
+  let head = shellCmdBaseName(toks[idx])
+  case head
+  of "cd", "chdir":
+    var target = ""
+    var seenDashDash = false
+    for i in idx + 1 ..< toks.len:
+      let t = toks[i]
+      if not seenDashDash:
+        if t == "--":
+          seenDashDash = true
+        elif t in ["-L", "-P", "-e", "-@"] or t.toLowerAscii == "/d":
+          discard
+        else:
+          target = t
+          break
+      else:
+        target = t
+        break
+    if target.len == 0:
+      if not cmdExe:
+        let home = resolveRawPath("~")
+        if home.len > 0:
+          state.prevDir = state.curDir
+          state.curDir = home
+    elif target == "-":
+      if state.prevDir.len > 0:
+        swap(state.curDir, state.prevDir)
+    else:
+      let nextDir = resolveRawPath(target, state.curDir)
+      if nextDir.len > 0:
+        state.prevDir = state.curDir
+        state.curDir = nextDir
+  of "pushd":
+    var target = ""
+    var seenDashDash = false
+    for i in idx + 1 ..< toks.len:
+      let t = toks[i]
+      if not seenDashDash:
+        if t == "--":
+          seenDashDash = true
+        elif t == "-n":
+          discard
+        else:
+          target = t
+          break
+      else:
+        target = t
+        break
+    if target.len > 0:
+      let nextDir = resolveRawPath(target, state.curDir)
+      if nextDir.len > 0:
+        state.dirStack.add state.curDir
+        state.prevDir = state.curDir
+        state.curDir = nextDir
+  of "popd":
+    if state.dirStack.len > 0:
+      state.prevDir = state.curDir
+      state.curDir = state.dirStack.pop()
+  else:
+    discard
+
+proc unwrapShellInvocation(toks: openArray[string]): tuple[script: string, cmdExe: bool] =
+  ## Extract the inner command string from `sh -c "..."`, `bash -lc "..."`,
+  ## or `cmd /c "..."`. Empty when `toks` is not a shell wrapper.
+  let idx = skipCmdPrefixes(toks)
+  if idx >= toks.len: return
+  let head = shellCmdBaseName(toks[idx])
+  if head in ["sh", "bash", "dash", "zsh", "ash"]:
+    var i = idx + 1
+    while i < toks.len:
+      let t = toks[i]
+      if t == "--": break
+      if t.len >= 2 and t[0] == '-' and t[1] != '-':
+        var allAlpha = true
+        for c in t[1 .. ^1]:
+          if c notin Letters:
+            allAlpha = false
+            break
+        if allAlpha and t[^1] == 'c' and i + 1 < toks.len:
+          return (toks[i + 1], false)
+      inc i
+  elif head == "cmd":
+    var i = idx + 1
+    while i < toks.len:
+      if toks[i].toLowerAscii == "/c" and i + 1 < toks.len:
+        if i + 2 == toks.len:
+          return (toks[i + 1], true)
+        return (toks[i + 1 .. ^1].join(" "), true)
+      inc i
+
+proc walkShellScript(state: var ShellWalkState; script: string;
+    cmdExe = false; depth = 0) =
+  if depth > 4 or script.len == 0: return
+  for rawStmt in splitStatements(script, cmdExe = cmdExe):
+    var s = rawStmt.strip
+    while s.len > 0 and (s[0] == '(' or
+        (s[0] == '{' and (s.len == 1 or s[1] in Whitespace))):
+      if s[0] == '(':
+        state.subshellStack.add (state.curDir, state.prevDir)
+      s = s[1 .. ^1].strip
+    var closeParens = 0
+    while s.len > 0 and (s[^1] == ')' or
+        (s[^1] == '}' and (s.len == 1 or s[^2] in Whitespace))):
+      if s[^1] == ')':
+        inc closeParens
+      s = s[0 .. ^2].strip
+    if s.len > 0:
+      let toks = shellTokens(s, cmdExe = cmdExe)
+      if toks.len > 0:
+        state.stmts.add ShellStmt(dir: state.curDir, tokens: toks)
+        let wrapped = unwrapShellInvocation(toks)
+        if wrapped.script.len > 0:
+          var sub = ShellWalkState(curDir: state.curDir, prevDir: state.prevDir)
+          walkShellScript(sub, wrapped.script, cmdExe = wrapped.cmdExe,
+                          depth = depth + 1)
+          for st in sub.stmts:
+            state.stmts.add st
+        applyDirChange(state, toks, cmdExe)
+    for _ in 0 ..< closeParens:
+      if state.subshellStack.len > 0:
+        let saved = state.subshellStack.pop()
+        state.curDir = saved.curDir
+        state.prevDir = saved.prevDir
+
+proc collectShellStmts(cmd, startDir: string): seq[ShellStmt] =
+  var state = ShellWalkState(curDir: startDir, prevDir: startDir)
+  walkShellScript(state, cmd)
+  state.stmts
+
+func normMatchPath(s: string): string =
+  result = s.strip(chars = {'\'', '"'}).replace('\\', '/')
+  while result.len > 2 and result.startsWith("./"):
+    result = result[2 .. ^1]
+  while result.len > 1 and result[^1] == '/':
+    result.setLen(result.len - 1)
+  when defined(windows):
+    result = result.toLowerAscii
+
+func stripRedirectPrefix(tok: string): string =
+  for pfx in ["2>>", ">>", "2>", "&>", ">", "<"]:
+    if tok.startsWith(pfx) and tok.len > pfx.len:
+      return tok[pfx.len .. ^1]
+  tok
+
+func stmtMatchesTarget(stmt: ShellStmt; target: string; argOnly = false): bool =
+  let want = normMatchPath(target)
+  if want.len == 0: return false
+  let startIdx = if argOnly: skipCmdPrefixes(stmt.tokens) + 1 else: 0
+  for i in startIdx ..< stmt.tokens.len:
+    let raw = stripRedirectPrefix(stmt.tokens[i])
+    if argOnly and raw.startsWith("-"):
+      discard
+    elif normMatchPath(raw) == want:
+      return true
+  false
+
+func stmtMatchesPrefix(stmt: ShellStmt; target: string): bool =
+  let want = normMatchPath(target)
+  if want.len == 0: return false
+  let startIdx = skipCmdPrefixes(stmt.tokens) + 1
+  for i in startIdx ..< stmt.tokens.len:
+    let cand = normMatchPath(stripRedirectPrefix(stmt.tokens[i]))
+    if cand.len > 0 and want.len > cand.len and want.startsWith(cand) and
+        want[cand.len] == '/':
+      return true
+  false
+
+func addUniqueDir(dirs: var seq[string]; d: string) =
+  if d.len > 0 and d notin dirs:
+    dirs.add d
+
+proc candidateDirTiers(target: string; stmts: openArray[ShellStmt];
+    initialCwd: string): tuple[exact, prefix, cdDirs: seq[string]] =
+  ## Rank candidate working directories for a relative path scraped from
+  ## output: statements that name `target` directly, then statements that
+  ## name a path prefix of `target`, then other `cd`-shifted directories.
+  for st in stmts:
+    if stmtMatchesTarget(st, target):
+      addUniqueDir(result.exact, st.dir)
+  for st in stmts:
+    if st.dir notin result.exact and stmtMatchesPrefix(st, target):
+      addUniqueDir(result.prefix, st.dir)
+  for st in stmts:
+    if st.dir != initialCwd and not isDirChangeCmd(st.tokens) and
+        st.dir notin result.exact and st.dir notin result.prefix:
+      addUniqueDir(result.cdDirs, st.dir)
+  for st in stmts:
+    if st.dir != initialCwd and st.dir notin result.exact and
+        st.dir notin result.prefix:
+      addUniqueDir(result.cdDirs, st.dir)
+
+func hasQuotedArgInDir(target: string; stmts: openArray[ShellStmt];
+    dir: string): bool =
+  for st in stmts:
+    if st.dir == dir:
+      let idx = skipCmdPrefixes(st.tokens)
+      if idx < st.tokens.len and
+          shellCmdBaseName(st.tokens[idx]) notin ["echo", "printf"] and
+          stmtMatchesTarget(st, target, argOnly = true):
+        return true
+  false
+
+proc tryCandidateDir(t: string; looksLikePath, quoted: bool;
+    stmts: openArray[ShellStmt]; rules: Policy; initialCwd, dir: string;
+    sawHardDeny: var bool): string =
+  let resolved = resolveRawPath(t, dir)
+  if resolved.len == 0: return ""
+  if not looksLikePath:
+    let exists = fileExists(resolved) or dirExists(resolved)
+    if not exists and not (quoted and hasQuotedArgInDir(t, stmts, dir)):
+      return ""
+  let access = rules.checkPath(resolved)
+  if access == akAsk:
+    if dir == initialCwd and looksLikePath: return t
+    return resolved
+  if access == akDeny:
+    sawHardDeny = true
+  ""
+
+proc resolveAskCandidate(t: string; quoted: bool; stmts: openArray[ShellStmt];
+    initialCwd: string): string =
+  ## Resolve a scraped path token against the command's working directory
+  ## (accounting for `cd`/`pushd` in `cmd`) and return it when ask-covered.
+  ## Preserves the raw token when cwd did not change and `pathLike(t)` holds,
+  ## and returns the canonical resolved path when `cd` shifted cwd or `t` is
+  ## a bare single-component name.
+  if t.len == 0: return ""
+  let looksLikePath = pathLike(t)
+  if not looksLikePath and not barePathToken(t): return ""
+  if not isRelativeRawPath(t):
+    return if askCoveredPath(t): t else: ""
+  let rules = canonicalRules(current)
+  let tiers = candidateDirTiers(t, stmts, initialCwd)
+  var sawHardDeny = false
+  for d in tiers.exact:
+    let hit = tryCandidateDir(t, looksLikePath, quoted, stmts, rules,
+                              initialCwd, d, sawHardDeny)
+    if hit.len > 0: return hit
+  if sawHardDeny: return ""
+  for d in tiers.prefix:
+    let hit = tryCandidateDir(t, looksLikePath, quoted, stmts, rules,
+                              initialCwd, d, sawHardDeny)
+    if hit.len > 0: return hit
+  if sawHardDeny: return ""
+  for d in tiers.cdDirs:
+    let hit = tryCandidateDir(t, looksLikePath, quoted, stmts, rules,
+                              initialCwd, d, sawHardDeny)
+    if hit.len > 0: return hit
+  if not sawHardDeny and initialCwd notin tiers.exact and
+      initialCwd notin tiers.prefix:
+    let hit = tryCandidateDir(t, looksLikePath, quoted, stmts, rules,
+                              initialCwd, initialCwd, sawHardDeny)
+    if hit.len > 0: return hit
+  ""
+
+proc pathBeforePhraseWithQuote(line, phrase: string):
+    tuple[path: string, quoted: bool] =
   ## The denied path an error line names, extracted by anchoring on the
   ## denial phrase and taking what sits directly before it, quote-aware
   ## (`prog: cannot touch '/a b/x': Permission denied`); the phrase
@@ -1459,67 +1786,83 @@ proc pathBeforePhrase(line, phrase: string): string =
   ## path-shaped tokens (the wrapper's own path) that a whole-line scan
   ## would rank first even though they are not what was denied.
   let idx = line.toLowerAscii.find(phrase)
-  if idx <= 0: return ""
+  if idx <= 0: return ("", false)
   var s = strip(line[0 ..< idx])
   while s.len > 0 and s[^1] in {':', ' ', '\t'}:
     s.setLen(s.len - 1)
-  if s.len > 0 and s[^1] in {'\'', '"'}:
-    # Cut between the matching quotes; the path may contain spaces.
-    let open = s.find(s[^1])
-    if open < s.len - 1:
-      return s[open + 1 ..< s.len - 1]
-    return ""
+  if s.len >= 2 and s[^1] in {'\'', '"'}:
+    # Cut between the matching quotes; rfind skips earlier apostrophes
+    # (e.g. `can't open 'Users/admin'`).
+    let open = s.rfind(s[^1], last = s.len - 2)
+    if open >= 0 and open < s.len - 1:
+      return (s[open + 1 ..< s.len - 1], true)
+    return ("", false)
+  var lastTok = ""
   for tok in s.split(Whitespace):
-    if tok.len > 0: result = tok
+    if tok.len > 0: lastTok = tok
+  (lastTok, false)
 
 proc deniedAskPath*(cmd, rawOut: string): string =
   ## The path whose sandbox denial failed a bash command, when that path
   ## is ask-covered. Structured shim marker lines win first wherever
-  ## present; next is the parsed mutation target (shell.bashMutationPath,
-  ## static and quote-aware). Otherwise error lines are
-  ## scraped for path-shaped tokens (`touch: cannot touch '/x':
-  ## Permission denied`, `tee: /x: Permission denied`, `sh: 1: cannot
-  ## create /x: Permission denied`, plus the Windows `Access is denied`
-  ## shape), on every platform: Windows has no shim and a static
-  ## Linux binary escapes the preload. "" when nothing ask-covered
-  ## turns up, which includes every hard-deny denial.
+  ## present; next is the parsed mutation target (shell.bashMutationInStmt,
+  ## static, quote-aware, and `cd`-aware). Otherwise error lines are
+  ## scraped for path tokens (`touch: cannot touch '/x': Permission denied`,
+  ## `ls: cannot open directory 'Users/admin': Permission denied`,
+  ## `tee: /x: Permission denied`, `sh: 1: cannot create /x: Permission
+  ## denied`, plus the Windows `Access is denied` shape), on every platform:
+  ## Windows has no shim and a static Linux binary escapes the preload.
+  ## Relative tokens resolve against the working directory established by
+  ## `cd`/`pushd` in `cmd` when present. "" when nothing ask-covered turns
+  ## up, which includes every hard-deny denial.
   for line in rawOut.splitLines():
     let t = shimDenyPath(line)
     if t.len > 0 and pathLike(t) and askCoveredPath(t): return t
-  let mut = bashMutationPath(cmd)
-  if mut.len > 0 and askCoveredPath(mut): return mut
+  let initialCwd = resolveRawPath(getCurrentDir())
+  let stmts = collectShellStmts(cmd, initialCwd)
+  for st in stmts:
+    let mut = bashMutationInStmt(st.tokens)
+    if mut.len > 0:
+      let resolved = resolveRawPath(mut, st.dir)
+      if resolved.len > 0 and askCoveredPath(resolved):
+        if st.dir == initialCwd and (not isRelativeRawPath(mut) or pathLike(mut)):
+          return mut
+        return resolved
   # Phrase-anchored extraction first: the token before the denial
   # phrase is the denied path, not some earlier path-shaped token in
   # the same line (the bash `cmd.sh: line 4:` prefix names the wrapper
   # script, which an `ask /` floor happily classifies as ask-covered
   # and would shadow the real target).
   for line in rawOut.splitLines():
-    if not denialShaped(line): continue
-    for phrase in denialPhrases:
-      let t = pathBeforePhrase(line, phrase)
-      if t.len > 0 and pathLike(t) and askCoveredPath(t): return t
+    if denialShaped(line):
+      for phrase in denialPhrases:
+        let (t, quoted) = pathBeforePhraseWithQuote(line, phrase)
+        if t.len > 0:
+          let hit = resolveAskCandidate(t, quoted, stmts, initialCwd)
+          if hit.len > 0: return hit
   # Fallback: whole-line token scan for shapes the anchor misses
   # (path after the phrase, multi-line reports).
   for line in rawOut.splitLines():
-    if not denialShaped(line): continue
-    for tok in line.split(Whitespace):
-      var t = tok
-      if t.len > 1 and t[0] in {'\'', '"'}:
-        # Cut at the matching close quote so trailing punctuation
-        # (`'.':`) cannot eat it and leave an empty token.
-        let close = t.find(t[0], 1)
-        if close > 1:
-          t = t[1 ..< close]
+    if denialShaped(line):
+      for tok in line.split(Whitespace):
+        var t = tok
+        if t.len > 1 and t[0] in {'\'', '"'}:
+          # Cut at the matching close quote so trailing punctuation
+          # (`'.':`) cannot eat it and leave an empty token.
+          let close = t.find(t[0], 1)
+          if close > 1:
+            t = t[1 ..< close]
+          else:
+            t = t[1 .. ^1]
+            while t.len > 0 and t[^1] in {':', ',', '.', '\'', '"'}:
+              t.setLen(t.len - 1)
         else:
-          t = t[1 .. ^1]
+          if t.len > 0 and t[0] in {'\'', '"'}: t = t[1 .. ^1]
           while t.len > 0 and t[^1] in {':', ',', '.', '\'', '"'}:
             t.setLen(t.len - 1)
-      else:
-        if t.len > 0 and t[0] in {'\'', '"'}: t = t[1 .. ^1]
-        while t.len > 0 and t[^1] in {':', ',', '.', '\'', '"'}:
-          t.setLen(t.len - 1)
-      if not pathLike(t): continue
-      if askCoveredPath(t): return t
+        if pathLike(t):
+          let hit = resolveAskCandidate(t, false, stmts, initialCwd)
+          if hit.len > 0: return hit
   ""
 
 const noStrerrorPrefixes =
@@ -1542,26 +1885,42 @@ proc cleanPathToken*(t: string): string =
     t.setLen(t.len - 1)
   t
 
-proc extractNoStrerrorAskPath*(rawOut: string): string =
+proc allCandidateDirs(t: string; stmts: openArray[ShellStmt];
+    initialCwd: string): seq[string] =
+  if not isRelativeRawPath(t):
+    return @[""]
+  let tiers = candidateDirTiers(t, stmts, initialCwd)
+  for d in tiers.exact: addUniqueDir(result, d)
+  for d in tiers.prefix: addUniqueDir(result, d)
+  for d in tiers.cdDirs: addUniqueDir(result, d)
+  addUniqueDir(result, initialCwd)
+
+proc extractNoStrerrorAskPath*(rawOut: string; cmd = ""): string =
   ## The ask-covered path behind a strerror-less open failure (Nim's
   ## `cannot open: <path> [IOError]`), for the platforms and binaries
   ## where no shim ran (Windows, static executables). The parent checks
   ## from outside the fence that the path really exists: a missing
   ## file is a genuine ENOENT the ask gate must not redeem.
+  let initialCwd = resolveRawPath(getCurrentDir())
+  let stmts = if cmd.len > 0: collectShellStmts(cmd, initialCwd) else: @[]
   for line in rawOut.splitLines():
     let lo = line.toLowerAscii
     for pfx in noStrerrorPrefixes:
       let i = lo.find(pfx)
-      if i < 0: continue
-      var p = cleanPathToken(line[i + pfx.len ..^ 1])
-      if p.len == 0 or not pathLike(p): continue
-      if not askCoveredPath(p): continue
-      let resolved = resolveRawPath(p)
-      if resolved.len > 0 and (fileExists(resolved) or dirExists(resolved)):
-        return p
+      if i >= 0:
+        let p = cleanPathToken(line[i + pfx.len ..^ 1])
+        let looksLikePath = pathLike(p)
+        if p.len > 0 and (looksLikePath or barePathToken(p)):
+          for d in allCandidateDirs(p, stmts, initialCwd):
+            let resolved = resolveRawPath(p, d)
+            if resolved.len > 0 and (fileExists(resolved) or dirExists(resolved)) and
+                askCoveredPath(resolved):
+              if d.len == 0 or (d == initialCwd and looksLikePath):
+                return p
+              return resolved
   ""
 
-proc extractWindowsEisdirPath*(rawOut: string):
+proc extractWindowsEisdirPath*(rawOut: string; cmd = ""):
     tuple[askPath: string, hardDenied: bool] =
   ## MSYS2 / Git-Bash on Windows translates `STATUS_ACCESS_DENIED` to
   ## `EISDIR` (`Is a directory`) when a sandboxed command tries to write
@@ -1571,16 +1930,25 @@ proc extractWindowsEisdirPath*(rawOut: string):
   ## genuine directory errors never match, an ask-covered regular file
   ## triggers the ask gate, and a hard-denied/readonly regular file flags
   ## `hardDenied` so the deny hint fires instead of confusing the model.
+  let initialCwd = resolveRawPath(getCurrentDir())
+  let stmts = if cmd.len > 0: collectShellStmts(cmd, initialCwd) else: @[]
+  let rules = canonicalRules(current)
   for line in rawOut.splitLines():
-    let t = pathBeforePhrase(line, "is a directory")
-    if t.len > 0 and pathLike(t):
-      let resolved = resolveRawPath(t)
-      if resolved.len > 0 and fileExists(resolved) and not dirExists(resolved):
-        let access = canonicalRules(current).checkPath(resolved)
-        if access == akAsk:
-          return (t, false)
-        elif access in {akDeny, akReadOnly}:
-          result.hardDenied = true
+    let (t, _) = pathBeforePhraseWithQuote(line, "is a directory")
+    let looksLikePath = pathLike(t)
+    if t.len > 0 and (looksLikePath or barePathToken(t)):
+      for d in allCandidateDirs(t, stmts, initialCwd):
+        let resolved = resolveRawPath(t, d)
+        if resolved.len > 0 and fileExists(resolved) and not dirExists(resolved):
+          let access = rules.checkPath(resolved)
+          if access == akAsk:
+            let shown =
+              if d.len == 0 or (d == initialCwd and looksLikePath): t
+              else: resolved
+            return (shown, false)
+          elif access in {akDeny, akReadOnly}:
+            result.hardDenied = true
+            break
 
 proc pathMentionedIn*(path, text: string): bool =
   ## Whether `text` (command or output) names `path` in any of its
@@ -1643,6 +2011,16 @@ const opRank: array[DenyOpKind, int] = [0, 1, 2, 2]
   ## Within one tier a write/exec outranks a read, which outranks a
   ## metadata probe.
 
+proc resolvedMutationPath(cmd: string): string =
+  ## Canonical mutation target of `cmd`, resolved against the statement's
+  ## `cd`-tracked working directory.
+  let initialCwd = resolveRawPath(getCurrentDir())
+  for st in collectShellStmts(cmd, initialCwd):
+    let mut = bashMutationInStmt(st.tokens)
+    if mut.len > 0:
+      return resolveRawPath(mut, st.dir)
+  ""
+
 proc detectAskNecessity*(cmd, rawOut: string; code: int;
     events: openArray[DenyEvent]; semanticExit = false): AskVerdict =
   ## Whether a finished sandboxed bash command needs the user's ask
@@ -1700,11 +2078,11 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     var metaProbe = ""
   var best: array[1 .. 4, DenyEvent]
   var hasTier: array[1 .. 4, bool]
-  let mut = bashMutationPath(cmd)
+  let mutResolved = if askEvents.len > 0: resolvedMutationPath(cmd) else: ""
   for e in askEvents:
     let tier = if pathMentionedIn(e.path, rawOut): 1
       elif pathMentionedIn(e.path, cmd) or
-           (mut.len > 0 and resolveRawPath(mut) == resolveRawPath(e.path)): 2
+           (mutResolved.len > 0 and mutResolved == resolveRawPath(e.path)): 2
       elif e.op in {doWrite, doExec}: 3
       elif e.op == doRead: 4
       else: 0
@@ -1735,7 +2113,7 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
       if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
       hardDenied = true
     when defined(windows):
-      let eisdir = extractWindowsEisdirPath(rawOut)
+      let eisdir = extractWindowsEisdirPath(rawOut, cmd)
       if eisdir.askPath.len > 0:
         return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
       if eisdir.hardDenied: hardDenied = true
@@ -1755,11 +2133,11 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
     return AskVerdict(hardDenied: true)
   when defined(windows):
-    let eisdir = extractWindowsEisdirPath(rawOut)
+    let eisdir = extractWindowsEisdirPath(rawOut, cmd)
     if eisdir.askPath.len > 0:
       return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
     if eisdir.hardDenied: return AskVerdict(hardDenied: true)
-  let p = extractNoStrerrorAskPath(rawOut)
+  let p = extractNoStrerrorAskPath(rawOut, cmd)
   if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
   AskVerdict(hardDenied: hardDenied)
 
