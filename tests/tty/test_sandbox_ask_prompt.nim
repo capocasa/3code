@@ -556,6 +556,12 @@ suite "sandbox ask prompt":
   test "scripted denial answers via xterm modifyOtherKeys Ctrl-4":
     # Terminals that speak xterm modifyOtherKeys (older iTerm2, tmux
     # extended-keys, xterm, VS Code) report Ctrl-4 as `CSI 27;5;52 ~`.
+    # On Windows the prompt stays in native console input mode (VT input
+    # off) so ConPTY delivers full KEY_EVENT_RECORDs instead of dropping
+    # Ctrl+digit chords; ConPTY translates Win32 Input Mode (`CSI ... _`)
+    # from Windows Terminal into those records, while dropping unknown
+    # xterm modifyOtherKeys sequences. Exercise the real ConPTY Ctrl-4
+    # record path on Windows (`vk=52 '4', kd=1/0, cs=8 LEFT_CTRL_PRESSED`).
     let root = newFixture("card_xmod")
     defer: removeDir(root)
     writeConfiguredProvider(root)
@@ -566,7 +572,10 @@ suite "sandbox ask prompt":
     runShellCmd(tty, scriptedDenial())
 
     tty.expectInHistory np("Ctrl-4 or :d      deny  ./vault/out.txt"), 30_000
-    tty.send "\x1b[27;5;52~"
+    when defined(windows):
+      tty.send "\x1b[52;0;0;1;8;1_\x1b[52;0;0;0;8;1_"
+    else:
+      tty.send "\x1b[27;5;52~"
     tty.expectInHistory "denied; not retried", 30_000
     check policyLines(root) ==
       nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
@@ -959,7 +968,9 @@ suite "sandbox ask prompt":
     # inter-item separator and nothing more - a stranded card row reads
     # as extra newlines after the ask. Scripted: no backend needed.
     let root = newFixture("card_fade")
-    defer: removeDir(root)
+    defer:
+      try: removeDir(root)
+      except OSError: discard
     writeConfiguredProvider(root)
     let tty = startAskSession(root, 20_000)
     defer: tty.close()

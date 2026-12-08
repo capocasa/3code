@@ -19,6 +19,7 @@
 
 import std/[unittest, deques, critbits, tables]
 import threecode/minline
+import threecode/fatprompt/runtime
 import ttty
 import minline_testutils as mtu
 
@@ -262,3 +263,63 @@ suite "windows console Ctrl+digit records drive the editor":
     d.push digitRecord('3', ch = 27, down = false)
     d.push mtu.Enter
     check d.run(ed, prompt = "> ") == "keep"
+
+suite "windows console input mode":
+  test "the prompt's console mode clears VT input, line, echo and processed":
+    # Ctrl+<digit> has no legacy VT encoding. Under
+    # ENABLE_VIRTUAL_TERMINAL_INPUT the console re-encodes keys into VT
+    # byte sequences and drops such a chord outright, so the bindings
+    # never fired (the ask card's Ctrl-1/2/4 among them); the record read
+    # the translator needs only happens in the console's native mode.
+    const rawBits = 0x0001'i32 or 0x0002'i32 or 0x0004'i32 or 0x0200'i32
+    check consoleRawInputMode(rawBits) == 0
+    # Unrelated mode bits (mouse input, window input, extended flags,
+    # quick-edit) survive untouched: only the four bits the editor owns
+    # are cleared.
+    const otherBits = 0x0010'i32 or 0x0040'i32 or 0x0080'i32 or 0x0080'i32
+    check consoleRawInputMode(otherBits) == otherBits
+    check consoleRawInputMode(rawBits or otherBits) == otherBits
+
+  test "the records the native-mode console delivers answer and never cancel":
+    # The mode the prompt sets keeps a chord's virtual key and control
+    # state, so a charless Ctrl+1 and a Ctrl+3 the host folded to ESC both
+    # translate to their kitty report - the ask card answers, and Ctrl+3
+    # no longer cancels the line as a bare Escape.
+    check asStr(consoleKeyVtBytes(vk = ord('1').int32, ch = 0,
+                                  mods = leftCtrlPressed, down = true)) ==
+      "\e[49;5u"
+    check asStr(consoleKeyVtBytes(vk = ord('3').int32, ch = 27,
+                                  mods = leftCtrlPressed, down = true)) ==
+      "\e[51;5u"
+
+suite "windows console Ctrl+digit records answer the sandbox ask gate":
+  test "the Ctrl+1 record posts the allow decision the ask card waits on":
+    # The whole Windows path in one assertion: the console record for
+    # Ctrl+1 is translated to its kitty report, the `allow` binding runs,
+    # and the decision lands in the gate the ask card's wait returns from.
+    initKeyTables()
+    let allowKey: KeyCallback = proc(ed: var LineEditor) =
+      {.cast(gcsafe).}:
+        postAskAnswer('a')
+    CommandProcs["allow"] = allowKey
+    var ed = initEditor()
+    let d = mtu.newDriver()
+    d.push digitRecord('1')
+    d.push mtu.Enter
+    discard d.run(ed, prompt = "> ")
+    CommandProcs.del("allow")
+    check waitAskKey(200) == 'a'
+
+  test "the Ctrl-4 record posts the deny decision instead":
+    initKeyTables()
+    let denyKey: KeyCallback = proc(ed: var LineEditor) =
+      {.cast(gcsafe).}:
+        postAskAnswer('d')
+    CommandProcs["deny"] = denyKey
+    var ed = initEditor()
+    let d = mtu.newDriver()
+    d.push digitRecord('4')
+    d.push mtu.Enter
+    discard d.run(ed, prompt = "> ")
+    CommandProcs.del("deny")
+    check waitAskKey(200) == 'd'

@@ -239,6 +239,30 @@ proc consoleModParam(mods: int32): int =
       (if (mods and (leftAltPressed or rightAltPressed)) != 0: 2 else: 0) +
       (if (mods and (leftCtrlPressed or rightCtrlPressed)) != 0: 4 else: 0)
 
+const
+  consoleProcessedInputFlag = 0x0001'i32
+  consoleLineInputFlag = 0x0002'i32
+  consoleEchoInputFlag = 0x0004'i32
+  consoleVtInputFlag = 0x0200'i32
+
+func consoleRawInputMode*(mode: int32): int32 =
+  ## The console input mode the prompt wants: line/echo/processed input off
+  ## (the editor and its own Ctrl-C binding own those keys), and
+  ## ENABLE_VIRTUAL_TERMINAL_INPUT explicitly *off*.
+  ##
+  ## The VT input flag is the one mode bit that costs keys. Under it the
+  ## console re-encodes every key into VT byte sequences before the app
+  ## can see it, and a chord with no legacy encoding has nothing to
+  ## encode into, so it is dropped outright: Ctrl+1/2/4 (the sandbox ask
+  ## answers), Ctrl+9 (`retry`) and Ctrl+Space never reach the app, and
+  ## Ctrl+3 folds to a bare ESC that cancels the prompt. A record read
+  ## keeps the full `(wVirtualKeyCode, UnicodeChar, dwControlKeyState)`
+  ## tuple, which is what `consoleKeyVtBytes` translates into the kitty
+  ## `CSI <codepoint>;<mods>u` form the ctrl+digit bindings are written
+  ## for - so the reader wants the console in its native mode.
+  mode and not (consoleProcessedInputFlag or consoleLineInputFlag or
+                consoleEchoInputFlag or consoleVtInputFlag)
+
 proc csiSeq(body: string): seq[int] =
   ## `ESC [ <body>` as the byte sequence the editor's decoder reads.
   result = @[27, '['.ord]
@@ -378,11 +402,6 @@ when defined(windows):
 
   proc putchr*(c: cint): cint {.discardable, header: "<conio.h>", importc: "_putch".}
     ## Prints an ASCII character to stdout.
-  proc rawGetch(): cint {.header: "<conio.h>", importc: "_getch".}
-    ## Raw blocking key read; wrapped by `getchr` below.
-  proc kbhit(): cint {.header: "<conio.h>", importc: "_kbhit".}
-    ## Non-blocking "is a key waiting" probe; lets a bare ESC cancel
-    ## without `_getch` blocking on a second byte that never comes.
 
   const STD_INPUT_HANDLE_ML = -10'i32
 
@@ -401,8 +420,6 @@ when defined(windows):
       stdcall, dynlib: "kernel32", importc: "WaitForSingleObject".}
 
   const
-    vtInputFlag = 0x0200'i32
-      ## ENABLE_VIRTUAL_TERMINAL_INPUT
     keyEventRecord = 1'i32
       ## INPUT_RECORD EventType for KEY_EVENT_RECORD. KEY_EVENT_RECORD
       ## field offsets inside INPUT_RECORD (EventType@0, pad@2, union@4):
@@ -440,18 +457,13 @@ when defined(windows):
     ## in the app); records are consumed in batches and the bytes handed
     ## out one at a time, mirroring a POSIX read stream.
 
-  proc consoleVtInputOn(): bool =
-    var mode: int32 = 0
-    getConsoleMode(getStdHandle(STD_INPUT_HANDLE_ML), addr mode) != 0 and
-        (mode and vtInputFlag) != 0
-
   proc consoleVtByteReady*(): bool =
     ## Honest "would `getchr` return a byte right now" probe for the
-    ## VT-input console path: pending translated bytes, or a queued
-    ## key-down record that carries bytes. Charless records (key-ups,
-    ## modifier presses, focus/mouse events) do not count - `ReadFile`
-    ## under VT input wedges on exactly those as queue head, which is
-    ## why this reader never lets `ReadFile` see the queue at all.
+    ## record reader: pending translated bytes, or a queued key-down record
+    ## that carries bytes. Charless records (key-ups, modifier presses,
+    ## focus/mouse events) do not count - `ReadFile` would wedge on exactly
+    ## those as queue head, which is why this reader never lets `ReadFile`
+    ## see the queue at all.
     ## Records are peeked one at a time: INPUT_RECORD is 20 bytes, so a
     ## batched buffer needs the exact ABI stride to stay aligned.
     if vtPending.len > 0: return true
@@ -495,11 +507,11 @@ when defined(windows):
 
   var stdinKindChecked = false
   var stdinIsConsole = true
-    ## Whether stdin is a real console. `_kbhit`/`_getch` only work on a
-    ## console; on a pipe ("echo q | 3code.exe") `_kbhit` always returns
-    ## 0 and `_getch` blocks forever, so piped input could never be read
-    ## (and EOF never seen). Detect once and switch to the handle-based
-    ## path for pipes.
+    ## Whether stdin is a real console. A console is read as key records
+    ## (`ReadConsoleInputW`); a pipe ("echo q | 3code.exe") is read as a
+    ## byte stream off the handle, since a redirected stdin has no record
+    ## queue and no EOF of its own. Detect once: the handle kind never
+    ## changes under us.
 
   proc stdinConsole(): bool =
     if not stdinKindChecked:
@@ -508,6 +520,15 @@ when defined(windows):
       var mode: int32 = 0
       stdinIsConsole = h != 0 and getConsoleMode(h, addr mode) != 0
     stdinIsConsole
+
+  proc consoleKeyRecords*(): bool =
+    ## Whether `getchr` reads stdin as console key records (translating
+    ## them to the VT byte grammar in-process). True for any real console
+    ## handle, in either input mode: the translator owns the record-to-byte
+    ## step, so it needs no VT input mode of its own - and reading records
+    ## is what keeps the chords VT input mode would drop (see
+    ## `consoleRawInputMode`).
+    stdinConsole()
 
   proc pipeByteReady(): bool =
     ## Non-blocking "is a byte waiting" probe for a piped stdin,
@@ -525,31 +546,27 @@ when defined(windows):
       result = termPeeked.cint
       termPeeked = -1
       return result
-    if not stdinConsole():
+    if not consoleKeyRecords():
       # Piped stdin: read one byte straight off the handle. ReadFile
-      # blocks until a byte or EOF (write end closed -> returns 0),
-      # neither of which `_getch` can report on a pipe.
+      # blocks until a byte or EOF (write end closed -> returns 0), and a
+      # redirected stdin has no record queue to read keys out of.
       var ch: char
       var got: int32 = 0
       if readFile(getStdHandle(STD_INPUT_HANDLE_ML), addr ch, 1,
                   addr got, nil) != 0 and got == 1:
         return ch.ord.cint
       return -1
-    # ENABLE_VIRTUAL_TERMINAL_INPUT is on (set by the fat prompt's input
-    # thread): read the console's key records with `ReadConsoleInputW`
-    # and translate them to the VT grammar in-process. `ReadFile` would
-    # translate too (and `_getch` strips modifiers on some consoles), but
-    # a `ReadFile` under VT input called while the record-queue head is
-    # charless (a key-up) wedges forever - later keys pile up behind it
-    # and never wake it - and any bytes it has already translated sit in
-    # a kernel-side buffer invisible to every readiness probe. Owning
-    # the record-to-byte step makes reads and probes agree and can never
-    # wedge: `ReadConsoleInputW` consumes records of every type.
-    if stdinConsole() and consoleVtInputOn():
-      if vtPending.len == 0 and not consoleFillVt(-1):
-        return -1.cint
-      return vtPending.popFirst().cint
-    rawGetch()
+    # The console's key records are read with `ReadConsoleInputW` and
+    # translated to the VT grammar in-process. `ReadFile` under VT input
+    # would translate too, but it wedges forever when the record-queue head
+    # is charless (a key-up) - later keys pile up behind it and never wake
+    # it - and any bytes it has already translated sit in a kernel-side
+    # buffer invisible to every readiness probe. Owning the record-to-byte
+    # step makes reads and probes agree and can never wedge:
+    # `ReadConsoleInputW` consumes records of every type.
+    if vtPending.len == 0 and not consoleFillVt(-1):
+      return -1.cint
+    return vtPending.popFirst().cint
 else:
   proc putchr*(c: cint) {.header: "stdio.h", importc: "putchar"} =
     ## Prints an ASCII character to stdout.
@@ -2783,11 +2800,11 @@ var KEYSEQS* {.threadvar.}: CritBitTree[KeySeq]
 # Navigation keys, VT encoding (CSI 1;<mod> <dir> for arrows/home/end,
 # CSI 2/3;<mod> ~ for insert/delete). The modifier number is
 # 1 + (shift 1 | alt 2 | ctrl 4). Every platform decodes this one
-# grammar: POSIX terminals send it natively, and the Windows input
-# thread enables ENABLE_VIRTUAL_TERMINAL_INPUT so the console does too.
-# Legacy conhost (no VT input) delivers `_getch` 0/224-prefixed pairs
-# instead; `handleEscape` maps those pair codes onto the same command
-# names, so both console modes dispatch identically.
+# grammar: POSIX terminals send it natively, and on Windows the input
+# thread reads the console's key records and translates them into it
+# (`consoleKeyVtBytes`). `handleEscape` still maps the old `_getch`
+# 0/224-prefixed pair codes onto the same command names, which keeps
+# pre-VT console builds and their tests on the one dispatch table.
 KEYSEQS["up"]         = @[27, 91, 65]
 KEYSEQS["down"]       = @[27, 91, 66]
 KEYSEQS["right"]      = @[27, 91, 67]
@@ -3821,29 +3838,6 @@ template noteReplyCaptured*(reply: string) =
   if replyCaptureHook != nil:
     replyCaptureHook(reply)
 
-when defined(windows):
-  proc legacyConsoleTailKeyPress(): bool =
-    ## Legacy `_getch` console (VT input off): true when the queue holds
-    ## a key press whose char is a valid escape tail. `_getch` consumes
-    ## the record queue itself, so records are the right view there.
-    ## Peeks one record per call (INPUT_RECORD is 20 bytes; a batched
-    ## buffer would need the exact ABI stride to stay aligned).
-    var pending: int32 = 0
-    let h = getStdHandle(STD_INPUT_HANDLE_ML)
-    if h == 0 or getNumberOfConsoleInputEvents(h, addr pending) == 0 or
-        pending <= 0:
-      return false
-    for r in 0 ..< min(pending, 16):
-      var rec: ConsoleRecord
-      var got: int32 = 0
-      if peekConsoleInputW(h, addr rec[0], 1, addr got) == 0 or got == 0:
-        return false
-      if int32(uint16(rec[0])) != keyEventRecord: continue
-      if not recordKeyDown(addr rec): continue
-      let ch = recordChar(addr rec)
-      return ch != 0 and isEscapeTailByte(ch)
-    false
-
 proc terminalHasPendingInput*(): bool =
   ## Return whether stdin has a pending byte that could be the tail of an
   ## ESC-prefixed escape sequence. Polls briefly for burst-delivered
@@ -3852,27 +3846,19 @@ proc terminalHasPendingInput*(): bool =
   ## tail so `handleEscape` cancels; any byte that arrives — including
   ## printable Alt-chord letters — is stashed and reported as a tail.
   when defined(windows):
-    # Same contract as the POSIX branch below, through the record-based
-    # VT reader: wait one burst window for a translatable byte; a bare
-    # ESC (no second byte in time) reports no tail. Bytes already
-    # translated sit in `vtPending`, so the peek is exact for split CSI
-    # sequences; on a pipe PeekNamedPipe is the readiness probe. The
-    # legacy `_getch` console (no VT input flag) keeps the old record
-    # peek: `_getch` consumes the queue itself, so records are its view.
+    # Same contract as the POSIX branch below, through the record reader:
+    # wait one burst window for a translatable byte; a bare ESC (no second
+    # byte in time) reports no tail. Bytes already translated sit in
+    # `vtPending`, so the peek is exact for split CSI sequences; on a pipe
+    # PeekNamedPipe is the readiness probe.
     if termPeeked >= 0:
       return true
     if not stdinConsole():
       return pipeByteReady()
-    if consoleVtInputOn():
+    if consoleKeyRecords():
       if consoleFillVt(EscapeTailPollMs.cint):
         return vtPending.len > 0 and isEscapeTailByte(vtPending[0])
-      return false
-    let deadline = epochTime() + EscapeTailPollMs.float / 1000.0
-    while epochTime() < deadline:
-      if legacyConsoleTailKeyPress():
-        return true
-      sleep 1
-    return legacyConsoleTailKeyPress()
+    return false
 
   when defined(posix):
     if isatty(0.cint) != 0:
@@ -4076,11 +4062,10 @@ proc hasPendingEscapeTail(ed: LineEditor): bool =
   ## arrives, treat it as a standalone cancel key.
   # An embedded editor (tests, harnesses) supplies its own pending-byte
   # probe via `hasPendingInput`; the fat prompt on Windows passes none,
-  # and the fallback used to be `true` (a phantom tail) because
-  # `terminalHasPendingInput` had no Windows peek: ESC then fell
-  # through to a blocking `_getch` for a second byte that never comes,
-  # freezing the input thread until the next keystroke. The `_kbhit`
-  # Windows branch makes the fallback honest.
+  # and the fallback used to be `true` (a phantom tail), so ESC fell
+  # through to a blocking read for a second byte that never comes and
+  # froze the input thread until the next keystroke. Both fallbacks are
+  # honest now: the POSIX poll and the console record peek.
   if ed.hasPendingInput != nil:
     ed.hasPendingInput()
   else:

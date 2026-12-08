@@ -1,8 +1,8 @@
 discard """
-  ## Runs on Windows too: with ENABLE_VIRTUAL_TERMINAL_INPUT the editor
-  ## reads raw VT sequences (ReadFile) from the ConPTY, so the same CSI
-  ## modifier bytes drive selection there. Verified live on Windows 11;
-  ## the legacy pair-code path is covered in
+  ## Runs on Windows too: the editor reads the console's key records and
+  ## translates them into the same CSI modifier bytes, so the identical
+  ## byte/record shapes drive selection there. Verified live on Windows
+  ## 11; the legacy pair-code path is covered in
   ## tests/core/test_windows_keys.nim.
 """
 ## Keyboard selection end-to-end: Shift+Arrow extends a reverse-video
@@ -116,7 +116,14 @@ suite "keyboard selection":
     s.send("hello world")
     s.expectTypedAtPrompt("hello world")
     # Cmd+A arrives as CSI 97;9 u under the kitty keyboard protocol.
-    s.send("\e[97;9u")
+    # On Windows the prompt stays in native console input mode (VT input
+    # off), so ConPTY drops unknown Kitty `CSI ... u` sequences (Windows
+    # consoles never speak Kitty protocol). Use Shift+Home (`CSI 1;2H`)
+    # on Windows to select the full single-line buffer instead.
+    when defined(windows):
+      s.send("\e[1;2H")
+    else:
+      s.send("\e[97;9u")
     sleep(80)
     check reverseCells(s.grid) >= 11
     # Typing replaces the whole selected buffer with one character.
