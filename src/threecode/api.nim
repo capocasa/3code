@@ -2600,7 +2600,7 @@ proc stripInternalFields*(messages: JsonNode;
           node = filled
     result.add node
 
-proc ensureReasoningField(messages: JsonNode) =
+proc ensureReasoningField*(messages: JsonNode) =
   ## DeepSeek-R1 with thinking mode rejects any request whose history
   ## contains an assistant message without a `reasoning_content` field.
   ## Backfill an empty string on every assistant message missing it —
@@ -2847,57 +2847,54 @@ proc applyGenerationDefaults*(p: Profile, body: JsonNode) =
     body.delete("temperature")
 
 proc applyDeepseekReasoning(p: Profile, body: JsonNode) =
-  ## DeepSeek's reasoning surface differs by serving stack. The
-  ## first-party API (provider `deepseek`, now DeepSeek-V4.1-Flash behind
-  ## `deepseek-flash`) exposes `thinking.type` (disabled/enabled) plus
-  ## `reasoning_effort`; documented values are low/high/max, with compat
-  ## aliases (minimal→low, medium/xhigh→high, ultra→max) and integer
-  ## efforts rejected outright (verified live: 400 on `20`). Only
-  ## `thinking.type: disabled` is a true off; `reasoning_effort: none`
-  ## is silently accepted but still thinks on chat completions. Hosted
-  ## stacks (deepinfra, novita, nanogpt, nebius, baseten, together, ...)
-  ## ignore `thinking.type` and expose only `reasoning_effort`,
-  ## vLLM-style, behaving like gpt-oss, where `none` IS honored as 0
-  ## reasoning tokens (verified on deepinfra + novita V4.1-Flash).
-  ## Temperature is pinned to 0.0 on the first-party API for
-  ## deterministic coding output (accepted but inert while thinking;
-  ## top_p floors at 0.95 there).
+  ## DeepSeek's reasoning surface differs by serving stack:
+  ## - First-party API (provider `deepseek`, DeepSeek-V4.1-Flash behind
+  ##   `deepseek-flash` and DeepSeek-V4-Pro): exposes `thinking.type`
+  ##   (disabled/enabled) plus `reasoning_effort` (`low`/`high`/`max`;
+  ##   `medium` is a legacy compat alias mapped to `high`, and integer
+  ##   efforts 400). Only `thinking.type: disabled` is a true off (0
+  ##   reasoning tokens); `reasoning_effort: none` is silently accepted
+  ##   but still thinks on chat completions. Temperature is omitted by
+  ##   default (DeepSeek ignores it while thinking and owns its sampling;
+  ##   an explicit `[params] temperature` override still rides through
+  ##   `applyGenerationDefaults`).
+  ## - OpenRouter: normalized `reasoning.effort` (`none`/`low`/`medium`/
+  ##   `high`/`xhigh`), mapping DeepSeek's `off` -> `none` and `max` ->
+  ##   `xhigh`.
+  ## - Hosted stacks (deepinfra, novita, nanogpt, nebius, baseten,
+  ##   together, relace, neuralwatt, sference, ...): ignore `thinking.type`
+  ##   and expose top-level `reasoning_effort`, vLLM-style, where `none`
+  ##   is the universally honored 0-reasoning-token off value; `low`/
+  ##   `medium`/`high`/`max` pass through.
   case providerOf(p)
   of "deepseek":
-    ## First-party API: thinking.type disabled/enabled plus
-    ## reasoning_effort (low/high/max; medium is a compat alias that
-    ## maps to high). disabled is the only true off (0 reasoning
-    ## tokens). Temperature 0.0 for deterministic coding output.
     case p.reasoning
-    of "low":
+    of "off":
       body["thinking"] = %*{"type": "disabled"}
-      body["temperature"] = %0.0
-    of "medium":
+    of "low", "high", "max":
       body["thinking"] = %*{"type": "enabled"}
-      body["reasoning_effort"] = %"medium"
-      body["temperature"] = %0.0
-    of "high":
+      body["reasoning_effort"] = %p.reasoning
+    of "medium":
+      # Legacy saved config value: DeepSeek's compat table aliases medium -> high.
       body["thinking"] = %*{"type": "enabled"}
       body["reasoning_effort"] = %"high"
-      body["temperature"] = %0.0
+    else: discard
+  of "openrouter":
+    case p.reasoning
+    of "off":
+      body["reasoning"] = %*{"effort": "none"}
+    of "max":
+      body["reasoning"] = %*{"effort": "xhigh"}
+    of "low", "medium", "high":
+      body["reasoning"] = %*{"effort": p.reasoning}
     else: discard
   else:
-    ## Hosted stacks (nebius, baseten, together, deepinfra, fireworks,
-    ## sambanova, hetzner) ignore thinking.type and expose only
-    ## `reasoning_effort`, vLLM-style. But the meaning of "low" is not
-    ## uniform across them: on fireworks `low` is genuinely minimal (no
-    ## reasoning emitted), while hetzner's vLLM still thinks on `low`.
-    ## The only universally honored no-think value on vLLM DeepSeek is
-    ## `reasoning_effort: "none"` (hetzner returns 0 reasoning tokens).
-    ## Our `low` tier is the no-thinking tier for DeepSeek, so map it to
-    ## `none` on vLLM stacks; medium/high pass through. Without this a
-    ## `low` turn on hetzner deepseek-v4-flash burns its whole 4096
-    ## budget on reasoning and starves into an empty reply.
     case p.reasoning
-    of "low", "off":
+    of "off":
       body["reasoning_effort"] = %"none"
-    else:
+    of "low", "medium", "high", "max":
       body["reasoning_effort"] = %p.reasoning
+    else: discard
 
 proc applyMinimaxReasoning(p: Profile, body: JsonNode) =
   ## MiniMax M-series reasoning toggle on the OpenAI-compatible endpoint

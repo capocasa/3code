@@ -2,6 +2,37 @@ Changelog
 
 Unreleased
 
+- **Goal mode retries an empty verifier reply like an empty assistant
+  reply.** A check that came back with no verdict line and no prose used
+  to paint a red `✗` quote row and leave the turn idle; it now shows the
+  magenta notice `no verdict line in the reply, retrying...` in the
+  ephemeral row slot, waits on the same capped backoff an empty
+  assistant reply uses, and resends the check. The notice un-commits
+  when the next attempt starts, so the retry leaves no row behind; only
+  the final verdict (or the give-up notice after the retry cap) stays in
+  scrollback. (`src/threecode/goal.nim`, `src/threecode/turns.nim`,
+  `tests/core/test_goal.nim`, `tests/tty/test_goal_mode_ctrlr.nim`)
+
+- **DeepSeek V4 rows retuned and empty-reply recovery no longer
+  misreads reasoning-only stops as starvation.** The V4/V4.1 known-good
+  rows drop the pinned 0.2 temperature (DeepSeek owns its sampling
+  while thinking; an explicit `[params]` override still rides through),
+  raise max output to 131072 on V4 Pro/Flash and 16384 on V3.2, and
+  V4 Pro rows move to effort `high` where live verification showed
+  `low` starves; V4 models now report a 1M context window for
+  compaction. The compaction summarizer call explicitly disables
+  thinking on DeepSeek so its 500-token budget goes to the summary
+  instead of chain-of-thought, and assistant history sent to meta
+  calls is backfilled with the `reasoning_content` field first-party
+  R1-style endpoints require. An empty reply is only treated as
+  budget-starved when the reply actually hit the output ceiling
+  (`finish_reason: length` or completion tokens at the sent cap); a
+  reasoning-only `stop` reply below the cap now steers instead of
+  discarding its reasoning and demoting effort, and reasoning tokens
+  accumulate in session usage. (`src/threecode/prompts.nim`,
+  `src/threecode/api.nim`, `src/threecode/compact.nim`,
+  `src/threecode/turns.nim`)
+
 - **Sandbox ask grants for not-yet-existing bash targets and Windows
   MSYS `Is a directory` denials.** Answering `:a` for a sandboxed bash
   command creating a new file under the `ask /` default floor used to

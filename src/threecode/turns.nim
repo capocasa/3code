@@ -1111,10 +1111,15 @@ proc ephemeralStatusBytes*(label: string): string =
   ## work ends — the only committed row that un-commits.
   GreyFg & label & Reset & "\r\n"
 
-proc commitEphemeralStatus*(label: string; messages: JsonNode) =
-  let bytes = ephemeralStatusBytes(label)
+proc commitEphemeralBytes*(bytes: string; messages: JsonNode) =
+  ## Commit an already-styled transient line (a retry notice in the
+  ## error tier) under the ephemeral slot `eraseEphemeralStatus`
+  ## un-commits.
   termengine.noteNonMessageTail(bytes, messages.len)
   commitTranscriptBytes(bytes, true)
+
+proc commitEphemeralStatus*(label: string; messages: JsonNode) =
+  commitEphemeralBytes(ephemeralStatusBytes(label), messages)
 
 proc eraseEphemeralStatus*(messages: JsonNode) =
   ## Walk the ephemeral line (its separator blank included) back off the
@@ -1537,6 +1542,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
     session.usage.completionTokens += usage.completionTokens
     session.usage.totalTokens += usage.totalTokens
     session.usage.cachedTokens += usage.cachedTokens
+    session.usage.reasoningTokens += usage.reasoningTokens
     session.lastPromptTokens = usage.promptTokens
     if isInterrupted():
       saveSessionReported(session, messages)
@@ -1601,12 +1607,23 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         endTurnAfterTranscriptAppend(failed = true)
         turnEnded = true
         break
+      # Only treat an empty reply as budget-starved when it actually hit
+      # the output ceiling: `finish_reason == "length"`, or the provider
+      # returned as many completion tokens as the request's cap allowed
+      # (some endpoints report `"stop"` even when cut at `max_tokens`).
+      # Comparing against `sentMaxTokens > 0` avoids falsely matching
+      # uncatalogued models (`maxTokens == 0`), and we do NOT treat
+      # `usage.reasoningTokens > 0` alone as length starvation: a
+      # reasoning-only `"stop"` reply well below the cap falls through to
+      # `steerAttempts`, preserving its `reasoning_content` in history and
+      # prompt cache instead of discarding it and demoting effort.
+      let sentMaxTokens =
+        if maxTokensOverride > 0: maxTokensOverride
+        else: knownGoodGeneration(wire).maxTokens
       let budgetStarved =
         finishReason == "length" or
-        usage.completionTokens >= knownGoodGeneration(wire).maxTokens or
-        usage.reasoningTokens > 0
+        (sentMaxTokens > 0 and usage.completionTokens >= sentMaxTokens)
       if budgetStarved and lengthEscalations < MaxLengthEscalations:
-        inc lengthEscalations
         # A forced-thinking model that spent the whole budget on reasoning
         # and returned nothing will usually do it again at 2x the budget:
         # the thinking scales with effort, not with headroom. Demote the
@@ -1618,39 +1635,46 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         # entry at a time: a hardcoded high -> low sent Mistral (none/high
         # only) a value its API rejects with 400, turning the recovery
         # into a dead turn. Budget bumps are also clamped by the model's
-        # real output cap (131k on GLM-5.3), so a starved turn at the cap
-        # would otherwise just re-derive the same override and burn
-        # identical retries.
+        # real output cap (131k on GLM-5.3, 384k on DeepSeek-V4); if
+        # neither effort nor budget can move further, fall through to
+        # steering instead of burning identical retries at the cap.
         var demoted = false
+        var nextReasoning = wire.reasoning
         block demote:
           let ladder = defaultReasoningsFor(providerOf(wire), wire.model,
             wire.family)
           let idx = ladder.find(wire.reasoning)
           if idx <= 0: break demote
-          wire.reasoning = ladder[idx - 1]
+          nextReasoning = ladder[idx - 1]
           demoted = true
+        var nextBudget = maxTokensOverride
         if not demoted:
-          let cur =
-            if maxTokensOverride > 0: maxTokensOverride
-            else: knownGoodGeneration(wire).maxTokens
-          let bumped = min(cur * 2, maxOutputTokensFor(wire))
-          maxTokensOverride = max(maxTokensOverride, bumped)
-        let backoff = emptyReplyBackoffS()
-        let lengthNotice = errLnS(
-          (if demoted: "finished by length, retrying with lower " &
-            "reasoning effort" else: "finished by length, retrying with " &
-            humanTokens(maxTokensOverride) & " token budget") & " in " &
-            $backoff & "s")
-        termengine.noteNonMessageTail(lengthNotice, messages.len)
-        commitTranscriptBytes(lengthNotice, true)
-        incEmptyRetryLevel()
-        if emptyReplyWait():
-          saveSessionReported(session, messages)
-          onTurnInterrupted()
-          turnEnded = true
-          return true
-        debugOut &"runTurns: empty length-retry {lengthEscalations}/{MaxLengthEscalations} max_tokens={maxTokensOverride} reasoning={wire.reasoning}"
-        continue
+          let cap = maxOutputTokensFor(wire)
+          let bumped =
+            if sentMaxTokens > 0: min(sentMaxTokens * 2, cap)
+            else: min(max(usage.completionTokens * 2, 16_384), cap)
+          if bumped > sentMaxTokens:
+            nextBudget = max(maxTokensOverride, bumped)
+        if demoted or nextBudget > maxTokensOverride:
+          inc lengthEscalations
+          if demoted: wire.reasoning = nextReasoning
+          else: maxTokensOverride = nextBudget
+          let backoff = emptyReplyBackoffS()
+          let lengthNotice = errLnS(
+            (if demoted: "finished by length, retrying with lower " &
+              "reasoning effort" else: "finished by length, retrying with " &
+              humanTokens(maxTokensOverride) & " token budget") & " in " &
+              $backoff & "s")
+          termengine.noteNonMessageTail(lengthNotice, messages.len)
+          commitTranscriptBytes(lengthNotice, true)
+          incEmptyRetryLevel()
+          if emptyReplyWait():
+            saveSessionReported(session, messages)
+            onTurnInterrupted()
+            turnEnded = true
+            return true
+          debugOut &"runTurns: empty length-retry {lengthEscalations}/{MaxLengthEscalations} max_tokens={maxTokensOverride} reasoning={wire.reasoning}"
+          continue
       if steerAttempts < MaxSteerAttempts:
         inc steerAttempts
         # Append the empty assistant turn (so the exchange stays paired) plus
@@ -2298,20 +2322,52 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         continue
       # The turn's work is done; the verifier side call runs and its
       # reply is the whole display: a verdict icon row in scrollback,
-      # nothing before or after it.
-      let check = runGoalCheck(p, mode, modeText, buildGoalEvidence(messages),
+      # nothing before or after it. An empty reply - no verdict line and
+      # no prose - gets the empty-assistant-reply treatment: the same
+      # capped backoff and the same call again, with a transient magenta
+      # notice that un-commits when the next attempt starts. Nothing from
+      # a retry attempt reaches the .3log; the step that persists is the
+      # verdict that ends the loop.
+      let goalEvidence = buildGoalEvidence(messages)
+      var check = runGoalCheck(p, mode, modeText, goalEvidence,
                                session.modeSnapshot, session.readCache)
-      # The check's tokens are real spend on the session's account:
-      # ledger them and add them onto the token bar's total — the bar
-      # must never end up holding the check's numbers in place of the
-      # turn's.
-      accountSideCallUsage(session, messages, check.usage,
-                           contextWindowFor(p))
-      if isInterrupted():
-        onTurnInterrupted()
-        interruptRetiresMode(session, mode, messages)
-        turnEnded = true
-        return true
+      var verifierRetries = 0
+      while true:
+        # The check's tokens are real spend on the session's account:
+        # ledger them and add them onto the token bar's total — the bar
+        # must never end up holding the check's numbers in place of the
+        # turn's.
+        accountSideCallUsage(session, messages, check.usage,
+                             contextWindowFor(p))
+        if isInterrupted():
+          onTurnInterrupted()
+          interruptRetiresMode(session, mode, messages)
+          turnEnded = true
+          return true
+        if not check.emptyReply: break
+        if verifierRetries >= MaxEmptyRetries:
+          # The verifier never answered. The goal stays armed, and the
+          # turn is left owed so a reopen picks the work back up.
+          session.goalNotified = false
+          commitHarnessNotice(
+            errLnS("no verdict line in the reply - giving up after " &
+              $MaxEmptyRetries & " retries"), messages)
+          break
+        inc verifierRetries
+        commitEphemeralBytes(errLnS(
+          "no verdict line in the reply, retrying..."), messages)
+        incEmptyRetryLevel()
+        if emptyReplyWait():
+          eraseEphemeralStatus(messages)
+          saveSessionReported(session, messages)
+          onTurnInterrupted()
+          turnEnded = true
+          return true
+        eraseEphemeralStatus(messages)
+        debugOut &"runTurns: " & mode.name & " empty verdict retry " &
+          $verifierRetries & "/" & $MaxEmptyRetries
+        check = runGoalCheck(p, mode, modeText, goalEvidence,
+                             session.modeSnapshot, session.readCache)
       # Duty 2, update discipline: work happened (content-aware: the
       # session change log grew) but the mode file is byte-identical to
       # its turn-start snapshot -> the mechanical note. It rides with a
@@ -2367,9 +2423,10 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         sendBack(fb, mode.name & " check feedback, continuing")
         continue
       else:
-        # No verdict line: the side call already painted its red ✗ step
-        # (the transports substitute a retry note when the reply carried
-        # no prose at all), so nothing further belongs in scrollback.
+        # No verdict line but the verifier said something: the side call
+        # painted its red ✗ step, so nothing further belongs in
+        # scrollback. An empty reply was handled above (retried, then a
+        # final notice when the retries ran out).
         if note.len > 0:
           sendBack(note, mode.name & " update discipline (no verdict)")
           continue

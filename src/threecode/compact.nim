@@ -40,6 +40,7 @@ proc contextWindowFor*(model: string): int =
   elif "gpt-5" in m: 400_000
   elif "gpt-4" in m: 128_000
   elif "o1" in m or "o3" in m or "o4" in m: 200_000
+  elif "deepseek" in m and ("v4" in m or "flash" in m): 1_000_000
   elif "deepseek" in m: 128_000
   elif "gemini" in m: 1_000_000
   elif "llama" in m: 128_000
@@ -299,6 +300,8 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
     # live history is never touched from here.
     if messages != nil and messages.kind == JArray:
       payload = repairToolCallPairing(stripInternalFields(messages))
+      if p.family == "deepseek":
+        ensureReasoningField(payload)
       stripThinkBack(knownGoodThinkBack(p), payload)
   else:
     # Build a trimmed payload: the meta prompt + every non-system message
@@ -392,7 +395,16 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
     # Same per-family reasoning wire mapping the main turn sends. Without
     # it a forced-thinking model (GLM-5.3 et al.) burns the meta-call's
     # whole token budget on reasoning and returns an empty answer.
-    applyReasoning(p, body)
+    # For DeepSeek summarizer calls (`not keepCachePrefix`, 500-token cap
+    # with a fresh system prompt so there is no cache prefix to preserve),
+    # explicitly disable thinking so the 500-token budget goes to the
+    # summary instead of starving on chain-of-thought.
+    if not keepCachePrefix and p.family == "deepseek":
+      var sumProf = p
+      sumProf.reasoning = "off"
+      applyReasoning(sumProf, body)
+    else:
+      applyReasoning(p, body)
     if googleProfile(p):
       # Same native wire as the main turn: the model rides in the URL and
       # the API key in the header, and the answer comes back as a

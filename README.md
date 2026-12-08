@@ -43,6 +43,7 @@ As a heavy command-line and no-chrome tiling window manager user, everything els
 |---|---|---|
 | [z.ai coding plan](https://z.ai/) | glm-5.3 | the economical coding plan, used to develop 3code |
 | [tensorx](https://tensorx.ai) | glm-5.3 | EU-native |
+| [entrim](https://entrim.ai) | glm-5.3 | EU-owned GPUs, no training on API data |
 
 Or use your existing subscription:
 

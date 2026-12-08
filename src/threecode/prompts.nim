@@ -325,7 +325,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("bedrock", "zai.glm-5", "glm", "5", "", "on", 0.2, 8192, tbNone, false, 200_000, false, false),
     ("bedrock", "zai.glm-4.7", "glm", "4", "7", "on", 0.2, 8192, tbNone, false, 200_000, false, false),
     ("bedrock", "zai.glm-4.7-flash", "glm", "4", "flash", "on", 0.2, 8192, tbNone, false, 200_000, false, false),
-    ("bedrock", "deepseek.v3.2", "deepseek", "3.2", "", "medium", 0.2, 8192, tbNone, false, 128_000, false, false),
+    ("bedrock", "deepseek.v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbNone, false, 128_000, false, false),
     ("bedrock", "deepseek.v3-v1:0", "deepseek", "3", "", "medium", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("bedrock", "moonshotai.kimi-k2.5", "kimi", "2", "5", "on", 0.6, 8192, tbNone, false, 262_144, false, false),
     ("bedrock", "xai.grok-4.7", "grok", "4", "7", "high", 0.2, 8192, tbNone, false, 500_000, false, false),
@@ -339,23 +339,25 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # `deepseek-flash` (the v4-flash / v4-flash-vision-exp ids now route
     # to it, and v4-pro follows after 2026-09-14 until V4.1 Pro ships);
     # 552B CED architecture, native vision, 1M context, 384K max output.
-    # Thinking defaults on; see applyDeepseekReasoning for the wire
-    # knobs. Hosted copies on novita/openrouter/nanogpt speak the vLLM
-    # `reasoning_effort` surface, deepinfra serves fp8 weights. Not yet
-    # on fireworks/nebius/baseten/nvidia/together/hetzner (weights are
-    # a day old); add rows as they land.
-    ("baseten", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("deepseek", "deepseek-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("deepseek", "deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("deepinfra", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("neuralwatt", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("deepinfra", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("deepinfra", "deepseek-ai/DeepSeek-V4-Flash", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("deepinfra", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("deepinfra", "deepseek-ai/DeepSeek-V3.2", "deepseek", "3.2", "", "medium", 0.2, 8192, tbAllTurns, false, 128_000, false, false),
-    ("huggingface", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("huggingface", "deepseek-ai/DeepSeek-V4-Flash", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("huggingface", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    # Effort ladder is off/low/high/max (see applyDeepseekReasoning):
+    # Flash defaults to real `low` thinking for economical bulk turns,
+    # Pro defaults to `high`. Temperature is omitted (-1.0) so first-party
+    # and hosted vLLM stacks use the checkpoint's native sampling (1.0)
+    # instead of low-temp greedy repetition loops. maxTokens is 131072
+    # (128K — matches DeepSeek's max-effort default and fits inside the
+    # 200K post-80%-compaction headroom of 1M context on vLLM hosts).
+    ("baseten", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("deepseek", "deepseek-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("deepseek", "deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("deepinfra", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("neuralwatt", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("deepinfra", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("deepinfra", "deepseek-ai/DeepSeek-V4-Flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("deepinfra", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("deepinfra", "deepseek-ai/DeepSeek-V3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbAllTurns, false, 128_000, false, false),
+    ("huggingface", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("huggingface", "deepseek-ai/DeepSeek-V4-Flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("huggingface", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("huggingface", "Qwen/Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, false),
     ("huggingface", "Qwen/Qwen3.5-27B", "qwen", "3.5", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("huggingface", "Qwen/Qwen3.5-35B-A3B", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
@@ -363,36 +365,36 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("huggingface", "Qwen/Qwen3.6-35B-A3B", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("huggingface", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("huggingface", "Qwen/Qwen3.8-2.4T-A95B", "qwen", "3.8", "2.4t-a95b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("inceptron", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("nebius", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("novita", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, true, true),
-    ("novita", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, true, false),
-    ("novita", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, true, false),
+    ("inceptron", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("nebius", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("novita", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, true, true),
+    ("novita", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, true, false),
+    ("novita", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, true, false),
     ("openrouter", "deepseek/deepseek-chat", "deepseek", "3", "", "medium", 0.2, 8192, tbAllTurns, false, 128_000, false, false),
-    ("openrouter", "deepseek/deepseek-v3.2", "deepseek", "3.2", "", "medium", 0.2, 8192, tbAllTurns, false, 128_000, false, false),
-    ("openrouter", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("openrouter", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("openrouter", "deepseek/deepseek-v4-pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("openrouter", "deepseek/deepseek-v4-flash", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("openrouter", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("openrouter", "deepseek/deepseek-v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbAllTurns, false, 128_000, false, false),
+    ("openrouter", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("openrouter", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("openrouter", "deepseek/deepseek-v4-pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("openrouter", "deepseek/deepseek-v4-flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("openrouter", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     # relace serves the dated V4 snapshots in both flash and pro lines;
     # the 0423 pro id carries no date on the wire (it is the preview
     # build). V4.1-Flash keeps vision (the weights are multimodal);
     # the -1017 snapshot stays unmarked like the other dated gateways.
-    ("relace", "deepseek-ai/DeepSeek-V4-Flash-0423", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("relace", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("relace", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("relace", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("relace", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("relace", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("relace", "deepseek-ai/DeepSeek-V4-Flash-0423", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("relace", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("relace", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("relace", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("relace", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("relace", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     # sference serves the same dated snapshots under the same ids; see
     # the sference block in the glm section for the catalog notes. The
     # -1017 builder snapshot stays unmarked even though sference's own
     # /v1/models declares image_input for it: dated snapshots wait for a
     # live image probe (see the vision notes in the manual), and
     # `[params] vision = on` opts one in once probed.
-    ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbNone, false, 1_000_000, false, false),
-    ("sference", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbNone, false, 1_000_000, false, false),
+    ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
+    ("sference", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
 
     # gemini (Google first-party; bare model ids on the native
     # generativelanguage.googleapis.com/v1beta generateContent wire, with
@@ -485,9 +487,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # Command Code provider gateway open models (api.commandcode.ai/
     # provider/v1, OpenAI chat completions; same plan/API key as their
     # CLI). Org prefixes on the wire ids are theirs.
-    ("commandcode", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("commandcode", "deepseek/deepseek-v4-flash", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("commandcode", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("commandcode", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("commandcode", "deepseek/deepseek-v4-flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("commandcode", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("commandcode", "z-ai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("commandcode", "z-ai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbCurrentTurn, false, 1_000_000, false, true),
     ("commandcode", "zai-org/GLM-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
@@ -665,17 +667,17 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "moonshotai/kimi-k2.7-code-highspeed", "kimi", "2", "7-code-hs", "on", 0.6, 4096, tbAllTurns, false, 262_144, false, false),
     ("nanogpt", "TEE/qwen3.6-35b-a3b", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nanogpt", "TEE/qwen3.6-27b", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
-    ("nanogpt", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("nanogpt", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("nanogpt", "deepseek/deepseek-v4-pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("nanogpt", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("nanogpt", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("nanogpt", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("nanogpt", "deepseek/deepseek-v4-pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("nanogpt", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("nanogpt", "minimax/minimax-m3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "minimax/minimax-m3.1-flash", "minimax", "3.1", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
 
     # opencode (OpenCode Zen gateway; bare model ids on the wire)
     ("opencode", "minimax-m3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("opencode", "kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
-    ("opencode", "deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("opencode", "deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("opencode", "qwen3.5-plus", "qwen", "3.5", "plus", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("opencode", "qwen3.6-plus", "qwen", "3.6", "plus", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
 
@@ -688,7 +690,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencodego", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("opencodego", "glm-5.4", "glm", "5", "4", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     ("opencodego", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("opencodego", "deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("opencodego", "deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
 
     # kimi (Kimi API Platform, api.moonshot.ai; bare model ids)
     ("kimi", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
@@ -814,11 +816,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
 
     # venice (api.venice.ai; flattened ids like `zai-org-glm-5-2`,
     # params harvested by tests/tools/harvest_models.nim from sibling entries)
-    ("venice", "deepseek-v3.2", "deepseek", "3.2", "", "medium", 0.2, 8192, tbAllTurns, false, 128_000, false, false),
-    ("venice", "deepseek-v4-flash-0731-fast", "deepseek", "4", "flash-fast", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("venice", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("venice", "deepseek-v4-flash", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("venice", "deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("venice", "deepseek-v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbAllTurns, false, 128_000, false, false),
+    ("venice", "deepseek-v4-flash-0731-fast", "deepseek", "4", "flash-fast", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("venice", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("venice", "deepseek-v4-flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("venice", "deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     # Gemma 4 on venice (flattened ids, venice's own spellings): the
     # open weights' 262k window, no thinking knob (family `other`
     # sends none — unprobed surface). maxTokens is venice's 8k cap,
@@ -886,8 +888,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
 
     # cheaperinference (api.cheaperinference.com; bare first-party ids,
     # params harvested by tests/tools/harvest_models.nim)
-    ("cheaperinference", "deepseek-v4-flash", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("cheaperinference", "deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("cheaperinference", "deepseek-v4-flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("cheaperinference", "deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("cheaperinference", "glm-4.7", "glm", "4", "7", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
     ("cheaperinference", "glm-5", "glm", "5", "", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
     ("cheaperinference", "glm-5.1", "glm", "5", "1", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
@@ -988,8 +990,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("fireworks", "accounts/fireworks/models/kimi-k3p1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, true, true),
     ("fireworks", "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b", "nemotron", "3.5", "lightning", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("fireworks", "accounts/fireworks/models/minimax-m3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, true, false),
-    ("tensorx", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("tensorx", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("tensorx", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("tensorx", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("tensorx", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("tensorx", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("tensorx", "z-ai/glm-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
@@ -1018,7 +1020,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("greenpt", "glm-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("greenpt", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("greenpt", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("greenpt", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("greenpt", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("greenpt", "minimax-m2.5", "minimax", "2", "5", "low", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("greenpt", "kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("greenpt", "kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
@@ -1038,9 +1040,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("lyceum", "z-ai/glm-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("lyceum", "z-ai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("lyceum", "z-ai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("lyceum", "deepseek/deepseek-v3.2", "deepseek", "3.2", "", "medium", 0.2, 8192, tbAllTurns, false, 128_000, false, false),
-    ("lyceum", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("lyceum", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("lyceum", "deepseek/deepseek-v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbAllTurns, false, 128_000, false, false),
+    ("lyceum", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("lyceum", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("lyceum", "minimax/minimax-m3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("lyceum", "moonshotai/kimi-k2.5", "kimi", "2", "5", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("lyceum", "moonshotai/kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
@@ -1074,11 +1076,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencode", "minimax-m2.5", "minimax", "2", "5", "low", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("opencode", "minimax-m2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("nanogpt", "Qwen/Qwen3.6-35B-A3B", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("nanogpt", "TEE/deepseek-v3.2", "deepseek", "3.2", "", "medium", 0.2, 8192, tbAllTurns, false, 128_000, false, false),
+    ("nanogpt", "TEE/deepseek-v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbAllTurns, false, 128_000, false, false),
     ("nanogpt", "TEE/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("nanogpt", "deepseek-chat", "deepseek", "3", "", "medium", 0.2, 8192, tbAllTurns, false, 128_000, false, false),
-    ("nanogpt", "deepseek/deepseek-v3.2", "deepseek", "3.2", "", "medium", 0.2, 8192, tbAllTurns, false, 128_000, false, false),
-    ("nanogpt", "deepseek/deepseek-v4-flash", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("nanogpt", "deepseek/deepseek-v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbAllTurns, false, 128_000, false, false),
+    ("nanogpt", "deepseek/deepseek-v4-flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("nanogpt", "inclusionai/ling-3.0-flash", "ling", "3", "0-flash", "off", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nanogpt", "longcat-2.0", "longcat", "2", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "longcat-2.5-preview", "longcat", "2.5", "preview", "on", 0.2, 8192, tbNone, false, 1_048_576, false, false),
@@ -1168,16 +1170,16 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencodego", "mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("opencodego", "qwen3.8-max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("opencodego", "qwen3.8-flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("cheaperinference", "deepseek-v4-pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("cheaperinference", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("venice", "deepseek-v4-pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("nanogpt", "deepseek/deepseek-v4-flash-vision-exp", "deepseek", "4", "flash-vis", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("tensorx", "deepseek/deepseek-v4-pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("novita", "deepseek/deepseek-v4-pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, true, false),
-    ("deepinfra", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("openrouter", "deepseek/deepseek-v4-flash-vision-exp", "deepseek", "4", "flash-vis", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("together", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, true, false),
-    ("baseten", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("cheaperinference", "deepseek-v4-pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("cheaperinference", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("venice", "deepseek-v4-pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("nanogpt", "deepseek/deepseek-v4-flash-vision-exp", "deepseek", "4", "flash-vis", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("tensorx", "deepseek/deepseek-v4-pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("novita", "deepseek/deepseek-v4-pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, true, false),
+    ("deepinfra", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("openrouter", "deepseek/deepseek-v4-flash-vision-exp", "deepseek", "4", "flash-vis", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("together", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, true, false),
+    ("baseten", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("baseten", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("baseten", "moonshotai/Kimi-K3.1-Pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("nebius", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
@@ -1230,8 +1232,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b", "nemotron", "3.5", "lightning", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nvidia", "nvidia/nemotron-3.5-super-vl-120b-a12b", "nemotron", "3.5", "super-vl", "on", 0.2, 8192, tbNone, false, 1_048_576, false, true),
     ("nvidia", "z-ai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, true, 1_000_000, false, true),
-    ("platte", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("platte", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("platte", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("platte", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("platte", "z-ai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbCurrentTurn, false, 1_000_000, false, true),
     ("novita", "tencent/hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("openrouter", "google/gemini-3-flash-preview", "gemini", "3", "0-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -1256,12 +1258,12 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("openrouter", "qwen/qwen3.8-max-0902", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "qwen/qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
     ("fireworks", "accounts/fireworks/routers/kimi-k3-fast", "kimi", "3", "-fast", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("tensorx", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("greenpt", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("tensorx", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("greenpt", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("greenpt", "qwen3-235b-a22b-instruct-2507", "qwen", "3", "235b-a22b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("greenpt", "qwen3.5-397b-a17b", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("xai", "grok-4.20-multi-agent-0309", "grok", "4", "20-ma", "high", 0.2, 8192, tbNone, false, 2_000_000, false, true),
-    ("venice", "deepseek-v4-1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("venice", "deepseek-v4-1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("venice", "gemini-3-1-pro-preview", "gemini", "3", "1-pro", "high", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("venice", "gemini-3-5-flash", "gemini", "3", "5-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("venice", "gemini-3-5-flash-lite", "gemini", "3", "5-flash-lite", "low", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -1283,8 +1285,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("together", "Qwen/Qwen3-Next-80B-A3B-Instruct", "qwen", "3", "next-80b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("together", "Qwen/Qwen3.5-35B-A3B", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("together", "Qwen/Qwen3.5-397B-A17B", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("together", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
-    ("opencode", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("together", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("opencode", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("opencode", "gemini-3.5-flash", "gemini", "3", "5-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("opencode", "gemini-3.5-flash-lite", "gemini", "3", "5-flash-lite", "low", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("opencode", "gemini-3.6-flash", "gemini", "3", "6-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -1298,11 +1300,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencode", "qwen3.8-max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("opencode", "mistral-large-4", "mistral", "4", "large", "high", 0.2, 32768, tbNone, false, 524_288, false, true),
     # free tiers of the current line on the zen catalog
-    ("opencode", "deepseek-v4.1-flash-free", "deepseek", "4.1", "flash-free", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("opencode", "deepseek-v4.1-flash-free", "deepseek", "4.1", "flash-free", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("opencode", "nemotron-3.5-lightning-free", "nemotron", "3.5", "lightning-free", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("opencode", "nemotron-3.5-super-vl-free", "nemotron", "3.5", "super-vl-free", "on", 0.2, 8192, tbNone, false, 1_048_576, false, true),
     ("opencodego", "gpt-6-luna", "gpt", "", "6-luna", "medium", 0.2, 4096, tbNone, false, 1_050_000, false, true),
-    ("nanogpt", "TEE/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("nanogpt", "TEE/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("nanogpt", "TEE/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("nanogpt", "TEE/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbCurrentTurn, false, 1_000_000, false, true),
     ("nanogpt", "TEE/kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
@@ -1364,11 +1366,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "z-ai/glm-5.1", "glm", "5", "1", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
     ("nanogpt", "z-ai/glm-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("nanogpt", "z-ai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("tencent", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("tencent", "deepseek-v4-pro", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("tencent", "deepseek-v4-pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("tencent", "deepseek/deepseek-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("tencent", "deepseek/deepseek-v4-flash-vision-exp", "deepseek", "4", "flash-vis", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("tencent", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("tencent", "deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("tencent", "deepseek-v4-pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("tencent", "deepseek/deepseek-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("tencent", "deepseek/deepseek-v4-flash-vision-exp", "deepseek", "4", "flash-vis", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("tencent", "glm-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("tencent", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("tencent", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbCurrentTurn, false, 1_000_000, false, true),
@@ -1384,12 +1386,12 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("tencent", "minimax-m2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("tencent", "minimax-m3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("tencent", "minimax-m3.1-flash", "minimax", "3.1", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("opencodego", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("opencodego", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("opencodego", "hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("baseten", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("baseten", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("baseten", "zai-org/GLM-5.2-Fast", "glm", "5", "2-fast", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("baseten", "zai-org/GLM-5.3-Fast", "glm", "5", "3-fast", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("cheaperinference", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("cheaperinference", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("cheaperinference", "gemini-3-5-flash", "gemini", "3", "5-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("cheaperinference", "gemini-3.1-flash-lite", "gemini", "3", "1-flash-lite", "low", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("cheaperinference", "gemini-3.1-pro-preview", "gemini", "3", "1-pro", "high", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -1404,11 +1406,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("cheaperinference", "qwen3-5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nebius", "Qwen/Qwen3-235B-A22B-Instruct-2507", "qwen", "3", "235b-a22b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("nebius", "Qwen/Qwen3-30B-A3B-Instruct-2507", "qwen", "3", "30b-a3b-instruct", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("nebius", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "low", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("nebius", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("nebius", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("nebius", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("nebius", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("deepinfra", "Qwen/Qwen3.8-Flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("deepinfra", "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp", "deepseek", "4", "flash-vis", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("deepinfra", "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp", "deepseek", "4", "flash-vis", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("deepinfra", "google/gemini-3.1-flash-lite", "gemini", "3", "1-flash-lite", "low", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("deepinfra", "google/gemini-3.5-flash", "gemini", "3", "5-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("deepinfra", "google/gemini-3.7-flash", "gemini", "3", "7-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -1451,7 +1453,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # the client and the lab, so allowPrivate stays an explicit opt-in.
     ("vercel", "zai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("vercel", "zai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("vercel", "deepseek/deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbAllTurns, false, 1_048_576, false, false),
+    ("vercel", "deepseek/deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
     ("vercel", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("vercel", "moonshotai/kimi-k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
 
@@ -1476,9 +1478,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # a different host and key, so it is its own provider, not a qwen
     # alias.
     ("alibabatoken", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("alibabatoken", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("alibabatoken", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("alibabatoken-cn", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("alibabatoken-cn", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("alibabatoken-cn", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
 
     # engy: verified-inference gateway (api.engy.ai/v1) serving open
     # weights from a permissionless GPU fleet; responses carry a proof
@@ -1489,7 +1491,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # commitment, so allowPrivate stays opt-in.
     ("engy", "glm-5.3", "glm", "5", "3", "high", 0.2, 32768, tbAllTurns, false, 327_680, false, false),
     ("engy", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 32768, tbAllTurns, false, 327_680, false, false),
-    ("engy", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbAllTurns, false, 1_048_576, false, false),
+    ("engy", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
 
     # aihubmix: Chinese aggregator (aihubmix.com/v1, `sk-gateway-...`
     # keys). The draw is the *-free coding tier: one-time $1 top-up
@@ -1511,7 +1513,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # commitment, so allowPrivate stays an explicit opt-in.
     ("cortecs", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_048_576, false, false),
     ("cortecs", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_048_576, false, false),
-    ("cortecs", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbAllTurns, false, 1_048_576, false, false),
+    ("cortecs", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
 
     # jarvislabs: Jarvislabs' Token Factory (models.jarvislabs.net/v1),
     # the per-token API of their India GPU cloud. Open weights served on
@@ -1523,10 +1525,37 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # = "on"` opts in after you've probed it).
     ("jarvislabs", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 235_520, false, false),
     ("jarvislabs", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("jarvislabs", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("jarvislabs", "deepseek-v4.1-flash-1017-cyber", "deepseek", "4.1", "flash-1017-cyber", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("jarvislabs", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("jarvislabs", "deepseek-v4.1-flash-1017-cyber", "deepseek", "4.1", "flash-1017-cyber", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("jarvislabs", "nemotron-3.5-super-vl-120b-a12b-nvfp4", "nemotron", "3.5", "super-vl", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("jarvislabs", "qwen-3.8-27b-fp8", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+
+    # entrim (api.entrim.ai/v1): EU-owned serverless inference on GPUs in
+    # their own data center, OpenAI-compatible chat/completions, prepaid
+    # credits, no training on API data. `GET /v1/models` is the whole
+    # catalog and it is short: the GLM-5.3 pair, the DeepSeek V4.1 Flash
+    # snapshot, and Qwen3.8-27B (its embedding sibling has no family and
+    # stays experimental). Ids are namespaced catalog ids, so persisted
+    # config repairs back through the generic wire table. GLM-5.3 is
+    # still flagged beta on /v1/models. No live image probe yet, so every
+    # row starts vision-off (`[params] vision = "on"` opts in after you
+    # have probed it).
+    ("entrim", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+
+    # inceptron (api.inceptron.io/v1): another EU host (Sweden) on its
+    # own GPUs, same shape as entrim. The DeepSeek V4 Flash row lives in
+    # the deepseek block above; these are the rest of its catalog. Its
+    # /v1/models declares image input for the DeepSeek V4.1 snapshot and
+    # the Kimi pair, but no live image probe backs that here, so vision
+    # stays off until one does.
+    ("inceptron", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("inceptron", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("inceptron", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("inceptron", "moonshotai/Kimi-K2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
+    ("inceptron", "moonshotai/Kimi-K2.7-Code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
   ]
     ## (provider, model, family, version, variant, reasoning, temperature,
     ## maxTokens, thinkBack, contextWindow) tuples.
@@ -4637,7 +4666,9 @@ proc maxOutputTokensFor*(p: Profile): int =
   # hy4 caps a generation at 64k inside its 1M window; M4 at 524,288.
   if "hy4" in m: return 65_536
   if "minimax-m4" in m: return 524_288
-  if "deepseek" in m and "v4" in m: return 384_000
+  if ("deepseek" in m and ("v4" in m or "flash" in m)) or
+     (p.family == "deepseek" and p.version.startsWith("4")):
+    return 384_000
   if "gpt-6" in m: return 128_000
   if "gemini-3" in m or "gemini-4" in m: return 65_536
   # gemma-4 caps a generation at 32k inside its 262k window
@@ -4836,6 +4867,16 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
         if combo.variant in ["8-flash", "argon", "carbon"]:
           return @["low", "medium", "high"]
         return @["minimal", "low", "medium", "high"]
+      if fam == "deepseek":
+        # DeepSeek V4 / V4.1 expose four distinct tiers: off (thinking
+        # disabled / reasoning_effort none) plus low/high/max (see
+        # applyDeepseekReasoning). `medium` is only a server-side alias
+        # for `high`, so omitting it keeps `:reasoning` and the turn
+        # loop's length-demote ladder free of no-op rungs. V3 / V3.2
+        # rows keep off + low/medium/high.
+        if combo.version.startsWith("4"):
+          return @["off", "low", "high", "max"]
+        return @["off", "low", "medium", "high"]
       if fam == "grok":
         # grok-4.7/4.6: reasoning_effort low/medium/high (default)/xhigh;
         # cannot be disabled. grok-4.5: low/medium/high (default high),
