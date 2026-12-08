@@ -140,10 +140,10 @@ jobs:
 
       # The policy follows the ref: tags use `release-signing` (the live
       # SignPath Foundation certificate; SignPath requires manual approval, so
-      # this step waits up to 60 min for an approver). Every other ref uses
-      # `test-signing` to keep the signing pipeline exercised continuously,
-      # then discards the test-signed copy so distributed `main` builds stay
-      # cleanly unsigned instead of carrying an UntrustedRoot signature.
+      # this step waits up to 60 min for an approver). Every other ref (`main`,
+      # branches, manual dispatch) uses `test-signing` (SignPath's self-signed
+      # test certificate) so the pipeline is exercised on every push and `main`
+      # builds carry a verifiable test signature developers can opt into.
       # Signing happens before packaging so BUILD_INFO's sha256 and the zip
       # describe the bytes users actually download.
       #
@@ -204,22 +204,20 @@ jobs:
             if (-not $sig.TimeStamperCertificate) {
               throw 'release signature has no timestamp'
             }
-            Move-Item -Force $signed $exe
-            Write-Host "signature: $($sig.Status), signer: $($sig.SignerCertificate.Subject)"
-            $lines = @(
-              "signed via SignPath ($policy)"
-              "signature status: $($sig.Status)"
-              "signer: $($sig.SignerCertificate.Subject)"
-              "signer SHA-256: $($sig.SignerCertificate.GetCertHashString('SHA256'))"
-              "timestamped: $([bool]$sig.TimeStamperCertificate)"
-            )
-          } else {
-            Remove-Item -Force $signed
-            Write-Host "test signature verified ($($sig.Status), signer: $($sig.SignerCertificate.Subject)); keeping shipped binary unsigned"
-            $lines = @(
-              "unsigned (SignPath $policy verified in CI and discarded; only tagged releases carry the SignPath Foundation signature)"
-            )
           }
+          Move-Item -Force $signed $exe
+          Write-Host "signature: $($sig.Status), signer: $($sig.SignerCertificate.Subject)"
+          $lines = @("signed via SignPath ($policy)")
+          if (-not $release) {
+            $lines += 'test certificate: self-signed by SignPath, so Status is UntrustedRoot unless imported into CurrentUser\Root'
+          }
+          $lines += @(
+            "signature status: $($sig.Status)"
+            "signer: $($sig.SignerCertificate.Subject)"
+            "signer thumbprint (SHA-1): $($sig.SignerCertificate.Thumbprint)"
+            "signer SHA-256: $($sig.SignerCertificate.GetCertHashString('SHA256'))"
+            "timestamped: $([bool]$sig.TimeStamperCertificate)"
+          )
           [IO.File]::WriteAllText($report, ($lines -join "`n") + "`n")
 
       - name: Package (Windows) - single exe, no DLLs

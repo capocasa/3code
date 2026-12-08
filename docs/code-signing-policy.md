@@ -6,7 +6,7 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 
 Official Windows release binaries (`3code.exe` in `3code-windows-amd64.zip` on [GitHub Releases](https://github.com/capocasa/3code/releases)) are Authenticode-signed using the SignPath Foundation certificate.
 
-Non-tag CI builds (`main` and feature branches) submit `3code.exe` to SignPath's `test-signing` policy only to verify the signing pipeline end to end; the test-signed copy is discarded and distributed `main` builds remain unsigned.
+Non-tag CI builds (`main` and feature branches) are signed with SignPath's self-signed `test-signing` certificate so the signing pipeline stays continuously exercised and developers testing `main` builds can optionally verify/trust the test certificate locally. The SignPath Foundation production certificate is used exclusively for manually approved tagged releases.
 
 ## Build and approval process
 
