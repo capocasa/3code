@@ -98,10 +98,9 @@ try {
   if (-not $src) { Die "binary '$BinName' not found inside archive" }
 
   New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-  # Copy the full archive payload (exe + libssl/libcrypto DLLs + cacert.pem) so
-  # the DLLs Nim's std/net LoadLibrarys at runtime sit next to 3code.exe.
-  Copy-Item -Path (Join-Path $src.Directory.FullName "*") -Destination $InstallDir -Recurse -Force
+  # Single self-contained binary (OpenSSL and cacert.pem are baked in).
   $dest = Join-Path $InstallDir $BinName
+  Copy-Item -Path $src.FullName -Destination $dest -Force
   Info "installed $dest"
 } finally {
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue

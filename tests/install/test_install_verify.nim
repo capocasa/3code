@@ -133,11 +133,18 @@ proc hostAsset(): string =
     "3code-linux-amd64.tar.gz"
 
 proc fakeZipAsset(): string =
-  ## The Windows archive shape: a zip with 3code.exe at its root.
+  ## The Windows archive shape: a zip with 3code.exe plus archive siblings
+  ## (docs and decoy DLL/CA files) that must not land in the install dir.
   result = getTempDir() / ("3code_inst_asset_" & $getCurrentProcessId() &
                            ".zip")
   var entries = initOrderedTable[string, string]()
   entries["3code.exe"] = "MZ fake 3code binary\r\n"
+  entries["README.md"] = "readme\r\n"
+  entries["LICENSE"] = "mit\r\n"
+  entries["VERSION"] = "0.0.0\r\n"
+  entries["BUILD_INFO"] = "info\r\n"
+  entries["libssl-1_1-x64.dll"] = "stale-dll\r\n"
+  entries["cacert.pem"] = "stale-ca\r\n"
   writeFile(result, createZipArchive(entries))
 
 proc runInstallerPwsh(base, home: string; extraArgs = ""):
@@ -233,6 +240,12 @@ suite "installer checksum verification (PowerShell)":
       check code == 0
       check "checksum verified" in outp
       check fileExists(home / "bin" / "3code.exe")
+      check not fileExists(home / "bin" / "README.md")
+      check not fileExists(home / "bin" / "LICENSE")
+      check not fileExists(home / "bin" / "VERSION")
+      check not fileExists(home / "bin" / "BUILD_INFO")
+      check not fileExists(home / "bin" / "libssl-1_1-x64.dll")
+      check not fileExists(home / "bin" / "cacert.pem")
       # mismatched sums refuse
       removeDir(home / "bin")
       writeFile(root / "SHASUMS256.txt",
