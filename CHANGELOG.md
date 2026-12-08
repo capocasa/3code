@@ -2,6 +2,54 @@ Changelog
 
 Unreleased
 
+- **Windows builds sign through SignPath with GitHub origin verification,
+  and the PowerShell installers drop only `3code.exe`.** Release tags submit
+  `3code.exe` to SignPath Foundation (`release-signing` with manual
+  approval and RFC 3161 timestamping), while branch and `main` builds
+  exercise `test-signing` continuously through
+  `signpath/github-action-submit-signing-request@v3` so source and build
+  provenance stay verified. Both PowerShell installers now copy only the
+  self-contained `3code.exe` instead of archive siblings, and the release
+  workflow wait budget extends to 90 minutes for signing approval.
+  (`.github/workflows/windows.yml`, `.github/workflows/release.yml`,
+  `install/install.ps1`, `install/main.ps1`, `docs/code-signing-policy.md`,
+  `README.md`)
+
+- **Windows fenced children publish the wall proxy in their own registry,
+  and the default Windows policy allows `*`; terminal tab titles now lead
+  with `3code`.** Schannel/crypt32 clients (`curl.exe`, git over HTTPS,
+  PowerShell) ignore proxy environment variables when fetching CRL/OCSP
+  revocation lists and used to fail with `CRYPT_E_REVOCATION_OFFLINE`
+  behind the WFP loopback fence. Fenced Windows runs now log on with a
+  loaded profile (via `sandwall 0.5.23`) and write the loopback wall proxy
+  into the sandbox user's `HKCU\...\Internet Settings` before running the
+  command, with `allow *` in the built-in Windows policy so the wall proxy
+  is active by default. Terminal tab titles now show `3code` instead of `3`
+  (omitting a redundant trailing `3code` label when cwd is `3code`).
+  (`src/threecode/streamexec.nim`, `src/threecode/defaults.nim`,
+  `src/threecode/tabtitle.nim`, `threecode.nimble`, `nimble.lock`,
+  `docs/manual.md`)
+
+- **The Windows console stays in its native input mode, so Ctrl+digit
+  chords reach the prompt.** The prompt had been setting
+  `ENABLE_VIRTUAL_TERMINAL_INPUT` and then reading the console's key
+  records anyway; under that flag the console re-encodes every key into
+  a VT byte sequence first, and a chord with no legacy encoding has
+  nothing to encode into, so it was dropped before the in-process
+  translator could turn it into the kitty `CSI <codepoint>;<mods>u` form
+  the bindings are written for. That made the sandbox ask card's Ctrl-1
+  / Ctrl-2 / Ctrl-4 answers do nothing on Windows (`:a`/`:f`/`:d`
+  worked, and Ctrl-3 folded to a bare ESC that cancelled the prompt).
+  The console now keeps its record fidelity - the reader translates
+  records in-process with the flag cleared
+  (`minline.consoleRawInputMode`), and the readiness/ESC-tail probes
+  key off "stdin is a console" instead of "VT input mode is on".
+  (`src/threecode/minline.nim`,
+  `src/threecode/fatprompt/runtime.nim`,
+  `tests/core/test_windows_keys.nim`,
+  `tests/tty/test_sandbox_ask_prompt.nim`,
+  `tests/tty/test_selection.nim`)
+
 - **Goal mode retries an empty verifier reply like an empty assistant
   reply.** A check that came back with no verdict line and no prose used
   to paint a red `✗` quote row and leave the turn idle; it now shows the
