@@ -1338,7 +1338,7 @@ switched to a browser while a long turn grinds. It is on by default where
 supported; toggle it with `:notify on|off` or the `notify` setting. On
 Termux there is no notification service, so the setting does nothing.
 
-The terminal tab title also reports state: a `3` brand plus a spinner
+The terminal tab title also reports state: a `3code` brand plus a spinner
 glyph while a turn runs, then a checkmark (or an ✗ when you cancelled)
 when it ends. The project directory rides along for wide tabs. Toggle it
 with `:tab-title on|off` or the `tab-title` setting.
@@ -1780,11 +1780,14 @@ allow ~\AppData\Local\Temp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
+allow *
 ```
 
-Windows grants network capability when no host rules are present. The same
-all-drives floor (``ask *:\``) and ``~\.ssh`` rules apply; Windows OpenSSH
-keeps its keys in ``~\.ssh`` too.
+Windows rides the same wall proxy, and its kernel fence blocks every
+non-loopback connect for the sandbox user, so the trailing `allow *` is not
+decoration: without a host rule the proxy never runs and the fenced child
+has no network at all. The same all-drives floor (``ask *:\``) and
+``~\.ssh`` rules apply; Windows OpenSSH keeps its keys in ``~\.ssh`` too.
 
 When no policy file exists, the built-in default is materialized into a
 per-run temporary file for the Bash sandbox; nothing is written into the

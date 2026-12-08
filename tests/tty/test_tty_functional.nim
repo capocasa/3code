@@ -990,16 +990,16 @@ suite "terminal visual contract":
     block:
       let titles = tty.raw.findAll(re"\x1b\]0;[^\x07]*\x07")
       doAssert titles.len >= 3, "tab title never animated: " & $titles
-      doAssert titles[0] == "\x1b]0;3 run\x07",
+      doAssert titles[0] == "\x1b]0;3code run\x07",
         "idle tab title wrong: " & titles[0]
-      doAssert titles[^1] == "\x1b]0;3 ✓ run\x07",
+      doAssert titles[^1] == "\x1b]0;3code ✓ run\x07",
         "settled tab title wrong: " & titles[^1]
       var working = 0
       let framesTxt = tty.framesText()
       for t in titles:
-        if t.startsWith("\x1b]0;3 ") and t != titles[0] and t != titles[^1]:
+        if t.startsWith("\x1b]0;3code ") and t != titles[0] and t != titles[^1]:
           inc working
-          check t[6 ..< ^5] in framesTxt
+          check t[10 ..< ^5] in framesTxt
       doAssert working >= 1,
         "tab title: no working frame between idle and settle: " & $titles
 

@@ -1,12 +1,12 @@
-## Terminal tab title: the `3` brand plus a live activity glyph.
+## Terminal tab title: the `3code` brand plus a live activity glyph.
 ##
 ## A terminal re-renders its tab on every title change, so writing OSC 0
 ## escapes from the GUI tick animates the tab without touching what the
 ## program prints on the screen. The title is the brand, the glyph, and the
 ## project label (the cwd tail): the two leading cells are what stay visible
-## when a tab strip runs out of room, which is the whole point: the `3`
-## says "this tab is a 3code session" and the glyph says whether it is still
-## working. While a turn runs the glyph is the same braille/hourglass the
+## when a tab strip runs out of room, which is the whole point: the
+## `3code` says which session the tab is, and the glyph says whether it is
+## still working. While a turn runs the glyph is the same braille/hourglass the
 ## footer spinner shows; when the turn ends it settles to ✓ (or ✗ when the
 ## user cancelled).
 ##
@@ -28,7 +28,7 @@ when defined(posix):
 else:
   proc c_isatty(fd: cint): cint {.header: "<io.h>", importc: "_isatty".}
 
-const Brand = "3"
+const Brand = "3code"
   ## What the tab calls a 3code session, whatever it is doing.
 
 var projectLabel: string
@@ -43,9 +43,10 @@ proc isATty(): bool =
     c_isatty(1.cint) != 0
 
 proc tabTitle(glyph, label: string): string =
-  ## Brand, glyph, label. The label is decoration for wide tabs; the two
-  ## leading cells carry the meaning.
-  if label == "":
+  ## Brand, glyph, label. The label is decoration for wide tabs; the
+  ## brand and glyph carry the meaning. A label repeating the brand (a
+  ## session in the checkout) would read "3code ✓ 3code" and is dropped.
+  if label == "" or label == Brand:
     Brand & " " & glyph
   else:
     Brand & " " & glyph & " " & label
@@ -53,7 +54,7 @@ proc tabTitle(glyph, label: string): string =
 proc idleTabTitle(label: string): string =
   ## The tab title while nothing is running and nothing has finished:
   ## just the brand, so no outcome mark is claimed that never happened.
-  if label == "": Brand else: Brand & " " & label
+  if label == "" or label == Brand: Brand else: Brand & " " & label
 
 proc writeTabTitle(title: string) =
   if not tabTitleEnabled or not isATty(): return
