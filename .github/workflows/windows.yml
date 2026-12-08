@@ -139,12 +139,14 @@ jobs:
             echo "BUILD_FLAGS empty" >&2; exit 1; }
           OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") nimble build -y -d:staticSsl -d:embeddedCaCertPath=$(cygpath -m "$PWD/cacert.pem") ${{ env.BUILD_FLAGS }}
 
-      # SignPath test signing for every non-tag build (main and manual
-      # dispatch). The `test-signing` policy uses a test certificate whose
-      # root Windows does not have, so this proves the signing pipeline end
-      # to end without shipping a signature users can be expected to trust;
-      # "unknown publisher" prompts remain. Tag builds skip this until the
-      # release policy and its certificate are wired up.
+      # SignPath test signing, manual dispatch only. The `test-signing`
+      # policy's certificate is self-signed by SignPath and trusted nowhere,
+      # so signing a distributed build with it only turns "unknown publisher"
+      # into an invalid signature; it is here to exercise the pipeline (upload,
+      # artifact config, policy, download, Authenticode, timestamp) against the
+      # exact same 3code.exe a main build produces. Distributed builds (main,
+      # tags) stay unsigned until the release certificate is wired up with a
+      # `release-signing` policy.
       #
       # Signing happens before packaging so BUILD_INFO's sha256 and the zip
       # describe the bytes users actually download.
@@ -154,7 +156,7 @@ jobs:
       # Without it the step leaves the exe unsigned, so forks and local
       # runs work.
       - name: Sign 3code.exe (SignPath, test certificate)
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -218,7 +220,7 @@ jobs:
             if [ -f 3code-signing.txt ]; then
               cat 3code-signing.txt
             else
-              echo "signing: none (tag build)"
+              echo "signing: none (release certificate not wired up yet)"
             fi
           } > 3code-windows-amd64/BUILD_INFO
           cat > /tmp/mkzip.py <<'PY'
