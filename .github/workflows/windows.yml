@@ -185,7 +185,14 @@ jobs:
           retention-days: 1
 
       - name: Sign 3code.exe (SignPath)
+        id: signpath
         if: steps.signpath-prep.outputs.enabled == 'true'
+        # The action authenticates through the SignPath GitHub App, installed
+        # by the repository owner. When that installation is missing or
+        # suspended the connector answers 400 before the request is ever
+        # created, which must not fail branch builds: they ship an unsigned
+        # exe and say so in BUILD_INFO. Tags still fail hard.
+        continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/') }}
         timeout-minutes: 75
         uses: signpath/github-action-submit-signing-request@v3
         with:
@@ -199,7 +206,7 @@ jobs:
           output-artifact-directory: ${{ runner.temp }}/signpath-signed
 
       - name: Verify SignPath signature
-        if: steps.signpath-prep.outputs.enabled == 'true'
+        if: steps.signpath-prep.outputs.enabled == 'true' && steps.signpath.outcome == 'success'
         shell: pwsh
         env:
           SIGNPATH_POLICY: ${{ steps.signpath-prep.outputs.policy }}
@@ -246,6 +253,17 @@ jobs:
             "timestamped: $([bool]$sig.TimeStamperCertificate)"
           )
           [IO.File]::WriteAllText($report, ($lines -join "`n") + "`n")
+
+      - name: Record unsigned fallback
+        if: steps.signpath-prep.outputs.enabled == 'true' && steps.signpath.outcome == 'failure'
+        # The signing request failed before SignPath accepted it (no GitHub
+        # App token), so 3code.exe is still the unsigned build. Name that in
+        # BUILD_INFO instead of claiming a signature, and surface it as an
+        # annotation: a silent unsigned main build would hide a broken
+        # release path.
+        run: |
+          printf 'unsigned: SignPath request failed, see the Sign step log\n' > 3code-signing.txt
+          echo "::warning title=SignPath::signing request failed; packaging an unsigned 3code.exe"
 
       - name: Package (Windows) - single exe, no DLLs
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
