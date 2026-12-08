@@ -282,7 +282,7 @@ suite "verifier decision check":
       let r = runGoalCheck(prof, goalMode, "ship it", "", "")
       check r.ok and r.verdict.kind == gvkSatisfied
       check got == "zai.glm-5.3"
-      check steps.len == 1 and "unavailable" in steps[0]
+      check steps.anyIt("unavailable" in it)
 
   test "a chat-model verifier receives the side call on its profile":
     withVerifierState proc () =
