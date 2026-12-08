@@ -144,51 +144,78 @@ jobs:
       # branches, manual dispatch) uses `test-signing` (SignPath's self-signed
       # test certificate) so the pipeline is exercised on every push and `main`
       # builds carry a verifiable test signature developers can opt into.
+      # Uses GitHub's artifact upload + SignPath's official GitHub Action so
+      # SignPath fetches the artifact via GitHub's Trusted Build System and
+      # verifies source code and build origin.
       # Signing happens before packaging so BUILD_INFO's sha256 and the zip
       # describe the bytes users actually download.
-      #
-      # The token is the repository secret SIGNPATH_API_TOKEN, an API token for
-      # a SignPath CI user with submitter rights on both policies. Missing on a
-      # tag build fails the release; missing on non-tags leaves it unsigned.
-      - name: Sign 3code.exe (SignPath)
-        timeout-minutes: 75
-        shell: pwsh
+      - name: Prepare SignPath signing
+        id: signpath-prep
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-          SIGNPATH_ORGANIZATION_ID: 44ac97e2-39c7-4ce1-b5ff-3249b37bff78
-          SIGNPATH_PROJECT_SLUG: 3code
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            policy="release-signing"
+            release="true"
+          else
+            policy="test-signing"
+            release="false"
+          fi
+          echo "policy=$policy" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          if [ -z "${SIGNPATH_API_TOKEN:-}" ]; then
+            if [ "$release" = "true" ]; then
+              echo "ERROR: SIGNPATH_API_TOKEN is required for release tag signing" >&2
+              exit 1
+            fi
+            printf 'unsigned: SIGNPATH_API_TOKEN not set\n' > 3code-signing.txt
+            echo "no SIGNPATH_API_TOKEN; leaving 3code.exe unsigned"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload unsigned 3code.exe for SignPath
+        id: upload-unsigned
+        if: steps.signpath-prep.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-3code-${{ github.run_id }}-${{ github.run_attempt }}
+          path: 3code.exe
+          retention-days: 1
+
+      - name: Sign 3code.exe (SignPath)
+        if: steps.signpath-prep.outputs.enabled == 'true'
+        timeout-minutes: 75
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 44ac97e2-39c7-4ce1-b5ff-3249b37bff78
+          project-slug: 3code
+          signing-policy-slug: ${{ steps.signpath-prep.outputs.policy }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signpath-signed
+
+      - name: Verify SignPath signature
+        if: steps.signpath-prep.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          SIGNPATH_POLICY: ${{ steps.signpath-prep.outputs.policy }}
+          SIGNPATH_RELEASE: ${{ steps.signpath-prep.outputs.release }}
+          SIGNED_DIR: ${{ runner.temp }}/signpath-signed
         run: |
           $ErrorActionPreference = 'Stop'
-          $release = $env:GITHUB_REF -like 'refs/tags/*'
-          $policy = if ($release) { 'release-signing' } else { 'test-signing' }
+          $release = $env:SIGNPATH_RELEASE -eq 'true'
+          $policy = $env:SIGNPATH_POLICY
           $exe = Join-Path $PWD '3code.exe'
           $report = Join-Path $PWD '3code-signing.txt'
-          if (-not $env:SIGNPATH_API_TOKEN) {
-            if ($release) {
-              throw 'SIGNPATH_API_TOKEN is required for release tag signing'
-            }
-            [IO.File]::WriteAllText($report, "unsigned: SIGNPATH_API_TOKEN not set`n")
-            Write-Host 'no SIGNPATH_API_TOKEN; leaving 3code.exe unsigned'
-            exit 0
+          $signedItem = Get-ChildItem -Path $env:SIGNED_DIR -Filter '3code.exe' -Recurse | Select-Object -First 1
+          if (-not $signedItem) {
+            throw "signed 3code.exe not found under $env:SIGNED_DIR"
           }
-          Install-Module -Name SignPath -RequiredVersion 4.4.6 `
-            -Repository PSGallery -Scope CurrentUser -Force
-          Import-Module SignPath -RequiredVersion 4.4.6
-          $signed = Join-Path $PWD '3code-signed.exe'
-          $shortSha = if ($env:GITHUB_SHA) {
-            $env:GITHUB_SHA.Substring(0, [Math]::Min(7, $env:GITHUB_SHA.Length))
-          } else { 'unknown' }
-          $desc = "3code $env:GITHUB_REF_NAME ($shortSha)"
-          Write-Host "submitting 3code.exe for signing (policy: $policy, $desc)"
-          Submit-SigningRequest `
-            -InputArtifactPath $exe `
-            -OutputArtifactPath $signed `
-            -OrganizationId $env:SIGNPATH_ORGANIZATION_ID `
-            -ProjectSlug $env:SIGNPATH_PROJECT_SLUG `
-            -SigningPolicySlug $policy `
-            -Description $desc `
-            -ApiToken $env:SIGNPATH_API_TOKEN `
-            -WaitForCompletion -WaitForCompletionTimeoutInSeconds 3600 -Force
+          $signed = $signedItem.FullName
           # HashMismatch or NotSigned means the download was corrupted, and a
           # release signature must additionally chain to a public root and
           # carry a timestamp. The test certificate chains to a root Windows
