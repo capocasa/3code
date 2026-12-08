@@ -1993,10 +1993,12 @@ unmatched hosts denied. With only `deny` host rules, unmatched hosts remain
 allowed. This is the small detail that decides whether you have made an
 allowlist or a blocklist.
 
-On Linux and macOS, fenced commands reach the network through a local CONNECT
-and SOCKS5 allowlist proxy. Linux puts the command in a network namespace;
-macOS confines it to loopback with Seatbelt. 3code sets the standard proxy
-variables for the child process, and routes the proxy-unaware clients
+On Linux, macOS and Windows, fenced commands reach the network through a
+local CONNECT and SOCKS5 allowlist proxy. Linux puts the command in a
+network namespace, macOS confines it to loopback with Seatbelt, and the
+Windows kernel fence blocks every non-loopback connect by the sandbox user.
+3code sets the standard proxy variables for the child process, and routes
+the proxy-unaware clients
 itself: git gets an SSH proxy command, and ``ssh`` is shadowed by a wrapper
 that tunnels through the wall proxy (``rsync`` and anything scripting
 ``ssh`` spawn it from PATH and ride along). Local hostnames such as
@@ -2044,6 +2046,14 @@ Without that setup, 3code warns and runs the command without a network fence.
 That is safer than pretending the fence exists. Set `sandbox_wall_warn = off`
 in `[settings]` if you no longer need the warning. `3code unsetup` removes the
 firewall filters; it is safe to run repeatedly.
+
+Windows tools that do not read the proxy variables work too: 3code writes
+the wall proxy into the sandbox user's own Windows proxy settings before
+each command, so schannel-based clients (``curl.exe``, git over https,
+PowerShell) reach HTTPS hosts and can fetch the certificate revocation
+lists crypt32 insists on. Without that the fetch would die on the loopback
+fence and every https connection would fail with
+``CRYPT_E_REVOCATION_OFFLINE``.
 
 ### Editing the policy
 
