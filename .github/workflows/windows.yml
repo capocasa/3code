@@ -139,15 +139,17 @@ jobs:
           OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") nimble build -y -d:staticSsl -d:embeddedCaCertPath=$(cygpath -m "$PWD/cacert.pem") ${{ env.BUILD_FLAGS }}
 
       # The policy follows the ref: tags use `release-signing` (the live
-      # certificate; SignPath requires manual approval for it, so this step
-      # waits for an approver), every other ref uses `test-signing` (self-signed,
-      # trusted nowhere, but it keeps the pipeline exercised on every push).
+      # SignPath Foundation certificate; SignPath requires manual approval, so
+      # this step waits up to 60 min for an approver). Every other ref uses
+      # `test-signing` to keep the signing pipeline exercised continuously,
+      # then discards the test-signed copy so distributed `main` builds stay
+      # cleanly unsigned instead of carrying an UntrustedRoot signature.
       # Signing happens before packaging so BUILD_INFO's sha256 and the zip
       # describe the bytes users actually download.
       #
       # The token is the repository secret SIGNPATH_API_TOKEN, an API token for
-      # a SignPath CI user with submitter rights on both policies. Without it
-      # the exe stays unsigned instead of failing the build.
+      # a SignPath CI user with submitter rights on both policies. Missing on a
+      # tag build fails the release; missing on non-tags leaves it unsigned.
       - name: Sign 3code.exe (SignPath)
         timeout-minutes: 75
         shell: pwsh
@@ -162,6 +164,9 @@ jobs:
           $exe = Join-Path $PWD '3code.exe'
           $report = Join-Path $PWD '3code-signing.txt'
           if (-not $env:SIGNPATH_API_TOKEN) {
+            if ($release) {
+              throw 'SIGNPATH_API_TOKEN is required for release tag signing'
+            }
             [IO.File]::WriteAllText($report, "unsigned: SIGNPATH_API_TOKEN not set`n")
             Write-Host 'no SIGNPATH_API_TOKEN; leaving 3code.exe unsigned'
             exit 0
@@ -170,21 +175,25 @@ jobs:
             -Repository PSGallery -Scope CurrentUser -Force
           Import-Module SignPath -RequiredVersion 4.4.6
           $signed = Join-Path $PWD '3code-signed.exe'
-          Write-Host "submitting 3code.exe for signing (policy: $policy)"
+          $shortSha = if ($env:GITHUB_SHA) {
+            $env:GITHUB_SHA.Substring(0, [Math]::Min(7, $env:GITHUB_SHA.Length))
+          } else { 'unknown' }
+          $desc = "3code $env:GITHUB_REF_NAME ($shortSha)"
+          Write-Host "submitting 3code.exe for signing (policy: $policy, $desc)"
           Submit-SigningRequest `
             -InputArtifactPath $exe `
             -OutputArtifactPath $signed `
             -OrganizationId $env:SIGNPATH_ORGANIZATION_ID `
             -ProjectSlug $env:SIGNPATH_PROJECT_SLUG `
             -SigningPolicySlug $policy `
+            -Description $desc `
             -ApiToken $env:SIGNPATH_API_TOKEN `
             -WaitForCompletion -WaitForCompletionTimeoutInSeconds 3600 -Force
-          Move-Item -Force $signed $exe
           # HashMismatch or NotSigned means the download was corrupted, and a
           # release signature must additionally chain to a public root and
           # carry a timestamp. The test certificate chains to a root Windows
           # does not have, so for it only presence and integrity are asserted.
-          $sig = Get-AuthenticodeSignature $exe
+          $sig = Get-AuthenticodeSignature $signed
           if ($sig.Status -in 'NotSigned', 'HashMismatch') {
             throw "3code.exe came back from SignPath unsigned or corrupt ($($sig.Status))"
           }
@@ -195,18 +204,22 @@ jobs:
             if (-not $sig.TimeStamperCertificate) {
               throw 'release signature has no timestamp'
             }
+            Move-Item -Force $signed $exe
+            Write-Host "signature: $($sig.Status), signer: $($sig.SignerCertificate.Subject)"
+            $lines = @(
+              "signed via SignPath ($policy)"
+              "signature status: $($sig.Status)"
+              "signer: $($sig.SignerCertificate.Subject)"
+              "signer SHA-256: $($sig.SignerCertificate.GetCertHashString('SHA256'))"
+              "timestamped: $([bool]$sig.TimeStamperCertificate)"
+            )
+          } else {
+            Remove-Item -Force $signed
+            Write-Host "test signature verified ($($sig.Status), signer: $($sig.SignerCertificate.Subject)); keeping shipped binary unsigned"
+            $lines = @(
+              "unsigned (SignPath $policy verified in CI and discarded; only tagged releases carry the SignPath Foundation signature)"
+            )
           }
-          Write-Host "signature: $($sig.Status), signer: $($sig.SignerCertificate.Subject)"
-          $lines = @("signed via SignPath ($policy)")
-          if (-not $release) {
-            $lines += 'test certificate: its root is trusted nowhere, so Status is UntrustedRoot by design'
-          }
-          $lines += @(
-            "signature status: $($sig.Status)"
-            "signer: $($sig.SignerCertificate.Subject)"
-            "signer SHA-256: $($sig.SignerCertificate.GetCertHashString('SHA256'))"
-            "timestamped: $([bool]$sig.TimeStamperCertificate)"
-          )
           [IO.File]::WriteAllText($report, ($lines -join "`n") + "`n")
 
       - name: Package (Windows) - single exe, no DLLs

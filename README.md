@@ -186,6 +186,10 @@ irm https://3code.capocasa.dev/main/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
+## Code signing
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org). See the [code signing policy](docs/code-signing-policy.md).
+
 ## License
 
 MIT
