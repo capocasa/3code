@@ -17,10 +17,9 @@ concurrency:
 
 jobs:
   build:
-    # Binary build + packaging on main, tags, and manual dispatch only
-    # (branch pushes run only the parallel test jobs below, saving a runner
-    # slot on every branch push).
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # Builds on every push so signing runs continuously (test certificate on
+    # branches and main, release certificate on tags). Packaging and upload
+    # stay limited to main and tags, so branch pushes sign but ship nothing.
     # Pinned label (windows-latest rolls to new Server releases); the
     # image still receives tool updates under the label, recorded in the
     # artifact's BUILD_INFO.
@@ -139,6 +138,115 @@ jobs:
             echo "BUILD_FLAGS empty" >&2; exit 1; }
           OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") nimble build -y -d:staticSsl -d:embeddedCaCertPath=$(cygpath -m "$PWD/cacert.pem") ${{ env.BUILD_FLAGS }}
 
+      # The policy follows the ref: tags use `release-signing` (the live
+      # SignPath Foundation certificate; SignPath requires manual approval, so
+      # this step waits up to 60 min for an approver). Every other ref (`main`,
+      # branches, manual dispatch) uses `test-signing` (SignPath's self-signed
+      # test certificate) so the pipeline is exercised on every push and `main`
+      # builds carry a verifiable test signature developers can opt into.
+      # Uses GitHub's artifact upload + SignPath's official GitHub Action so
+      # SignPath fetches the artifact via GitHub's Trusted Build System and
+      # verifies source code and build origin.
+      # Signing happens before packaging so BUILD_INFO's sha256 and the zip
+      # describe the bytes users actually download.
+      - name: Prepare SignPath signing
+        id: signpath-prep
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            policy="release-signing"
+            release="true"
+          else
+            policy="test-signing"
+            release="false"
+          fi
+          echo "policy=$policy" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          if [ -z "${SIGNPATH_API_TOKEN:-}" ]; then
+            if [ "$release" = "true" ]; then
+              echo "ERROR: SIGNPATH_API_TOKEN is required for release tag signing" >&2
+              exit 1
+            fi
+            printf 'unsigned: SIGNPATH_API_TOKEN not set\n' > 3code-signing.txt
+            echo "no SIGNPATH_API_TOKEN; leaving 3code.exe unsigned"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload unsigned 3code.exe for SignPath
+        id: upload-unsigned
+        if: steps.signpath-prep.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-3code-${{ github.run_id }}-${{ github.run_attempt }}
+          path: 3code.exe
+          retention-days: 1
+
+      - name: Sign 3code.exe (SignPath)
+        if: steps.signpath-prep.outputs.enabled == 'true'
+        timeout-minutes: 75
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 44ac97e2-39c7-4ce1-b5ff-3249b37bff78
+          project-slug: 3code
+          signing-policy-slug: ${{ steps.signpath-prep.outputs.policy }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/signpath-signed
+
+      - name: Verify SignPath signature
+        if: steps.signpath-prep.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          SIGNPATH_POLICY: ${{ steps.signpath-prep.outputs.policy }}
+          SIGNPATH_RELEASE: ${{ steps.signpath-prep.outputs.release }}
+          SIGNED_DIR: ${{ runner.temp }}/signpath-signed
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = $env:SIGNPATH_RELEASE -eq 'true'
+          $policy = $env:SIGNPATH_POLICY
+          $exe = Join-Path $PWD '3code.exe'
+          $report = Join-Path $PWD '3code-signing.txt'
+          $signedItem = Get-ChildItem -Path $env:SIGNED_DIR -Filter '3code.exe' -Recurse | Select-Object -First 1
+          if (-not $signedItem) {
+            throw "signed 3code.exe not found under $env:SIGNED_DIR"
+          }
+          $signed = $signedItem.FullName
+          # HashMismatch or NotSigned means the download was corrupted, and a
+          # release signature must additionally chain to a public root and
+          # carry a timestamp. The test certificate chains to a root Windows
+          # does not have, so for it only presence and integrity are asserted.
+          $sig = Get-AuthenticodeSignature $signed
+          if ($sig.Status -in 'NotSigned', 'HashMismatch') {
+            throw "3code.exe came back from SignPath unsigned or corrupt ($($sig.Status))"
+          }
+          if ($release) {
+            if ($sig.Status -ne 'Valid') {
+              throw "release signature is not valid ($($sig.Status))"
+            }
+            if (-not $sig.TimeStamperCertificate) {
+              throw 'release signature has no timestamp'
+            }
+          }
+          Move-Item -Force $signed $exe
+          Write-Host "signature: $($sig.Status), signer: $($sig.SignerCertificate.Subject)"
+          $lines = @("signed via SignPath ($policy)")
+          if (-not $release) {
+            $lines += 'test certificate: self-signed by SignPath, so Status is UntrustedRoot unless imported into CurrentUser\Root'
+          }
+          $lines += @(
+            "signature status: $($sig.Status)"
+            "signer: $($sig.SignerCertificate.Subject)"
+            "signer thumbprint (SHA-1): $($sig.SignerCertificate.Thumbprint)"
+            "signer SHA-256: $($sig.SignerCertificate.GetCertHashString('SHA256'))"
+            "timestamped: $([bool]$sig.TimeStamperCertificate)"
+          )
+          [IO.File]::WriteAllText($report, ($lines -join "`n") + "`n")
+
       - name: Package (Windows) - single exe, no DLLs
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         run: |
@@ -153,6 +261,11 @@ jobs:
             echo "openssl $(cat openssl-static/version) source-built (mingw64)"
             sha256sum 3code.exe | cut -d' ' -f1
             echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
+            if [ -f 3code-signing.txt ]; then
+              cat 3code-signing.txt
+            else
+              echo "signing: none (SIGNPATH_API_TOKEN not set)"
+            fi
           } > 3code-windows-amd64/BUILD_INFO
           cat > /tmp/mkzip.py <<'PY'
           import os, sys, zipfile
