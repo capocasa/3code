@@ -77,6 +77,34 @@ suite "streamexec: basic streaming":
     check rawOut == "3code_no_such_cmd_xyz: command not found\n"
     check "cmd.sh" notin rawOut
 
+  test "other shell diagnostics lose the wrapper lead-in too":
+    # Only the not-found message has a shell hook; a failed `cd` keeps
+    # bash's own wording, but the `<wrapper>: line N: ` lead-in with the
+    # temp path is dropped (streamed lines included).
+    var lines: seq[string]
+    let act = Action(kind: akBash, body: "cd /3code_no_such_dir_xyz")
+    let (rawOut, code, _) = runStreamingBash(act, nil,
+      proc(line: string) = lines.add(line))
+    check code != 0
+    check rawOut.startsWith("cd: /3code_no_such_dir_xyz: ")
+    check "3code_bash_" notin rawOut
+    check lines == @[rawOut.strip()]
+
+  test "wrapper lead-in strip keeps other text intact":
+    let win = "C:/Users/a/AppData/Local/Temp/3code_bash_1_2/cmd.sh"
+    check stripShellDiagPrefix(win & ": line 4: nim: command not found",
+                               win) == "nim: command not found"
+    check stripShellDiagPrefix(win & ": line 12: cd: /x: No such file",
+                               win) == "cd: /x: No such file"
+    # Only the wrapper's own lead-in goes: a path mentioned mid-line, a
+    # different script, and a garbled lead-in stay untouched.
+    check stripShellDiagPrefix("see " & win & ": line 4: boom",
+                               win) == "see " & win & ": line 4: boom"
+    check stripShellDiagPrefix("/tmp/other.sh: line 4: boom",
+                               win) == "/tmp/other.sh: line 4: boom"
+    check stripShellDiagPrefix(win & ": line x: boom", win) ==
+      win & ": line x: boom"
+
   test "cancelActiveTool stops streamed bash process tree promptly":
     let started = epochTime()
     var lines: seq[string]

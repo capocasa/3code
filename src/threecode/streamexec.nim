@@ -254,6 +254,28 @@ const SandboxDenyHint* = "sandbox deny: the sandbox policy blocked this " &
   ## after an edit and may live outside the cwd, so naming it sends the
   ## model hunting for a file that is not there.
 
+var shellDiagPrefix {.threadvar.}: string
+  ## Wrapper-script path as the shell knows it; set for the duration of one
+  ## bash command, see `stripShellDiagPrefix`.
+
+proc stripShellDiagPrefix*(line, prefix: string): string =
+  ## Drop the shell's own lead-in on diagnostics about the wrapper script:
+  ## `<wrapper>: line N: `. Bash prefixes them with that script's temp path
+  ## (`C:/Users/x/AppData/Local/Temp/3code_bash_123/cmd.sh: line 4: cd: /x:
+  ## No such file or directory`), which reads like a project file and buries
+  ## the message. `command_not_found_handle` covers only the not-found
+  ## message, so the rest is stripped here; the message text and the exit
+  ## status stay exactly as the shell reported them.
+  if prefix.len == 0 or not line.startsWith(prefix & ": line "):
+    return line
+  var i = prefix.len + ": line ".len
+  let firstDigit = i
+  while i < line.len and line[i] in {'0'..'9'}: inc i
+  if i == firstDigit or i + 2 > line.len or line[i] != ':' or
+      line[i + 1] != ' ':
+    return line
+  line[i + 2 .. ^1]
+
 type
   LineAcc = object
     ## One physical output line under terminal semantics: `phys` is the
@@ -312,10 +334,11 @@ proc emitCompleteLine(rawOut: var string; acc: var LineAcc;
                       onLine: proc(line: string);
                       partialShown: var bool; partialText: var string;
                       suppress: var bool) =
-  rawOut.add acc.phys & "\n"
+  let text = stripShellDiagPrefix(acc.phys, shellDiagPrefix)
+  rawOut.add text & "\n"
   if onLine != nil and not suppress and
       not (partialShown and partialText == acc.phys):
-    onLine(acc.phys)
+    onLine(text)
   acc = LineAcc()
   partialShown = false
   partialText.setLen(0)
@@ -435,7 +458,7 @@ proc emitPartialLine(acc: LineAcc; onLine: proc(line: string);
                      suppress: var bool) =
   if onLine != nil and not suppress and acc.phys.len > 0 and
       (not partialShown or partialText != acc.phys):
-    onLine(acc.phys)
+    onLine(stripShellDiagPrefix(acc.phys, shellDiagPrefix))
     partialShown = true
     partialText = acc.phys
 
@@ -1055,18 +1078,17 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
   when defined(macosx):
     var macCapturing = false
 
-  # The wrapper is a temp file, so bash prefixes its own diagnostics with
-  # that file's full path (`C:/Users/.../Temp/3code_bash_123/cmd.sh: line
-  # 4: nim: command not found`), which reads like a project file and buries
-  # the message that matters. The hook replaces the shell's not-found
-  # message with the bare one and keeps bash's 127 status.
-  let script = """command_not_found_handle() { echo "$1: command not found" >&2; return 127; }
-export PAGER=cat GIT_PAGER=cat PSQL_PAGER=cat MYSQL_PAGER=cat
+  let script = """export PAGER=cat GIT_PAGER=cat PSQL_PAGER=cat MYSQL_PAGER=cat
 export LESS= TERM=dumb CI=1 NO_COLOR=1 GIT_TERMINAL_PROMPT=0
 export DEBIAN_FRONTEND=noninteractive
 """ & cmd & "\n"
   writeFile(scriptPath, script)
   writeFile(stdinPath, act.stdin)
+  # Exact string the shell is handed for the wrapper: it echoes it back as the
+  # lead-in of its own diagnostics (see stripShellDiagPrefix).
+  shellDiagPrefix = when defined(windows): toPosixPath(scriptPath)
+                     else: scriptPath
+  defer: shellDiagPrefix.setLen(0)
 
   let cap = bashTimeoutSecs(act.timeoutSecs)
   var p =
