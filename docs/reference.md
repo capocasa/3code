@@ -100,7 +100,8 @@ policy and its ask answers, or the turn's own conduct (`:streaming`,
 | `:private on/off` | toggle private mode for this session (bar recolors) |
 | `:private allow X [M]` | trust provider X, optionally one model, with private data |
 | `:prompt` | show the active system prompt (compiled-in, or the [file override](manual.html#system-prompt-override) if one matched) |
-| `:show [N]` | print tool call N's full output into scrollback (default: the latest; a negative N counts back from it, so -1 is the call before the latest, -2 the one before that) |
+| `:show [N]` | print tool call N's full output into scrollback (default: the latest; a negative N counts back from it, so -1 is the call before the latest, -2 the one before that); while N still runs, follow its output live until `:unshow` |
+| `:s [N]` | same as `:show` |
 | `:cmd [N]` | show the full command of bash tool call N (default: last), the multiline text the banner previews |
 | `:cmd N edit` | open that command in $VISUAL/$EDITOR (`vi`/`notepad` fallback) |
 | `:log` | list all tool calls this session |
@@ -154,6 +155,7 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts |
 | Ctrl+9 | send the current state as a request, like Enter on an empty prompt; the `retry` shortcut, distinct on kitty-protocol terminals and the Windows console (legacy terminals type the digit) |
 | Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height; the `expand-shell` shortcut (Ctrl+5 is bound to it too; kitty-protocol terminals and the Windows console, inert when nothing streams) |
+| Ctrl+6 | `:show` as a key: the latest tool call's full output inline; the `show-last` shortcut (kitty-protocol terminals and the Windows console) |
 | Ctrl+1 | answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals and the Windows console; inert elsewhere) - the decision is posted to the gate, nothing is typed or echoed |
 | Ctrl+2 | answer it with the directory grant (`:f`) (same reachability) |
 | Ctrl+4 | answer it with `:deny` (same reachability) |

@@ -12,7 +12,7 @@ suite "streaming view scroll area":
 
     let rows = v.viewportRows()
     check rows[0] == "$ cmd"
-    check "2 lines omitted · :show or Ctrl-8 to expand" in rows[1]
+    check "2 lines omitted · :show or Ctrl-6 to expand" in rows[1]
     check rows[2].strip == "three"
     check rows[3].strip == "four"
     check "one" notin rows.join("\n")
@@ -24,7 +24,7 @@ suite "streaming view scroll area":
 
     let rows = v.viewportRows()
     check rows[0] == "$ cmd"
-    check "2 lines omitted · :show or Ctrl-8 to expand" in rows[1]
+    check "2 lines omitted · :show or Ctrl-6 to expand" in rows[1]
     for i in 3 .. 9:
       check rows[i - 1].strip == "line " & $i
     check "line 1" notin rows.join("\n")
@@ -53,7 +53,7 @@ suite "streaming view scroll area":
       v.addLine("build line " & $i)
     let rows = v.viewportRows()
     check rows[0] == "$ make -j8"
-    check rows[1] == "  ... 5 lines omitted · :show or Ctrl-8 to expand"
+    check rows[1] == "  ... 5 lines omitted · :show or Ctrl-6 to expand"
     check "for full" notin rows[1]          # the old wording is gone
     check rows[2].strip == "build line 6"     # the capped tail follows
 
@@ -66,7 +66,7 @@ suite "streaming view scroll area":
     v.addLine(long)
     v.addLine(long)
     let rows = v.viewportRows()
-    check "2 lines omitted · :show or Ctrl-8 to expand" in rows[1]
+    check "2 lines omitted · :show or Ctrl-6 to expand" in rows[1]
     check rows[2].strip.startsWith("xxx")
     check rows.len == 4
 

@@ -4205,6 +4205,7 @@ commands:
                       the running call, else the last; a negative N counts back
                       from the last, so -1 is the call before it); while N is
                       still running, follow it live instead
+  :s                  same as :show
   :unshow             stop the live follow started by :show
   :cmd [N]            show the full command of bash tool call N (default: last)
   :cmd N edit         open that command in $VISUAL/$EDITOR (view it externally)
@@ -4302,6 +4303,9 @@ input:
                 less than the terminal height (also ctrl+5; on
                 kitty-protocol terminals and the Windows console -
                 elsewhere ctrl+8 types a digit and :show remains)
+  ctrl+6        :show as a key: the latest tool call, full output inline
+                while it runs (kitty-protocol terminals and the Windows
+                console; elsewhere ctrl+6 types a digit and :show remains)
   ctrl+9        retry immediately: cuts a backoff wait and resets its
                 timer (kitty-protocol terminals and the Windows console;
                 elsewhere ctrl+9 types a digit and the :retry command

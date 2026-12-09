@@ -4,7 +4,7 @@
 ## marker: `:goal!` replaces a live goal, other commands accept and
 ## ignore it (`:q!` quits like `:q`).
 import std/[json, os, strutils, tempfiles, unittest]
-import threecode/[minline, types, ui]
+import threecode/[minline, types, ui, actions]
 import threecode/api except callModel
 import threecode/fatprompt
 import threecode/goal
@@ -44,6 +44,9 @@ suite "command prefix resolution":
     check canonicalCommandName(":q") == (":quit", "")
     check canonicalCommandName(":qu") == (":quit", "")
     check canonicalCommandName(":se") == (":se", ":sessions :session")
+    # `:s` is :show's own alias, not a prefix of the :s... family.
+    check canonicalCommandName(":s") == (":s", "")
+    check classifyCommand(":s 2") == ckSafeImmediate
     check canonicalCommandName(":compact") == (":compact", "")
     check canonicalCommandName(":!ls") == (":!ls", "")
 
@@ -73,6 +76,19 @@ suite "command prefix resolution":
       check r.name == "goal"
       commitArm(r)
       check goalTextFromMessages(messages) == "ship it"
+
+  test ":s is :show: the latest call inline, a number picks one":
+    withCommandDir:
+      freshConvo()
+      session.toolLog.add ToolRecord(banner: previewCmd("seq 20"),
+        command: "seq 20", output: "one\ntwo\n", code: 0, kind: akBash)
+      for spelled in [":show", ":s"]:
+        let r = handleCommandResult(spelled, messages, session, prof, editor)
+        check r.recognized and r.ok
+        check "── T1  seq 20" in r.body
+        check "one" in r.body and "two" in r.body
+      let picked = handleCommandResult(":s 1", messages, session, prof, editor)
+      check picked.ok and "── T1" in picked.body
 
   test "ambiguous prefix is an error naming the candidates":
     check classifyCommand(":se") == ckUnknown

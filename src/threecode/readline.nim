@@ -100,6 +100,10 @@ const ReadlineShortcuts* = {
     # the terminal height. Same Ctrl+digit story as Ctrl9; the app
     # installs the handler.
     "expand-shell": "Ctrl5 Ctrl8",
+    # `:show` as a key: the latest tool call expanded inline (followed
+    # live while it still runs). Same Ctrl+digit story as Ctrl9; the app
+    # installs the handler.
+    "show-last": "Ctrl6",
     # Sandbox ask answers, armed only while an ask waits (the handlers
     # gate on the ask gate): fire the matching typed command. Distinct
     # keys on kitty-protocol terminals and the Windows console; legacy

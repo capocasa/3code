@@ -127,7 +127,8 @@ const ShortcutNames* = [
   "delete-horizontal-space",
   "tab-insert",
   "retry",
-  "expand-shell"
+  "expand-shell",
+  "show-last"
 ]
 
 type KeySpec* = tuple[keys: seq[string], times: int]

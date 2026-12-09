@@ -898,9 +898,7 @@ func bashVisibleRows*(p: FatPrompt): seq[string] =
   else:
     let tailLen = max(0, maxLines - 1)
     let hidden = p.bash.lines.len - tailLen
-    let show = if p.bash.idx > 0: " · :show or Ctrl-8 to expand" else: ""
-    result.add &"$ ... {hidden} line" &
-      (if hidden == 1: "" else: "s") & " omitted" & show
+    result.add "$ " & omittedRowText(hidden, p.bash.idx)
     for i in p.bash.lines.len - tailLen ..< p.bash.lines.len:
       result.add "$ " & p.bash.lines[i]
 

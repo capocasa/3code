@@ -3,7 +3,7 @@
 ===== frame 1 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -14,7 +14,7 @@
 ===== frame 2 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -26,7 +26,7 @@
 ===== frame 4 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -38,7 +38,7 @@
 ===== frame 5 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -51,7 +51,21 @@
 ===== frame 6 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+
+===== frame 7 =====
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -63,27 +77,10 @@
 
 ⣿ ○0% 0s
 ❯ █
-===== frame 7 =====
-
-  ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
-  ╰─╯
-
-  provider  stub
-  model     stub-model
-
-  type a prompt. :help for commands. :q or Ctrl-D to exit.
-
-❯ run bash checks
-
-● Running bash checks.
-
-⣿ ○0% ↓5 0s
-
 ===== frame 8 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -100,41 +97,7 @@
 ===== frame 9 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
-  ╰─╯
-
-  provider  stub
-  model     stub-model
-
-  type a prompt. :help for commands. :q or Ctrl-D to exit.
-
-❯ run bash checks
-
-● Running bash checks.
-
-  ○0% ↓5
-❯ █
-===== frame 10 =====
-
-  ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
-  ╰─╯
-
-  provider  stub
-  model     stub-model
-
-  type a prompt. :help for commands. :q or Ctrl-D to exit.
-
-❯ run bash checks
-
-● Running bash checks.
-
-⣿ ○0% ↓5 0s
-❯ █
-===== frame 11 =====
-
-  ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -148,10 +111,29 @@
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 12 =====
+===== frame 10 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+
+  ○1%  ↑130  ↓18  0s
+
+===== frame 11 =====
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -167,10 +149,10 @@ $ printf 'ok-one\nok-two\n'
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 13 =====
+===== frame 12 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -187,10 +169,10 @@ $ printf 'ok-one\nok-two\n'
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 14 =====
+===== frame 13 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -208,10 +190,10 @@ $ printf 'ok-one\nok-two\n'
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 16 =====
+===== frame 15 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -231,10 +213,10 @@ $ printf 'bad-one\nbad-two\nbad-three\n'; exit 7
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 17 =====
+===== frame 16 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -255,10 +237,10 @@ $ printf 'bad-one\nbad-two\nbad-three\n'; exit 7
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 18 =====
+===== frame 17 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -280,10 +262,10 @@ $ printf 'bad-one\nbad-two\nbad-three\n'; exit 7
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 19 =====
+===== frame 18 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -306,10 +288,10 @@ $ printf 'ok-one\nok-two\n'
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 21 =====
+===== frame 20 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -334,10 +316,10 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 22 =====
+===== frame 21 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -362,10 +344,10 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ :show 3█
-===== frame 23 =====
+===== frame 22 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -390,10 +372,10 @@ following T3 live · :unshow or ctrl+5 to stop
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 24 =====
+===== frame 23 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -422,10 +404,10 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 25 =====
+===== frame 24 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -456,10 +438,44 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ █
+===== frame 25 =====
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  ○1%  ↑130  ↓18  0s
+❯ █
 ===== frame 26 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -495,7 +511,43 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 ===== frame 27 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'
+
+  ○1%  ↑130  ↓18  0s
+❯ :unshow█
+===== frame 28 =====
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -530,10 +582,10 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ :unshow█
-===== frame 28 =====
+===== frame 29 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -568,10 +620,10 @@ stopped following T3
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 29 =====
+===== frame 30 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -613,10 +665,10 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 30 =====
+===== frame 31 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -659,10 +711,10 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 31 =====
+===== frame 32 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -706,10 +758,58 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 32 =====
+===== frame 33 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'
+  scroll-1
+  scroll-2
+  scroll-3
+  scroll-4
+  scroll-5
+  scroll-6
+  scroll-7
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+
+===== frame 34 =====
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -754,10 +854,10 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 33 =====
+===== frame 36 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -791,7 +891,7 @@ following T3 live · :unshow or ctrl+5 to stop
 stopped following T3
 
 $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'
-  ... 2 lines omitted :show 3 for full
+  ... 2 lines omitted. :s or Ctrl-6 to expand
   scroll-3
   scroll-4
   scroll-5
@@ -802,10 +902,10 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 34 =====
+===== frame 38 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -839,7 +939,7 @@ following T3 live · :unshow or ctrl+5 to stop
 stopped following T3
 
 $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'
-  ... 3 lines omitted :show 3 for full
+  ... 3 lines omitted. :s or Ctrl-6 to expand
   scroll-4
   scroll-5
   scroll-6
@@ -850,183 +950,10 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 35 =====
-
-  ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
-  ╰─╯
-
-  provider  stub
-  model     stub-model
-
-  type a prompt. :help for commands. :q or Ctrl-D to exit.
-
-❯ run bash checks
-
-● Running bash checks.
-
-$ printf 'ok-one\nok-two\n'
-  ok-one
-  ok-two
-
-Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
-  bad-one
-  bad-two
-  bad-three
-
-following T3 live · :unshow or ctrl+5 to stop
-
-  scroll-1
-
-  scroll-2
-
-  scroll-3
-
-  scroll-4
-
-stopped following T3
-
-$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
-  T3.log ↗
-
-  ○1%  ↑130  ↓18  0s
-❯ █
-===== frame 36 =====
-
-  ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
-  ╰─╯
-
-  provider  stub
-  model     stub-model
-
-  type a prompt. :help for commands. :q or Ctrl-D to exit.
-
-❯ run bash checks
-
-● Running bash checks.
-
-$ printf 'ok-one\nok-two\n'
-  ok-one
-  ok-two
-
-Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
-  bad-one
-  bad-two
-  bad-three
-
-following T3 live · :unshow or ctrl+5 to stop
-
-  scroll-1
-
-  scroll-2
-
-  scroll-3
-
-  scroll-4
-
-stopped following T3
-
-$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
-  T3.log ↗
-
-$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
-
-  ○1%  ↑130  ↓18  0s
-❯ █
-===== frame 37 =====
-
-  ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
-  ╰─╯
-
-  provider  stub
-  model     stub-model
-
-  type a prompt. :help for commands. :q or Ctrl-D to exit.
-
-❯ run bash checks
-
-● Running bash checks.
-
-$ printf 'ok-one\nok-two\n'
-  ok-one
-  ok-two
-
-Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
-  bad-one
-  bad-two
-  bad-three
-
-following T3 live · :unshow or ctrl+5 to stop
-
-  scroll-1
-
-  scroll-2
-
-  scroll-3
-
-  scroll-4
-
-stopped following T3
-
-$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
-  T3.log ↗
-
-$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
-  expand-1
-
-  ○1%  ↑130  ↓18  0s
-❯ █
-===== frame 38 =====
-
-  ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
-  ╰─╯
-
-  provider  stub
-  model     stub-model
-
-  type a prompt. :help for commands. :q or Ctrl-D to exit.
-
-❯ run bash checks
-
-● Running bash checks.
-
-$ printf 'ok-one\nok-two\n'
-  ok-one
-  ok-two
-
-Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
-  bad-one
-  bad-two
-  bad-three
-
-following T3 live · :unshow or ctrl+5 to stop
-
-  scroll-1
-
-  scroll-2
-
-  scroll-3
-
-  scroll-4
-
-stopped following T3
-
-$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
-  T3.log ↗
-
-$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
-  expand-1
-  expand-2
-
-  ○1%  ↑130  ↓18  0s
-❯ █
 ===== frame 39 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -1063,16 +990,13 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
-  expand-1
-  expand-2
-  expand-3
 
   ○1%  ↑130  ↓18  0s
 ❯ █
 ===== frame 40 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -1109,17 +1033,14 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
-  expand-1
-  expand-2
-  expand-3
-  expand-4
 
   ○1%  ↑130  ↓18  0s
 ❯ █
+
 ===== frame 41 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -1157,17 +1078,13 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
   expand-1
-  expand-2
-  expand-3
-  expand-4
-  expand-5
 
   ○1%  ↑130  ↓18  0s
 ❯ █
 ===== frame 42 =====
 
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -1205,17 +1122,14 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
   expand-1
-  expand-2
-  expand-3
-  expand-4
-  expand-5
-  expand-6
 
   ○1%  ↑130  ↓18  0s
 ❯ █
+
 ===== frame 43 =====
+
   ╭─╮
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -1254,16 +1168,13 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
   expand-1
   expand-2
-  expand-3
-  expand-4
-  expand-5
-  expand-6
-  expand-7
 
   ○1%  ↑130  ↓18  0s
 ❯ █
 ===== frame 44 =====
-   ─┤  3code v0.8.4-unstaged   the economical coding agent
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -1302,16 +1213,14 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
   expand-1
   expand-2
-  expand-3
-  expand-4
-  expand-5
-  expand-6
-  expand-7
-  expand-8
 
   ○1%  ↑130  ↓18  0s
 ❯ █
+
 ===== frame 45 =====
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -1351,16 +1260,13 @@ $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
   expand-1
   expand-2
   expand-3
-  expand-4
-  expand-5
-  expand-6
-  expand-7
-  expand-8
-  expand-9
 
   ○1%  ↑130  ↓18  0s
 ❯ █
 ===== frame 46 =====
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
   ╰─╯
 
   provider  stub
@@ -1397,7 +1303,344 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
-  ... 3 lines omitted :show 4 for full
+  expand-1
+  expand-2
+  expand-3
+  expand-4
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+===== frame 47 =====
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
+  expand-1
+  expand-2
+  expand-3
+  expand-4
+  expand-5
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+===== frame 48 =====
+
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
+  expand-1
+  expand-2
+  expand-3
+  expand-4
+  expand-5
+  expand-6
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+===== frame 49 =====
+  ╭─╮
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
+  expand-1
+  expand-2
+  expand-3
+  expand-4
+  expand-5
+  expand-6
+  expand-7
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+===== frame 50 =====
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
+  expand-1
+  expand-2
+  expand-3
+  expand-4
+  expand-5
+  expand-6
+  expand-7
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+
+===== frame 51 =====
+   ─┤  3code v0.9.0-expand-1f41cd86-unstaged   the economical coding agent
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
+  expand-1
+  expand-2
+  expand-3
+  expand-4
+  expand-5
+  expand-6
+  expand-7
+  expand-8
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+===== frame 52 =====
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
+  expand-1
+  expand-2
+  expand-3
+  expand-4
+  expand-5
+  expand-6
+  expand-7
+  expand-8
+  expand-9
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+===== frame 53 =====
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
+  ... 3 lines omitted. :s or Ctrl-6 to expand
   expand-4
   expand-5
   expand-6
@@ -1409,7 +1652,7 @@ $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
   ○1%  ↑130  ↓18  0s
 ❯ █
 
-===== frame 47 =====
+===== frame 54 =====
   ╰─╯
 
   provider  stub
@@ -1446,7 +1689,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
-  ... 4 lines omitted :show 4 for full
+  ... 4 lines omitted. :s or Ctrl-6 to expand
   expand-5
   expand-6
   expand-7
@@ -1458,7 +1701,7 @@ $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
   ○1%  ↑130  ↓18  0s
 ❯ █
 
-===== frame 48 =====
+===== frame 55 =====
   ╰─╯
 
   provider  stub
@@ -1495,7 +1738,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
-  ... 5 lines omitted :show 4 for full
+  ... 5 lines omitted. :s or Ctrl-6 to expand
   expand-6
   expand-7
   expand-8
@@ -1507,7 +1750,7 @@ $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
   ○1%  ↑130  ↓18  0s
 ❯ █
 
-===== frame 49 =====
+===== frame 56 =====
   ╰─╯
 
   provider  stub
@@ -1544,7 +1787,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
-  ... 6 lines omitted :show 4 for full
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1556,7 +1799,44 @@ $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'
   ○1%  ↑130  ↓18  0s
 ❯ █
 
-===== frame 50 =====
+===== frame 57 =====
+  ╰─╯
+
+  provider  stub
+  model     stub-model
+
+  type a prompt. :help for commands. :q or Ctrl-D to exit.
+
+❯ run bash checks
+
+● Running bash checks.
+
+$ printf 'ok-one\nok-two\n'
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+
+===== frame 58 =====
   provider  stub
   model     stub-model
 
@@ -1591,7 +1871,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1605,7 +1885,7 @@ $ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 51 =====
+===== frame 59 =====
 
   type a prompt. :help for commands. :q or Ctrl-D to exit.
 
@@ -1638,7 +1918,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1654,7 +1934,7 @@ $ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 53 =====
+===== frame 61 =====
 ● Running bash checks.
 
 $ printf 'ok-one\nok-two\n'
@@ -1682,7 +1962,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1703,7 +1983,7 @@ $ echo ml-one
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 54 =====
+===== frame 62 =====
 
 $ printf 'ok-one\nok-two\n'
   ok-one
@@ -1730,7 +2010,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1748,11 +2028,12 @@ $ echo ml-one
   echo ml-two
   echo ml-three
   … +2 lines · T6.cmd ↗
-  ml-one
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 55 =====
+
+===== frame 63 =====
+
 $ printf 'ok-one\nok-two\n'
   ok-one
   ok-two
@@ -1778,7 +2059,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1797,11 +2078,11 @@ $ echo ml-one
   echo ml-three
   … +2 lines · T6.cmd ↗
   ml-one
-  ml-two
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 56 =====
+===== frame 64 =====
+$ printf 'ok-one\nok-two\n'
   ok-one
   ok-two
 
@@ -1826,7 +2107,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1845,12 +2126,13 @@ $ echo ml-one
   echo ml-three
   … +2 lines · T6.cmd ↗
   ml-one
-  ml-two
-  ml-three
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 57 =====
+
+===== frame 65 =====
+$ printf 'ok-one\nok-two\n'
+  ok-one
   ok-two
 
 Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
@@ -1874,7 +2156,103 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
+  expand-7
+  expand-8
+  expand-9
+  expand-10
+  expand-11
+  expand-12
+  expand-done
+
+$ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxx
+
+$ echo ml-one
+  echo ml-two
+  echo ml-three
+  … +2 lines · T6.cmd ↗
+  ml-one
+  ml-two
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+===== frame 66 =====
+  ok-one
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
+  ... 6 lines omitted. :s or Ctrl-6 to expand
+  expand-7
+  expand-8
+  expand-9
+  expand-10
+  expand-11
+  expand-12
+  expand-done
+
+$ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxx
+
+$ echo ml-one
+  echo ml-two
+  echo ml-three
+  … +2 lines · T6.cmd ↗
+  ml-one
+  ml-two
+  ml-three
+
+  ○1%  ↑130  ↓18  0s
+❯ █
+===== frame 67 =====
+  ok-two
+
+Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
+  bad-one
+  bad-two
+  bad-three
+
+following T3 live · :unshow or ctrl+5 to stop
+
+  scroll-1
+
+  scroll-2
+
+  scroll-3
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1899,7 +2277,7 @@ $ echo ml-one
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 58 =====
+===== frame 68 =====
 
 Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
   bad-one
@@ -1922,7 +2300,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1948,7 +2326,7 @@ $ echo ml-one
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 59 =====
+===== frame 69 =====
 Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
   bad-one
   bad-two
@@ -1970,7 +2348,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -1997,9 +2375,7 @@ $ echo ml-one
 
   ○1%  ↑130  ↓18  0s
 ❯ █
-===== frame 60 =====
-Ø printf 'bad-one\nbad-two\nbad-three\n'; exit 7
-  bad-one
+===== frame 70 =====
   bad-two
   bad-three
 
@@ -2019,54 +2395,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
-  expand-7
-  expand-8
-  expand-9
-  expand-10
-  expand-11
-  expand-12
-  expand-done
-
-$ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-  xxxxxxx
-  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-  xxx
-
-$ echo ml-one
-  echo ml-two
-  echo ml-three
-  … +2 lines · T6.cmd ↗
-  ml-one
-  ml-two
-  ml-three
-  ml-four
-  ml-five
-  ○1%  ↑130  ↓18  0s
-
-⣿ ○1% 0s
-❯ █
-===== frame 61 =====
-  bad-two
-  bad-three
-
-following T3 live · :unshow or ctrl+5 to stop
-
-  scroll-1
-
-  scroll-2
-
-  scroll-3
-
-  scroll-4
-
-stopped following T3
-
-$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
-  T3.log ↗
-
-$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -2095,7 +2424,7 @@ $ echo ml-one
 
 ⣿ ○1% ↓5 0s
 ❯ █
-===== frame 62 =====
+===== frame 72 =====
   bad-two
   bad-three
 
@@ -2115,7 +2444,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -2144,8 +2473,7 @@ $ echo ml-one
 
   ○1%  ↑210  ↓20  0s
 ❯ █
-===== frame 63 =====
-  bad-two
+===== frame 73 =====
   bad-three
 
 following T3 live · :unshow or ctrl+5 to stop
@@ -2164,7 +2492,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -2190,10 +2518,11 @@ $ echo ml-one
   ○1%  ↑130  ↓18  0s
 
 ● Bash checks complete.
-
   ○1%  ↑210  ↓20  0s
-❯ :cmd 6█
-===== frame 64 =====
+
+  ○1%
+❯ █
+===== frame 74 =====
   bad-three
 
 following T3 live · :unshow or ctrl+5 to stop
@@ -2212,7 +2541,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -2242,7 +2571,7 @@ $ echo ml-one
 
   ○1%
 ❯ :cmd 6█
-===== frame 65 =====
+===== frame 75 =====
 
   scroll-4
 
@@ -2252,7 +2581,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -2291,7 +2620,7 @@ $ echo ml-one
 
   ○1%
 ❯ █
-===== frame 66 =====
+===== frame 76 =====
 
   scroll-4
 
@@ -2301,7 +2630,7 @@ $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\n
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -2340,13 +2669,110 @@ $ echo ml-one
 
   ○1%
 ❯ :cmd 6 edit█
-===== frame 67 =====
+===== frame 77 =====
+
+  scroll-4
+
+stopped following T3
 
 $ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
   T3.log ↗
 
 $ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
-  ... 6 lines omitted · T4.log ↗
+  ... 6 lines omitted. :s or Ctrl-6 to expand
+  expand-7
+  expand-8
+  expand-9
+  expand-10
+  expand-11
+  expand-12
+  expand-done
+
+$ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxx
+
+$ echo ml-one
+  echo ml-two
+  echo ml-three
+  … +2 lines · T6.cmd ↗
+  ml-one
+  ml-two
+  ml-three
+  ml-four
+  ml-five
+  ○1%  ↑130  ↓18  0s
+
+● Bash checks complete.
+  ○1%  ↑210  ↓20  0s
+
+❯ :cmd 6
+
+── T6  echo ml-one
+  echo ml-one
+  echo ml-two
+  echo ml-three
+  echo ml-four
+  echo ml-five
+
+  ○1%
+❯ █
+===== frame 78 =====
+
+  scroll-4
+
+stopped following T3
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
+  ... 6 lines omitted. :s or Ctrl-6 to expand
+  expand-7
+  expand-8
+  expand-9
+  expand-10
+  expand-11
+  expand-12
+  expand-done
+
+$ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxx
+
+$ echo ml-one
+  echo ml-two
+  echo ml-three
+  … +2 lines · T6.cmd ↗
+  ml-one
+  ml-two
+  ml-three
+  ml-four
+  ml-five
+  ○1%  ↑130  ↓18  0s
+
+● Bash checks complete.
+  ○1%  ↑210  ↓20  0s
+
+❯ :cmd 6
+
+── T6  echo ml-one
+  echo ml-one
+  echo ml-two
+  echo ml-three
+  echo ml-four
+  echo ml-five
+
+
+===== frame 79 =====
+
+$ printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'  (0s)
+  T3.log ↗
+
+$ printf 'expand-1\n'; sleep 3; printf 'expand-done\n'  (0s)
+  ... 6 lines omitted. :s or Ctrl-6 to expand
   expand-7
   expand-8
   expand-9
@@ -2386,6 +2812,153 @@ $ echo ml-one
 ❯ :cmd 6 edit
 
 T6.cmd opened in capture_cmd.sh
+
+  ○1%
+❯ █
+===== frame 80 =====
+  expand-10
+  expand-11
+  expand-12
+  expand-done
+
+$ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxx
+
+$ echo ml-one
+  echo ml-two
+  echo ml-three
+  … +2 lines · T6.cmd ↗
+  ml-one
+  ml-two
+  ml-three
+  ml-four
+  ml-five
+  ○1%  ↑130  ↓18  0s
+
+● Bash checks complete.
+  ○1%  ↑210  ↓20  0s
+
+❯ :cmd 6
+
+── T6  echo ml-one
+  echo ml-one
+  echo ml-two
+  echo ml-three
+  echo ml-four
+  echo ml-five
+
+❯ :cmd 6 edit
+
+T6.cmd opened in capture_cmd.sh
+
+❯ :show
+
+── T6  echo ml-one
+  ml-one
+  ml-two
+  ml-three
+  ml-four
+  ml-five
+
+  ○1%
+❯ █
+===== frame 81 =====
+  expand-10
+  expand-11
+  expand-12
+  expand-done
+
+$ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxx
+
+$ echo ml-one
+  echo ml-two
+  echo ml-three
+  … +2 lines · T6.cmd ↗
+  ml-one
+  ml-two
+  ml-three
+  ml-four
+  ml-five
+  ○1%  ↑130  ↓18  0s
+
+● Bash checks complete.
+  ○1%  ↑210  ↓20  0s
+
+❯ :cmd 6
+
+── T6  echo ml-one
+  echo ml-one
+  echo ml-two
+  echo ml-three
+  echo ml-four
+  echo ml-five
+
+❯ :cmd 6 edit
+
+T6.cmd opened in capture_cmd.sh
+
+❯ :show
+
+── T6  echo ml-one
+  ml-one
+  ml-two
+  ml-three
+  ml-four
+  ml-five
+
+  ○1%
+❯ :s 3█
+===== frame 82 =====
+  ml-one
+  ml-two
+  ml-three
+  ml-four
+  ml-five
+  ○1%  ↑130  ↓18  0s
+
+● Bash checks complete.
+  ○1%  ↑210  ↓20  0s
+
+❯ :cmd 6
+
+── T6  echo ml-one
+  echo ml-one
+  echo ml-two
+  echo ml-three
+  echo ml-four
+  echo ml-five
+
+❯ :cmd 6 edit
+
+T6.cmd opened in capture_cmd.sh
+
+❯ :show
+
+── T6  echo ml-one
+  ml-one
+  ml-two
+  ml-three
+  ml-four
+  ml-five
+
+❯ :s 3
+
+── T3  printf 'scroll-1\nscroll-2\nscroll-3\nscroll-4\nscroll-5\nscroll-6\nscroll-7\nscroll-8\nscroll-9\nscroll-10\n'
+  scroll-1
+  scroll-2
+  scroll-3
+  scroll-4
+  scroll-5
+  scroll-6
+  scroll-7
+  scroll-8
+  scroll-9
+  scroll-10
 
   ○1%
 ❯ █

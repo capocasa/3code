@@ -125,7 +125,8 @@
 <tr><td><tt class="docutils literal"><span class="pre">:private on/off</span></tt></td><td>toggle private mode for this session (bar recolors)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:private allow X [M]</span></tt></td><td>trust provider X, optionally one model, with private data</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:prompt</span></tt></td><td>show the active system prompt (compiled-in, or the <a class="reference external" href="manual.html#system-prompt-override">file override</a> if one matched)</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:show [N]</span></tt></td><td>print tool call N's full output into scrollback (default: the latest; a negative N counts back from it, so -1 is the call before the latest, -2 the one before that)</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:show [N]</span></tt></td><td>print tool call N's full output into scrollback (default: the latest; a negative N counts back from it, so -1 is the call before the latest, -2 the one before that); while N still runs, follow its output live until <tt class="docutils literal"><span class="pre">:unshow</span></tt></td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:s [N]</span></tt></td><td>same as <tt class="docutils literal"><span class="pre">:show</span></tt></td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:cmd [N]</span></tt></td><td>show the full command of bash tool call N (default: last), the multiline text the banner previews</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:cmd N edit</span></tt></td><td>open that command in $VISUAL/$EDITOR (<tt class="docutils literal"><span class="pre">vi</span></tt>/<tt class="docutils literal"><span class="pre">notepad</span></tt> fallback)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:log</span></tt></td><td>list all tool calls this session</td></tr>
@@ -174,6 +175,7 @@
 <tr><td>Ctrl+R / Ctrl+S</td><td>incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts</td></tr>
 <tr><td>Ctrl+9</td><td>send the current state as a request, like Enter on an empty prompt; the <tt class="docutils literal"><span class="pre">retry</span></tt> shortcut, distinct on kitty-protocol terminals and the Windows console (legacy terminals type the digit)</td></tr>
 <tr><td>Ctrl+8</td><td>expand/collapse the running shell viewport to a bit less than the terminal height; the <tt class="docutils literal"><span class="pre">expand-shell</span></tt> shortcut (Ctrl+5 is bound to it too; kitty-protocol terminals and the Windows console, inert when nothing streams)</td></tr>
+<tr><td>Ctrl+6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: the latest tool call's full output inline; the <tt class="docutils literal"><span class="pre">show-last</span></tt> shortcut (kitty-protocol terminals and the Windows console)</td></tr>
 <tr><td>Ctrl+1</td><td>answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals and the Windows console; inert elsewhere) - the decision is posted to the gate, nothing is typed or echoed</td></tr>
 <tr><td>Ctrl+2</td><td>answer it with the directory grant (<tt class="docutils literal"><span class="pre">:f</span></tt>) (same reachability)</td></tr>
 <tr><td>Ctrl+4</td><td>answer it with <tt class="docutils literal"><span class="pre">:deny</span></tt> (same reachability)</td></tr>
@@ -319,7 +321,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-09 12:55:37 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-09 13:15:52 UTC</small>
       </div>
     </div>
   </div>

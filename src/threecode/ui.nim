@@ -31,7 +31,7 @@ const CommandNames* = @[":help", ":tokens", ":clear", ":goal"] & CyberCommandNam
                       @[":model",
                       ":provider", ":reasoning", ":streaming", ":notify", ":tab-title", ":prompt",
                       ":verifier",
-                      ":show", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
+                      ":show", ":s", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
                       ":version", ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir",
                       ":deny", ":retry", ":private",
                       ":quit", ":exit"] & ComputerCommandNames
@@ -140,7 +140,7 @@ proc classifyCommand*(cmd: string): CommandKind =
   if ambig.len > 0:
     return ckUnknown
   case canon
-  of ":help", ":?", ":tokens", ":show", ":unshow", ":log", ":sessions", ":session", ":prompt", ":version":
+  of ":help", ":?", ":tokens", ":show", ":s", ":unshow", ":log", ":sessions", ":session", ":prompt", ":version":
     ckSafeImmediate
   of ":goal", ":cyber":
     # Bare `:goal` shows the goal; bare `:goal!` cancels (a rename), and
@@ -3271,7 +3271,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           if arg.len > 0: arg else: "@d", messages)
         ok = r.ok
         body.add r.body
-    of ":show":
+    of ":show", ":s":
       block followOrDump:
         let running = runningToolViewportIdx()
         var n = 0

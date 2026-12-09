@@ -536,6 +536,7 @@ The daily keys:
 | Ctrl+R / Ctrl+S | search history as you type |
 | Ctrl+9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; needs a kitty-protocol terminal or the Windows console, see below) |
 | Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 is bound to the same command; kitty-protocol terminals and the Windows console) |
+| Ctrl+6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`; kitty-protocol terminals and the Windows console) |
 | Alt+E | edit the input in $VISUAL/$EDITOR |
 | Ctrl+C or Esc | cancel the running request (a typed draft survives and returns prefilled); at the idle prompt clear the input, or cancel when it is empty |
 | Ctrl+D | exit |
@@ -663,7 +664,7 @@ The commands: `cancel`, `clear`, `quit-if-empty`, `home`, `end`, `left`,
 `history-begin`, `history-end`, `set-mark`, `exchange-point-and-mark`,
 `quoted-insert`, `char-search`, `char-search-backward`,
 `delete-horizontal-space`, `tab-insert`, `retry`, `expand-shell`,
-`allow`, `allow-dir`, `deny`, `vi-mode`.
+`allow`, `allow-dir`, `deny`, `show-last`, `vi-mode`.
 
 `retry` is the `:retry` command as a key: it queues the same empty
 submit Enter on an empty prompt produces, so a fresh request goes out
@@ -680,6 +681,9 @@ streams it toggles the live viewport between its capped 8-line tail and
 an expanded tail a bit less than the terminal height; with a follow
 (`:show`) running it collapses the follow first. Inert when nothing is
 streaming.
+`show-last` does the same on Ctrl+6: `:show` as a key, the latest tool
+call printed in full (followed live while it still runs), and a draft in
+the editor goes to history first (Up recalls it).
 
 The sandbox ask card's answers have keys too: `allow` (Ctrl+1),
 `allow-dir` (Ctrl+2) and `deny` (Ctrl+4). Same protocol caveat as
@@ -747,7 +751,7 @@ Each conversation event gets a one-character marker or banner icon:
 
 Tool output below the banner is dimmed to keep the model's prose the
 loudest thing on screen. Long output is elided in the middle (`... N lines
-omitted · :show or Ctrl-8 to expand`); `:show` prints the whole capture
+omitted · :show or Ctrl-6 to expand`); `:show` prints the whole capture
 of the latest call as a fresh scrollback block, `:show N` picks call N,
 and a negative N counts back from the latest (`:show -1` is the call
 before it, `:show -2` the one before that); `:log` lists every tool call
@@ -761,7 +765,10 @@ live: the held lines flush into scrollback and every new line lands as
 it arrives; `:unshow` returns to the capped viewport, and the fold pins
 only the banner plus the dump link. Ctrl-8 without an active follow
 toggles the running viewport between its capped tail and an expanded
-near-full-terminal tail instead; a second press collapses it.
+near-full-terminal tail instead; a second press collapses it. Ctrl-6
+(`show-last`) is the same `:show` as a key, at idle and mid-turn: the
+latest call printed in full and followed live, with the draft stashed to
+history first (Up recalls it).
 The whole elision row is a terminal hyperlink (OSC 8) over a dump of the full output in
 `$TMPDIR/3code_out_<pid>/T<N>.log(.diff)`, so terminals that support links
 open it in the `file:` handler (e.g. `$VISUAL`) on a click; the visible
