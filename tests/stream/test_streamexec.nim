@@ -68,6 +68,15 @@ suite "streamexec: basic streaming":
     let (_, code, _) = runStreamingBash(act, nil, nil)
     check code == 1
 
+  test "missing command reports the bare message, not the wrapper path":
+    # `cmd.sh: line 4:` (the temp wrapper's full path) used to lead every
+    # shell diagnostic and read like a project file in the transcript.
+    let act = Action(kind: akBash, body: "3code_no_such_cmd_xyz --version")
+    let (rawOut, code, _) = runStreamingBash(act, nil, nil)
+    check code == 127
+    check rawOut == "3code_no_such_cmd_xyz: command not found\n"
+    check "cmd.sh" notin rawOut
+
   test "cancelActiveTool stops streamed bash process tree promptly":
     let started = epochTime()
     var lines: seq[string]

@@ -1055,7 +1055,13 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
   when defined(macosx):
     var macCapturing = false
 
-  let script = """export PAGER=cat GIT_PAGER=cat PSQL_PAGER=cat MYSQL_PAGER=cat
+  # The wrapper is a temp file, so bash prefixes its own diagnostics with
+  # that file's full path (`C:/Users/.../Temp/3code_bash_123/cmd.sh: line
+  # 4: nim: command not found`), which reads like a project file and buries
+  # the message that matters. The hook replaces the shell's not-found
+  # message with the bare one and keeps bash's 127 status.
+  let script = """command_not_found_handle() { echo "$1: command not found" >&2; return 127; }
+export PAGER=cat GIT_PAGER=cat PSQL_PAGER=cat MYSQL_PAGER=cat
 export LESS= TERM=dumb CI=1 NO_COLOR=1 GIT_TERMINAL_PROMPT=0
 export DEBIAN_FRONTEND=noninteractive
 """ & cmd & "\n"
