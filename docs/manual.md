@@ -552,8 +552,13 @@ An empty prompt is a real gesture: press Enter with nothing typed and the
 ongoing session continues — a turn runs on the conversation exactly as it
 stands, no user message appended. It is the cheap way to say "keep going"
 after a turn you want more of. On a fresh session with no turns yet it
-does nothing. `allow-empty-prompt = off` in `[settings]` turns the gesture
-off (it is on by default).
+does nothing. The same gesture exists on the embedding surfaces: an empty
+library prompt, ACP `session/prompt` with an empty array, or an empty HTTP
+`POST /prompt` body all continue the turn. `allow-empty-prompt = off` in
+`[settings]` turns the gesture off (it is on by default) and restores the
+old reject behavior on every surface: the terminal prompt ignores Enter,
+the library raises `AgentError`, ACP answers invalid params, HTTP answers
+400.
 
 ### Vi editing mode
 

@@ -477,6 +477,8 @@ proc promptBodyPtr(s: ptr AgentSessionObj; text: string): string =
   ## proc neither admits nor releases it, so the entry points never
   ## double-book the slot.
   if text.strip.len == 0:
+    if not allowEmptyPromptEnabled:
+      raise newException(AgentError, "empty prompt")
     if s[].messages.len <= 1:
       raise newException(AgentError,
         "empty prompt: no conversation to continue yet")
@@ -530,7 +532,9 @@ proc prompt*(s: AgentSession; text: string): string =
   ## as they happen. Raises `AgentError` on turn failure, on an empty
   ## prompt with no conversation to continue yet, and on a closed session
   ## or an already-running turn (before any model or tool call); the turn
-  ## slot is released on every path, so the session stays valid.
+  ## slot is released on every path, so the session stays valid. With
+  ## `allow-empty-prompt = off` an empty prompt is refused on this surface
+  ## like everywhere else.
   promptPtr(addr s[], text)
 
 proc promptThread(job: TurnJob) {.thread.} =

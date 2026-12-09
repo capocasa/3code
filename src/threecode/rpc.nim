@@ -357,6 +357,8 @@ proc handle(st: RpcState; req: Request): Future[void] {.async, gcsafe.} =
       let body = req.body.strip
       if st.s == nil:
         await text(req, Http500, "error: " & st.initError & "\n")
+      elif body.len == 0 and not allowEmptyPromptEnabled:
+        await text(req, Http400, "error: empty prompt\n")
       elif st.busy.load():
         await text(req, Http409, "busy\n")
       else:

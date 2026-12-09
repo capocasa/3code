@@ -424,6 +424,26 @@ models = "stub-model"
         discard s2.prompt("")
       s2.close()
 
+      # allow-empty-prompt = off: the empty prompt raises even with a
+      # conversation to continue. Same fixture: the lock path nests per
+      # isolateEnv call and another top-level root pushes a path
+      # component past NAME_MAX.
+      writeFile(root / "run" / "stub_responses.json", $(%*[
+        {"content": "first reply"}
+      ]))
+      runtime.put("stub_responses", root / "run" / "stub_responses.json")
+      resetStubResponses()
+      let saved = allowEmptyPromptEnabled
+      allowEmptyPromptEnabled = false
+      defer: allowEmptyPromptEnabled = saved
+      let s3 = initAgentSession(AgentOptions(cwd: root / "fresh",
+                                             experimental: true))
+      check s3.prompt("go") == "first reply"
+      # The gesture is off: the empty prompt raises instead of continuing.
+      expect AgentError:
+        discard s3.prompt("")
+      s3.close()
+
     test "closed session refuses turns and commands; close is idempotent":
       let root = newFixture("closed")
       writeConfig(root)
@@ -626,4 +646,3 @@ models = "stub-model"
       let again = initAgentSession(AgentOptions(cwd: root / "run",
                                                 experimental: true))
       again.close()
-

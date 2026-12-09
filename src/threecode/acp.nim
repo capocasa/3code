@@ -295,7 +295,11 @@ proc handlePrompt(fe: AcpFrontend; id: JsonNode; params: JsonNode) =
   # An empty prompt (empty array, or nothing but blank text blocks)
   # is a legal "continue the turn": no user message appended, the next
   # turn runs on the messages as they stand. Mostly sent after a cancel.
+  # `allow-empty-prompt = off` restores the invalid-params rejection.
   let text = nonEmpty.join("\n\n").strip
+  if text.len == 0 and not allowEmptyPromptEnabled:
+    fe.respondErr(id, JrInvalidParams, "empty prompt")
+    return
   if fe.busy.exchange(true):
     fe.respondErr(id, JrAppError, "a prompt turn is already in progress")
     return
