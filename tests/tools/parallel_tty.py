@@ -382,13 +382,18 @@ def main():
     # execute alongside the test binaries. Different output paths mean
     # different build locks; build_binary.sh's up-to-date check turns a warm
     # binary into a no-op.
+    #
+    # -d:noNotify keeps a turn-end in a spawned test child from firing a
+    # real desktop notification (and, on macOS, from compiling tinotify's
+    # Swift helper on first use).
     jobs = []
     for out_name, defines, flags, _ in needed_variants(selected):
         out = binary_path(out_name, defines)
         if source_newer_than(out, "src", "tests/testdata/stub"):
             jobs.append(("stub", os.path.basename(out),
                          ["sh", "tests/tools/build_binary.sh", out,
-                          "src/threecode.nim"] + flags.split(),
+                          "src/threecode.nim", "-d:noNotify"] +
+                         flags.split(),
                          os.path.join(logdir, "stub_" + os.path.basename(out) + ".log")))
 
     for path in selected:

@@ -128,8 +128,12 @@ proc binaryPath*(defines, outName: string): string =
 
 proc buildBinary*(defines, outName: string; forceRebuild = false): string =
   result = binaryPath(defines, outName)
+  # -d:noNotify rides the command line, not `defines`: the binary path
+  # stays keyed on `defines` alone, so a test finds the binary it asked
+  # for. Test children never fire a real desktop notification (or compile
+  # tinotify's macOS Swift helper); shipped builds keep the real one.
   var cmd = "sh tests/tools/build_binary.sh " & result.quoteShell &
-    " src/threecode.nim " & defines
+    " src/threecode.nim -d:noNotify " & defines
   if forceRebuild: cmd.add " --forceBuild:on"
   let (output, code) = execCmdEx(cmd)
   doAssert code == 0, output
@@ -148,6 +152,7 @@ proc buildBinaries*(items: openArray[(string, string)]): seq[string] =
       args.add a
     for flag in defines.split():
       args.add flag
+    args.add "-d:noNotify"
     procs.add startProcess("sh", args = args,
                             options = {poUsePath, poStdErrToStdOut})
   for p in procs:

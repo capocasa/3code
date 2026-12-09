@@ -37,6 +37,9 @@ set -u
 # spawn stub/real binaries built by parallel_tty.py), so skip building it.
 nimflags=''
 [ -f build/test-nimflags ] && nimflags=$(cat build/test-nimflags)
+# The binary the tests execute never fires a real desktop notification
+# (nor compiles tinotify's macOS Swift helper): stub it at compile time.
+nimflags="$nimflags -d:noNotify"
 case "${TTY_SHARD:-}" in
   */*) ;;
   *) sh tests/tools/build_binary.sh 3code src/threecode.nim $nimflags || exit $? ;;
