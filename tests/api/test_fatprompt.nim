@@ -145,7 +145,7 @@ suite "fat prompt frame model":
     for i in 1 .. 9:
       p.pushBashOutput "bash-line-" & $i
 
-    p.checkFrame ["", "$ ... 2 lines omitted · :show or Ctrl-8 to expand",
+    p.checkFrame ["", "$ ... 2 lines omitted · :show or Ctrl-6 to expand",
                   "$ bash-line-3", "$ bash-line-4", "$ bash-line-5",
                   "$ bash-line-6", "$ bash-line-7", "$ bash-line-8",
                   "$ bash-line-9", "", "", "○1%  ↑10", "❯ next"]

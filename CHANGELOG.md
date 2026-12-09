@@ -2,6 +2,22 @@ Changelog
 
 Unreleased
 
+- **Empty prompts follow `allow-empty-prompt` on every surface, and
+  `:s`/Ctrl-6 expand the latest tool call.** With `allow-empty-prompt =
+  off` the embedding surfaces refuse an empty prompt like the terminal
+  already did: the library raises `AgentError`, ACP answers invalid
+  params and an empty HTTP `POST /prompt` body answers 400. `:s` is
+  `:show`'s alias, and Ctrl-6 (`show-last`) runs `:show` as a key, at
+  idle and mid-turn, with a typed draft stashed to history first (Up
+  recalls it). The live shell viewport's elision row is built by one
+  helper (`omittedRowText`), which names the expand key only when the
+  viewport has a tool index to expand. (`src/threecode/library.nim`,
+  `src/threecode/util.nim`, `src/threecode/toolstream.nim`,
+  `src/threecode/fatprompt/rendering.nim`,
+  `src/threecode/fatprompt/runtime.nim`, `src/threecode/readline.nim`,
+  `src/threecode/ui.nim`, `src/threecode/prompts.nim`,
+  `docs/manual.md`, `docs/reference.md`, `docs/config.example`)
+
 - **Windows builds sign through SignPath with GitHub origin verification,
   and the PowerShell installers drop only `3code.exe`.** Release tags submit
   `3code.exe` to SignPath Foundation (`release-signing` with manual

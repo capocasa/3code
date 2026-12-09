@@ -41,13 +41,13 @@ suite "streaming view scroll area":
     check v.buf == @["alpha", "beta", "gamma"]
     let rows = v.viewportRows()
     check "2 lines omitted" in rows[1]
-    check "Ctrl-8" notin rows[1]   # no tool index: no hint to give
+    check "Ctrl-6" notin rows[1]   # no tool index: no hint to give
     check rows[2].strip == "gamma"
 
-  test "the omitted row names both expanders, exactly":
+  test "the omitted row names the expand key, exactly":
     # The row the truncated live shell window shows, pinned whole: the
-    # expanders (`:show` = follow the call live, and Ctrl-8 =
-    # `expand-shell`) are named, in that order.
+    # expanders (`:show` = follow the call live, and Ctrl-6 =
+    # `show-last`) are named the same way every time.
     var v = initStreamingView(maxLines = 8, idx = 132, banner = "make -j8")
     for i in 1 .. 12:
       v.addLine("build line " & $i)
