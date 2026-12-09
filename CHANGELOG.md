@@ -2,6 +2,20 @@ Changelog
 
 Unreleased
 
+- **The ask card names the path the command actually failed on, not
+  another statement's target.** A denied bash command's error line is
+  now read before the command's own redirect/`cp`/`mv` target, so a
+  compound command asks about what the output named. `cp /tmp/x
+  /dev/null; touch ~/.local/bin/app` (readonly) used to offer
+  `/dev/null` - and granting it widened to `allow /dev`, every device
+  node on the box - while the retried command failed exactly as before.
+  A named target that is not ask-covered now means a hard deny (the
+  policy hint, no card), and only a denial that names no path falls back
+  to the parsed mutation target. The bash grant's widen-to-parent also
+  keeps special nodes in file scope (`allow /dev/null`, never
+  `allow /dev`). (`src/threecode/sandbox.nim`,
+  `tests/core/test_sandbox_ask.nim`, `tests/ask_catalogue.nim`)
+
 - **Empty prompts follow `allow-empty-prompt` on every surface, and
   `:s`/Ctrl-6 expand the latest tool call.** With `allow-empty-prompt =
   off` the embedding surfaces refuse an empty prompt like the terminal

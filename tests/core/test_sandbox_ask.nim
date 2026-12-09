@@ -84,6 +84,27 @@ suite "denied path extraction":
         "sh: line 1: vault/new.txt: Permission denied\n")
       check p == "vault/new.txt"
 
+  test "a named denial beats another statement's mutation target":
+    # `cp x /dev/null; touch <readonly app>` fails on the app, but the
+    # `cp` that succeeded mutates the device node, which `ask /` covers:
+    # asking to allow /dev/null names a path the command never failed on,
+    # and the widened retry (`allow /dev`) lifts nothing - the reported
+    # `w ~/.local/bin/chromeapp` session, whose card offered /dev/null and
+    # whose /dev grant did not unblock the write.
+    let (base, proj) = newFixture("named")
+    defer: removeDir(base)
+    createDir(proj / "bin")
+    writeFile(proj / ".sandbox", "ask /\nallow ./\nreadonly ./bin\n")
+    withPolicy(proj):
+      let app = proj / "bin" / "chromeapp"
+      let denial = "touch: cannot touch '" & app & "': Permission denied\n"
+      check sandbox.deniedAskPath(
+        "cp " & (proj / "x") & " /dev/null; touch " & app, denial) == ""
+      # the same command without a named denial still falls back to the
+      # mutation target (a static binary printing a bare strerror)
+      check sandbox.deniedAskPath("cp " & (proj / "x") & " /dev/null",
+        "cp: Permission denied\n") == "/dev/null"
+
   test "scraped from coreutils-style error lines":
     let (base, proj) = newFixture("scrape")
     defer: removeDir(base)
@@ -690,6 +711,21 @@ suite "missing-file bash grant widening":
       check "allow /\n" notin text
       check "allow C:\\\n" notin text
       check "3code_never_exists_root_test.txt" in text
+
+  test "widenMissing keeps a device node instead of granting its parent dir":
+    # `/dev/null` is neither a regular file nor a directory, so the
+    # not-yet-existing test said "widen to the nearest existing parent"
+    # and turned an ask on /dev/null into `allow /dev`: every device node
+    # on the box, for a path that exists and needs no parent write.
+    when defined(posix):
+      let (base, proj) = newFixture("widendev")
+      defer: removeDir(base)
+      writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+      withPolicy(proj):
+        check sandbox.grantAskAllow("/dev/null", widenMissing = true)
+        let text = readFile(proj / ".sandbox")
+        check "allow /dev/null\n" in text
+        check "allow /dev\n" notin text
 
   test "widenMissing keeps file scope for existing files, default callers, and non-ask parents":
     let (base, proj) = newFixture("widenkeep")

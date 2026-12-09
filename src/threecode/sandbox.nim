@@ -49,7 +49,7 @@
 
 import std/[os, osproc, streams, strutils, times]
 when defined(posix):
-  from std/posix import kill, Pid
+  from std/posix import kill, Pid, stat, Stat
 import sandwall
 import sandwall/wall as sandwallWall
 import runtime
@@ -1802,32 +1802,48 @@ proc pathBeforePhraseWithQuote(line, phrase: string):
     if tok.len > 0: lastTok = tok
   (lastTok, false)
 
+proc denialNamesPath(t: string; quoted: bool): bool =
+  ## Whether a token scraped from a denial line is the path that line
+  ## was about, as opposed to the reporter word before the phrase
+  ## (`error: Permission denied`) or unrelated noise: spelled like a
+  ## path (`/x`, `./x`, `~/x`, `a/b`), quoted by the reporter, or a
+  ## bare name that exists on the host.
+  ##
+  ## A named-but-not-ask-covered target means the denial hit a hard
+  ## rule, so the command's own mutation target must not be asked
+  ## about in its place: `cp /tmp/x /dev/null; touch ~/.local/bin/app`
+  ## fails on the readonly `~/.local/bin/app` while the (successful)
+  ## `cp` mutates `/dev/null`, and asking to allow the device node
+  ## would neither lift the fence nor name what was denied.
+  if t.len == 0: return false
+  if quoted or pathLike(t): return true
+  if not barePathToken(t): return false
+  let r = resolveRawPath(t)
+  r.len > 0 and (fileExists(r) or dirExists(r))
+
 proc deniedAskPath*(cmd, rawOut: string): string =
   ## The path whose sandbox denial failed a bash command, when that path
   ## is ask-covered. Structured shim marker lines win first wherever
-  ## present; next is the parsed mutation target (shell.bashMutationInStmt,
-  ## static, quote-aware, and `cd`-aware). Otherwise error lines are
-  ## scraped for path tokens (`touch: cannot touch '/x': Permission denied`,
-  ## `ls: cannot open directory 'Users/admin': Permission denied`,
-  ## `tee: /x: Permission denied`, `sh: 1: cannot create /x: Permission
-  ## denied`, plus the Windows `Access is denied` shape), on every platform:
-  ## Windows has no shim and a static Linux binary escapes the preload.
-  ## Relative tokens resolve against the working directory established by
-  ## `cd`/`pushd` in `cmd` when present. "" when nothing ask-covered turns
-  ## up, which includes every hard-deny denial.
+  ## present. Next error lines are scraped for path tokens (`touch:
+  ## cannot touch '/x': Permission denied`, `ls: cannot open directory
+  ## 'Users/admin': Permission denied`, `tee: /x: Permission denied`,
+  ## `sh: 1: cannot create /x: Permission denied`, plus the Windows
+  ## `Access is denied` shape), on every platform: Windows has no shim
+  ## and a static Linux binary escapes the preload. Relative tokens
+  ## resolve against the working directory established by `cd`/`pushd`
+  ## in `cmd` when present. Only a denial that names no path at all
+  ## falls back to the parsed mutation target
+  ## (shell.bashMutationInStmt, static, quote-aware, and `cd`-aware):
+  ## a command may hold several statements and the `cp`/`mv`/redirect
+  ## destination of one that succeeded is not what the output denied.
+  ## "" when nothing ask-covered turns up, which includes every
+  ## hard-deny denial.
   for line in rawOut.splitLines():
     let t = shimDenyPath(line)
     if t.len > 0 and pathLike(t) and askCoveredPath(t): return t
   let initialCwd = resolveRawPath(getCurrentDir())
   let stmts = collectShellStmts(cmd, initialCwd)
-  for st in stmts:
-    let mut = bashMutationInStmt(st.tokens)
-    if mut.len > 0:
-      let resolved = resolveRawPath(mut, st.dir)
-      if resolved.len > 0 and askCoveredPath(resolved):
-        if st.dir == initialCwd and (not isRelativeRawPath(mut) or pathLike(mut)):
-          return mut
-        return resolved
+  var namedDenial = false
   # Phrase-anchored extraction first: the token before the denial
   # phrase is the denied path, not some earlier path-shaped token in
   # the same line (the bash `cmd.sh: line 4:` prefix names the wrapper
@@ -1840,6 +1856,7 @@ proc deniedAskPath*(cmd, rawOut: string): string =
         if t.len > 0:
           let hit = resolveAskCandidate(t, quoted, stmts, initialCwd)
           if hit.len > 0: return hit
+          if denialNamesPath(t, quoted): namedDenial = true
   # Fallback: whole-line token scan for shapes the anchor misses
   # (path after the phrase, multi-line reports).
   for line in rawOut.splitLines():
@@ -1863,6 +1880,18 @@ proc deniedAskPath*(cmd, rawOut: string): string =
         if pathLike(t):
           let hit = resolveAskCandidate(t, false, stmts, initialCwd)
           if hit.len > 0: return hit
+  # No denial line named a path: the command's parsed mutation target is
+  # the only evidence left (a static binary or a shell shape printing a
+  # bare strerror).
+  if namedDenial: return ""
+  for st in stmts:
+    let mut = bashMutationInStmt(st.tokens)
+    if mut.len > 0:
+      let resolved = resolveRawPath(mut, st.dir)
+      if resolved.len > 0 and askCoveredPath(resolved):
+        if st.dir == initialCwd and (not isRelativeRawPath(mut) or pathLike(mut)):
+          return mut
+        return resolved
   ""
 
 const noStrerrorPrefixes =
@@ -2141,6 +2170,19 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
   AskVerdict(hardDenied: hardDenied)
 
+proc nodeExistsOnHost(path: string): bool =
+  ## Whether anything at all sits at `path`: a regular file, a directory,
+  ## or a special node (`/dev/null`, a fifo, a socket). `fileExists` and
+  ## `dirExists` answer the first two only, so a device node reads as
+  ## "not there yet" and a widen-to-parent grant turns `ask /dev/null`
+  ## into `allow /dev`: every device node on the box, for a path that
+  ## exists and needs no parent write at all.
+  when defined(posix):
+    var st: Stat
+    stat(path.cstring, st) == 0
+  else:
+    fileExists(path) or dirExists(path) or symlinkExists(path)
+
 proc nearestExistingParentDir(resolved: string): string =
   ## Nearest existing ancestor directory of a not-yet-existing canonical
   ## path, or "" when walking up hits a filesystem root (`/` or `C:\`).
@@ -2193,7 +2235,7 @@ proc grantAskAccess*(target: string; access: AccessKind;
       dirExists(root):
     grantPath = root
   elif widenMissing and not exact and access == akWritable and
-      resolved.len > 0 and not fileExists(resolved) and not dirExists(resolved):
+      resolved.len > 0 and not nodeExistsOnHost(resolved):
     # OS-level bash backends (Landlock on Linux, NTFS ACLs on Windows)
     # cannot attach a write rule to a file that does not exist yet, and
     # creating the file requires write access on its existing parent

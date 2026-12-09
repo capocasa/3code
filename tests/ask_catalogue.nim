@@ -482,6 +482,18 @@ proc askCases*(): seq[AskCase] =
   result.add askCase("bash-no-path", "bash",
     bashCall(scripted("Permission denied", 1)),
     noAsk(), note = "denial with no path token")
+  when defined(posix):
+    # A denial line names what the command failed on: a hard-denied
+    # target there must not be swapped for another statement's mutation
+    # target, which is what offered `/dev/null` (and then `/dev`) for a
+    # failing `touch ~/.local/bin/app` in a `cp x /dev/null; touch ...`
+    # command.
+    result.add askCase("bash-named-denial-outranks-mutation", "bash",
+      bashCall("cp /dev/null /dev/null; " & scripted(
+        "touch: cannot touch './bin/app': Permission denied", 1)),
+      noAsk(),
+      policy = @["ask /", "allow ./", "readonly ./bin"],
+      note = "named hard deny is not replaced by another statement's target")
   result.add askCase("bash-plain-success", "bash",
     bashCall("echo hello"),
     noAsk(), note = "clean exit")
