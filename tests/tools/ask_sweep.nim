@@ -7,8 +7,8 @@
 ## catalogue (tests/ask_catalogue.nim) against a real binary under a
 ## real PTY, repeats each case so a flake shows up as a flake rather
 ## than as a one-off, and writes a report: what was asked, which path
-## the card named, which marker reached the model, the policy file
-## afterwards, and the side effect.
+## the card named, whether the re-execution note reached the model, the
+## policy file afterwards, and the side effect.
 ##
 ## Usage:
 ##   ask_sweep [--repeat N] [--group NAME] [--case NAME] [--fast]

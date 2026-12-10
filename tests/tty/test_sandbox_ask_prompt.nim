@@ -6,9 +6,12 @@ discard """
   ## :f or Ctrl-2 to allow its directory, :d or Ctrl-4 to deny) with the
   ## deadline counting down on the deny row; allow and deny (explicit or
   ## timeout) both persist a rule, flipping an identical ask rule in
-  ## place, and the `[sandbox ask: ...]` marker in the tool output records
-  ## the decision for the model. The stub binary normally skips sandbox
-  ## init (REPL tests want the pre-sandbox timing);
+  ## place. What the model receives from the gate is nothing but the tool's
+  ## own result; the one harness note is the bash re-execution:
+  ## `Note: Command was re-executed after user approval`, which rides its
+  ## tool result and paints as a sandbox-icon scrollback item. The stub
+  ## binary normally skips
+  ## sandbox init (REPL tests want the pre-sandbox timing);
   ## test.stub_sandbox=1 opts this suite back in so the ask rules are
   ## enforced for real. `:! CMD` rides the same runBashWithViewport ask
   ## gate a model bash call takes, without stubbing the model turn; the
@@ -19,8 +22,8 @@ discard """
   ## for real); the tool legs are policy-driven in-process and run
   ## everywhere. The card rides the live tool viewport and the item
   ## commit folds it away, so the durable assertions are the policy
-  ## file, the retry's effect on disk, and the marker the session
-  ## records.
+  ## file, the retry's effect on disk, and, for bash, the re-execution
+  ## note the session records.
 """
 import std/[json, os, osproc, strutils, times, unittest]
 import tty_expect
@@ -296,8 +299,8 @@ proc runShellCmd(s: TtySession; cmd: string) =
 proc waitForSessionText(tty: TtySession; root, want: string;
     timeoutMs = 10_000): bool =
   ## Wait until the saved session records `want`. Write tool items paint
-  ## only the diff on screen, so the model-visible ask marker and denial
-  ## must be asserted where they actually land: the tool message content.
+  ## only the diff on screen, so anything the model receives must be
+  ## asserted where it actually lands: the tool message content.
   ## `tty` pumps the frame-ack handshake while waiting: the grant path
   ## emits a render boundary between the policy write and the retry, and
   ## a wait that never drained would stall the child until the timeout.
@@ -310,6 +313,14 @@ proc waitForSessionText(tty: TtySession; root, want: string;
     if tty != nil: tty.drain(0)
     sleep(50)
   false
+
+proc sessionText(root: string): string =
+  ## Everything the saved sessions record, concatenated: the tool message
+  ## content is where a model-visible marker lands (the write item paints
+  ## only the diff on screen).
+  for f in walkFiles(root / "data" / "3code" / "sessions" / "*.3log"):
+    try: result.add readFile(f)
+    except CatchableError: discard
 
 proc policyLines(root: string): seq[string] =
   ## The active repo policy file, line by line: rule order and position
@@ -355,9 +366,15 @@ suite "sandbox ask prompt":
       # resolution line are gone, and the retry paints under the
       # command's own banner.
       tty.expectInHistory np("+allow ./vault"), 30_000
-      # The sandboxed rerun spawns via CreateProcessWithLogonW, which
-      # Defender/SmartScreen can stall well past 30s on a cold runner.
-      tty.expectInHistory np("[sandbox ask: sandbox allow ./vault; command retried]"), 240_000
+      # The retried command's own effect is the wait: the sandboxed rerun
+      # spawns via CreateProcessWithLogonW, which Defender/SmartScreen can
+      # stall well past 30s on a cold runner.
+      check waitForFileContent(tty, root / "run" / "vault" / "out.txt",
+                               "granted\n", 240_000)
+      # The model and the human are told the command ran twice: one
+      # sandbox-icon note, painted above the retried run.
+      tty.expectInHistory "Note: Command was re-executed after user approval",
+        30_000
       # An allow under a directory ask lands on the ask root itself:
       # the Linux mount mask over the ask DIRECTORY outlives any
       # subpath allow, so the root grant is the narrowest one that
@@ -392,7 +409,10 @@ suite "sandbox ask prompt":
         tty.expectInHistory "Ctrl-1 or :a      allow ./vault/k.txt", 30_000
         tty.answerAsk ":a"
         tty.expectInHistory np("+allow ./vault"), 30_000
-        tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]", 60_000
+        # The retry is announced: a bash command a grant re-ran gets one
+        # sandbox-icon note before its output.
+        tty.expectInHistory "Note: Command was re-executed after user approval",
+          30_000
         tty.expectInHistory "secret", 30_000
         check policyLines(root) ==
           @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
@@ -454,7 +474,6 @@ suite "sandbox ask prompt":
       tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
       tty.answerAsk ":d"
       tty.expectInHistory "denied; not retried", 30_000
-      tty.expectInHistory np("[sandbox ask: sandbox deny ./vault/out.txt; not retried]"), 30_000
       tty.drain(500)
       check not fileExists(root / "run" / "vault" / "out.txt")
       check policyLines(root) ==
@@ -487,10 +506,13 @@ suite "sandbox ask prompt":
       tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
       tty.answerAsk ":a"
       tty.expectInHistory np("+allow ./vault/out.txt"), 30_000
-      check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
       # The sandboxed rerun spawns via CreateProcessWithLogonW, which
       # Defender/SmartScreen can stall well past 30s on a cold runner.
-      tty.expectInHistory np("[sandbox ask: sandbox allow ./vault/out.txt; command retried]"), 240_000
+      check waitForFileContent(tty, root / "run" / "vault" / "out.txt",
+                               "granted\n", 240_000)
+      # The re-execution is announced once, before the retry streams.
+      tty.expectInHistory "Note: Command was re-executed after user approval",
+        30_000
       check policyLines(root) ==
         nativePolSeq(["deny /", "allow ./", "allow ./vault/out.txt", "deny ./locked"])
       tty.expect "\u276f"
@@ -512,7 +534,6 @@ suite "sandbox ask prompt":
 
       tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
       tty.expectInHistory "denied (timeout); not retried", 10_000
-      tty.expectInHistory np("[sandbox ask: sandbox deny ./vault/out.txt; not retried (no answer before timeout)]"), 10_000
       tty.drain(300)
       check not fileExists(root / "run" / "vault" / "out.txt")
       # No answer is an answer: the timeout persists the same explicit
@@ -656,10 +677,11 @@ suite "sandbox ask prompt":
         tty.expectInHistory "Ctrl-1 or :a      allow ./vault/out.txt", 30_000
         tty.answerAsk ":a"
         tty.expectInHistory "+allow ./vault/out.txt", 30_000
-        # The sandboxed rerun spawns via CreateProcessWithLogonW, which
-        # Defender/SmartScreen can stall for minutes on a cold
-        # runner; 90s waits failed CI (2026-12).
-        tty.expectInHistory "[sandbox ask: sandbox allow ./vault/out.txt; command retried]", 240_000
+        # The re-execution is announced once, before the retry streams.
+        tty.expectInHistory "Note: Command was re-executed after user approval",
+          30_000
+        # The retried command folds into the turn's end.
+        tty.expectIdleCaret(240_000)
         check policyLines(root) ==
           @["deny /", "allow ./", "allow ./vault/out.txt", "deny ./locked"]
         tty.expect "\u276f"
@@ -681,9 +703,11 @@ suite "sandbox ask prompt":
 
         tty.expectInHistory "Ctrl-1 or :a      allow ./vault/out.txt", 30_000
         tty.answerAsk ":a"
-        # The sandboxed rerun spawns via CreateProcessWithLogonW, which
-        # Defender/SmartScreen can stall well past 30s on a cold runner.
-        tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]", 240_000
+        # The re-execution is announced once, before the retry streams.
+        tty.expectInHistory "Note: Command was re-executed after user approval",
+          30_000
+        # The retried command folds into the turn's end.
+        tty.expectIdleCaret(240_000)
         check policyLines(root) ==
           @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
         tty.expect "\u276f"
@@ -744,11 +768,15 @@ suite "sandbox ask prompt":
     tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
-    check waitForSessionText(tty, root,
-      np("[sandbox ask: sandbox allow ./vault; tool retried]"))
     check policyLines(root) ==
       nativePolSeq(["deny /", "allow ./", "deny ./locked", "allow ./vault"])
     tty.expectInHistory "saved"
+    # A grant is not the model's business: the tool result it reads carries
+    # the write, never a note about the fence the human lifted for it.
+    tty.drain(200)
+    check "[sandbox ask" notin sessionText(root)
+    # The re-execution note is bash-only: a file tool ran once.
+    check "re-executed" notin sessionText(root)
     tty.expect "\u276f"
     echo "  PASS: write tool :a grants and retries"
 
@@ -795,11 +823,11 @@ suite "sandbox ask prompt":
     tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/ro.txt"), 30_000
     tty.answerAsk ":a"
     check waitForSessionText(tty, root, "readable")
-    check waitForSessionText(tty, root,
-      np("[sandbox ask: sandbox allow ./vault; tool retried]"))
     check policyLines(root) ==
       nativePolSeq(["deny /", "allow ./", "deny ./locked", "allow ./vault"])
     tty.expectInHistory "done"
+    tty.drain(200)
+    check "re-executed" notin sessionText(root)
     tty.expect "\u276f"
     echo "  PASS: read tool :a grants the read"
 
@@ -817,8 +845,6 @@ suite "sandbox ask prompt":
     tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":d"
     check waitForSessionText(tty, root, "is denied by the policy")
-    check waitForSessionText(tty, root,
-      np("[sandbox ask: sandbox deny ./vault/out.txt; not retried]"))
     tty.drain(300)
     check not fileExists(root / "run" / "vault" / "out.txt")
     check policyLines(root) ==
@@ -842,8 +868,6 @@ suite "sandbox ask prompt":
     tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/ap.txt"), 30_000
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "ap.txt", "granted\n")
-    check waitForSessionText(tty, root,
-      np("[sandbox ask: sandbox allow ./vault; tool retried]"))
     check policyLines(root) ==
       nativePolSeq(["deny /", "allow ./", "deny ./locked", "allow ./vault"])
     tty.expectInHistory "saved"
@@ -870,8 +894,9 @@ suite "sandbox ask prompt":
     check not fileExists(root / "run" / "vault" / "ap_a.txt")
     check waitForSessionText(tty, root, np("vault/ap_a.txt"))
     check waitForSessionText(tty, root, "is denied by the policy")
-    check waitForSessionText(tty, root,
-      np("[sandbox ask: sandbox deny ./vault/ap_a.txt; not retried]"))
+    # A refusal says nothing to the model beyond the fence's own error.
+    tty.drain(300)
+    check "[sandbox ask" notin sessionText(root)
     check policyLines(root) ==
       nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
         "deny ./vault/ap_a.txt"])
@@ -901,10 +926,8 @@ suite "sandbox ask prompt":
     check waitForFileContent(tty, root / "run" / "vault" / "ap1.txt", "one\n")
     tty.drain(300)
     check not fileExists(root / "run" / "vault2" / "ap2.txt")
-    check waitForSessionText(tty, root,
-      np("[sandbox ask: sandbox allow ./vault; tool retried]"))
-    check waitForSessionText(tty, root,
-      np("[sandbox ask: sandbox deny ./vault2/ap2.txt; not retried]"))
+    # The refusal reaches the model as the fence's own error, nothing more.
+    check "[sandbox ask" notin sessionText(root)
     check policyLines(root) ==
       nativePolSeq(["deny /", "allow ./", "deny ./locked", "ask ./vault2",
         "allow ./vault", "deny ./vault2/ap2.txt"])
@@ -1016,10 +1039,9 @@ suite "sandbox ask prompt":
       # are already verified above. On Windows the sandboxed retry spawns
       # via CreateProcessWithLogonW, which hangs on ~1/3 of runner spawns
       # (see `scripted denial :a flips an exact file ask rule in place`);
-      # waiting for the retried command's fold marker would inherit that
-      # runner hang without testing anything additional about card fade.
-      tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
-        60_000
+      # waiting for the retried command's fold would inherit that runner
+      # hang without testing anything additional about card fade.
+      tty.expectIdleCaret(60_000)
       tty.drain(300)
       check "▤ sh -c" notin tty.screenText()
     echo "  PASS: answered card leaves the screen"

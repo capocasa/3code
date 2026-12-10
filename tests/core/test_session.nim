@@ -646,6 +646,35 @@ suite "session: renderSession → loadSessionFile round-trip":
     check ls.toolLog.len == 1
     check ls.toolLog[0].output == "file.txt\n"
 
+  test "round-trips sandboxNote and strips it from the rebuilt toolLog":
+    # A grant re-ran a bash command: the wire content carries the note on
+    # top of the result, `sandboxNote` rides the `sandbox_note` record and
+    # `+sandbox` flag so replay paints the sandbox-icon item, and the
+    # rebuilt toolLog keeps only the bare result so the tool item never
+    # shows the note as output.
+    let sess = Session(created: "20250101T120000", profileName: "test",
+                       cwd: "/tmp")
+    let note = "Note: Command was re-executed after user approval"
+    let msgs = %*[
+      {"role": "system", "content": "sys"},
+      {"role": "user", "content": "go"},
+      {"role": "assistant", "content": "",
+       "tool_calls": [{"id": "call_s", "type": "function",
+                        "function": {"name": "bash",
+                                     "arguments": "{\"command\": \"ls\"}"}}]},
+      {"role": "tool", "tool_call_id": "call_s",
+       "content": note & "\n\nfile.txt\n", "sandboxNote": note}
+    ]
+    let text = renderSession(sess, msgs)
+    check "sandbox_note call_s" in text
+    check "tool_result call_s exit=0 +sandbox" in text
+    writeFile(tmp, text)
+    let (ls, lm) = loadSessionFile(tmp)
+    check lm[3]{"sandboxNote"}.getStr == note
+    check lm[3]["content"].getStr == note & "\n\nfile.txt\n"
+    check ls.toolLog.len == 1
+    check ls.toolLog[0].output == "file.txt\n"
+
   test "round-trips write action":
     let sess = Session(created: "20250101T120000", profileName: "test",
                        cwd: "/tmp")

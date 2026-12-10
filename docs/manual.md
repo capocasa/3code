@@ -1622,8 +1622,13 @@ its existing line; anything broader keeps its meaning and the grant is
 appended after every existing rule. The file tools ask before running (the target path is
 known exactly, so there is no failed call first); bash asks after the
 denial, because the blocked path only surfaces in the command's error
-output. Either way the model sees the decision recorded in the tool
-result. A `read` of a file that does not exist still asks (the denial
+output. The gate itself records nothing in the tool result: a denial
+reaches the model as the fence's own error, and a grant as the retried
+call's ordinary result. The one exception is bash running a command a
+second time: that tool result opens with `Note: Command was re-executed
+after user approval`, and the same sentence is committed to scrollback
+under the sandbox icon. A `read` of a file that does not exist still
+asks (the denial
 hides existence, and skipping the ask would leak exactly that under a
 policy written to gate it); a skill read of an ask path asks mid-load and
 commits silently when answered. An `apply_patch` with ops under several

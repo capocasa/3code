@@ -25,7 +25,7 @@ const
   GapReason* = "policy is"
   ## The only problem a listed case may have: the policy file's line
   ## ORDER. Everything else about these cases (the card, the path it
-  ## named, the marker, the side effect) must be green, so a second
+  ## named, the one harness note, the side effect) must be green, so a second
   ## defect hiding behind the same name still fails this test.
 
 proc kernelFenceWorks*(): bool =
@@ -62,7 +62,6 @@ proc verifyAskMatrix*(cases: seq[AskCase]) =
   # Shorter waits than the sweep: a miss here is a miss at 12s too,
   # and the tty shard pays for every idle second.
   CardWaitMs = 12_000
-  MarkerWaitMs = 20_000
   let fence = kernelFenceWorks()
   var failures: seq[AskResult]
   var ran, skipped: seq[string]
