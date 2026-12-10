@@ -282,7 +282,7 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
 
   let env = askEnv(root, timeoutMs)
   let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"], cwd = run,
-                          env = env, keepHistory = false)
+                          env = env, keepHistory = true)
   defer: tty.close()
 
   result = AskResult(name: c.name, group: c.group, ok: true)
@@ -329,15 +329,19 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
   if c.expect.answer.len > 0 or c.expect.timeoutMs > 0:
     discard waitPromptIdle(tty)
     waitEffectsSettled(tty, root, run, c.expect)
-  # The gate tells the model nothing on its own: a denial arrives as the
-  # fence's own error. The one harness note is a bash command a grant made
-  # run twice.
+  # The gate tells the model nothing about its own decision. Every string
+  # the gate used to put in a tool result (and the card's own rows) must
+  # stay out of the session: a denial reaches the model as the fence's
+  # error, a grant as the retried call's result.
   let log = sessionLogText(root)
+  const gateHints = ["[sandbox ask", "policy update failed",
+    "; not retried", "Ctrl-1 or :a", "auto-deny in"]
+  for hint in gateHints:
+    if hint in log:
+      result.problems.add "a gate hint reached the model: " & hint
   let reRan = c.expect.answer in [":a", ":f"] and result.cardSeen and
     c.call{"tool_calls"}.len > 0 and
     c.call{"tool_calls"}[0]{"function"}{"name"}.getStr("") == "bash"
-  if "[sandbox ask" in log:
-    result.problems.add "a decision marker reached the model"
   if reRan and AskRetryNote notin log:
     result.problems.add "missing the re-execution note: " & AskRetryNote
   elif not reRan and AskRetryNote in log:
@@ -346,15 +350,25 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
   # sandbox icon, painted before the retried command streams.
   const iconNote = "▤ " & AskRetryNote
   tty.drain(100)
-  let onScreen = iconNote in tty.historyText() or iconNote in tty.cleanRaw()
+  let onScreen = iconNote in tty.historyText()
   if reRan and not onScreen:
     result.problems.add "missing the sandbox-icon note item: " & iconNote
   elif not reRan and onScreen:
     result.problems.add "the sandbox-icon note item appeared without a re-run"
+  # The policy write lands with the answer, which can still be painting
+  # when the last wait returned: give the file a moment to reach the
+  # expected shape instead of reading it mid-write.
   result.policy = policyLines(run)
   if wantPolicy.len > 0 and result.policy != wantPolicy:
-    result.problems.add "policy is " & $result.policy & ", wanted " &
-      $wantPolicy
+    let policyDeadline = epochTime() + 3.0
+    while epochTime() < policyDeadline and result.policy != wantPolicy:
+      tty.drain(0)
+      sleep(20)
+      result.policy = policyLines(run)
+    if result.policy != wantPolicy:
+      result.problems.add "policy is " & $result.policy & ", wanted " &
+        $wantPolicy
+
   if c.expect.file.len > 0:
     let p = run / c.expect.file
     if not fileExists(p):
