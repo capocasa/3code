@@ -2,6 +2,20 @@ Changelog
 
 Unreleased
 
+- **An answered ask card hands the bash item back its own icon.** The
+  tool viewport's `▤` belongs to the question: once the card is answered
+  the banner returns to the command's `$` ticker before the retry
+  streams, so the retried bash call - and the scrollback item its fold
+  leaves behind - reads as the bash item it is instead of a sandbox
+  item. The allow no longer paints a `· allowed <path> - retrying`
+  resolution row either: the policy-change receipt (`▤ -ask ...
+  +allow ...`) is the visible answer, and the decision still reaches
+  the model through the `[sandbox ask: ...]` marker. The file tools get
+  the same treatment (their banner carries the tool's icon after the
+  answer). (`src/threecode/turns.nim`,
+  `tests/tty/test_sandbox_ask_prompt.nim`,
+  `tests/tty/test_ask_answer_no_preload.nim`)
+
 - **ESC and Ctrl-C stop a running shell command that ignores SIGTERM.**
   A cancel reached the running command's process tree as a single
   SIGTERM, and nothing followed it up. A script that traps TERM, a
