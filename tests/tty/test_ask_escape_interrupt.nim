@@ -120,8 +120,11 @@ suite "ESC during a sandbox ask":
       # flip to an allow or a deny.
       check policyText(root) == policyBefore
       tty.expectAlive()
+      check "interrupted by user" in tty.historyText() or
+            "interrupted by user" in tty.cleanRaw()
       echo "  PASS: ESC interrupted the ask in ",
-        formatFloat(elapsed, ffDecimal, 2), "s"
+        formatFloat(elapsed, ffDecimal, 2), "s (history shows ",
+        "\"interrupted by user\")"
 
   test "Apple Terminal names and answers via the Ctrl-X digit chord":
     when defined(windows): skip()
@@ -150,3 +153,60 @@ suite "ESC during a sandbox ask":
       check "allow ./vault/out.txt" in policyText(root)
       tty.expectAlive()
       echo "  PASS: Ctrl-X 1 answered the ask"
+
+  test "Apple Terminal Ctrl-X 2 grants the directory":
+    when defined(windows): skip()
+    else:
+      let root = newFixture("ctrlx2")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      # A directory ask: the card offers the folder row, so Ctrl-X 2 has
+      # a :f command to reach.
+      writeFile(root / "run" / ".sandbox",
+        "deny /\nallow ./\nask ./vault\n")
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = appleEnv(root),
+                              keepHistory = false)
+      defer:
+        tty.writeFrameArtifact(root / "ctrlx2_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      typeText(tty, ":! " & scriptedDenial())
+      tty.send "\n"
+      tty.expectInHistory "Ctrl-X 2 or :f      allow ./vault", 30_000
+      tty.send "\x18"
+      tty.drain(50)
+      typeText(tty, "2")
+      tty.expectInHistory "+allow ./vault", 30_000
+      check "allow ./vault" in policyText(root)
+      tty.expectAlive()
+      echo "  PASS: Ctrl-X 2 granted the directory"
+
+  test "Apple Terminal Ctrl-X 4 denies the path":
+    when defined(windows): skip()
+    else:
+      let root = newFixture("ctrlx4")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = appleEnv(root),
+                              keepHistory = false)
+      defer:
+        tty.writeFrameArtifact(root / "ctrlx4_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      typeText(tty, ":! " & scriptedDenial())
+      tty.send "\n"
+      tty.expectInHistory "Ctrl-X 4 or :d      deny  ./vault/out.txt", 30_000
+      tty.send "\x18"
+      tty.drain(50)
+      typeText(tty, "4")
+      # The command's own stderr says "Permission denied"; wait for the
+      # gate's resolution line, which only paints after the key is
+      # processed, before reading the policy.
+      tty.expectInHistory "denied; not retried", 30_000
+      check "deny ./vault/out.txt" in policyText(root)
+      tty.expectAlive()
+      echo "  PASS: Ctrl-X 4 denied the path"
