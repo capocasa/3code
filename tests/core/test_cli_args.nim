@@ -266,16 +266,10 @@ suite "cli resume value forms":
                          options = {poStdErrToStdOut, poUsePath})
     # 30s cap: the debug test binary with static OpenSSL is ~60MB;
     # its cold start under testament load can be slow on a 3-core
-    # runner. The window only stretches on failure - the loop exits once
-    # the lock carries its session line.
+    # runner. The window only stretches on failure - the loop exits
+    # the moment the lock appears.
     for i in 0 ..< 600:
-      # The owner record is published through a retained descriptor that
-      # truncates before it writes: a reader can see the file exist with no
-      # (or partial) text, so wait for the session line itself.
-      let raw = try: readFile(lockPath).strip except CatchableError: ""
-      let lines = raw.splitLines
-      if lines.len > 1 and lines[^1].strip.len > 0: break
-      if not p.running: break
+      if fileExists(lockPath): break
       sleep 50
     result = try: readFile(lockPath).strip.splitLines[^1] except CatchableError: ""
     p.inputStream().close()
