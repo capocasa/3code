@@ -3328,6 +3328,9 @@ proc normalizeKeyToken(token: string): string =
   if t == "down": return "down"
   if t == "left": return "left"
   if t == "right": return "right"
+  # A bare digit is a chord step: `CtrlX>1` is the fallback spelling for
+  # Ctrl+1 on terminals that drop the chord (see `ctrlDigitReported`).
+  if t.len == 1 and t[0] in {'0'..'9'}: return t
   raise newException(ValueError, token)
 
 proc parseShortcutSpec*(spec: string): seq[KeySpec] =
@@ -3485,6 +3488,18 @@ proc applyShortcuts*(shortcuts: Table[string, string]) =
   for cmd, cb in CommandProcsAll:
     KEYMAP["cmd:" & cmd] = cb
   cancelWatchSnapshot = cancelWatchBytes()
+
+proc ctrlDigitReported*(): bool =
+  ## Whether this terminal reports Ctrl+digit as a key of its own: the
+  ## Windows console (translated in-process) and POSIX terminals that
+  ## speak the kitty keyboard protocol or xterm modifyOtherKeys do;
+  ## Apple's Terminal.app and Alacritty implement neither and drop the
+  ## chord before it reaches the pty. The UI then names the `CtrlX>N`
+  ## fallback, which every terminal delivers as two ordinary keys.
+  when defined(windows):
+    consoleKeyRecords()
+  else:
+    getEnv("TERM_PROGRAM").toLowerAscii notin ["apple_terminal", "alacritty"]
 
 proc runCommandList(ed: var LineEditor, cmds: seq[string]): bool =
   ## Run an ordered command list. Deterministic order: clear before
@@ -4656,7 +4671,14 @@ proc readLineWith*(ed: var LineEditor, prompt: string,
                                 max(2, ed.width))
         suffixJustCleared = true
       if ed.chordBuf.len > 0 and (c1 == 10 or c1 == 13 or c1 in PRINTABLE):
-        # Input that can never extend a chord (printables, Enter):
+        # A digit extends a pending prefix: `CtrlX>1` is the universal
+        # spelling of Ctrl+1 (terminals that drop Ctrl+digit still send
+        # Ctrl-X and the digit).
+        if c1 in PRINTABLE and c1 >= ord('0') and c1 <= ord('9'):
+          if dispatchKeyName(ed, $char(c1)):
+            paintIfCleared(ed, suffixJustCleared)
+            continue
+        # Any other input can never extend a chord (printables, Enter):
         # abandon the pending prefix and swallow the key, the way an
         # emacs prefix key behaves.
         ed.chordBuf = @[]

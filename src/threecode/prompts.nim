@@ -4180,8 +4180,9 @@ commands:
   :verifier X         run goal checks on X (a listed verifier or a provider model)
   :verifier on|off    toggle the verifier without losing the selection
   :retry              send the current state as a request, exactly like
-                      Enter on an empty prompt (also ctrl+9 on
-                      kitty-protocol terminals and the Windows console)
+                      Enter on an empty prompt (also ctrl+9, or Ctrl-X
+                      then 9, on terminals that report the chord and
+                      everywhere via the fallback)
   :retry list         show patient-retry mode (on = ~36h hold for outages/limits)
   :retry on|off       toggle patient retry of 429/5xx/network errors
   :private            show private mode (off by default; on = allow-private only)
@@ -4240,10 +4241,11 @@ commands:
   :sandbox readonly P  add a read-only rule (readonly P)
   :sandbox deny T     add a deny rule (deny T)
   :sandbox ask P      deny P, but a sandboxed command blocked on P
-                      raises the timed ask card (see input): Ctrl-1 or
-                      :a allows the path and retries, Ctrl-2 or :f
-                      allows its directory, Ctrl-4 or :d (or the
-                      countdown) denies it; any answer persists as a rule
+                      raises the timed ask card (see input): Ctrl-1 (or
+                      Ctrl-X then 1) or :a allows the path and retries,
+                      Ctrl-2 (Ctrl-X 2) or :f allows its directory,
+                      Ctrl-4 (Ctrl-X 4) or :d (or the countdown) denies
+                      it; any answer persists as a rule
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on quit
@@ -4284,13 +4286,14 @@ input:
                 with a live countdown: Ctrl-1 or :a allows the path and
                 retries, Ctrl-2 or :f allows its directory, Ctrl-4 or :d
                 denies it (as does the elapsed countdown; every answer
-                persists as a sandbox rule); other typing reaches the
-                editor as usual
+                persists as a sandbox rule); terminals that drop
+                Ctrl+digit name the Ctrl-X then digit fallback (Terminal.app
+                does), and other typing reaches the editor as usual
   quick answer  while an ask waits the Ctrl-1/2/4 keys answer the card
                 directly - no command is typed or echoed (rebindable in
                 [shortcuts]; kitty-protocol / modifyOtherKeys terminals
-                and the Windows console; elsewhere the press is a no-op
-                and the typed commands remain)
+                and the Windows console; elsewhere Ctrl-X then the digit
+                spells the same answer, and the typed commands remain)
   arrows        full cursor navigation across lines and visual wraps
   ctrl+arrow    word-by-word jumps (also crosses logical lines)
   home / end    jump to start / end of the current logical line
@@ -4313,14 +4316,13 @@ input:
   ctrl+8        expand/collapse the ongoing live shell output to a bit
                 less than the terminal height (also ctrl+5; on
                 kitty-protocol terminals and the Windows console -
-                elsewhere ctrl+8 types a digit and :show remains)
+                elsewhere Ctrl-X then 8, and :show remains)
   ctrl+6        :show as a key: the latest tool call, full output inline
                 while it runs (kitty-protocol terminals and the Windows
-                console; elsewhere ctrl+6 types a digit and :show remains)
+                console; elsewhere Ctrl-X then 6, and :show remains)
   ctrl+9        retry immediately: cuts a backoff wait and resets its
                 timer (kitty-protocol terminals and the Windows console;
-                elsewhere ctrl+9 types a digit and the :retry command
-                remains)
+                elsewhere Ctrl-X then 9, and the :retry command remains)
   alt+p / n     history search completed at enter
   alt+< / >     jump to the oldest entry / back to your draft
   tab           complete :commands, provider names, model names

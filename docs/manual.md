@@ -534,9 +534,9 @@ The daily keys:
 | Up / Down | history |
 | Ctrl+Arrow | move by word |
 | Ctrl+R / Ctrl+S | search history as you type |
-| Ctrl+9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; needs a kitty-protocol terminal or the Windows console, see below) |
-| Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 is bound to the same command; kitty-protocol terminals and the Windows console) |
-| Ctrl+6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`; kitty-protocol terminals and the Windows console) |
+| Ctrl+9 or Ctrl-X 9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; kitty-protocol terminals and the Windows console report Ctrl+9, the Ctrl-X digit fallback works everywhere) |
+| Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command) |
+| Ctrl+6 or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`) |
 | Alt+E | edit the input in $VISUAL/$EDITOR |
 | Ctrl+C or Esc | cancel the running request (a typed draft survives and returns prefilled); at the idle prompt clear the input, or cancel when it is empty |
 | Ctrl+D | exit |
@@ -673,9 +673,11 @@ for the next prompt). It defaults to Ctrl+9, which a terminal reports
 distinctly when it speaks the kitty keyboard protocol (kitty, ghostty,
 foot, WezTerm, iTerm2), xterm `modifyOtherKeys` (iTerm2, xterm, tmux
 with `extended-keys`, VS Code), or when it is the Windows console
-(3code translates its key records into the kitty reports). Elsewhere the
-terminal folds Ctrl+digit into the digit itself or drops it —
-the `:retry` command remains the spelling that works everywhere. `expand-shell`
+(3code translates its key records into the kitty reports). Elsewhere
+the terminal drops Ctrl+digit before the app ever sees it — Apple's
+Terminal.app and Alacritty do — so the same command answers to
+`Ctrl-X` then the digit (two ordinary keys, delivered everywhere),
+and the `:retry` command remains the spelling that works everywhere. `expand-shell`
 does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool
 streams it toggles the live viewport between its capped 8-line tail and
 an expanded tail a bit less than the terminal height; with a follow
@@ -1612,7 +1614,9 @@ question on screen:
       auto-deny in 60s
 
 Type the command (`:a`, `:f`, `:d`) or press the key where the terminal
-reports it (kitty keyboard protocol or xterm `modifyOtherKeys`): `a`
+reports it (kitty keyboard protocol or xterm `modifyOtherKeys`; on a
+terminal that drops Ctrl+digit, such as Apple's Terminal.app, the card
+names `Ctrl-X` then the digit instead): `a`
 allows the denied path itself, `f` the folder around it (the folder and
 the files directly in it, never the subdirectories in it: those ask on
 their own), and `d` keeps the denial. A grant is written without the

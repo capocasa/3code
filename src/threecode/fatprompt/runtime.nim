@@ -31,7 +31,7 @@ import rendering
 from ../toolstream import StreamMaxLines, initStreamingView, addLine,
   viewportRowsAt, bannerRowCountAt
 from ../api import ApiStreamHooks, requestTurnInterrupt, requestQuietShutdown,
-  setApiStreamHooks, setInterrupted, QuietTooLongMs,
+  setApiStreamHooks, setInterrupted, isInterrupted, QuietTooLongMs,
   clearNetworkQuiet, installInterruptHook, requestRetryNow
 
 
@@ -313,6 +313,7 @@ var
   askGatePending: Atomic[bool]
   askGateAnswer: Atomic[int]
   askGateAnswered: Atomic[bool]
+  askGateCancelled: Atomic[bool]
 
 const DefaultAskTimeoutMs = 60_000
 
@@ -347,21 +348,27 @@ proc armAskGate*(): bool =
   if not askGateAvailable(): return false
   askGateAnswered.store(false, moRelease)
   askGateAnswer.store(0, moRelaxed)
+  askGateCancelled.store(false, moRelease)
   askGatePending.store(true, moRelease)
   true
 
 proc waitAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
   ## Block for the answer of an armed gate. Returns 'a' (allow) or 'd'
-  ## (deny); '\0' when the wait timed out - which also denies at the
-  ## call site. `onSecond` fires whenever the whole seconds left on the
-  ## deadline change (starting with the full budget), so the card can
-  ## repaint its countdown.
+  ## (deny); 'c' when the user cancelled the turn or the ask while the
+  ## card waited; '\0' when the wait timed out - which also denies at
+  ## the call site. An interrupt must end the wait at once: the input
+  ## thread raises it from ESC/Ctrl-C, and a gate that kept sleeping
+  ## left "interrupted by user" unpainted until the countdown expired.
+  ## `onSecond` fires whenever the whole seconds left on the deadline
+  ## change (starting with the full budget), so the card can repaint
+  ## its countdown.
   let cap = if timeoutMs > 0: timeoutMs else: askTimeoutMs()
   let deadline = epochTime() + cap.float / 1000.0
   var shownS = -1
   while true:
     let now = epochTime()
     if askGateAnswered.load(moAcquire): break
+    if askGateCancelled.load(moAcquire) or isInterrupted(): break
     if not inputThreadRunning: break
     if now >= deadline: break
     let remainS = max(0, int((deadline - now) * 1000.0 + 999.0) div 1000)
@@ -370,8 +377,12 @@ proc waitAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
       if onSecond != nil: onSecond(remainS)
     sleep(20)
   askGatePending.store(false, moRelease)
-  if not askGateAnswered.load(moAcquire): return '\0'
-  char(askGateAnswer.load(moRelaxed))
+  # An explicit answer wins over a stale interrupt flag; a cancel with no
+  # answer reports itself so the caller changes no sandbox rule.
+  if askGateAnswered.load(moAcquire) and not askGateCancelled.load(moAcquire):
+    return char(askGateAnswer.load(moRelaxed))
+  if askGateCancelled.load(moAcquire) or isInterrupted(): return 'c'
+  '\0'
 
 proc requestAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
   ## Arm the ask gate and block for its answer. Returns 'a' or 'd';
@@ -407,6 +418,12 @@ proc postAskAnswer*(answer: char) =
   if answer notin {'a', 'A', 'd'}: return
   askGateAnswer.store(answer.ord, moRelaxed)
   askGateAnswered.store(true, moRelease)
+
+proc postAskCancel*() =
+  ## Input-thread side: ESC/Ctrl-C while the card waits. Wake the gate
+  ## without an answer so it changes no rule and the turn can paint its
+  ## interrupt at once instead of waiting out the countdown.
+  askGateCancelled.store(true, moRelease)
 
 func structuralTailByte(b: int): bool =
   ## Structural tail bytes of CSI / OSC replies that can land before the
@@ -3400,6 +3417,10 @@ proc inputThreadProc() {.thread.} =
           edPtr[].echoRows = 0
         continue
       except minline.InputCancelled:
+        # A cancel key while an ask card waits is also the card's
+        # cancel: wake the gate now, without an answer, so it stops
+        # waiting for a decision nobody is going to give.
+        if askGateArmed(): postAskCancel()
         if inputTurnActive.load(moAcquire):
           requestTurnInterrupt("input-thread-cancel")
           # Preserve any text the user typed into the buffered editor so the

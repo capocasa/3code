@@ -8,6 +8,7 @@
 # from the [run i/n] lines of a full run when the suite changes shape.
 test_429_typing_during_backoff 6.7
 test_ask_answer_no_preload 16.9
+test_ask_escape_interrupt 6.0
 test_ask_matrix 79.0
 test_ask_matrix_tools 29.0
 test_broken_stdout_exit 0.7

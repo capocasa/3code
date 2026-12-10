@@ -16,6 +16,7 @@ import runtime
 import types, util, prompts, session, compact, config, actions, api, plugins,
   display, fatprompt, streamexec, toolstream, transcript, images, screen
 from shell import bashMutationPath
+from minline import ctrlDigitReported
 import snap
 import snapthread
 import sandbox
@@ -646,11 +647,17 @@ proc askGateDecide(deniedPath: string; cmd: string;
   let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
     "auto-deny in " & $remainS & "s"
+  # Ctrl+digit needs a terminal that reports the chord; Terminal.app and
+  # Alacritty drop it outright, so name the `CtrlX>N` fallback there
+  # (two ordinary keys, delivered everywhere).
+  let ctrlDigits = ctrlDigitReported()
+  proc answerKey(n: int): string =
+    if ctrlDigits: "Ctrl-" & $n else: "Ctrl-X " & $n
   renderLine("")
-  renderLine("Ctrl-1 or :a      allow " & shown)
+  renderLine(answerKey(1) & " or :a      allow " & shown)
   if dirShown != shown:
-    renderLine("Ctrl-2 or :f      allow " & dirShown)
-  renderLine("Ctrl-4 or :d      deny  " & shown)
+    renderLine(answerKey(2) & " or :f      allow " & dirShown)
+  renderLine(answerKey(4) & " or :d      deny  " & shown)
   renderLine("")
   renderLine(askLine(askTimeoutMs() div 1000))
   if armed and onAskNotification != nil:
@@ -663,6 +670,13 @@ proc askGateDecide(deniedPath: string; cmd: string;
   # Answered (or timed out): the question is spent. Drop it here so the
   # repaint below shows the decision, never the card it resolved.
   if clearCard != nil: clearCard()
+  if key == 'c':
+    # ESC/Ctrl-C interrupted the turn (or cancelled an idle `:!` ask)
+    # while the card waited. That is not an answer: change no rule and
+    # return at once so the turn loop paints its own interrupt notice
+    # instead of leaving the question up until the countdown expires.
+    if not isInterrupted(): renderLine("· cancelled; not retried")
+    return (true, false)
   var granted = false
   if key in {'a', 'A'}:
     # 'A' (:allow-dir) widens the grant to the path's directory: an

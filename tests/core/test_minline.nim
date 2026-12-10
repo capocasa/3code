@@ -1597,6 +1597,28 @@ suite "minline editor: shortcuts":
     d.push Enter
     check d.run(ed, prompt = "> ") == "abc"
 
+  test "chord: CtrlX then a digit runs the binding (Ctrl+digit fallback)":
+    var ed = initEditor()
+    let d = newDriver()
+    minline.configuredShortcuts =
+      {"transpose-chars": "CtrlX>0"}.toTable
+    d.pushString "ab"
+    d.push @[24]     # Ctrl-X: the universal prefix
+    d.pushString "0" # the digit extends it to CtrlX>0
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "ba"
+
+  test "chord: an unbound digit after CtrlX is swallowed, typing resumes":
+    var ed = initEditor()
+    let d = newDriver()
+    minline.configuredShortcuts = initTable[string, string]()
+    d.pushString "ab"
+    d.push @[24]     # Ctrl-X starts the default CtrlX>CtrlE chord
+    d.pushString "7" # no CtrlX>7 binding: dead end, swallowed
+    d.pushString "c"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "abc"
+
   test "chord abandoned by Esc and by a printable":
     var ed = initEditor()
     let d = newDriver()

@@ -153,12 +153,12 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Ctrl+] | jump to the next occurrence of the next typed character |
 | Ctrl+@ or Alt+Space | set the mark (binds `exchange-point-and-mark` to swap back) |
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts |
-| Ctrl+9 | send the current state as a request, like Enter on an empty prompt; the `retry` shortcut, distinct on kitty-protocol terminals and the Windows console (legacy terminals type the digit) |
-| Ctrl+8 | expand/collapse the running shell viewport to a bit less than the terminal height; the `expand-shell` shortcut (Ctrl+5 is bound to it too; kitty-protocol terminals and the Windows console, inert when nothing streams) |
-| Ctrl+6 | `:show` as a key: the latest tool call's full output inline; the `show-last` shortcut (kitty-protocol terminals and the Windows console) |
-| Ctrl+1 | answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals and the Windows console; inert elsewhere) - the decision is posted to the gate, nothing is typed or echoed |
-| Ctrl+2 | answer it with the directory grant (`:f`) (same reachability) |
-| Ctrl+4 | answer it with `:deny` (same reachability) |
+| Ctrl+9 or Ctrl-X 9 | send the current state as a request, like Enter on an empty prompt; the `retry` shortcut, distinct on kitty-protocol terminals and the Windows console (legacy terminals drop the chord; the Ctrl-X digit fallback works everywhere) |
+| Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height; the `expand-shell` shortcut (Ctrl+5 / Ctrl-X 5 too; inert when nothing streams) |
+| Ctrl+6 or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline; the `show-last` shortcut |
+| Ctrl+1 or Ctrl-X 1 | answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals and the Windows console report Ctrl+1; the Ctrl-X digit fallback works everywhere) - the decision is posted to the gate, nothing is typed or echoed |
+| Ctrl+2 or Ctrl-X 2 | answer it with the directory grant (`:f`) |
+| Ctrl+4 or Ctrl-X 4 | answer it with `:deny` |
 | Alt+P / Alt+N | history search completed at Enter |
 | Alt+< / Alt+> | jump to the oldest entry / back to the draft |
 | Ctrl+L | clear the screen |

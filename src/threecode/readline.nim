@@ -92,26 +92,25 @@ const ReadlineShortcuts* = {
     # The browser hard-reload analogue: retry the in-flight request now.
     # Kitty-protocol terminals and the Windows console (whose key records
     # 3code translates into the kitty reports) give Ctrl+digit a key of
-    # its own; legacy terminals fold it into the digit itself (typed as
-    # text) or the classic control bytes, so the press stays a harmless
-    # no-op there. The app installs the handler.
-    "retry": "Ctrl9",
+    # its own; legacy terminals drop it, so the same command also answers
+    # to the CtrlX>9 chord (Ctrl-X then 9), which every terminal sends as
+    # two ordinary keys. The app installs the handler.
+    "retry": "Ctrl9 CtrlX>9",
     # Expand/collapse the ongoing live shell viewport to a bit less than
     # the terminal height. Same Ctrl+digit story as Ctrl9; the app
     # installs the handler.
-    "expand-shell": "Ctrl5 Ctrl8",
+    "expand-shell": "Ctrl5 Ctrl8 CtrlX>5 CtrlX>8",
     # `:show` as a key: the latest tool call expanded inline (followed
     # live while it still runs). Same Ctrl+digit story as Ctrl9; the app
     # installs the handler.
-    "show-last": "Ctrl6",
+    "show-last": "Ctrl6 CtrlX>6",
     # Sandbox ask answers, armed only while an ask waits (the handlers
     # gate on the ask gate): fire the matching typed command. Distinct
-    # keys on kitty-protocol terminals and the Windows console; legacy
-    # terminals fold Ctrl+digit into the digit itself or the classic
-    # control bytes, so the presses stay harmless no-ops there and the
-    # typed :allow/:deny remain.
-    "allow": "Ctrl1",
-    "allow-dir": "Ctrl2",
-    "deny": "Ctrl4"
+    # keys on kitty-protocol terminals and the Windows console; elsewhere
+    # the CtrlX>N chord (Ctrl-X then the digit) spells the same answer
+    # and the typed :allow/:deny remain.
+    "allow": "Ctrl1 CtrlX>1",
+    "allow-dir": "Ctrl2 CtrlX>2",
+    "deny": "Ctrl4 CtrlX>4"
   }.toTable
 

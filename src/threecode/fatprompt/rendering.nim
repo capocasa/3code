@@ -377,8 +377,12 @@ func waitBarLabel*(w: RetryWaitState): string =
   ## Retry-backoff notice text: the retry context plus the live countdown.
   w.label & " " & humanDuration(w.remainingS)
 
-const RetryHintText* = ":retry or Ctrl-9 to retry immediately"
-  ## Second notice row: how to cut the wait short and retry now.
+proc retryHintText*(): string =
+  ## Second notice row: how to cut the wait short and retry now. A
+  ## terminal that drops Ctrl+digit gets the Ctrl-X digit spelling that
+  ## works everywhere (see `ctrlDigitReported`).
+  if ctrlDigitReported(): ":retry or Ctrl-9 to retry immediately"
+  else: ":retry or Ctrl-X 9 to retry immediately"
 
 proc spinnerBarBytes*(frame, label: string, elapsed: int): string =
   ## `elapsed < 0` means the label already carries its own clock; do not
@@ -505,8 +509,9 @@ func clampToWidth*(s: string; width: int): string =
 
 
 proc retryHintRow*(termW = 0): string =
-  if termW > 0: clampToWidth(RetryHintText, termW)
-  else: RetryHintText
+  let hint = retryHintText()
+  if termW > 0: clampToWidth(hint, termW)
+  else: hint
 
 proc retryNoticeRow*(frame: FooterFrame; termW = 0): string =
   ## Ticker-row content for a footer frame: while a retry backoff is live
