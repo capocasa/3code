@@ -1129,10 +1129,26 @@ proc send*(s: TtySession; text: string) =
       let wasPaused = s.frameRecordingPaused
       s.frameRecordingPaused = true
       var written: int32 = 0
-      for i in 0 ..< text.len:
+      var i = 0
+      while i < text.len:
         if s.exited: break
-        discard writeFile(s.masterWriteFd, text[i].unsafeAddr, 1, addr written,
-                          nil)
+        # A whole escape sequence is one key: its bytes must stay in one
+        # write (a lone ESC is the Escape key, and the rest of the sequence
+        # would arrive as typed text), and the console turns the sequence
+        # into a single modified key event.
+        var n = 1
+        if text[i] == '\x1b' and i + 1 < text.len:
+          var j = i + 1
+          if text[j] in {'[', 'O'}:
+            inc j
+            while j < text.len and text[j] notin {'@'..'~'}: inc j
+            if j < text.len: inc j
+          else:
+            inc j
+          n = j - i
+        discard writeFile(s.masterWriteFd, text[i].unsafeAddr, n.int32,
+                          addr written, nil)
+        i += n
         # Wait for the child to react (its repaint for this key), then for
         # that repaint to finish: only then is the key off the console
         # queue, so the next one cannot pile up behind it. A quiet-window
