@@ -65,7 +65,8 @@ from std/hashes import hash
 
 export sandwall.AccessKind, sandwall.Rule,
        sandwall.RuleKind, sandwall.parsePolicy, sandwall.checkPath,
-       sandwall.renderPolicy, sandwall.resolve,
+       sandwall.renderPolicy, sandwall.resolve, sandwall.covers,
+       sandwall.splitTargetDepth, sandwall.pathTargetDepth,
        sandwall.Resolved, sandwall.isWinAllDrivesTarget,
        sandwall.formatWindowsPolicyPath, sandwall.isFilesystemRoot
 
@@ -934,12 +935,16 @@ proc resolveRawPath*(p: string; baseDir = ""): string =
     return "/" & stack.join("/")
 
 
-proc contractPolicyPath*(resolved: string): string =
+proc contractPolicyPath*(resolved: string; selfOnly = true): string =
   ## The user-facing and policy-file form of an absolute cleaned path:
   ## under the cwd as the relative form (`./x` on POSIX, `.\x` on Windows),
   ## under home as `~/...` (`~\...` on Windows), universal root as `/`
-  ## (`*:\` on Windows), else absolute. Display and rule writes only.
-  sandwall.contractPath(resolved, getCurrentDir())
+  ## (`*:\` on Windows), else absolute. `selfOnly` (the default) is the
+  ## one-level spelling - the path itself, no trailing separator - which
+  ## is what an ask card names and what an approved ask writes; pass
+  ## false for the subtree spelling when re-emitting a rule that had
+  ## one. Display and rule writes only.
+  sandwall.contractPath(resolved, getCurrentDir(), selfOnly)
 
 proc canonicalRules*(rules: Policy): Policy =
   ## The policy with every path rule root run through resolveRawPath,
@@ -1037,12 +1042,14 @@ proc targetKey(target: string; projectDir: string): string =
   ## canonical symlink-resolved form (so `./foo`, `<proj>/foo`, macOS
   ## `/tmp/x` vs `/private/tmp/x`, Windows `C:\Foo` vs `/c/foo`, `*:\`
   ## vs `/`, and a symlink vs its target all identify the same rule),
-  ## hosts on the (host, port) pair.
+  ## hosts on the (host, port) pair. The depth is part of the identity:
+  ## `allow ~/vault` (one level) and `allow ~/vault/` (subtree) are two
+  ## different rules, so flipping one leaves the other alone.
   if classifyTarget(target) == rkPath:
-    let norm = normalizePolicyPath(target, projectDir)
+    let (norm, oneLevel) = pathTargetDepth(target, projectDir)
     let resolved = resolveRawPath(norm)
     let pathKey = if resolved.len > 0: resolved else: norm
-    "\x01" & pathRuleKey(pathKey)
+    (if oneLevel: "\x01" else: "\x02") & pathRuleKey(pathKey)
   else:
     try:
       let (h, p) = parseHost(target)
@@ -1167,7 +1174,12 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
     of akAsk: "ask"
   var t = argPath
   if t.len > 0 and classifyTarget(t) == rkPath:
-    t = contractPolicyPath(normalizePolicyPath(t, getCurrentDir()))
+    # The depth the caller wrote is the rule: a target without a
+    # trailing separator writes the one-level form (which is what an
+    # approved ask writes: the directory itself or the file itself,
+    # never its subdirectories).
+    let (path, oneLevel) = pathTargetDepth(t, getCurrentDir())
+    t = contractPolicyPath(path, oneLevel)
   try:
     let text = if fileExists(sandboxFile): readFile(sandboxFile) else: ""
     let newText =
@@ -1259,7 +1271,7 @@ proc askRuleRoot*(rawPath: string): string =
   let resolved = resolveRawPath(rawPath)
   if resolved.len == 0: return ""
   for r in canonicalRules(current):
-    if r.kind == rkPath and r.access == akAsk and isPathUnder(resolved, r.path):
+    if r.access == akAsk and covers(r, resolved):
       result = r.path
 
 proc askPathDisplay*(rawPath: string): string =

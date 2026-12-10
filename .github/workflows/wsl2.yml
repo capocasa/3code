@@ -91,7 +91,7 @@ jobs:
           wsl.exe -d 3code-probe -e sh -c 'chmod +x /usr/local/bin/3code; 3code --version; mkdir -p /root/proj'
           # The shipped default-policy shape: project and /tmp
           # writable, everything else denied.
-          printf 'deny /\nallow ./\nallow /tmp\n' | wsl.exe -d 3code-probe -e sh -c 'cat > /root/proj/.sandbox'
+          printf 'deny /\nallow ./\nallow /tmp/\n' | wsl.exe -d 3code-probe -e sh -c 'cat > /root/proj/.sandbox'
 
       - name: Probe sandbox enforcement
         # Same matrix shape as the osx.yml verify step, filesystem

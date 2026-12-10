@@ -1612,8 +1612,11 @@ question on screen:
 
 Type the command (`:a`, `:f`, `:d`) or press the key where the terminal
 reports it (kitty keyboard protocol or xterm `modifyOtherKeys`): `a`
-allows the denied path itself, `f` the whole folder around it, and `d`
-keeps the denial. The grant is written into the
+allows the denied path itself, `f` the folder around it (the folder and
+the files directly in it, never the subdirectories in it: those ask on
+their own), and `d` keeps the denial. A grant is written without the
+trailing separator (`allow ~/vault/notes`, `allow ~/vault/notes/x.md`),
+so approving a folder never quietly opens a tree you did not name. The grant is written into the
 active policy file, so it sticks for the session and beyond. No answer
 within 60 seconds counts as `d`, and the failed call is never retried
 without an explicit grant. When the `ask` rule names the granted target
@@ -1653,13 +1656,13 @@ In practice:
   Windows, git gets a seeded copy of your global config, so it works
   there too.
 - Stacks you use a lot can be pre-granted with one rule so they never
-  ask: maven `:sandbox allow ~/.m2/repository`, gradle `:sandbox allow
-  ~/.gradle/caches`, an npm prefix like `~/.node_modules` becomes
-  `:sandbox readonly ~/.node_modules` (plus `:sandbox allow ~/.npm` for
+  ask: maven `:sandbox allow ~/.m2/repository/`, gradle `:sandbox allow
+  ~/.gradle/caches/`, an npm prefix like `~/.node_modules` becomes
+  `:sandbox readonly ~/.node_modules/` (plus `:sandbox allow ~/.npm/` for
   its cache).
 - Other directories need a rule. When a task will wander (a monorepo
   sibling, `~/src`, the directory where you keep checkouts), consider
-  adding them broadly (`:sandbox allow ~/src`) rather than playing
+  adding them broadly (`:sandbox allow ~/src/`) rather than playing
   whack-a-mole one path at a time; the model reads the policy and works
   within it without asking.
 - Keep backups of what the sandbox protects. The fence is there so a
@@ -1667,7 +1670,7 @@ In practice:
   for version control, and `git` inside a writable project remains your
   real undo.
 - Use `deny` for sensitive data you know the model should never see or
-  send: `deny ./secrets`, `deny ~/.ssh`, credentials directories. Denial is
+  send: `deny ./secrets`, `deny ~/.ssh/`, credentials directories. Denial is
   cheap, silent, and total (read, write, and network), so err on the side
   of denying.
 
@@ -1721,19 +1724,66 @@ policies still work, though mixing styles in one file is discouraged. If you
 commit ``.3code/sandbox`` to a repository shared across Windows, macOS, and
 Linux, use portable ``/`` paths (``ask /``, ``allow ./``, ``~/...``).
 
+The trailing separator is the depth:
+
+==============  ==============================================
+Target          Covers
+==============  ==============================================
+``./``          the project directory and everything under it
+``.``           the project directory and the files directly
+                in it
+``/``           every directory (the universal root has no
+                one-level form)
+``/home/``      the home directory and everything under it
+``/home``       the home directory and the files directly in it
+==============  ==============================================
+
+A rule without the trailing separator covers the path it names plus the
+entries directly inside it that are not directories; a rule with it covers
+the whole subtree. That distinction is the reason to write two lines
+instead of one. With `ask /` as the floor:
+
+```
+ask /
+deny ~
+```
+
+denies the home directory itself while the directories in it stay merely
+unmentioned (they still ask). `deny ~/` denies the home directory and
+everything under it. And
+
+```
+ask /
+allow ~
+```
+
+lets a task read and write the files sitting directly in the home
+directory without opening any of the directories there: `cat ~/notes.txt`
+works, `cat ~/proj/x` still asks.
+
+A one-level rule describes what a path *is* when it is checked: a
+candidate that does not exist yet counts as a file, so `allow ~` also
+covers the `~/notes.txt` a task is about to create. The kernel fence
+grants a one-level rule entry by entry (the directory itself plus each
+file in it), which is why it cannot create or delete entries there:
+a subtree rule is how you say "this whole tree is mine".
+
 Paths are intentionally explicit. Use `./foo` for a project-relative path. An
-access word on its own means the project directory itself:
+access word on its own means the project directory itself, one level (the
+same as `.`); write `./` when you mean the tree:
 
 ```
 deny /
-allow
-readonly /var
+allow ./
+readonly /var/
 deny ./secrets
 ```
 
 Rules are read from top to bottom and the last matching path rule wins. In this
-example the project is writable, `/var` is read-only, and `./secrets` is denied.
-Everything else is denied because unmatched paths are denied by default.
+example the whole project is writable, `/var` and everything under it is
+read-only, and `./secrets` - that path itself, not the directories in it - is
+denied. Everything else is denied because unmatched paths are denied by
+default.
 
 Blank lines and lines beginning with `#` are ignored. An access word only has
 special meaning when followed by whitespace or the end of the line, so a host
@@ -1750,23 +1800,23 @@ On macOS, Linux, and other POSIX systems, the built-in policy is:
 
 ```
 ask /
-allow /tmp
-allow /var/tmp
+allow /tmp/
+allow /var/tmp/
 allow ./
-allow ~/.cache
-readonly ~/.local/bin
+allow ~/.cache/
+readonly ~/.local/bin/
 readonly ~/.gitconfig
-readonly ~/.config/git
+readonly ~/.config/git/
 readonly ~/.hgrc
-readonly ~/.config/hg
+readonly ~/.config/hg/
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-readonly /usr/bin
-readonly /bin
+readonly /usr/bin/
+readonly /bin/
 allow *
 ```
 
-On macOS the same policy plus `allow ~/Library/Caches` applies. This lets the
+On macOS the same policy plus `allow ~/Library/Caches/` applies. This lets the
 model write in the project and temporary directories and `~/.cache` (the XDG
 spec defines it as non-essential data), not wander through other user files.
 The floor is `ask /`: a path the table does not name stays closed, but a call
@@ -1788,7 +1838,7 @@ On Windows, the built-in policy is:
 
 ```
 ask *:\
-allow ~\AppData\Local\Temp
+allow ~\AppData\Local\Temp\
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
@@ -1824,7 +1874,7 @@ line is given when the paths move.
 
 `maven` (Java)::
 
-    allow ~/.m2/repository
+    allow ~/.m2/repository/
 
     `~/.m2/settings.xml` holds server passwords, so never allow
     `~/.m2` whole. The rule is inert until the directory exists:
@@ -1835,17 +1885,17 @@ line is given when the paths move.
 
 `gradle`::
 
-    allow ~/.gradle/caches
-    allow ~/.gradle/wrapper
-    allow ~/.gradle/jdks
+    allow ~/.gradle/caches/
+    allow ~/.gradle/wrapper/
+    allow ~/.gradle/jdks/
 
     Not `~/.gradle` whole: `gradle.properties` often holds
     credentials. Same JVM proxy note as maven.
 
 `dotnet` (.NET / MSBuild)::
 
-    allow ~/.nuget/packages
-    readonly ~/.nuget/NuGet
+    allow ~/.nuget/packages/
+    readonly ~/.nuget/NuGet/
 
     NuGet dies on an unreadable config (`~/.nuget/NuGet/NuGet.Config`
     can hold feed tokens, so it is readable, not writable - the same
@@ -1871,9 +1921,9 @@ line is given when the paths move.
 
 `ruby` (RubyGems + Bundler)::
 
-    allow ~/.gem/ruby
-    allow ~/.local/share/gem
-    allow ~/.bundle/cache
+    allow ~/.gem/ruby/
+    allow ~/.local/share/gem/
+    allow ~/.bundle/cache/
 
     `gem install --user-install` writes the first two (macOS uses
     ~/.gem/ruby, Linux's RubyGems prefers the XDG dir). Bundler needs
@@ -1885,41 +1935,41 @@ line is given when the paths move.
 
 `pnpm`::
 
-    allow ~/.local/share/pnpm     (Windows: allow ~/AppData/Local/pnpm)
+    allow ~/.local/share/pnpm/     (Windows: allow ~/AppData/Local/pnpm/)
 
 `yarn` (berry)::
 
-    allow ~/.yarn
+    allow ~/.yarn/
     readonly ~/.yarnrc            (can hold npm tokens)
 
 `bun`::
 
-    allow ~/.bun
+    allow ~/.bun/
 
 `deno`:: cache already rides `~/.cache` / `~/Library/Caches`; add
     `readonly ~/.deno` only for the old standalone layout.
 
 `nvm` / `volta` (node version managers)::
 
-    readonly ~/.nvm
-    readonly ~/.volta
+    readonly ~/.nvm/
+    readonly ~/.volta/
 
 `pyenv` / `rbenv`::
 
-    readonly ~/.pyenv             (add allow ~/.pyenv/versions to install)
-    readonly ~/.rbenv             (add allow ~/.rbenv/versions to install)
+    readonly ~/.pyenv/             (add allow ~/.pyenv/versions to install)
+    readonly ~/.rbenv/             (add allow ~/.rbenv/versions to install)
 
 `conda`::
 
-    readonly ~/miniconda3
+    readonly ~/miniconda3/
 
     Writable envs belong in projects (`conda create -p ./env`).
 
 `asdf` / `mise`::
 
-    readonly ~/.asdf
-    allow ~/.local/share/mise     (mise's installs; Windows:
-                                   allow ~/AppData/Local/mise)
+    readonly ~/.asdf/
+    allow ~/.local/share/mise/     (mise's installs; Windows:
+                                   allow ~/AppData/Local/mise/)
 
 `zig toolchain`:: the build caches are already covered
     (`~/.cache/zig`, project `.zig-cache`, Windows
@@ -1928,21 +1978,21 @@ line is given when the paths move.
 
 `flutter` / `dart`::
 
-    allow ~/.pub-cache
-    readonly ~/flutter            (wherever the SDK is cloned)
+    allow ~/.pub-cache/
+    readonly ~/flutter/            (wherever the SDK is cloned)
 
 `android`::
 
-    readonly ~/Android/Sdk
-    allow ~/.android/avd          (emulator state, only if you run sims)
+    readonly ~/Android/Sdk/
+    allow ~/.android/avd/          (emulator state, only if you run sims)
 
 `julia`::
 
-    allow ~/.julia                (depots, artifacts, registries)
+    allow ~/.julia/                (depots, artifacts, registries)
 
 `R packages`::
 
-    allow ~/R                     (Windows: allow ~/Documents/R)
+    allow ~/R/                     (Windows: allow ~/Documents/R/)
 
 `composer` (PHP):: cache rides `~/.cache/composer`;
     `~/.config/composer/auth.json` is a token file - keep it out and
@@ -1950,13 +2000,13 @@ line is given when the paths move.
 
 `terraform`::
 
-    allow ~/.terraform.d/plugin-cache
+    allow ~/.terraform.d/plugin-cache/
 
 `xcode`::
 
-    allow ~/Library/Developer/Xcode/DerivedData
-    allow ~/Library/Developer/CoreSimulator
-    readonly ~/Library/MobileDevice
+    allow ~/Library/Developer/Xcode/DerivedData/
+    allow ~/Library/Developer/CoreSimulator/
+    readonly ~/Library/MobileDevice/
 
     Prefer `-derivedDataPath <project>/build` so DerivedData stays in
     the project. Executing Xcode needs no rule: `/Applications` is a

@@ -557,12 +557,14 @@ suite "single active policy file":
       check not s.contains(projDir)
       check s.contains("~" & relSep & "x")
       check s.contains(varDir)
-      # The project-dir rule renders with its explicit `./` (`.\` on
-      # Windows) target: the bare verb parses to the same rule but reads
-      # in the dump as if the directory the session started in fell out
-      # of the policy (Windows report, issue 21). The universal root
-      # renders as `/` on POSIX and `*:\` on Windows.
-      check ("allow     " & relCur & "\n") in s
+      # The project-dir rule renders with an explicit target: a bare
+      # access word is the project dir one level (the same as `.`), and
+      # the dump says so instead of looking as if the directory the
+      # session started in fell out of the policy (Windows report,
+      # issue 21). The trailing separator is the subtree form, so a
+      # `allow ./` line renders with it and a bare/`.` one without. The
+      # universal root renders as `/` on POSIX and `*:\` on Windows.
+      check ("allow     .\n") in s
       check ("deny      " & allRoot & "\n") in s
       when defined(windows):
         check "deny      \\\n" notin s
@@ -985,15 +987,18 @@ suite "policy reload (reloadIfChanged)":
       sandbox.current = saved
 
   test "resolve surfaces narrowing denies (deny under an allow)":
-    let s = parsePolicy("allow " & opt & "\ndeny " & opt / "locked" & "\n", proj)
+    let s = parsePolicy("allow " & opt & "/\ndeny " & opt / "locked" & "/\n", proj)
     let r = s.resolve()
     check r.writable == @[opt]
     check r.denied == @[opt / "locked"]
     # A deny for a path under no surviving allow is not carried...
     # unless it narrows a backend baseline root (macOS baselineRead
-    # includes /opt, so there it must be carried through).
+    # includes /opt, so there it must be carried through). The deny is
+    # one level (no trailing separator, /opt exists), so it rides the
+    # one-level denied list on macOS, not the subtree one.
     let s2 = parsePolicy("deny /\ndeny " & opt & "\n", proj)
     when defined(macosx):
-      check s2.resolve().denied == @[opt]
+      check s2.resolve().deniedSelf == @[opt]
+      check s2.resolve().denied.len == 0
     else:
       check s2.resolve().denied.len == 0

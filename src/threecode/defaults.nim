@@ -33,6 +33,12 @@
 ##   tools sees only this table, not the sandwall baseline the bash
 ##   fence auto-grants.
 ##
+## A rule without a trailing separator is one level (the path and the
+## files directly in it); with it, the whole subtree. Every directory
+## this table grants is a tree, so every directory line carries the
+## separator. `ask /` needs none: the universal root is always the
+## whole machine.
+##
 ## The floor is `ask /`: everything the table does not name stays
 ## closed, but a closed path the agent bumps into offers the user a
 ## one-key grant instead of a silent denial (sandwall's ask kind; a
@@ -68,7 +74,7 @@
 when defined(windows):
   const defaultPolicyText* = """
 ask *:\
-allow ~\AppData\Local\Temp
+allow ~\AppData\Local\Temp\
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
@@ -77,37 +83,37 @@ allow *
 elif defined(macosx):
   const defaultPolicyText* = """
 ask /
-allow /tmp
-allow /var/tmp
+allow /tmp/
+allow /var/tmp/
 allow ./
-allow ~/.cache
-allow ~/Library/Caches
-readonly ~/.local/bin
+allow ~/.cache/
+allow ~/Library/Caches/
+readonly ~/.local/bin/
 readonly ~/.gitconfig
-readonly ~/.config/git
+readonly ~/.config/git/
 readonly ~/.hgrc
-readonly ~/.config/hg
+readonly ~/.config/hg/
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-readonly /usr/bin
-readonly /bin
+readonly /usr/bin/
+readonly /bin/
 allow *
 """
 else:
   const defaultPolicyText* = """
 ask /
-allow /tmp
-allow /var/tmp
+allow /tmp/
+allow /var/tmp/
 allow ./
-allow ~/.cache
-readonly ~/.local/bin
+allow ~/.cache/
+readonly ~/.local/bin/
 readonly ~/.gitconfig
-readonly ~/.config/git
+readonly ~/.config/git/
 readonly ~/.hgrc
-readonly ~/.config/hg
+readonly ~/.config/hg/
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-readonly /usr/bin
-readonly /bin
+readonly /usr/bin/
+readonly /bin/
 allow *
 """

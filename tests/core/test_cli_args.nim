@@ -746,7 +746,9 @@ suite "sandbox subcommand (built-in sandwall)":
     if backendWorks:
       let proj = boxTmp / "proj"
       createDir(proj)
-      writeFile(proj / ".sandbox", "deny /\nallow\n")
+      # `allow ./` is the project tree: a bare access word (or `.`) is
+      # the project dir one level, which cannot create the file below.
+      writeFile(proj / ".sandbox", "deny /\nallow ./\n")
       let inside = proj / "ok.txt"
       let rIn = run(["sandbox", "--policy", proj / ".sandbox",
                      "restrict", "--", "touch", inside])
@@ -774,7 +776,7 @@ suite "sandbox subcommand (built-in sandwall)":
       createDir(proj)
       let pol = proj / ".sandbox"
       let target = proj / "t.txt"
-      writeFile(pol, "deny /\nallow\n")
+      writeFile(pol, "deny /\nallow ./\n")
       check run(["sandbox", "--policy", pol, "restrict", "--", "touch", target]).code == 0
       removeFile(target)
       writeFile(pol, "deny /\n")

@@ -386,6 +386,7 @@ proc parseBoxArgs(args: seq[string]): tuple[a: BoxArgs, err: string] =
   (a, "")
 
 proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
+                   writableSelf, readonlySelf, deniedSelf,
                    maskRo: seq[string]; fence: bool] =
   ## Resolve the policy file(s) plus explicit args into the
   ## (writable, readonly, denied, maskRo) sets. The 3code policy paths ride
@@ -396,6 +397,9 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
   var writable = a.writable
   var readonly = a.readOnly
   var denied: seq[string]
+  var writableSelf: seq[string]
+  var readonlySelf: seq[string]
+  var deniedSelf: seq[string]
   var maskRo: seq[string]
   var hostRules = 0
   if a.policies.len > 0:
@@ -443,6 +447,12 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     writable.add r.writable
     readonly.add r.readonly
     denied.add r.denied
+    # One-level roots (a rule written without a trailing separator):
+    # the path plus the files directly in it, never the subtree. The
+    # backends grant them entry by entry.
+    writableSelf.add r.writableSelf
+    readonlySelf.add r.readonlySelf
+    deniedSelf.add r.deniedSelf
     hostRules = r.hosts.len
     # The sandboxed command may read its policy but never change it.
     for f in a.policies:
@@ -516,7 +526,8 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
       if isPathUnder(absNorm(p), absNorm(root)):
         masked.add p
         break
-  (writable, readonly, denied, masked, hostRules > 0)
+  (writable, readonly, denied, writableSelf, readonlySelf, deniedSelf,
+   masked, hostRules > 0)
 
 when defined(linux):
   const
@@ -605,7 +616,8 @@ proc boxRestrict(args: seq[string]): int =
     stderr.writeLine(usage)
     stderr.writeLine("\nError: " & err)
     return 2
-  var (writable, readOnly, denied, maskRo, fence) = resolvePolicy(a)
+  var (writable, readOnly, denied, writableSelf, readOnlySelf, deniedSelf,
+       maskRo, fence) = resolvePolicy(a)
   if writable.len == 0 and a.policies.len == 0:
     stderr.writeLine(usage)
     stderr.writeLine("\nError: no writable paths given")
@@ -685,7 +697,10 @@ proc boxRestrict(args: seq[string]): int =
     # production tool path already warns when the fence is missing.
     try:
       return int(runSandboxed(writable, a.cmd, read = readOnly,
-                              denied = denied))
+                              denied = denied,
+                              writableSelf = writableSelf,
+                              readSelf = readOnlySelf,
+                              deniedSelf = deniedSelf))
     except CatchableError as e:
       stderr.writeLine("3code sandbox: " & e.msg)
       return 127
@@ -725,11 +740,15 @@ proc boxRestrict(args: seq[string]): int =
         maskUngrantedDevices(writable, readOnly)
       grantControllingTerminal(writable)
       restrict(writable, read = readOnly, denied = denied,
+               writableSelf = writableSelf, readSelf = readOnlySelf,
+               deniedSelf = deniedSelf,
                fenceNet = fence, proxyPort = wallPort,
                proxySockPath = wallSock)
       repairUsernsIds(idmaps, outerUid, outerGid)
     else:
       restrict(writable, read = readOnly, denied = denied,
+               writableSelf = writableSelf, readSelf = readOnlySelf,
+               deniedSelf = deniedSelf,
                fenceNet = fence, proxyPort = wallPort)
     when defined(linux) and not defined(android):
       # LD_PRELOAD is the only handoff to the child; the log path is
