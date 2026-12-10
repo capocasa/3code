@@ -351,7 +351,10 @@ suite "sandbox ask prompt":
       tty.expectInHistory "▤ echo granted > vault/out.txt", 30_000
       tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
       tty.answerAsk ":a"
-      tty.expectInHistory np("allowed ./vault - retrying"), 30_000
+      # The grant's receipt is the durable answer: the card and its
+      # resolution line are gone, and the retry paints under the
+      # command's own banner.
+      tty.expectInHistory np("+allow ./vault"), 30_000
       # The sandboxed rerun spawns via CreateProcessWithLogonW, which
       # Defender/SmartScreen can stall well past 30s on a cold runner.
       tty.expectInHistory np("[sandbox ask: sandbox allow ./vault; command retried]"), 240_000
@@ -388,7 +391,7 @@ suite "sandbox ask prompt":
 
         tty.expectInHistory "Ctrl-1 or :a      allow ./vault/k.txt", 30_000
         tty.answerAsk ":a"
-        tty.expectInHistory "allowed ./vault - retrying", 30_000
+        tty.expectInHistory np("+allow ./vault"), 30_000
         tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]", 60_000
         tty.expectInHistory "secret", 30_000
         check policyLines(root) ==
@@ -423,10 +426,10 @@ suite "sandbox ask prompt":
 
       tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/k.txt"), 30_000
       tty.answerAsk ":a"
-      tty.expectInHistory np("allowed ./vault - retrying"), 30_000
+      tty.expectInHistory np("+allow ./vault"), 30_000
       tty.expectInHistory np("Ctrl-1 or :a      allow ./vault2/k2.txt"), 60_000
       tty.answerAsk ":a"
-      tty.expectInHistory np("allowed ./vault2 - retrying"), 30_000
+      tty.expectInHistory np("+allow ./vault2"), 30_000
       tty.expectInHistory "two", 60_000
       check policyLines(root) ==
         nativePolSeq(["deny /", "allow ./", "deny ./locked", "allow ./vault",
@@ -483,7 +486,7 @@ suite "sandbox ask prompt":
 
       tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
       tty.answerAsk ":a"
-      tty.expectInHistory np("allowed ./vault/out.txt - retrying"), 30_000
+      tty.expectInHistory np("+allow ./vault/out.txt"), 30_000
       check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
       # The sandboxed rerun spawns via CreateProcessWithLogonW, which
       # Defender/SmartScreen can stall well past 30s on a cold runner.
@@ -652,7 +655,7 @@ suite "sandbox ask prompt":
 
         tty.expectInHistory "Ctrl-1 or :a      allow ./vault/out.txt", 30_000
         tty.answerAsk ":a"
-        tty.expectInHistory "allowed ./vault/out.txt - retrying", 30_000
+        tty.expectInHistory "+allow ./vault/out.txt", 30_000
         # The sandboxed rerun spawns via CreateProcessWithLogonW, which
         # Defender/SmartScreen can stall for minutes on a cold
         # runner; 90s waits failed CI (2026-12).
@@ -987,19 +990,29 @@ suite "sandbox ask prompt":
 
     check waitScreenGone(tty, "Ctrl-1 or :a")
     check "Ctrl-1 or :a" notin tty.screenText()
+    # The sandbox icon is the question's alone: the answered card's
+    # banner repaints under the command's own `$`, so the retried bash
+    # item never reads as a sandbox item. The retry is still streaming,
+    # so wait for its paint instead of sampling one frame: the receipt
+    # commit erases and repaints the viewport in between.
+    tty.expectOnScreen "$ sh -c", 10_000
+    check "▤ sh -c" notin tty.screenText()
     # The echo (`❯ :a`) commits on the input thread, which clears the card
     # before the controller thread wakes from `waitAskKey`'s 20ms poll to
-    # write the policy, commit the receipt, and paint the resolution line.
-    # Wait for the resolution line before inspecting the receipt's spacing.
-    tty.expectInHistory np("allowed ./vault - retrying"), 10_000
-    check np("allowed ./vault - retrying") in tty.screenText()
+    # write the policy and commit the receipt. Wait for the receipt
+    # before inspecting its spacing.
+    tty.expectOnScreen np("+allow ./vault"), 10_000
+    # The allow's only visible record is the receipt: no
+    # `· allowed <path> - retrying` resolution row is painted.
+    check "allowed" notin tty.screenText()
+    check "retrying" notin tty.screenText()
     # The answered command echo and the change receipt are transcript
     # items: exactly one blank row between them and the next item.
     check blankRowsBelow(tty, "\u276f :a") == 1
     checkBlankRows(tty, np("+allow ./vault"), 1)
     checkBlankRows(tty, np("-ask ./vault"), 0)
     when not defined(windows):
-      # The card's disappearance, resolution line, and receipt spacing
+      # The card's disappearance, icon, and receipt spacing
       # are already verified above. On Windows the sandboxed retry spawns
       # via CreateProcessWithLogonW, which hangs on ~1/3 of runner spawns
       # (see `scripted denial :a flips an exact file ask rule in place`);
@@ -1007,6 +1020,8 @@ suite "sandbox ask prompt":
       # runner hang without testing anything additional about card fade.
       tty.expectInHistory "[sandbox ask: sandbox allow ./vault; command retried]",
         60_000
+      tty.drain(300)
+      check "▤ sh -c" notin tty.screenText()
     echo "  PASS: answered card leaves the screen"
 
   test "a skipped optional read is one quiet row":
