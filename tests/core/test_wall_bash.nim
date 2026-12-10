@@ -488,7 +488,7 @@ when defined(linux):
       createDir(dir)
       defer: removeDir(dir)
       let pol = dir / ".sandbox"
-      writeFile(pol, "allow " & dir & "\n")
+      writeFile(pol, "allow " & dir & "/\n")
       proc sandboxed(args: string): tuple[output: string, exitCode: int] =
         execCmdEx(binPath() & " sandbox --policy " & pol.quoteShell &
           " restrict -- " & args, options = {poStdErrToStdOut})
@@ -516,7 +516,7 @@ when defined(linux):
         except CatchableError:
           discard
         check r.exitCode != 0
-        check readFile(pol) == "allow " & dir & "\n"
+        check readFile(pol) == "allow " & dir & "/\n"
         # Reads keep working: the fence still reads its own policy,
         # and so does anything the command runs.
         let rc = sandboxed("cat " & pol.quoteShell)

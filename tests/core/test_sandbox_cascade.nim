@@ -557,12 +557,14 @@ suite "single active policy file":
       check not s.contains(projDir)
       check s.contains("~" & relSep & "x")
       check s.contains(varDir)
-      # The project-dir rule renders with its explicit `./` (`.\` on
-      # Windows) target: the bare verb parses to the same rule but reads
-      # in the dump as if the directory the session started in fell out
-      # of the policy (Windows report, issue 21). The universal root
-      # renders as `/` on POSIX and `*:\` on Windows.
-      check ("allow     " & relCur & "\n") in s
+      # The project-dir rule renders with an explicit target: a bare
+      # access word is the project dir one level (the same as `.`), and
+      # the dump says so instead of looking as if the directory the
+      # session started in fell out of the policy (Windows report,
+      # issue 21). The trailing separator is the subtree form, so a
+      # `allow ./` line renders with it and a bare/`.` one without. The
+      # universal root renders as `/` on POSIX and `*:\` on Windows.
+      check ("allow     .\n") in s
       check ("deny      " & allRoot & "\n") in s
       when defined(windows):
         check "deny      \\\n" notin s
@@ -985,7 +987,7 @@ suite "policy reload (reloadIfChanged)":
       sandbox.current = saved
 
   test "resolve surfaces narrowing denies (deny under an allow)":
-    let s = parsePolicy("allow " & opt & "\ndeny " & opt / "locked" & "\n", proj)
+    let s = parsePolicy("allow " & opt & "/\ndeny " & opt / "locked" & "/\n", proj)
     let r = s.resolve()
     check r.writable == @[opt]
     check r.denied == @[opt / "locked"]

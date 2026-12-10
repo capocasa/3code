@@ -4250,7 +4250,10 @@ commands:
   :deny [P]           the spelled-out form of :d
   (T is a path or a host; P a path. Project paths write as ./foo,
   home paths as ~/foo; a bare word is a host. Policy words: allow,
-  readonly, deny, ask; see .sandbox)
+  readonly, deny, ask; see .sandbox. A trailing separator covers the
+  tree (allow ./ , allow ~/src/); without it the rule is the path
+  itself plus the files directly in it (allow ~/src), and the ask card
+  always answers that narrower way)
   :! CMD              run CMD directly through the sandboxed shell
                       (output shown, not sent to the model)
   :plugins            list plugin libraries, hooks, and registered tools

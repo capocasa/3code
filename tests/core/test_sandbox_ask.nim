@@ -183,10 +183,22 @@ suite "ask rule root":
     let (base, proj) = newFixture("root")
     defer: removeDir(base)
     withPolicy(proj):
+      # the fixture's `ask ./vault` is the one-level form: it names the
+      # directory (and the files directly in it), so a file in it is
+      # covered by that ask root...
       check sandbox.askRuleRoot(proj / "vault" / "k.txt") ==
         expandFilename(proj / "vault")
-      # relative form resolves the same (expandFilename: macOS temp dirs
-      # live behind a /var -> /private/var symlink the rule walk resolves)
+      # ...and what sits behind a subdirectory in it is not
+      check sandbox.askRuleRoot("vault/sub/deep.txt") == ""
+
+  test "a subtree ask rule covers everything beneath it":
+    let (base, proj) = newFixture("rootdeep")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox",
+      "deny /\nallow ./\nask ./vault/\n")
+    # relative form resolves the same (expandFilename: macOS temp dirs
+    # live behind a /var -> /private/var symlink the rule walk resolves)
+    withPolicy(proj):
       check sandbox.askRuleRoot("vault/sub/deep.txt") ==
         expandFilename(proj / "vault")
 
@@ -215,13 +227,32 @@ suite "grant":
       check sandbox.checkRawPath(proj / "vault" / "new.txt",
         needsWrite = true).allowed
 
-  test "broad grant supersedes the ask mask":
-    # allow ./ appended after ask ./vault must un-ask the subtree in the
-    # consumed form too, or the kernel mask would outlive the grant
+  test "a grant is one level: the folder's files, not its subdirs":
+    # An ask answer writes `allow <folder>` (no trailing separator), so
+    # it opens the folder itself and the files directly in it and
+    # leaves the directories in it to ask on their own.
     let (base, proj) = newFixture("broad")
     defer: removeDir(base)
     withPolicy(proj):
       check sandbox.grantAskAllow(proj)
+      let text = readFile(proj / ".sandbox")
+      check ("allow " & relCur & "\n") in text
+      check sandbox.checkRawPath(proj / "plain.txt",
+        needsWrite = true).allowed
+      # the vault's own `ask` rule still covers the directories in it
+      check not sandbox.checkRawPath(proj / "vault" / "x",
+        needsWrite = true).allowed
+
+  test "broad grant supersedes the ask mask":
+    # A subtree grant (`allow ./`, written by hand or by a user who
+    # wants the tree) appended after `ask ./vault` must un-ask the
+    # subtree in the consumed form too, or the kernel mask would
+    # outlive the grant.
+    let (base, proj) = newFixture("broaddeep")
+    defer: removeDir(base)
+    withPolicy(proj):
+      check sandbox.appendRule(sandbox.sandboxPathInCwd(), relCur, akWritable,
+                               atEnd = true)
       let r = sandbox.current.resolve()
       check (proj / "vault") notin r.denied
       check sandbox.checkRawPath(proj / "vault" / "x",
@@ -1069,7 +1100,9 @@ allow github.com:443
     check sandbox.formatWindowsPolicyPath("\\", proj, home) == "*:\\"
     check sandbox.formatWindowsPolicyPath("/", proj, home) == "*:\\"
     check sandbox.formatWindowsPolicyPath("*:\\", proj, home) == "*:\\"
-    check sandbox.formatWindowsPolicyPath(proj, proj, home) == ".\\"
+    check sandbox.formatWindowsPolicyPath(proj, proj, home) == "."
+    check sandbox.formatWindowsPolicyPath(proj, proj, home,
+                                          selfOnly = false) == ".\\"
     check sandbox.formatWindowsPolicyPath("c:\\users\\admin\\work\\proj\\vault\\k.txt", proj, home) ==
       ".\\vault\\k.txt"
     check sandbox.formatWindowsPolicyPath("/c/users/admin/work/proj/vault/k.txt", proj, home) ==
