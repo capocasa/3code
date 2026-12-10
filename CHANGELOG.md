@@ -2,6 +2,19 @@ Changelog
 
 Unreleased
 
+- **A submitted `:goal` arm no longer comes back as the next launch's
+  prompt.** Arming the goal is a typed line, so the debounced draft save
+  could write the `:goal ...` line to the sidecar before Enter; the
+  submit cleared the editor but not the draft, so the sidecar survived
+  the whole run. Closing 3code and launching it again in that directory
+  prefilled the prompt with the goal statement - the goal showing up
+  again, one Enter away from arming a second time - instead of opening
+  on a blank prompt with the arm only in history. A submitted command
+  now takes its sidecar with it, on the idle path (a command is dropped
+  from the buffer at submit) and on the queued mid-turn path (the arm
+  typed while a turn runs). (`src/threecode/fatprompt/runtime.nim`,
+  `tests/tty/test_goal_resume_prompt.nim`)
+
 - **An answered ask card hands the bash item back its own icon.** The
   tool viewport's `▤` belongs to the question: once the card is answered
   the banner returns to the command's `$` ticker before the retry

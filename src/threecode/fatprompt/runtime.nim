@@ -2628,6 +2628,23 @@ proc editBufferInExternalEditor(ed: var minline.LineEditor) =
     ed.line.position = text.len
   minline.fullRedraw(ed)
 
+proc clearDraftSidecar() =
+  ## The buffer's line was just sent, so the draft sidecar that shadows it
+  ## goes too: left on disk, a submitted command that ended at a sentence
+  ## end (a `:goal ...` arm) restores into the next launch's prompt as if it
+  ## were still an unsent draft. Input-thread context; a contended or
+  ## missing session skips (the submit's own commit path is unaffected).
+  {.cast(gcsafe).}:
+    var sessionPtr: ptr Session = nil
+    if tryAcquire(inputStateLock):
+      try:
+        sessionPtr = inputSession
+      finally:
+        release inputStateLock
+    if sessionPtr == nil: return
+    try: saveDraft(sessionPtr[], "")
+    except CatchableError: discard
+
 proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
   ## Hand the editor's line to the controller as an idle submit, exactly
   ## as Enter does: recorded in history, pushed as a line event with its
@@ -2656,6 +2673,11 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     if startsWithCommandPrefix(ed.line.text):
       ed.line.text = ""
       ed.line.position = 0
+      # A command is never a draft. The typed command's sidecar has to go
+      # with the text: a `:goal ...` arm typed past a sentence end left it
+      # on disk, and the next launch in this directory restored the arm as
+      # the prompt, the goal statement showing up again.
+      clearDraftSidecar()
 
 proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
   ## Ctrl+6: `:show` as a key. Mid-turn the command hook runs it inline
@@ -2987,6 +3009,10 @@ proc inputThreadProc() {.thread.} =
         # recallable via Up / Ctrl+R.
         ed.historyAdd()
         pushInputEvent(InputEvent(kind: ieCommand, text: cmd))
+        # The line is sent, so its draft sidecar is not one: a queued
+        # `:goal ...` arm typed past a sentence end would otherwise come
+        # back prefilled at the next launch.
+        clearDraftSidecar()
         # Leave the editor's row model intact: whichever way the hook goes
         # (run inline now, or queue for the drain via commitQueuedEcho),
         # its commit walks up over the rows the terminal is still showing,
@@ -3088,15 +3114,7 @@ proc inputThreadProc() {.thread.} =
               # the typed answer can't preload it at the next startup.
               ed.clearLine()
               draftArmed = false
-              var sessionPtr: ptr Session = nil
-              if tryAcquire(inputStateLock):
-                try:
-                  sessionPtr = inputSession
-                finally:
-                  release inputStateLock
-              if sessionPtr != nil:
-                try: saveDraft(sessionPtr[], "")
-                except CatchableError: discard
+              clearDraftSidecar()
             else:
               # Record the draft, then stash it across the answer commit's
               # editor clear: the next prompt comes back with it.
