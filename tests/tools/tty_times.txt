@@ -33,6 +33,7 @@ test_gui_live_basic 66.3
 test_internal_error_survives 1.4
 test_interrupt_network_connect 54.0
 test_interrupt_prestream_freeze 2.9
+test_interrupt_shell_command 9.0
 test_isearch_recall 3.3
 test_no_config_bootstrap 1.5
 test_opost_discipline 0.5

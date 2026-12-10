@@ -120,6 +120,22 @@ suite "streamexec: basic streaming":
     check code != 0
     check epochTime() - started < 5.0
 
+  test "cancelActiveTool escalates to SIGKILL when the command ignores SIGTERM":
+    ## A cancelled command that traps (or defers) SIGTERM used to keep
+    ## `runStreamingBash` blocked until the command finished on its own;
+    ## the turn only printed "interrupted by user" after that.
+    let started = epochTime()
+    var lines: seq[string]
+    let act = Action(kind: akBash, body: "trap '' TERM; echo ready; sleep 30")
+    let (rawOut, code, _) = runStreamingBash(act, nil,
+      proc(line: string) =
+        lines.add(line)
+        if line == "ready":
+          cancelActiveTool())
+    check "ready" in rawOut
+    check code != 0
+    check epochTime() - started < 5.0
+
 suite "streamexec: stderr handling":
   test "stderr appears inline in stdout":
     var lines: seq[string]

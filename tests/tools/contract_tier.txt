@@ -10,6 +10,7 @@ test_typing_during_stream
 test_quit_signals
 test_provider_wizard_cancel
 test_interrupt_prestream_freeze
+test_interrupt_shell_command
 test_interrupt_network_connect
 test_expect_contract
 test_broken_stdout_exit

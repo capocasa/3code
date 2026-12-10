@@ -546,6 +546,20 @@ when defined(posix):
     toolTimeoutStop: Atomic[bool]
     toolTimeoutThread: Thread[void]
     toolTimeoutCap: Atomic[int]
+    toolCancelRequested: Atomic[bool]
+      ## A user cancel landed on the running tool. `cancelActiveTool`
+      ## only records it and sends SIGTERM (it also runs from signal
+      ## context, where spawning a killer thread is not safe); the run's
+      ## watcher thread escalates to SIGKILL after the grace window.
+
+  const ToolCancelKillGraceS = 1.5
+    ## How long a cancelled command gets to act on SIGTERM before the
+    ## process tree is killed outright. A shell waiting on a foreground
+    ## child defers SIGTERM until that child exits, and plenty of
+    ## long-running tools (dev servers, builds, wrappers) install their
+    ## own TERM handler: without the escalation the turn stayed parked
+    ## until the command finished on its own, which surfaced
+    ## "interrupted by user" only after the command was complete.
 
   toolStdinWatcherEnabled.store(true, moRelaxed)
 
@@ -559,6 +573,10 @@ when defined(posix):
 
   proc cancelActiveTool*() {.gcsafe.} =
     let pid = toolCancelPid.load(moRelaxed)
+    if pid <= 0: return
+    # Flag before the signal: a watcher that observes the TERM already
+    # knows the escalation is owed.
+    toolCancelRequested.store(true, moRelaxed)
     signalToolProcessTree(pid, SIGTERM)
 
   proc setToolStdinWatcherEnabled*(enabled: bool) {.gcsafe.} =
@@ -619,16 +637,30 @@ when defined(posix):
 
   proc toolTimeoutLoop() {.thread, nimcall.} =
     let deadline = epochTime() + toolTimeoutCap.load(moRelaxed).float
+    var cancelKillAt = 0.0
+    var escalated = false
     while not toolTimeoutStop.load(moRelaxed):
+      # A cancelled command that ignored SIGTERM keeps this loop's owner
+      # blocked in waitForExit; SIGKILL the tree once the grace window
+      # has passed. One shot: SIGKILL cannot be handled, so a second
+      # attempt only buys a pid-reuse hazard (the caller reaps and
+      # stops this watcher as soon as the child dies).
+      let pid = toolCancelPid.load(moRelaxed)
+      if pid > 0 and not escalated and toolCancelRequested.load(moRelaxed):
+        if cancelKillAt == 0.0:
+          cancelKillAt = epochTime() + ToolCancelKillGraceS
+        elif epochTime() >= cancelKillAt:
+          escalated = true
+          # A child reaped in the meantime leaves the pid invalid.
+          if isAlive(Pid(pid)): signalToolProcessTree(pid, SIGKILL)
       if epochTime() >= deadline:
-        let pid = toolCancelPid.load(moRelaxed)
         if pid > 0:
           toolTimedOut.store(true, moRelaxed)
           signalToolProcessTree(pid, SIGTERM)
           sleep(200)
           signalToolProcessTree(pid, SIGKILL)
         return
-      sleep(200)
+      sleep(100)
 
   proc startToolTimeoutWatcher(cap: int) =
     toolTimeoutCap.store(cap, moRelaxed)
@@ -642,8 +674,13 @@ when defined(posix):
     try: joinThread(toolTimeoutThread) except CatchableError: discard
 
   proc startToolCancelWatcher(pid: int) =
-    toolCancelPid.store(pid, moRelaxed)
+    # Reset the per-run flags before publishing the pid, so a cancel
+    # that observes this run's pid sets a request this run's watcher
+    # honors (one that lands earlier is dropped by cancelActiveTool's
+    # pid guard instead of being erased here).
     toolCancelHit.store(false, moRelaxed)
+    toolCancelRequested.store(false, moRelaxed)
+    toolCancelPid.store(pid, moRelaxed)
     if not toolStdinWatcherEnabled.load(moAcquire): return
     if toolCancelActive: return
     if isatty(0.cint) == 0: return
