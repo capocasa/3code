@@ -418,17 +418,22 @@ jobs:
         # test jobs (4 total macOS jobs on main with `build`) fits MacCloud's
         # concurrent runner pool in a single wave instead of paying a 5-9m
         # second-wave queue wait.
+        #
+        # Every shard gets the same 8-minute watchdog (cap, seconds): a shard
+        # that cannot finish inside it is a FAILURE, reported by the watchdog
+        # with attribution, not something to wait 20-25 minutes for. A
+        # healthy shard finishes in 3-6 minutes on this runner.
         include:
           - suite: core
             tty_shard: none
             core_shard: ""
-            cap: 1200
+            cap: 480
           - suite: tty-1
             tty_shard: 1/2
-            cap: 900
+            cap: 480
           - suite: tty-2
             tty_shard: 2/2
-            cap: 900
+            cap: 480
     name: test (${{ matrix.suite }})
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -603,9 +608,11 @@ jobs:
           TTY_EXPECT_DEBUG_LOG: '1'
         run: >-
           mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags &&
-          PER_TEST_SECS=720 sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        # 5-min attribution window above the 1200s core watchdog.
-        timeout-minutes: 25
+          PER_TEST_SECS=420 sh tests/tools/ci_tests.sh ${{ matrix.cap }}
+        # Above the 480s global watchdog (which exits 1 with attribution),
+        # so a shard that cannot finish in 8 minutes fails on the watchdog's
+        # report rather than on GitHub's step kill.
+        timeout-minutes: 15
 
       - name: ccache stats
         if: always()

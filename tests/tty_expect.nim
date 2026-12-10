@@ -1116,9 +1116,51 @@ proc send*(s: TtySession; text: string) =
       # reading can fill the pipe buffer and block forever. We rely on the
       # child's ConPTY host thread to drain; the settle below times out if it
       # doesn't, failing the next assertion cleanly instead of hanging.
+      #
+      # One key per write, drained before the next one goes out. ConPTY
+      # turns whatever a single write carries into a batch of console input
+      # records, and the app's paste latch (minline.consolePasteRun) calls a
+      # batch a clipboard paste: the trailing Enter of a line written in one
+      # go becomes a line break instead of a submit. Waiting for the child
+      # to paint each key keeps that queue shallow, so a line typed here
+      # arrives the way a keyboard delivers it. Frame commits stay paused,
+      # as in the printable settle below: the per-key repaints are otherwise
+      # non-deterministic in count.
+      let wasPaused = s.frameRecordingPaused
+      s.frameRecordingPaused = true
       var written: int32 = 0
-      discard writeFile(s.masterWriteFd, text[0].unsafeAddr, text.len.int32,
-                        addr written, nil)
+      var i = 0
+      while i < text.len:
+        if s.exited: break
+        # A whole escape sequence is one key: its bytes must stay in one
+        # write (a lone ESC is the Escape key, and the rest of the sequence
+        # would arrive as typed text), and the console turns the sequence
+        # into a single modified key event.
+        var n = 1
+        if text[i] == '\x1b' and i + 1 < text.len:
+          var j = i + 1
+          if text[j] in {'[', 'O'}:
+            inc j
+            while j < text.len and text[j] notin {'@'..'~'}: inc j
+            if j < text.len: inc j
+          else:
+            inc j
+          n = j - i
+        discard writeFile(s.masterWriteFd, text[i].unsafeAddr, n.int32,
+                          addr written, nil)
+        i += n
+        # Wait for the child to react (its repaint for this key), then for
+        # that repaint to finish: only then is the key off the console
+        # queue, so the next one cannot pile up behind it. A quiet-window
+        # check alone is not enough on a loaded runner: the child can take
+        # longer than the window to start painting, and the backlog that
+        # builds meanwhile is exactly what the paste latch looks for.
+        discard s.waitForOutput(300, recordFrame = false)
+        let consumeDeadline = epochTime() + 1.0
+        while epochTime() < consumeDeadline and not s.exited:
+          if not s.pollOnce(10, recordIdleFrame = false):
+            break
+      s.frameRecordingPaused = wasPaused
     else:
       var wfd: TPollfd
       wfd.fd = s.masterFd

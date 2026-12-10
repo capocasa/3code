@@ -726,22 +726,24 @@ suite "sandbox ask prompt":
       tty.expectIdleCaret(240_000)
       tty.drain(200)
 
-      let noteText = "▤ Note: Command was re-executed after user approval"
-      let nr = noteRow(tty, noteText)
-      check nr.row == noteText
-      check nr.glyphW == 1
-      if nr.row.len == 0:
+      const want = "▤ Note: Command was re-executed after user approval"
+      let nr = noteRow(tty, want)
+      if nr.row != want:
         # Another platform painted something else: print what this run
         # actually rendered, so the failure carries its own evidence.
         echo "  DIAG frames=", tty.frames.len,
              " grid=", tty.grid.width, "x", tty.grid.height
-        for fi, frame in tty.frames:
-          for r in 0 ..< frame.rows.len:
-            if "re-executed" in frame.rows[r] or "▤" in frame.rows[r]:
-              echo "  DIAG frame ", fi, "/", tty.frames.len, " row ", r,
-                   ": ", frame.rows[r].repr
+        var seen: seq[string]
+        for frame in tty.frames:
+          for r in frame.rows:
+            if "re-executed" in r or "▤" in r:
+              if r notin seen:
+                seen.add r
+                echo "  DIAG row: ", r.repr
       else:
         echo "  note row: ", nr.row.repr, "  (icon cells: ", nr.glyphW, ")"
+      check nr.row == want
+      check nr.glyphW == 1
       # The old gate strings never rendered: no marker row, no resolution
       # hint waiting to be scraped back out of the transcript.
       for hint in ["[sandbox ask", "; not retried", "policy update failed"]:

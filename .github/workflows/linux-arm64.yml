@@ -232,20 +232,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Every shard gets the same 8-minute watchdog (cap, seconds): a
+        # shard that cannot finish inside it is a FAILURE, reported by the
+        # watchdog with attribution, not something to wait 20-25 minutes
+        # for. A healthy shard finishes in 2-4 minutes, so the cap only
+        # bites on a hang or on a test stuck in its own expect loop.
         include:
           - suite: core
             tty_shard: none
             core_shard: ""
-            cap: 1200
+            cap: 480
           - suite: tty-1
             tty_shard: 1/3
-            cap: 900
+            cap: 480
           - suite: tty-2
             tty_shard: 2/3
-            cap: 900
+            cap: 480
           - suite: tty-3
             tty_shard: 3/3
-            cap: 900
+            cap: 480
     name: test (${{ matrix.suite }})
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -353,9 +358,12 @@ jobs:
 
       - name: Run tests
         # tests/tools/ci_tests.sh wraps the test run with a log file and
-        # per-test + global watchdogs so hangs self-report.
+        # per-test + global watchdogs so hangs self-report. The step
+        # timeout sits above the 480s global watchdog (which exits 1 with
+        # attribution) plus the pre-test binary build, so the watchdog
+        # always wins the race.
         run: sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        timeout-minutes: 25
+        timeout-minutes: 15
 
       - name: ccache stats
         if: always()
