@@ -2207,12 +2207,13 @@ proc grantAskAccess*(target: string; access: AccessKind;
   ## built-in default) first, so the change only applies to cwd and
   ## never mutates an ancestor or user/system policy file.
   ##
-  ## When the ask rule that caused the denial names the granted target
-  ## exactly, that rule flips to the new access in its own line position
-  ## - rewriting what the user wrote, not re-stacking it. Any other
-  ## covering rule keeps its meaning, so the new rule appends at the
-  ## end, where last-match-wins puts it above the ask rule that denied
-  ## the path. False means "no write, treat as denied".
+  ## When the ask rule that caused the denial names the granted target -
+  ## the exact answer, or the ask root a widened grant lands on - that
+  ## rule flips to the new access in its own line position: rewriting
+  ## what the user wrote, not re-stacking it, so rules below it keep
+  ## their last word. Any other covering rule keeps its meaning, so the
+  ## new rule appends at the end. False means "no write, treat as
+  ## denied".
   let cwd = getCurrentDir()
   let f = repoPolicyPath(cwd)
   if not fileExists(f):
@@ -2247,8 +2248,16 @@ proc grantAskAccess*(target: string; access: AccessKind;
     if parent.len > 0 and canonicalRules(current).checkPath(parent) == akAsk:
       grantPath = parent
   let before = policyLinesOf(f)
+  # A grant whose target IS the rule that denied - the exact answer, or
+  # the widened ask root, which is by construction that rule's own target -
+  # rewrites the rule in its own line. Appending it instead would move the
+  # allow below every rule that follows the ask rule, so a deny nested
+  # under the ask subtree would outrank a grant the user aimed at one
+  # path.
+  let inPlace = resolved.len > 0 and root.len > 0 and
+    pathRuleKey(grantPath) == pathRuleKey(root)
   result =
-    if exact: appendRule(f, target, access)
+    if inPlace: appendRule(f, grantPath, access)
     else: appendRule(f, grantPath, access, atEnd = true)
   if result:
     # The path the rule actually landed on: a widened grant names the

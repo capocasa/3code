@@ -27,30 +27,6 @@ const AskDefaultTimeoutMs* = 20_000
   ## Long enough that a paced card never times out while the harness is
   ## still typing, short enough that a wedged gate costs seconds.
 
-const
-  GrantPlacementGaps* = [
-    "bash-touch", "bash-tee", "bash-sh-create", "bash-eperm",
-    "bash-wrapper-prefix", "bash-spaces", "bash-multiline",
-    "bash-stderr-only", "bash-draft-answer", "bash-answer-rushed",
-    "bash-readonly", "bash-answer-late", "bash-exit0-denial",
-    "grant-keeps-nested-deny"]
-  ## One defect, fourteen witnesses: a `:a` on a file under an ask DIRECTORY
-  ## is widened to the ask root, and that widened grant is written with
-  ## sandwall's appendRule, which strips the ask rule and re-appends the
-  ## allow at the END of the file instead of flipping it in place. Two
-  ## consequences: the two spellings of the same grant (`:a` and `:f`)
-  ## leave different file layouts, and a deny nested under the ask rule
-  ## is outranked by the moved allow - granting one file silently un-
-  ## denies a path the user explicitly locked. The `:f` cases pass
-  ## because the exact-target grant takes the in-place upsert path.
-
-  GapReason* = "policy is"
-  ## The only problem a listed case may have: the policy file's line
-  ## ORDER. Everything else about these cases (the card, the path it
-  ## named, the one harness note, the side effect) must be green, so a second
-  ## defect hiding behind the same name still fails this test.
-
-
 const AskRetryNote* = "Note: Command was re-executed after user approval"
   ## The one harness note the gate emits, on a tool result whose bash
   ## command a grant re-executed (mirrors turns.AskRetryNote).
@@ -102,6 +78,8 @@ type
                          ## result (a bash command a grant re-ran)
     iconSeen*: bool       ## the same note painted as a scrollback item under
                          ## the sandbox icon (a rendered row, not raw bytes)
+    iconRow*: string      ## that row's text, verbatim as rendered
+    iconGlyphW*: int      ## cells the leading glyph advanced (must be 1)
     hintHits*: seq[string] ## gate strings that should never reach the model
                           ## but did, if any
     ms*: int
@@ -272,6 +250,19 @@ proc waitPromptIdle*(tty: TtySession; timeoutMs = 8_000): bool =
     sleep(25)
   false
 
+proc noteRowOf*(tty: TtySession; want: string):
+    tuple[row: string, glyphW: int] =
+  ## The first recorded frame row that renders `want` EXACTLY, plus the
+  ## cells its leading glyph advanced: the rendered line, not a byte-log
+  ## match, and a row whose text reads right but pushes its tail one cell
+  ## over fails the width arm. Empty when no frame painted the row.
+  for frame in tty.frames:
+    for r in 0 ..< frame.rows.len:
+      if frame.rows[r] == want:
+        let cells = frame.visual.cells[r]
+        return (frame.rows[r], if cells.len > 0: cells[0].width else: 0)
+  ("", 0)
+
 proc waitEffectsSettled(tty: TtySession; root, run: string; exp: AskExpect;
     maxMs = 900) =
   ## Wait for the follow-up "done" turn and any expected file write to land,
@@ -379,15 +370,21 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     result.problems.add "the re-execution note appeared without a re-run"
   result.noteSeen = AskRetryNote in log
   # The human side of the same sentence: the scrollback item under the
-  # sandbox icon, painted before the retried command streams.
+  # sandbox icon, painted before the retried command streams. The frame
+  # row must read EXACTLY `▤ Note: ...` - not merely contain the sentence
+  # somewhere - and its glyph must advance one cell.
   const iconNote = "▤ " & AskRetryNote
   tty.drain(100)
-  let onScreen = iconNote in tty.historyText()
-  result.iconSeen = onScreen
-  if reRan and not onScreen:
-    result.problems.add "missing the sandbox-icon note item: " & iconNote
-  elif not reRan and onScreen:
-    result.problems.add "the sandbox-icon note item appeared without a re-run"
+  let nr = noteRowOf(tty, iconNote)
+  result.iconRow = nr.row
+  result.iconGlyphW = nr.glyphW
+  result.iconSeen = nr.row.len > 0
+  if reRan and not result.iconSeen:
+    result.problems.add "missing the sandbox-icon note row: " & iconNote
+  elif reRan and nr.glyphW != 1:
+    result.problems.add "the sandbox icon advanced " & $nr.glyphW & " cells"
+  elif not reRan and result.iconSeen:
+    result.problems.add "the sandbox-icon note row appeared without a re-run"
   # The policy write lands with the answer, which can still be painting
   # when the last wait returned: give the file a moment to reach the
   # expected shape instead of reading it mid-write.

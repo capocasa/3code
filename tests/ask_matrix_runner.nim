@@ -46,6 +46,8 @@ proc verifyAskMatrix*(cases: seq[AskCase]) =
   var failures: seq[AskResult]
   var ran, skipped: seq[string]
   var notes, icons, hintHits = 0
+  var sampleRow = ""
+  var sampleGlyphW = 0
   for c in cases:
     if c.needsBackend and not fence:
       skipped.add c.name
@@ -53,19 +55,13 @@ proc verifyAskMatrix*(cases: seq[AskCase]) =
     let r = runAskCase(c, verbose = false)
     ran.add c.name
     if r.noteSeen: inc notes
-    if r.iconSeen: inc icons
+    if r.iconSeen:
+      inc icons
+      if sampleRow.len == 0:
+        sampleRow = r.iconRow
+        sampleGlyphW = r.iconGlyphW
     hintHits += r.hintHits.len
     if not r.ok: failures.add r
-
-  var unexpected: seq[AskResult]
-  var fixedButListed: seq[string]
-  for f in failures:
-    let explained = f.name in GrantPlacementGaps and
-      f.problems.allIt(it.contains GapReason)
-    if not explained: unexpected.add f
-  for g in GrantPlacementGaps:
-    if g in ran and g notin failures.mapIt(it.name):
-      fixedButListed.add g
 
   echo "  ran ", ran.len, " cases, skipped ", skipped.len,
        " (no kernel fence on this host)"
@@ -73,15 +69,10 @@ proc verifyAskMatrix*(cases: seq[AskCase]) =
   echo "  re-execution notes reaching the model: ", notes,
        ", sandbox-icon items painted: ", icons,
        ", gate hints reaching the model: ", hintHits
+  if sampleRow.len > 0:
+    echo "  note row, verbatim: ", sampleRow.repr,
+         "  (icon cells: ", sampleGlyphW, ")"
   check hintHits == 0
 
-  check unexpected.len == 0
-  for u in unexpected:
-    echo summary(u)
-    echo "      ^ not a known gap: this is a regression"
-  check fixedButListed.len == 0
-  for g in fixedButListed:
-    echo "    ", g, " passes now: remove it from GrantPlacementGaps"
-  if failures.len > 0:
-    echo "  grant-placement gaps still open: ",
-         failures.mapIt(it.name).join(", ")
+  check failures.len == 0
+  for f in failures: echo summary(f)

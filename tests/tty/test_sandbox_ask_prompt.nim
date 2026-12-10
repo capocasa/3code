@@ -381,7 +381,7 @@ suite "sandbox ask prompt":
       # actually lifts the fence for the retry. This leg pins the
       # policy file shape and marker.
       check policyLines(root) ==
-        nativePolSeq(["deny /", "allow ./", "deny ./locked", "allow ./vault"])
+        nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked"])
       tty.expect "\u276f"
       echo "  PASS: :a allows and retries"
 
@@ -415,7 +415,7 @@ suite "sandbox ask prompt":
           30_000
         tty.expectInHistory "secret", 30_000
         check policyLines(root) ==
-          @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
+          @["deny /", "allow ./", "allow ./vault", "deny ./locked"]
         tty.expect "\u276f"
         echo "  PASS: silent read denial asks through the deny log"
 
@@ -452,7 +452,7 @@ suite "sandbox ask prompt":
       tty.expectInHistory np("+allow ./vault2"), 30_000
       tty.expectInHistory "two", 60_000
       check policyLines(root) ==
-        nativePolSeq(["deny /", "allow ./", "deny ./locked", "allow ./vault",
+        nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked",
           "allow ./vault2"])
       tty.expect "\u276f"
       echo "  PASS: two ask paths ask sequentially"
@@ -709,7 +709,7 @@ suite "sandbox ask prompt":
         # The retried command folds into the turn's end.
         tty.expectIdleCaret(240_000)
         check policyLines(root) ==
-          @["deny /", "allow ./", "deny ./locked", "allow ./vault"]
+          @["deny /", "allow ./", "allow ./vault", "deny ./locked"]
         tty.expect "\u276f"
         echo "  PASS: scripted :a flips the folder ask in place"
 
@@ -769,7 +769,7 @@ suite "sandbox ask prompt":
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "deny ./locked", "allow ./vault"])
+      nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked"])
     tty.expectInHistory "saved"
     # A grant is not the model's business: the tool result it reads carries
     # the write, never a note about the fence the human lifted for it.
@@ -824,7 +824,7 @@ suite "sandbox ask prompt":
     tty.answerAsk ":a"
     check waitForSessionText(tty, root, "readable")
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "deny ./locked", "allow ./vault"])
+      nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked"])
     tty.expectInHistory "done"
     tty.drain(200)
     check "re-executed" notin sessionText(root)
@@ -869,7 +869,7 @@ suite "sandbox ask prompt":
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "ap.txt", "granted\n")
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "deny ./locked", "allow ./vault"])
+      nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked"])
     tty.expectInHistory "saved"
     tty.expect "\u276f"
     echo "  PASS: apply_patch :a grants and the add lands"
@@ -929,8 +929,8 @@ suite "sandbox ask prompt":
     # The refusal reaches the model as the fence's own error, nothing more.
     check "[sandbox ask" notin sessionText(root)
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "deny ./locked", "ask ./vault2",
-        "allow ./vault", "deny ./vault2/ap2.txt"])
+      nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked",
+        "ask ./vault2", "deny ./vault2/ap2.txt"])
     tty.expect "\u276f"
     echo "  PASS: apply_patch two roots ask sequentially"
 
