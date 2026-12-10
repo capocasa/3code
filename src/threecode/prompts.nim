@@ -1536,14 +1536,22 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # catalog and it is short: the GLM-5.3 pair, the DeepSeek V4.1 Flash
     # snapshot, and Qwen3.8-27B (its embedding sibling has no family and
     # stays experimental). Ids are namespaced catalog ids, so persisted
-    # config repairs back through the generic wire table. GLM-5.3 is
-    # still flagged beta on /v1/models. No live image probe yet, so every
-    # row starts vision-off (`[params] vision = "on"` opts in after you
-    # have probed it).
+    # config repairs back through the generic wire table. Qwen3.8-27B is
+    # on /v1/models as deprecated, retiring 2026-12-21, so the row stays
+    # only to keep existing configs running. No live image probe yet, so
+    # every row starts vision-off (`[params] vision = "on"` opts in
+    # after you have probed it).
     ("entrim", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("entrim", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("entrim", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    # Abliterated ("Uncensored") builds of the same three weights, on
+    # their own stable ids: same family, so the same prompt and tool
+    # schema, and an `-uncensored` variant tag that the normalizer
+    # derives straight from the id (glm-5.3-uncensored, and so on).
+    ("entrim", "zai-org/GLM-5.3-Uncensored", "glm", "5", "3-uncensored", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "zai-org/GLM-5.3-Flash-Uncensored", "glm", "5", "3-flash-uncensored", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017-Uncensored", "deepseek", "4.1", "flash-1017-uncensored", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
 
     # inceptron (api.inceptron.io/v1): another EU host (Sweden) on its
     # own GPUs, same shape as entrim. The DeepSeek V4 Flash row lives in

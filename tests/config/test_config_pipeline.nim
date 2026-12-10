@@ -266,6 +266,29 @@ suite "config: new known-good providers":
       "moonshotai/Kimi-K2.7-Code"
     check knownGoodWireModel("inceptron", "glm-5.3") == "zai-org/GLM-5.3"
 
+  test "entrim abliterated rows carry a lowercase -uncensored suffix":
+    # The endpoint spells them `Uncensored`; the wire id keeps that case,
+    # everything configs carry and users type is the normalized form.
+    let entrim = curatedFor("entrim")
+    check "zai-org/GLM-5.3-Uncensored" in entrim
+    check "zai-org/GLM-5.3-Flash-Uncensored" in entrim
+    check "deepseek-ai/DeepSeek-V4.1-Flash-1017-Uncensored" in entrim
+    check normalizeModelName("zai-org/GLM-5.3-Uncensored") ==
+      "glm-5.3-uncensored"
+    check normalizeModelName("zai-org/GLM-5.3-Flash-Uncensored") ==
+      "glm-5.3-flash-uncensored"
+    check normalizeModelName("deepseek-ai/DeepSeek-V4.1-Flash-1017-Uncensored") ==
+      "deepseek-4.1-flash-1017-uncensored"
+    check knownGoodTags("entrim", "zai-org/GLM-5.3-Uncensored") ==
+      ("glm", "5", "3-uncensored")
+    check knownGoodFamily("entrim", "deepseek-4.1-flash-1017-uncensored") ==
+      "deepseek"
+    check knownGoodWireModel("entrim", "glm-5.3-flash-uncensored") ==
+      "zai-org/GLM-5.3-Flash-Uncensored"
+    check knownGoodWireModel("entrim", "deepseek-4.1-flash-1017-uncensored") ==
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017-Uncensored"
+    check not knownGoodVision("entrim", "zai-org/GLM-5.3-Uncensored")
+
   test "entrim and inceptron rows start vision-off":
     # Both declare image input for some models on /v1/models, but no
     # live image probe backs it yet; `[params] vision = on` opts in.
