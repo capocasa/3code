@@ -92,7 +92,10 @@ when withDir(thisDir(), system.fileExists("nimble.paths")):
   --noNimblePath
   include "nimble.paths"
 else:
-  for kind, pkg in walkDir(getHomeDir() / ".nimble" / "pkgs2"):
-    if kind == pcDir:
-      switch("path", pkg)
+  for base in [getHomeDir() / ".nimble" / "pkgs2",
+               getHomeDir() / ".nimble" / "pkgs"]:
+    if dirExists(base):
+      for kind, pkg in walkDir(base):
+        if kind == pcDir:
+          switch("path", pkg)
 # end Nimble config
