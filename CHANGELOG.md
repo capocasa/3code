@@ -2,6 +2,23 @@ Changelog
 
 Unreleased
 
+- **A sandbox rule without a trailing separator is one level; with it, the
+  whole tree.** The policy file grew the depth rule that sandwall now
+  implements: `allow /home/` is the home directory and everything under
+  it, `allow /home` the home directory and the files directly in it,
+  `./` the project tree and `.` (or a bare access word) the project
+  directory one level. The built-in default and every recipe in the
+  manual now carry the separator on the directory rules they mean as
+  trees (`allow /tmp/`, `allow ~/.cache/`, `readonly /usr/bin/`), and
+  `ask /` + `deny ~` / `allow ~` work as the manual describes. An
+  answered ask writes the one-level form - the file itself or the
+  directory itself, never its subdirectories - so approving a folder
+  asks again for each directory in it instead of quietly opening a tree.
+  `:sandbox allow ~/.m2/repository/` keeps the separator you typed.
+  (`src/threecode/defaults.nim`, `src/threecode/sandbox.nim`,
+  `src/threecode/box.nim`, `src/threecode/streamexec.nim`,
+  `docs/manual.md`)
+
 - **Shift+Enter opens a newline on Windows, and a pasted block lands as one draft.**
   The console hands Enter over as a bare CR whatever modifier is held,
   so Shift+Enter (and Alt+Enter) submitted the prompt like a plain
@@ -18,6 +35,19 @@ Unreleased
   byte stream. (`src/threecode/minline.nim`,
   `src/threecode/fatprompt/runtime.nim`,
   `tests/core/test_windows_keys.nim`)
+
+- **A submitted `:goal` arm no longer comes back as the next launch's
+  prompt.** Arming the goal is a typed line, so the debounced draft save
+  could write the `:goal ...` line to the sidecar before Enter; the
+  submit cleared the editor but not the draft, so the sidecar survived
+  the whole run. Closing 3code and launching it again in that directory
+  prefilled the prompt with the goal statement - the goal showing up
+  again, one Enter away from arming a second time - instead of opening
+  on a blank prompt with the arm only in history. A submitted command
+  now takes its sidecar with it, on the idle path (a command is dropped
+  from the buffer at submit) and on the queued mid-turn path (the arm
+  typed while a turn runs). (`src/threecode/fatprompt/runtime.nim`,
+  `tests/tty/test_goal_resume_prompt.nim`)
 
 - **An answered ask card hands the bash item back its own icon.** The
   tool viewport's `▤` belongs to the question: once the card is answered

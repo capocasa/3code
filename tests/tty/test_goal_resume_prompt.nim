@@ -3,7 +3,11 @@ discard """
 """
 ## After a completed :goal, closing 3code and resuming with `3code -r`
 ## must land on an empty prompt: nothing the goal run did may leak into
-## the draft sidecar that resume prefills from.
+## the draft sidecar that resume prefills from. Arming the goal is a
+## submitted line too, never a draft: a `:goal ...` that sat in the editor
+## long enough for the debounced save must not come back as the next
+## launch's prefilled prompt (the goal statement showing up again, ready
+## to re-arm).
 import std/[json, os, strutils, unittest]
 import tty_expect
 import stub_helpers
@@ -143,3 +147,108 @@ suite "goal completion leaves an empty resume prompt":
     tty2.expect "\u276f"
     tty2.send "\x04"
     tty2.expectExit(0, timeoutMs = 5000)
+
+  test "the submitted `:goal` arm is never left as a draft":
+    # The arm is typed at the prompt, so the debounced draft save can
+    # write it to the sidecar before Enter. Once submitted it is a
+    # committed line, not a draft: a later launch in this directory must
+    # open on a blank prompt with the goal statement only in history.
+    let root = newFixture("goal_arm_draft")
+    writeConfiguredProvider(root)
+    writeFile(root / "run" / "stub_responses.json", $(%*[
+      {"role": "assistant", "preStreamDelayMs": 50,
+       "content": "GOAL_WORK_DONE", "contentChunks": ["GOAL_WORK_DONE"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}},
+      {"role": "assistant", "preStreamDelayMs": 50,
+       "content": "all done\nVERDICT: SATISFIED",
+       "contentChunks": ["all done\nVERDICT: SATISFIED"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}}
+    ]))
+    let stub = ensureStubBinary()
+    let tty = newTtySession(stub,
+                            args = ["-x", "-i"],
+                            cwd = root / "run",
+                            env = stubEnv(root, root / "run" / "stub_responses.json"))
+    tty.expect "\u276f"
+    # A sentence-ending arm with a typing pause: the debounce writes it.
+    tty.send ":goal keep working."
+    tty.drain(1200)
+    check fileExists(draftPathForDir(root))
+    tty.send "\n"
+    tty.expectInHistory "\u2691 keep working."
+    tty.expectInHistory "GOAL_WORK_DONE"
+    tty.expectInHistory "\u2713"
+    tty.drain(300)
+    # The submit took the sidecar with it.
+    check not fileExists(draftPathForDir(root))
+    tty.send ":q\n"
+    tty.expectExit(0, timeoutMs = 8000)
+    check not fileExists(draftPathForDir(root))
+
+    # A plain relaunch (no -r, no prompt) in the same directory: the
+    # prompt is blank, the arm is history, not a pending draft.
+    let tty2 = newTtySession(stub,
+                             args = ["-x", "-i"],
+                             cwd = root / "run",
+                             env = stubEnv(root, root / "run" / "stub_responses.json"))
+    defer: tty2.close()
+    tty2.expect "\u276f"
+    tty2.drain(300)
+    check not fileExists(draftPathForDir(root))
+    tty2.expectNeverInHistory "keep working"
+    # The arm is only history now: the newest entry one Up recalls into
+    # an otherwise blank prompt (the quit line rides behind it).
+    let hist = (root / "xdg" / "3code" / "history")
+    check fileExists(hist)
+    let entries = readFile(hist).splitLines()
+    check entries.len >= 2
+    check entries[^2] == ":goal keep working."
+    tty2.send "\x04"
+    tty2.expectExit(0, timeoutMs = 5000)
+
+  test "a mid-turn `:goal` arm is never left as a draft":
+    # The same leak on the queued path: an arm typed while a turn runs is
+    # sent at the boundary, so its sidecar goes at submit time, not
+    # whenever the queue drains.
+    let root = newFixture("goal_arm_draft_midturn")
+    writeConfiguredProvider(root)
+    writeFile(root / "run" / "stub_responses.json", $(%*[
+      {"role": "assistant", "preStreamDelayMs": 2500,
+       "content": "SLOW_WORK_ONE", "contentChunks": ["SLOW_WORK_ONE"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}},
+      {"role": "assistant", "preStreamDelayMs": 50,
+       "content": "GOAL_WORK_TWO", "contentChunks": ["GOAL_WORK_TWO"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}},
+      {"role": "assistant", "preStreamDelayMs": 50,
+       "content": "all done\nVERDICT: SATISFIED",
+       "contentChunks": ["all done\nVERDICT: SATISFIED"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}}
+    ]))
+    let stub = ensureStubBinary()
+    let tty = newTtySession(stub,
+                            args = ["-x", "-i"],
+                            cwd = root / "run",
+                            env = stubEnv(root, root / "run" / "stub_responses.json"))
+    defer: tty.close()
+    tty.expect "\u276f"
+    tty.send "start working"
+    tty.send "\n"
+    tty.drain(200)
+    tty.send ":goal keep working."
+    tty.drain(1200)
+    check fileExists(draftPathForDir(root))
+    tty.send "\n"
+    # The queued arm runs at the boundary and the kickoff turn follows.
+    tty.expectInHistory "SLOW_WORK_ONE"
+    tty.expectInHistory "\u2691 keep working."
+    tty.expectInHistory "GOAL_WORK_TWO"
+    tty.expectInHistory "\u2713"
+    tty.drain(300)
+    check not fileExists(draftPathForDir(root))
+    tty.send ":q\n"
+    tty.expectExit(0, timeoutMs = 8000)
