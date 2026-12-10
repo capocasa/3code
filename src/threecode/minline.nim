@@ -228,6 +228,8 @@ const
   vkDown = 0x28'i32
   vkInsert = 0x2D'i32
   vkDelete = 0x2E'i32
+  vkReturn = 0x0D'i32
+  vkTab = 0x09'i32
   vkEscape = 0x1B'i32
   vkDigit0 = 0x30'i32
   vkDigit9 = 0x39'i32
@@ -268,6 +270,14 @@ proc csiSeq(body: string): seq[int] =
   ## `ESC [ <body>` as the byte sequence the editor's decoder reads.
   result = @[27, '['.ord]
   for ch in body: result.add ch.ord
+
+proc pasteSeq(body: string): seq[int] =
+  ## One bracketed-paste block - `ESC [ 200 ~ <body> ESC [ 201 ~` - as a
+  ## paste-aware terminal sends it. The editor inserts the body verbatim,
+  ## which is how a newline reaches the draft without submitting it.
+  result = csiSeq("200~")
+  for ch in body: result.add ch.ord
+  result.add csiSeq("201~")
 
 proc navSeq(vk: int32; mods: int32): seq[int] =
   ## CSI translation for a charless navigation key, matching the
@@ -313,13 +323,39 @@ var lastSynthDownVk: int32 = -1
   ## `consoleKeyVtBytes`), whose key-UP must not report the folded
   ## control char a second time.
 
-proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool): seq[int] =
+var pastedLastChar: int32 = 0
+  ## Character of the last pasted key-DOWN record translated, so the LF that
+  ## completes a CRLF paste pair is read as one line break.
+
+const consolePasteBurstDepth* = 4
+  ## Records still queued behind the one just read before the reader calls
+  ## the input a paste. A clipboard paste lands in the console queue as one
+  ## batch - conhost synthesizes a key down/up pair per character - and the
+  ## reader drains it one record per keystroke-sized step, so the depth
+  ## collapses to 1 by the end of the run: the latch `consolePasteRun`
+  ## keeps is what holds the closing line break inside the paste. Typing
+  ## cannot reach four: that would take four keystrokes inside one repaint.
+
+proc consolePasteRun*(queued: int32; latched: var bool) =
+  ## Track whether a record reader is inside a pasted run: latch on while
+  ## the batch is still queued, release once the queue has drained (and
+  ## forget the CRLF pairing with it, so a later LF of its own is a break).
+  if queued >= consolePasteBurstDepth:
+    latched = true
+  elif queued <= 0:
+    latched = false
+    pastedLastChar = 0
+
+proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool;
+                        pasted = false): seq[int] =
   ## One console key event translated to the VT byte grammar the editor
   ## decodes. Printables ride their key-DOWN; control chars follow
   ## `lastCtlDown`'s pairing rule; navigation keys become CSI sequences
   ## with modifier params; Ctrl+digit chords become kitty-protocol
-  ## `CSI <codepoint> ; <mods> u` reports. Key-ups of printables,
-  ## modifier-only presses and non-key events carry no bytes.
+  ## `CSI <codepoint> ; <mods> u` reports. `pasted` marks a record that
+  ## came out of a pasted run of text (`consolePasteRun`) rather than off
+  ## the keyboard. Key-ups of printables, modifier-only presses and
+  ## non-key events carry no bytes.
   # Windows AltGr sets rightAltPressed + leftCtrlPressed to type
   # international printables (@, {, }, [, ], \, |, ~, €): never treat
   # AltGr as an ESC-prefixed Alt chord, nor as a Ctrl chord.
@@ -344,6 +380,38 @@ proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool): seq[int] =
     # swallow a printable key: no keyboard layout puts text on Ctrl+digit.
     lastSynthDownVk = vk
     return csiSeq($vk & ";" & $consoleModParam(mods) & "u")
+  if vk == vkReturn and down and not isAltGr and not hasCtrl and
+      (mods and (shiftPressed or leftAltPressed or rightAltPressed)) != 0:
+    # Enter is the one control key whose chords have no console spelling:
+    # the record carries a bare CR whether or not a modifier is held, so
+    # Shift+Enter (insert a newline) and Alt+Enter submitted the prompt
+    # exactly like a plain Enter. Report the chord the way a kitty protocol
+    # terminal does - `CSI 13 ; <mods> u` - the spelling the editor's
+    # shift+enter / alt+enter bindings already answer to. Ctrl+Enter stays
+    # a plain Enter: nothing binds the chord elsewhere, and on this
+    # platform it has always submitted.
+    lastSynthDownVk = vk
+    return csiSeq("13;" & $consoleModParam(mods) & "u")
+  if down and pasted and ch != 0:
+    # A paste reaches the editor as a batch of synthesized records -
+    # conhost builds one key down/up pair per character with
+    # `CharToKeyEvents` - because it strips the bracketed-paste markers
+    # whenever VT input is off (microsoft/terminal#18094). So the parts of
+    # the text a paste-aware terminal would have wrapped in
+    # `ESC [ 200 ~ ... 201 ~` arrive as keys: a line break looks like
+    # Enter, a tab like the completion key. Report those two in the paste
+    # grammar the editor inserts verbatim, so a pasted block lands as one
+    # multi-line draft instead of submitting a prompt per line.
+    let prev = pastedLastChar
+    pastedLastChar = ch
+    if vk in [0'i32, vkReturn, vkTab]:
+      lastSynthDownVk = vk   # nothing of this press is reported on its up
+      if ch == 13: return pasteSeq("\n")
+      if ch == 10:
+        # The LF half of a CRLF paste pair: one break, not two.
+        if prev == 13: return @[]
+        return pasteSeq("\n")
+      if ch == 9: return pasteSeq("\t")
   if ch != 0 and ch >= 32:
     if not down: return @[]
     # Pair UTF-16 surrogates across consecutive KEY_EVENT_RECORDs.
@@ -445,12 +513,31 @@ when defined(windows):
     int32(rec[16]) or (int32(rec[17]) shl 8) or (int32(rec[18]) shl 16) or
         (int32(rec[19]) shl 24)
 
-  proc recordVtBytes(rec: ptr ConsoleRecord): seq[int] =
+  proc recordVtBytes(rec: ptr ConsoleRecord; pasted = false): seq[int] =
     ## One KEY_EVENT record translated to the VT byte grammar the editor
     ## decodes (`consoleKeyVtBytes`); non-key events carry no bytes.
     if int32(uint16(rec[0])) != keyEventRecord: return @[]
     consoleKeyVtBytes(recordVk(rec), recordChar(rec), recordModifiers(rec),
-                      recordKeyDown(rec))
+                      recordKeyDown(rec), pasted)
+
+  proc consoleQueueDepth(): int32 =
+    ## Key records queued right now, or 0 when the queue cannot be read.
+    var pending: int32 = 0
+    let h = getStdHandle(STD_INPUT_HANDLE_ML)
+    if h == 0 or getNumberOfConsoleInputEvents(h, addr pending) == 0:
+      return 0
+    pending
+
+  var pasteRun = false
+    ## Latch from `consolePasteRun`: this reader is inside a pasted run.
+
+  proc recordBytesNow(rec: ptr ConsoleRecord): seq[int] =
+    ## Translate a record the caller has already consumed from the queue.
+    ## `consolePasteRun` reads the queue depth to tell a keystroke from a
+    ## run of pasted text.
+    if int32(uint16(rec[0])) != keyEventRecord: return @[]
+    consolePasteRun(consoleQueueDepth(), pasteRun)
+    recordVtBytes(rec, pasted = pasteRun)
 
   var vtPending: Deque[int]
     ## Translated console bytes not yet returned by `getchr`. Owned by
@@ -500,7 +587,7 @@ when defined(windows):
         var got: int32 = 0
         if readConsoleInputW(h, addr rec[0], 1, addr got) == 0 or got == 0:
           break
-        for b in recordVtBytes(addr rec):
+        for b in recordBytesNow(addr rec):
           vtPending.addLast b
       if vtPending.len > 0: return true
       if timeoutMs >= 0: return false

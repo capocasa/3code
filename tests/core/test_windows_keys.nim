@@ -201,6 +201,124 @@ suite "windows console Ctrl+digit chords":
                                   mods = leftCtrlPressed, down = true)) ==
       "\e[1;5D"
 
+# ---------------- Enter chords: Shift+Enter / Alt+Enter ----------------
+
+const
+  vkReturn = 0x0D'i32  # VK_RETURN
+  vkTab = 0x09'i32     # VK_TAB
+
+proc enterRecord(mods = 0'i32; ch = 13'i32; down = true;
+                 pasted = false): string =
+  ## The record Windows delivers for an Enter press: a bare CR whatever
+  ## modifiers are held (the control state is the only other evidence).
+  asStr(consoleKeyVtBytes(vk = vkReturn, ch = ch, mods = mods, down = down,
+                          pasted = pasted))
+
+proc pastedBreak(): string =
+  ## The record for a line break inside a pasted block: a plain CR with
+  ## the rest of the paste still queued behind it.
+  enterRecord(pasted = true)
+
+suite "windows console Enter chords":
+  test "Shift+Enter reports the kitty CSI-u form `insert-newline` binds":
+    # A console record carries the bare CR for Shift+Enter too, so the
+    # chord used to submit the prompt like a plain Enter. The kitty
+    # spelling is what the editor's `shift+enter` binding already
+    # answers to on every other platform.
+    check enterRecord(mods = shiftPressed) == "\e[13;2u"
+
+  test "Alt+Enter reports its own modifier, Ctrl+Enter still submits":
+    check enterRecord(mods = leftAltPressed) == "\e[13;3u"
+    check enterRecord(mods = rightAltPressed) == "\e[13;3u"
+    # Nothing binds ctrl+enter, and on this platform it has always
+    # submitted the prompt.
+    check enterRecord(mods = leftCtrlPressed) == "\r"
+    check enterRecord(mods = leftCtrlPressed or shiftPressed) == "\r"
+
+  test "AltGr+Enter is not a chord":
+    # AltGr is right-alt + left-ctrl typing international printables; it
+    # must not turn Enter into a Ctrl chord.
+    check enterRecord(mods = rightAltPressed or leftCtrlPressed) == "\r"
+
+  test "plain Enter still submits":
+    check enterRecord() == "\r"
+
+  test "the key-up of a modified Enter carries no bytes":
+    # The chord rides the press; the up that closes it stays silent. (An
+    # up-only control record keeps the old conhost quirk and reports its
+    # byte, which is what a Ctrl-C-style record needs.)
+    check enterRecord(mods = shiftPressed) == "\e[13;2u"
+    check enterRecord(mods = shiftPressed, down = false).len == 0
+    check enterRecord(mods = leftAltPressed) == "\e[13;3u"
+    check enterRecord(mods = leftAltPressed, down = false).len == 0
+    # A charless Enter record (no UnicodeChar) is still the chord.
+    check enterRecord(mods = shiftPressed, ch = 0) == "\e[13;2u"
+    check enterRecord(mods = shiftPressed, ch = 0, down = false).len == 0
+
+  test "the Shift+Enter record opens a newline in the prompt":
+    var ed = initEditor()
+    let d = mtu.newDriver()
+    d.pushString "one"
+    d.pushString enterRecord(mods = shiftPressed)
+    d.pushString "two"
+    d.push mtu.Enter
+    check d.run(ed, prompt = "") == "one\ntwo"
+
+suite "windows console pasted line breaks":
+  test "a pasted CR is a line break in the paste grammar, not a submit":
+    check asStr(consoleKeyVtBytes(vk = vkReturn, ch = 13, mods = 0,
+                                  down = true, pasted = true)) ==
+      "\e[200~\n\e[201~"
+    # Its key-up belongs to the same press and reports nothing.
+    check consoleKeyVtBytes(vk = vkReturn, ch = 13, mods = 0,
+                            down = false, pasted = true).len == 0
+
+  test "the LF half of a CRLF paste pair is not a second break":
+    discard consoleKeyVtBytes(vk = vkReturn, ch = 13, mods = 0, down = true,
+                              pasted = true)
+    # conhost hands the LF of the pair over as its own record.
+    check consoleKeyVtBytes(vk = 0, ch = 10, mods = 0, down = true,
+                            pasted = true).len == 0
+
+  test "an LF-only paste is still a line break":
+    var latched = false
+    consolePasteRun(queued = 0, latched)  # drained: the CRLF pairing is gone
+    check asStr(consoleKeyVtBytes(vk = 0, ch = 10, mods = 0, down = true,
+                                  pasted = true)) == "\e[200~\n\e[201~"
+
+  test "a pasted tab is text, not a completion request":
+    check asStr(consoleKeyVtBytes(vk = vkTab, ch = 9, mods = 0, down = true,
+                                  pasted = true)) == "\e[200~\t\e[201~"
+
+  test "the same records off the keyboard keep their key meaning":
+    # Outside a pasted run nothing changes: Enter submits, Tab completes.
+    check asStr(consoleKeyVtBytes(vk = vkReturn, ch = 13, mods = 0,
+                                  down = true)) == "\r"
+    check asStr(consoleKeyVtBytes(vk = vkTab, ch = 9, mods = 0,
+                                  down = true)) == "\t"
+
+  test "the burst latch holds a paste together until the queue drains":
+    var latched = false
+    consolePasteRun(queued = 12, latched)
+    check latched            # a batch still queued behind the first record
+    consolePasteRun(queued = 1, latched)
+    check latched            # tail of the same paste: still inside it
+    consolePasteRun(queued = 0, latched)
+    check not latched        # drained: the next Enter submits again
+    consolePasteRun(queued = consolePasteBurstDepth - 1, latched)
+    check not latched        # a keystroke or two never latches
+
+  test "a pasted block lands in the draft instead of submitting per line":
+    var ed = initEditor()
+    let d = mtu.newDriver()
+    d.pushString "first"
+    d.pushString pastedBreak()
+    d.pushString "second"
+    d.pushString pastedBreak()
+    d.pushString "third"
+    d.push mtu.Enter
+    check d.run(ed, prompt = "") == "first\nsecond\nthird"
+
 # ---------------- Record -> editor, end to end ----------------
 
 var fired: seq[string]
