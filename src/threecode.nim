@@ -43,11 +43,15 @@ import threecode/headless
 import threecode/pluginagent
 import threecode/rpc
 import threecode/signals
-when not defined(android):
+when not defined(android) and not defined(noNotify):
   import tinotify
 else:
   # Termux/Android has no desktop notification service; tinotify
   # hard-errors on the OS family, so notifications no-op there.
+  # -d:noNotify compiles the same stub into desktop builds: every test
+  # build passes it (tests/tools/*, the threecode.nimble test tasks), so
+  # a turn-end in a test never fires a real notification at the
+  # developer's desktop or compiles tinotify's macOS Swift helper.
   proc notify(app, title, body: string) = discard
 import threecode/minline
 import threecode/engine as termengine

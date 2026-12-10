@@ -10,7 +10,7 @@ requires "streamhttp >= 0.5.0"
 requires "ttty >= 0.5.0"
 requires "unicodedb >= 0.13.0"
 requires "tinotify >= 0.1.3"
-requires "sandwall >= 0.5.23"
+requires "sandwall >= 0.5.24"
 requires "libsha >= 1.0"
 requires "nimdiff >= 0.1.0"
 requires "zippy >= 0.10"
@@ -109,7 +109,9 @@ task test, "Run the test suite via testament (all, or named files)":
     exec "PER_TEST_SECS=${PER_TEST_SECS:-0} sh tests/tools/ci_tests.sh 2400"
   else:
     # Plain Nim tracks all imported/configured inputs, not just source mtimes.
-    exec "sh tests/tools/build_binary.sh 3code src/threecode.nim"
+    # -d:noNotify: a turn-end in a test must not fire a real desktop
+    # notification (nor compile tinotify's macOS Swift helper).
+    exec "sh tests/tools/build_binary.sh 3code src/threecode.nim -d:noNotify"
     var cmd = "sh tests/tools/test_dispatch.sh files"
     for file in files:
       cmd.add " '" & file.replace("'", "'\"'\"'") & "'"
@@ -119,7 +121,7 @@ task testSoak, "Run the tty stress tier (tests/tools/tty_soak.txt)":
   # Kept out of `nimble test`: the four stress tests take 287s together,
   # a third of the tty run, and they guard races that do not change with
   # every edit. Nightly CI and release checks run them.
-  exec "sh tests/tools/build_binary.sh 3code src/threecode.nim"
+  exec "sh tests/tools/build_binary.sh 3code src/threecode.nim -d:noNotify"
   exec "python3 tests/tools/parallel_tty.py --soak " &
       "--timeout ${PER_TEST_SECS:-1800}"
 
@@ -138,7 +140,7 @@ task testContract, "Run the interactive contract tier (tests/tools/contract_tier
   # The 2-3 minute tier that answers "did I break prompt/submit, ESC/Ctrl-C
   # cancel, interrupt during a tool or network call, or quit?" Run it per
   # change; the full suite stays in CI.
-  exec "sh tests/tools/build_binary.sh 3code src/threecode.nim"
+  exec "sh tests/tools/build_binary.sh 3code src/threecode.nim -d:noNotify"
   exec "python3 tests/tools/parallel_tty.py " &
       "--file tests/tools/contract_tier.txt " &
       "--timeout ${PER_TEST_SECS:-300}"
