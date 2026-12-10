@@ -993,9 +993,12 @@ suite "policy reload (reloadIfChanged)":
     check r.denied == @[opt / "locked"]
     # A deny for a path under no surviving allow is not carried...
     # unless it narrows a backend baseline root (macOS baselineRead
-    # includes /opt, so there it must be carried through).
+    # includes /opt, so there it must be carried through). The deny is
+    # one level (no trailing separator, /opt exists), so it rides the
+    # one-level denied list on macOS, not the subtree one.
     let s2 = parsePolicy("deny /\ndeny " & opt & "\n", proj)
     when defined(macosx):
-      check s2.resolve().denied == @[opt]
+      check s2.resolve().deniedSelf == @[opt]
+      check s2.resolve().denied.len == 0
     else:
       check s2.resolve().denied.len == 0
