@@ -1616,10 +1616,13 @@ allows the denied path itself, `f` the whole folder around it, and `d`
 keeps the denial. The grant is written into the
 active policy file, so it sticks for the session and beyond. No answer
 within 60 seconds counts as `d`, and the failed call is never retried
-without an explicit grant. When the `ask` rule names the granted target
-exactly (the path for `a`, the folder for `f`), the rule itself flips in
-its existing line; anything broader keeps its meaning and the grant is
-appended after every existing rule. The file tools ask before running (the target path is
+without an explicit grant. When the rule that denied names the granted
+target - the path for `a` once it widens to an ask root (an allow for a
+file under a directory `ask` has to cover that directory, or the kernel
+mask would keep denying the retry), the folder for `f` - that rule flips
+to the grant in its own line, so a rule below it keeps the last word.
+Anything broader keeps its meaning and the grant is appended after every
+existing rule. The file tools ask before running (the target path is
 known exactly, so there is no failed call first); bash asks after the
 denial, because the blocked path only surfaces in the command's error
 output. The gate itself records nothing in the tool result: a denial
