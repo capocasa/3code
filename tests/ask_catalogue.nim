@@ -27,6 +27,30 @@ const AskDefaultTimeoutMs* = 20_000
   ## Long enough that a paced card never times out while the harness is
   ## still typing, short enough that a wedged gate costs seconds.
 
+const
+  GrantPlacementGaps* = [
+    "bash-touch", "bash-tee", "bash-sh-create", "bash-eperm",
+    "bash-wrapper-prefix", "bash-spaces", "bash-multiline",
+    "bash-stderr-only", "bash-draft-answer", "bash-answer-rushed",
+    "bash-readonly", "bash-answer-late", "bash-exit0-denial",
+    "grant-keeps-nested-deny"]
+  ## One defect, fourteen witnesses: a `:a` on a file under an ask DIRECTORY
+  ## is widened to the ask root, and that widened grant is written with
+  ## sandwall's appendRule, which strips the ask rule and re-appends the
+  ## allow at the END of the file instead of flipping it in place. Two
+  ## consequences: the two spellings of the same grant (`:a` and `:f`)
+  ## leave different file layouts, and a deny nested under the ask rule
+  ## is outranked by the moved allow - granting one file silently un-
+  ## denies a path the user explicitly locked. The `:f` cases pass
+  ## because the exact-target grant takes the in-place upsert path.
+
+  GapReason* = "policy is"
+  ## The only problem a listed case may have: the policy file's line
+  ## ORDER. Everything else about these cases (the card, the path it
+  ## named, the one harness note, the side effect) must be green, so a second
+  ## defect hiding behind the same name still fails this test.
+
+
 const AskRetryNote* = "Note: Command was re-executed after user approval"
   ## The one harness note the gate emits, on a tool result whose bash
   ## command a grant re-executed (mirrors turns.AskRetryNote).
@@ -74,6 +98,12 @@ type
                          ## into scrollback: the ask card takes the viewport
                          ## over, so a followed run can lose its banner
     policy*: seq[string]
+    noteSeen*: bool       ## the re-execution note reached the model's tool
+                         ## result (a bash command a grant re-ran)
+    iconSeen*: bool       ## the same note painted as a scrollback item under
+                         ## the sandbox icon (a rendered row, not raw bytes)
+    hintHits*: seq[string] ## gate strings that should never reach the model
+                          ## but did, if any
     ms*: int
     skipped*: bool
 
@@ -338,6 +368,7 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     "; not retried", "Ctrl-1 or :a", "auto-deny in"]
   for hint in gateHints:
     if hint in log:
+      result.hintHits.add hint
       result.problems.add "a gate hint reached the model: " & hint
   let reRan = c.expect.answer in [":a", ":f"] and result.cardSeen and
     c.call{"tool_calls"}.len > 0 and
@@ -346,11 +377,13 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     result.problems.add "missing the re-execution note: " & AskRetryNote
   elif not reRan and AskRetryNote in log:
     result.problems.add "the re-execution note appeared without a re-run"
+  result.noteSeen = AskRetryNote in log
   # The human side of the same sentence: the scrollback item under the
   # sandbox icon, painted before the retried command streams.
   const iconNote = "▤ " & AskRetryNote
   tty.drain(100)
   let onScreen = iconNote in tty.historyText()
+  result.iconSeen = onScreen
   if reRan and not onScreen:
     result.problems.add "missing the sandbox-icon note item: " & iconNote
   elif not reRan and onScreen:

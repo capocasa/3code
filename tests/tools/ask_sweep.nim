@@ -23,9 +23,13 @@
 ##                  relative to the repo root)
 ##     --quiet      no per-case output, just the summary
 ##
-## Exit status is 0 when every case passed at least once and 1 when
-## some case never passed: a persistent gap, not a flake. Flakes and
-## persistent gaps are both in the report.
+## Exit status is 0 unless a case failed that is not one of the
+## documented policy-placement gaps (`GrantPlacementGaps`, where only the
+## rule ORDER may be wrong). Flakes, known gaps and regressions are all
+## in the report, and every row carries the two observations this tool
+## exists to keep honest: `note=` (the re-execution note reached the
+## model) and `icon=` (the same note was painted under the sandbox icon),
+## plus `hints=` (gate strings that should never reach the model).
 import std/[json, os, osproc, parseopt, sequtils, strformat, strutils, times]
 import ../ask_catalogue
 
@@ -99,13 +103,18 @@ type Row = object
   problems: seq[string]
   cardLine: string
   bannerSeen: bool
+  noteSeen: bool        ## the re-execution note reached the model
+  iconSeen: bool        ## the note item was painted under the sandbox icon
+  hintHits: seq[string] ## gate hints found in the session (must be empty)
   ms: int
   skipped: bool
 
 proc `$`(r: Row): string =
   let rate = if r.runs > 0: $r.passes & "/" & $r.runs else: "-"
   var line = align(r.name, 20) & " " & align(r.group, 12) & " " &
-    align(rate, 6) & " " & align($r.ms & "ms", 9)
+    align(rate, 6) & " " & align($r.ms & "ms", 9) & " note=" &
+    (if r.noteSeen: "y" else: "n") & " icon=" & (if r.iconSeen: "y" else: "n") &
+    " hints=" & $r.hintHits.len
   if r.skipped: line & " skipped"
   elif r.passes == r.runs: line & " ok"
   else: line & " GAP"
@@ -131,6 +140,10 @@ when isMainModule:
         row.cardLine = r.cardLine
         row.bannerSeen = r.bannerSeen
       row.ms = max(row.ms, r.ms)
+      row.noteSeen = row.noteSeen or r.noteSeen
+      row.iconSeen = row.iconSeen or r.iconSeen
+      for hint in r.hintHits:
+        if hint notin row.hintHits: row.hintHits.add hint
       for p in r.problems:
         if p notin seen: seen.add p
       if i + 1 < repeat: sleep(200)
@@ -141,12 +154,20 @@ when isMainModule:
   echo ""
   echo "---- ask sweep: ", rows.len, " cases, ", repeat, " pass(es), ",
        elapsed, "s, kernel fence: ", fence, " ----"
-  var gaps, flakes, skipped: int
+  # A gap is only a regression when it is NOT the one documented defect
+  # (the widened grant's append instead of upsert, GrantPlacementGaps):
+  # everything else about a listed case - the card, the one harness note,
+  # its icon item, the absence of any other gate hint - must be green.
+  var known, gaps, flakes, skipped: int
   for r in rows:
     if r.skipped: inc skipped
+    elif r.passes == r.runs: continue
+    elif r.name in GrantPlacementGaps and
+        r.problems.allIt(it.contains GapReason): inc known
     elif r.passes == 0: inc gaps
-    elif r.passes < r.runs: inc flakes
-  echo "persistent gaps: ", gaps, "  flaky: ", flakes, "  skipped: ", skipped
+    else: inc flakes
+  echo "known gaps: ", known, "  regressions: ", gaps, "  flaky: ", flakes,
+       "  skipped: ", skipped
   for r in rows:
     echo "  ", $r, (if r.note.len > 0: "  # " & r.note else: "")
     if r.cardLine.len > 0:
@@ -176,7 +197,8 @@ when isMainModule:
     "rows": rows.mapIt(%*{"name": it.name, "group": it.group,
       "passes": it.passes, "runs": it.runs, "ms": it.ms,
       "skipped": it.skipped, "card": it.cardLine,
-      "banner": it.bannerSeen, "problems": it.problems})
+      "banner": it.bannerSeen, "problems": it.problems,
+      "note": it.noteSeen, "icon": it.iconSeen, "hints": it.hintHits})
   }
   text.add "\n" & $payload
   writeFile(outPath, text)

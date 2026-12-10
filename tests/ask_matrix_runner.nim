@@ -5,29 +5,6 @@ import ask_catalogue
 
 export ask_catalogue
 
-const
-  GrantPlacementGaps* = [
-    "bash-touch", "bash-tee", "bash-sh-create", "bash-eperm",
-    "bash-wrapper-prefix", "bash-spaces", "bash-multiline",
-    "bash-stderr-only", "bash-draft-answer", "bash-answer-rushed",
-    "bash-readonly", "bash-answer-late", "bash-exit0-denial",
-    "grant-keeps-nested-deny"]
-  ## One defect, fourteen witnesses: a `:a` on a file under an ask DIRECTORY
-  ## is widened to the ask root, and that widened grant is written with
-  ## sandwall's appendRule, which strips the ask rule and re-appends the
-  ## allow at the END of the file instead of flipping it in place. Two
-  ## consequences: the two spellings of the same grant (`:a` and `:f`)
-  ## leave different file layouts, and a deny nested under the ask rule
-  ## is outranked by the moved allow - granting one file silently un-
-  ## denies a path the user explicitly locked. The `:f` cases pass
-  ## because the exact-target grant takes the in-place upsert path.
-
-  GapReason* = "policy is"
-  ## The only problem a listed case may have: the policy file's line
-  ## ORDER. Everything else about these cases (the card, the path it
-  ## named, the one harness note, the side effect) must be green, so a second
-  ## defect hiding behind the same name still fails this test.
-
 proc kernelFenceWorks*(): bool =
   ## The two kernel rows need a real EACCES; a scripted line cannot
   ## stand in for one. Same probe shape the rest of the tty suite uses.
@@ -56,6 +33,9 @@ proc summary*(r: AskResult): string =
   result = "\n    case " & r.name & " (" & r.group & ", " & $r.ms & "ms)"
   if r.cardLine.len > 0: result.add "\n      card: " & r.cardLine
   if r.policy.len > 0: result.add "\n      policy: " & $r.policy
+  result.add "\n      note: " & (if r.noteSeen: "reached the model" else: "absent") &
+    ", icon item: " & (if r.iconSeen: "painted" else: "absent") &
+    ", gate hints: " & $r.hintHits.len
   for p in r.problems: result.add "\n      - " & p
 
 proc verifyAskMatrix*(cases: seq[AskCase]) =
@@ -65,12 +45,16 @@ proc verifyAskMatrix*(cases: seq[AskCase]) =
   let fence = kernelFenceWorks()
   var failures: seq[AskResult]
   var ran, skipped: seq[string]
+  var notes, icons, hintHits = 0
   for c in cases:
     if c.needsBackend and not fence:
       skipped.add c.name
       continue
     let r = runAskCase(c, verbose = false)
     ran.add c.name
+    if r.noteSeen: inc notes
+    if r.iconSeen: inc icons
+    hintHits += r.hintHits.len
     if not r.ok: failures.add r
 
   var unexpected: seq[AskResult]
@@ -86,6 +70,10 @@ proc verifyAskMatrix*(cases: seq[AskCase]) =
   echo "  ran ", ran.len, " cases, skipped ", skipped.len,
        " (no kernel fence on this host)"
   if skipped.len > 0: echo "  skipped: ", skipped.join(", ")
+  echo "  re-execution notes reaching the model: ", notes,
+       ", sandbox-icon items painted: ", icons,
+       ", gate hints reaching the model: ", hintHits
+  check hintHits == 0
 
   check unexpected.len == 0
   for u in unexpected:
