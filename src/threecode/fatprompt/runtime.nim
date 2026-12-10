@@ -2599,10 +2599,14 @@ proc runInHandoffTerminal*(command: string): int {.gcsafe.} =
       discard getConsoleMode(h, addr rawMode)
       let hadCookedSnapshot = inputOrigConsoleModeValid
       restoreInputTermios()
+      if stdout.isatty:
+        termui.writeRaw("\x1b[?2004l")
       termui.withTerminalLockDroppedForJoin:
         result = execShellCmd(command)
       discard setConsoleMode(h, minline.consoleRawInputMode(rawMode))
       inputOrigConsoleModeValid = hadCookedSnapshot
+      if stdout.isatty:
+        termui.writeRaw("\x1b[?2004h")
   finally:
     installInterruptHook()
     inputEditorParked.store(false, moRelease)
@@ -3189,6 +3193,15 @@ proc inputThreadProc() {.thread.} =
       # interrupt path via the console control handler.
       discard setConsoleCtrlHandler(
         cast[pointer](consoleCtrlHandler), 1.WinBool)
+      # Bracketed paste for the process lifetime, as the posix branch does
+      # above. A real console in record mode filters the markers out
+      # (microsoft/terminal#18094), so there the translator recognizes a
+      # pasted line break itself; a host that hands stdin over as a byte
+      # stream (an MSYS2/cygwin pty, a piped session) has no translation
+      # step and needs the terminal's own `ESC [ 200 ~ ... 201 ~` wrapper
+      # to keep a paste in one draft.
+      if stdout.isatty:
+        termui.writeRaw("\x1b[?2004h")
 
     # One cursor-visibility change per session: the physical cursor stays
     # hidden from here until exit/suspend/external-editor handoff, and the
