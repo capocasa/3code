@@ -144,14 +144,15 @@ suite "ask answers never preload":
         # The receipt of the policy flip is the visible answer; the card
         # and its resolution line are gone.
         tty.expectInHistory "+allow ./vault/out.txt", 30_000
+        # The re-execution is announced once, before the retry streams.
+        tty.expectInHistory "Note: Command was re-executed after user approval",
+          30_000
         # The sandboxed rerun spawns via CreateProcessWithLogonW, which
         # Defender/SmartScreen can stall for minutes on a cold runner;
-        # 90s waits failed CI (2026-12).
-        tty.expectInHistory("[sandbox ask: sandbox allow " &
-          "./vault/out.txt; command retried]", 240_000)
-        # The turn ends and the idle prompt comes back WITHOUT the typed
-        # answer text preloaded.
-        tty.expectIdleCaret(30_000)
+        # 90s waits failed CI (2026-12). The wait doubles as the turn-end
+        # check: the idle prompt comes back WITHOUT the typed answer text
+        # preloaded.
+        tty.expectIdleCaret(240_000)
         check waitPromptRowEmpty(tty)
 
         # The prefill stash rides the NEXT readLine restart: submit one line

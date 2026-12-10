@@ -6,8 +6,9 @@
 ## call aimed at an ask-covered path, the harness answers the card (or
 ## lets it time out, or types nothing at all), and the runner records
 ## what actually happened - whether the card appeared, which path it
-## named, which decision marker reached the model, what the policy file
-## looks like afterwards, and whether the tool's side effect landed.
+## named, that the gate added no marker of its own (the one harness note
+## is a bash command a grant made run twice), what the policy file looks
+## like afterwards, and whether the tool's side effect landed.
 ## Nothing here asserts: the sweep wants observations, the CI test
 ## compares them against the case's expectation.
 ##
@@ -26,12 +27,14 @@ const AskDefaultTimeoutMs* = 20_000
   ## Long enough that a paced card never times out while the harness is
   ## still typing, short enough that a wedged gate costs seconds.
 
+const AskRetryNote* = "Note: Command was re-executed after user approval"
+  ## The one harness note the gate emits, on a tool result whose bash
+  ## command a grant re-executed (mirrors turns.AskRetryNote).
+
 var
   CardWaitMs* = 15_000
   ## How long a case waits for the card before calling it a miss. A var:
   ## the CI test shortens it, the sweep can lengthen it for a slow host.
-  MarkerWaitMs* = 25_000
-  ## How long a case waits for the decision marker to reach the model.
 
 type
   AskExpect* = object
@@ -39,7 +42,6 @@ type
                          ## "" means no card may appear at all
     answer*: string      ## "", ":a", ":f", ":d" - the submitted answer
     timeoutMs*: int      ## the session's ask timeout (0 = default)
-    marker*: string      ## substring that must reach the model's tool output
     policy*: seq[string] ## exact policy file lines afterwards ([] = skip)
     file*: string        ## must exist with `content` afterwards
     content*: string
@@ -71,8 +73,15 @@ type
     bannerSeen*: bool    ## whether the run's own command banner survived
                          ## into scrollback: the ask card takes the viewport
                          ## over, so a followed run can lose its banner
-    markerSeen*: bool
     policy*: seq[string]
+    noteSeen*: bool       ## the re-execution note reached the model's tool
+                         ## result (a bash command a grant re-ran)
+    iconSeen*: bool       ## the same note painted as a scrollback item under
+                         ## the sandbox icon (a rendered row, not raw bytes)
+    iconRow*: string      ## that row's text, verbatim as rendered
+    iconGlyphW*: int      ## cells the leading glyph advanced (must be 1)
+    hintHits*: seq[string] ## gate strings that should never reach the model
+                          ## but did, if any
     ms*: int
     skipped*: bool
 
@@ -116,20 +125,23 @@ proc askCase*(name, group: string; call: JsonNode; expect: AskExpect;
   AskCase(name: name, group: group, note: note, policy: policy, call: call,
           expect: expect, needsBackend: needsBackend)
 
-proc allow*(card, marker: string; policy: seq[string] = @[];
+proc allow*(card: string; policy: seq[string] = @[];
     file = ""; content = ""; answer = ":a"; draft = "";
     rushed = false; delayMs = 0): AskExpect =
-  AskExpect(card: card, answer: answer, marker: marker, policy: policy,
+  ## The gate itself tells the model nothing: a grant's retried call is its
+  ## own result, and only a bash command that RAN TWICE gets the harness
+  ## note (the runner infers that from the call being bash).
+  AskExpect(card: card, answer: answer, policy: policy,
             file: file, content: content, draft: draft, rushed: rushed,
             delayMs: delayMs)
 
-proc deny*(card, marker: string; policy: seq[string] = @[];
+proc deny*(card: string; policy: seq[string] = @[];
     absent = ""): AskExpect =
-  AskExpect(card: card, answer: ":d", marker: marker, policy: policy,
+  AskExpect(card: card, answer: ":d", policy: policy,
             absent: absent)
 
-proc noAsk*(marker = ""; policy: seq[string] = @[]; absent = ""): AskExpect =
-  AskExpect(card: "", marker: marker, policy: policy, absent: absent)
+proc noAsk*(policy: seq[string] = @[]; absent = ""): AskExpect =
+  AskExpect(card: "", policy: policy, absent: absent)
 
 # ---------------------------------------------------------------- fixture
 
@@ -238,6 +250,19 @@ proc waitPromptIdle*(tty: TtySession; timeoutMs = 8_000): bool =
     sleep(25)
   false
 
+proc noteRowOf*(tty: TtySession; want: string):
+    tuple[row: string, glyphW: int] =
+  ## The first recorded frame row that renders `want` EXACTLY, plus the
+  ## cells its leading glyph advanced: the rendered line, not a byte-log
+  ## match, and a row whose text reads right but pushes its tail one cell
+  ## over fails the width arm. Empty when no frame painted the row.
+  for frame in tty.frames:
+    for r in 0 ..< frame.rows.len:
+      if frame.rows[r] == want:
+        let cells = frame.visual.cells[r]
+        return (frame.rows[r], if cells.len > 0: cells[0].width else: 0)
+  ("", 0)
+
 proc waitEffectsSettled(tty: TtySession; root, run: string; exp: AskExpect;
     maxMs = 900) =
   ## Wait for the follow-up "done" turn and any expected file write to land,
@@ -257,11 +282,6 @@ proc waitEffectsSettled(tty: TtySession; root, run: string; exp: AskExpect;
     sleep(20)
   tty.drain(0)
 
-proc waitSettled*(tty: TtySession; root: string; needle: string;
-    timeoutMs: int): bool =
-  ## Wait for the decision marker to reach the model.
-  waitFor(tty, root, needle, timeoutMs)
-
 proc runAskCase*(c: AskCase; verbose = true): AskResult =
   ## Drive one case end to end and record what happened. Never raises
   ## on a behavioural miss: the observation is the product. A harness
@@ -274,7 +294,6 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     initPolicy.add nativePolicyLine(line)
   writePolicy(run, initPolicy)
   let wantCard = nativeDisplay(c.expect.card)
-  let wantMarker = nativeDisplay(c.expect.marker)
   var wantPolicy: seq[string]
   for line in c.expect.policy:
     wantPolicy.add nativePolicyLine(line)
@@ -284,7 +303,7 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
 
   let env = askEnv(root, timeoutMs)
   let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"], cwd = run,
-                          env = env, keepHistory = false)
+                          env = env, keepHistory = true)
   defer: tty.close()
 
   result = AskResult(name: c.name, group: c.group, ok: true)
@@ -326,18 +345,60 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     submitAnswer(tty, c.expect.answer,
                  if c.expect.rushed: 0 else: 80)
 
-  if wantMarker.len > 0:
-    result.markerSeen = waitSettled(tty, root, wantMarker, MarkerWaitMs)
-    if not result.markerSeen:
-      result.problems.add "marker never reached the model: " & wantMarker
-    waitEffectsSettled(tty, root, run, c.expect)
-  elif c.expect.answer.len > 0:
+  # A timeout is an answer too: settle on the turn's end before reading
+  # the policy the timeout wrote.
+  if c.expect.answer.len > 0 or c.expect.timeoutMs > 0:
     discard waitPromptIdle(tty)
     waitEffectsSettled(tty, root, run, c.expect)
+  # The gate tells the model nothing about its own decision. Every string
+  # the gate used to put in a tool result (and the card's own rows) must
+  # stay out of the session: a denial reaches the model as the fence's
+  # error, a grant as the retried call's result.
+  let log = sessionLogText(root)
+  const gateHints = ["[sandbox ask", "policy update failed",
+    "; not retried", "Ctrl-1 or :a", "auto-deny in"]
+  for hint in gateHints:
+    if hint in log:
+      result.hintHits.add hint
+      result.problems.add "a gate hint reached the model: " & hint
+  let reRan = c.expect.answer in [":a", ":f"] and result.cardSeen and
+    c.call{"tool_calls"}.len > 0 and
+    c.call{"tool_calls"}[0]{"function"}{"name"}.getStr("") == "bash"
+  if reRan and AskRetryNote notin log:
+    result.problems.add "missing the re-execution note: " & AskRetryNote
+  elif not reRan and AskRetryNote in log:
+    result.problems.add "the re-execution note appeared without a re-run"
+  result.noteSeen = AskRetryNote in log
+  # The human side of the same sentence: the scrollback item under the
+  # sandbox icon, painted before the retried command streams. The frame
+  # row must read EXACTLY `▤ Note: ...` - not merely contain the sentence
+  # somewhere - and its glyph must advance one cell.
+  const iconNote = "▤ " & AskRetryNote
+  tty.drain(100)
+  let nr = noteRowOf(tty, iconNote)
+  result.iconRow = nr.row
+  result.iconGlyphW = nr.glyphW
+  result.iconSeen = nr.row.len > 0
+  if reRan and not result.iconSeen:
+    result.problems.add "missing the sandbox-icon note row: " & iconNote
+  elif reRan and nr.glyphW != 1:
+    result.problems.add "the sandbox icon advanced " & $nr.glyphW & " cells"
+  elif not reRan and result.iconSeen:
+    result.problems.add "the sandbox-icon note row appeared without a re-run"
+  # The policy write lands with the answer, which can still be painting
+  # when the last wait returned: give the file a moment to reach the
+  # expected shape instead of reading it mid-write.
   result.policy = policyLines(run)
   if wantPolicy.len > 0 and result.policy != wantPolicy:
-    result.problems.add "policy is " & $result.policy & ", wanted " &
-      $wantPolicy
+    let policyDeadline = epochTime() + 3.0
+    while epochTime() < policyDeadline and result.policy != wantPolicy:
+      tty.drain(0)
+      sleep(20)
+      result.policy = policyLines(run)
+    if result.policy != wantPolicy:
+      result.problems.add "policy is " & $result.policy & ", wanted " &
+        $wantPolicy
+
   if c.expect.file.len > 0:
     let p = run / c.expect.file
     if not fileExists(p):
@@ -373,38 +434,38 @@ proc askCases*(): seq[AskCase] =
   # --- bash: the denial line shapes a child actually prints.
   result.add askCase("bash-touch", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "single-quoted target before the phrase")
   result.add askCase("bash-tee", "bash",
     bashCall(scripted("tee: " & v & ": Permission denied", 1)),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "unquoted target before the phrase")
   result.add askCase("bash-sh-create", "bash",
     bashCall(scripted("sh: 1: cannot create " & v & ": Permission denied", 2)),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "path sits AFTER the phrase (fallback token scan)")
   result.add askCase("bash-eperm", "bash",
     bashCall(scripted("mv: " & v & ": Operation not permitted", 1)),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "EPERM wording")
   result.add askCase("bash-windows", "bash",
     bashCall(scripted(v & ": Access is denied.", 5)),
-    deny(v, "sandbox deny ./vault/out.txt; not retried",
+    deny(v,
          policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
                     "deny ./vault/out.txt"]),
     note = "cmd.exe wording, answered with a deny")
   result.add askCase("bash-wrapper-prefix", "bash",
     bashCall(scripted("/tmp/x/cmd.sh: line 4: " & v & ": Permission denied", 1)),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "reporter prefix names another path first")
   result.add askCase("bash-spaces", "bash",
     bashCall(scripted("touch: cannot touch './vault/a b.txt': Permission denied", 1)),
-    allow("./vault/a b.txt", "sandbox allow ./vault; command retried",
+    allow("./vault/a b.txt",
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "quoted path with a space")
   result.add askCase("bash-absolute", "bash",
@@ -413,37 +474,36 @@ proc askCases*(): seq[AskCase] =
   result.add askCase("bash-multiline", "bash",
     bashCall("sh -c " & ("echo noise; echo more noise; echo " & v &
       ": Permission denied >&2; exit 1").quoteShell),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "denial is the third line, on stderr")
   result.add askCase("bash-stderr-only", "bash",
     bashCall("sh -c " & ("echo " & v & ": Permission denied >&2; exit 1").quoteShell),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "denial on stderr, nothing on stdout")
 
   # --- bash: the answer variants.
   result.add askCase("bash-folder", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
-    allow(v, "sandbox allow ./vault; command retried", answer = ":f",
+    allow(v, answer = ":f",
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = ":f grants the directory component")
   result.add askCase("bash-deny", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
-    deny(v, "sandbox deny ./vault/out.txt; not retried",
+    deny(v,
          policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
                     "deny ./vault/out.txt"]),
     note = ":d persists an explicit deny")
   result.add askCase("bash-timeout", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
     AskExpect(card: v, answer: "", timeoutMs: 3_000,
-              marker: "(no answer before timeout)",
               policy: @["deny /", "allow ./", "ask ./vault", "deny ./locked",
                         "deny ./vault/out.txt"]),
     note = "silence denies and writes the rule")
   result.add askCase("bash-draft-answer", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
-    allow(v, "sandbox allow ./vault; command retried", draft = "half a thought\x15",
+    allow(v, draft = "half a thought\x15",
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "answer submitted after clearing a draft in the editor")
 
@@ -453,24 +513,24 @@ proc askCases*(): seq[AskCase] =
   # hides it - hence a rushed and a late answer, both of which must land.
   result.add askCase("bash-answer-rushed", "timing",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
-    allow(v, "sandbox allow ./vault; command retried", rushed = true,
+    allow(v, rushed = true,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "answer submitted the instant the card appears")
   result.add askCase("bash-answer-late", "timing",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
-    allow(v, "sandbox allow ./vault; command retried", delayMs = 1500,
+    allow(v, delayMs = 1500,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "answer after reading the card")
   result.add askCase("write-answer-rushed", "timing",
     toolCall("write", %*{"path": "./vault/w2.txt", "body": "hi\n"}),
-    allow("./vault/w2.txt", "tool retried", rushed = true,
+    allow("./vault/w2.txt", rushed = true,
           file = "vault/w2.txt", content = "hi\n"),
     note = "rushed answer on a pre-emptive file question")
 
   # --- bash: shapes that must not ask at all.
   result.add askCase("bash-exit0-denial", "bash",
     bashCall(scripted(v & ": Permission denied", 0)),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           policy = @["deny /", "allow ./", "allow ./vault", "deny ./locked"]),
     note = "the gate reads the denial SHAPE, not the exit status")
   result.add askCase("bash-failure-no-denial", "bash",
@@ -501,10 +561,10 @@ proc askCases*(): seq[AskCase] =
   # --- read: the pre-emptive question, path known exactly.
   result.add askCase("read-allow", "read",
     toolCall("read", %*{"path": "./vault/k.txt"}),
-    allow("./vault/k.txt", "tool retried"), note = "read asks before it reads")
+    allow("./vault/k.txt"), note = "read asks before it reads")
   result.add askCase("read-deny", "read",
     toolCall("read", %*{"path": "./vault/k.txt"}),
-    deny("./vault/k.txt", "sandbox deny ./vault/k.txt; not retried",
+    deny("./vault/k.txt",
          policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
                     "deny ./vault/k.txt"]),
     note = "declined read keeps the denial")
@@ -512,19 +572,19 @@ proc askCases*(): seq[AskCase] =
   # --- write.
   result.add askCase("write-allow", "write",
     toolCall("write", %*{"path": "./vault/w.txt", "body": "hello\n"}),
-    allow("./vault/w.txt", "tool retried",
+    allow("./vault/w.txt",
           file = "vault/w.txt", content = "hello\n"),
     note = "granted write lands the file")
   result.add askCase("write-deny", "write",
     toolCall("write", %*{"path": "./vault/w.txt", "body": "hello\n"}),
-    deny("./vault/w.txt", "sandbox deny ./vault/w.txt; not retried",
+    deny("./vault/w.txt",
          policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
                     "deny ./vault/w.txt"],
          absent = "vault/w.txt"),
     note = "declined write leaves nothing behind")
   result.add askCase("write-folder", "write",
     toolCall("write", %*{"path": "./vault/w.txt", "body": "hello\n"}),
-    allow("./vault/w.txt", "tool retried", answer = ":f",
+    allow("./vault/w.txt", answer = ":f",
           file = "vault/w.txt", content = "hello\n"),
     note = ":f on a file ask grants its directory")
 
@@ -532,13 +592,13 @@ proc askCases*(): seq[AskCase] =
   result.add askCase("patch-allow", "patch",
     toolCall("edit", %*{"path": "./vault/edit.txt",
                         "edits": [{"search": "beta", "replace": "gamma"}]}),
-    allow("./vault/edit.txt", "tool retried",
+    allow("./vault/edit.txt",
           file = "vault/edit.txt", content = "alpha\ngamma\n"),
     note = "granted edit applies")
   result.add askCase("patch-deny", "patch",
     toolCall("edit", %*{"path": "./vault/edit.txt",
                         "edits": [{"search": "beta", "replace": "gamma"}]}),
-    deny("./vault/edit.txt", "sandbox deny ./vault/edit.txt; not retried",
+    deny("./vault/edit.txt",
          policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
                     "deny ./vault/edit.txt"]),
     note = "declined edit leaves the file alone")
@@ -546,13 +606,13 @@ proc askCases*(): seq[AskCase] =
   result.add askCase("apply-allow", "apply_patch",
     toolCall("apply_patch", %*{"input":
       "*** Begin Patch\n*** Add File: vault/ap.txt\n+one\n*** End Patch\n"}),
-    allow("./vault/ap.txt", "tool retried",
+    allow("./vault/ap.txt",
           file = "vault/ap.txt", content = "one\n"),
     note = "apply_patch asks per ask root before any op")
   result.add askCase("apply-deny", "apply_patch",
     toolCall("apply_patch", %*{"input":
       "*** Begin Patch\n*** Add File: vault/ap.txt\n+one\n*** End Patch\n"}),
-    deny("./vault/ap.txt", "sandbox deny ./vault/ap.txt; not retried",
+    deny("./vault/ap.txt",
          policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
                     "deny ./vault/ap.txt"],
          absent = "vault/ap.txt"),
@@ -571,7 +631,7 @@ proc askCases*(): seq[AskCase] =
   # path; a grant that re-appends at the end would outrank it.
   result.add askCase("grant-keeps-nested-deny", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           policy = @["deny /", "allow ./", "allow ./vault",
                      "deny ./vault/secret.txt"]),
     policy = @["deny /", "allow ./", "ask ./vault", "deny ./vault/secret.txt"],
@@ -584,11 +644,11 @@ proc askCases*(): seq[AskCase] =
   # of the grant is the placement gap the scripted rows already pin.
   result.add askCase("kernel-redirect", "bash",
     bashCall("echo granted > vault/out.txt"),
-    allow(v, "sandbox allow ./vault; command retried",
+    allow(v,
           file = "vault/out.txt", content = "granted\n"),
     needsBackend = true, note = "real EACCES from a redirect under a mount mask")
   result.add askCase("kernel-touch", "bash",
     bashCall("touch vault/out2.txt"),
-    allow("./vault/out2.txt", "sandbox allow ./vault; command retried",
+    allow("./vault/out2.txt",
           file = "vault/out2.txt", content = ""),
     needsBackend = true, note = "real EACCES from touch")

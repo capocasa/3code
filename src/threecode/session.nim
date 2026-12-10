@@ -92,7 +92,7 @@ const SessionExt* = ".3log"
 const Roles = ["session", "skills", "system", "context", "project_notes",
                "user", "image", "reasoning", "assistant",
                "tool_use", "tool_result", "tokens", "note", "flail",
-               "goal_check", "btw_q", "btw_a"]
+               "goal_check", "btw_q", "btw_a", "sandbox_note"]
 
 # ---------- paths ----------
 
@@ -1393,12 +1393,18 @@ proc renderSession*(session: Session, messages: JsonNode): string =
       let harnessNote = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
       if harnessNote.len > 0:
         emitRecord s, "note " & id, harnessNote
+      # A sandbox note (a granted command re-executed) saves the same way
+      # in its own slot: different record name, different replay icon.
+      let sandboxNote = m{"sandboxNote"}.getStr("")
+      if sandboxNote.len > 0:
+        emitRecord s, "sandbox_note " & id, sandboxNote
       var hdr = "tool_result " & id & " exit=" & $exitCode
       # `+agent` marks a harness-autosent note (an abort batch's unexecuted
       # remainder) so replay renders the `»` item the live path committed,
       # not a tool banner.
       if m{"agentSent"}.getBool(false): hdr.add " +agent"
       if harnessNote.len > 0: hdr.add " +note"
+      if sandboxNote.len > 0: hdr.add " +sandbox"
       emitRecord s, hdr, m{"content"}.getStr("")
     else: discard
     emitBtwAfter(idx + 1)
@@ -1750,9 +1756,10 @@ proc buildToolLogFromMessages(messages: JsonNode,
     # A harness-noted call's content carries the note above the real
     # result; the toolLog (and every replay banner built from it) wants
     # the bare result, not the harness text.
-    let note = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
-    if note.len > 0 and content.startsWith(note & "\n\n"):
-      content = content.substr(note.len + 2)
+    for field in ["harnessNote", "flailNote", "sandboxNote"]:
+      let note = m{field}.getStr("")
+      if note.len > 0 and content.startsWith(note & "\n\n"):
+        content = content.substr(note.len + 2)
     idToContent[m{"tool_call_id"}.getStr] = content
   for m in messages:
     if m.kind != JObject: continue
@@ -1881,6 +1888,7 @@ proc loadSessionFile*(path: string): (Session, JsonNode) =
   var lastAssistant: JsonNode = nil
   var exitByCallId = initTable[string, int]()
   var pendingNote = initTable[string, string]()
+  var pendingSandbox = initTable[string, string]()
   var hasResolvedSystem = false
   for r in records:
     let (pos, kv, flags) = parseArgs(r.args)
@@ -2021,6 +2029,9 @@ proc loadSessionFile*(path: string): (Session, JsonNode) =
       # The harness note for the tool_result that follows it (`flail` is
       # the older record name, kept so old sessions still load).
       if pos.len > 0: pendingNote[pos[0]] = r.body
+    of "sandbox_note":
+      # The re-execution note for the tool_result that follows it.
+      if pos.len > 0: pendingSandbox[pos[0]] = r.body
     of "tool_result":
       let id = if pos.len > 0: pos[0] else: ""
       let exitCode = try: parseInt(kv.getOrDefault("exit", "0"))
@@ -2031,6 +2042,8 @@ proc loadSessionFile*(path: string): (Session, JsonNode) =
       if "agent" in flags: msg["agentSent"] = %true
       if ("note" in flags or "flail" in flags) and pendingNote.hasKey(id):
         msg["harnessNote"] = %pendingNote[id]
+      if "sandbox" in flags and pendingSandbox.hasKey(id):
+        msg["sandboxNote"] = %pendingSandbox[id]
       messages.add msg
       lastAssistant = nil
     else: discard

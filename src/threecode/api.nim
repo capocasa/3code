@@ -2563,7 +2563,8 @@ proc stripInternalFields*(messages: JsonNode;
   ## notes) so replay renders them as `»` items; `goalSent` narrows a
   ## goal-mode autosend to the `⚑` marker; `harnessNote` carries the note
   ## a tool result was prefixed with (the `flailNote` spelling is the old
-  ## name of the same field); none reaches a provider.
+  ## name of the same field); `sandboxNote` carries the re-execution note
+  ## a grant painted; none reaches a provider.
   ## Empty assistant `content` is filled with a placeholder: OpenAI-style
   ## validators (xAI, OpenAI, Moonshot) 400 on `role: assistant` with an
   ## empty content string, which is how a thinking-only / length-starved
@@ -2578,13 +2579,13 @@ proc stripInternalFields*(messages: JsonNode;
     if m.kind == JObject and
        ("usage" in m or "interrupted" in m or "finish_reason" in m or
         "agentSent" in m or "goalSent" in m or "harnessNote" in m or
-        "flailNote" in m or
+        "flailNote" in m or "sandboxNote" in m or
         ("reasoning_blocks" in m and not keepThinkingFields)):
       var clean = newJObject()
       for k, v in m.pairs:
         if k != "usage" and k != "interrupted" and k != "finish_reason" and
            k != "agentSent" and k != "goalSent" and k != "harnessNote" and
-           k != "flailNote" and
+           k != "flailNote" and k != "sandboxNote" and
            (k != "reasoning_blocks" or keepThinkingFields):
           clean[k] = v
       node = clean

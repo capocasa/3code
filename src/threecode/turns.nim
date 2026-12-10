@@ -592,10 +592,18 @@ var onAskNotification*: proc(shown: string) {.gcsafe.} = nil
   ## to fire a system notification when an ask card appears, so a user
   ## away from the terminal still sees the question before auto-deny.
 
+const AskRetryNote* = "Note: Command was re-executed after user approval"
+  ## What the model and the scrollback are told when a grant made bash run
+  ## the same command a second time.
+
+var bashRetryNote = ""
+  ## The note a bash run owes the model after a grant re-executed it; the
+  ## turn loop moves it into the tool message (see `runBashWithViewport`).
+
 proc askGateDecide(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retryNoun: string; clearCard: proc() = nil):
-    tuple[fired: bool, granted: bool, marker: string] =
+    tuple[fired, granted: bool] =
   ## The interactive half of the sandbox ask gate: render the key card
   ## (`Ctrl-1 or :a` to allow the path, `Ctrl-2 or :f` to allow its
   ## directory, `Ctrl-4 or :d` to deny), count the deadline down on the
@@ -607,10 +615,13 @@ proc askGateDecide(deniedPath: string; cmd: string;
   ## retry runs here:
   ## callers that have something to rerun use runAskGate, callers that
   ## ask pre-emptively (apply_patch) run their single action after all
-  ## asks are decided. The marker records the decision for the tool
-  ## output as the command that was answered with, sans the colon - the
-  ## same text `:sandbox allow` prints to the model. The zero-init
-  ## result (fired=false) is the not-covered verdict callers break on.
+  ## asks are decided. The gate says nothing to the model: a grant's
+  ## retried result and a denial's own error are the whole story, and a
+  ## fence the human lifted or confirmed on the fly is not the model's
+  ## business. (The one exception is a bash command a grant made run
+  ## twice: `bashRetryNote` carries that to the caller, which tells the
+  ## model and paints the sandbox-icon note.) The zero-init result
+  ## (fired=false) is the not-covered verdict callers break on.
   ## `clearCard` drops the question rows the moment the answer lands,
   ## before any resolution line or the change receipt paints: a retry
   ## can raise the next ask within a frame, and a card that stayed up
@@ -652,10 +663,6 @@ proc askGateDecide(deniedPath: string; cmd: string;
   # Answered (or timed out): the question is spent. Drop it here so the
   # repaint below shows the decision, never the card it resolved.
   if clearCard != nil: clearCard()
-  var marker = ""
-  # The model-visible record of the decision, appended to the tool
-  # output after any retry (each side sees what was decided and
-  # whether a retry happened).
   var granted = false
   if key in {'a', 'A'}:
     # 'A' (:allow-dir) widens the grant to the path's directory: an
@@ -666,17 +673,14 @@ proc askGateDecide(deniedPath: string; cmd: string;
       widenMissing = (retryNoun == "command"))
     if wrote:
       granted = true
-      # The grant may widen to the ask root; the receipt and the marker
-      # name the rule actually written. The receipt is the whole visible
-      # confirmation - the retry paints straight under the command's own
-      # banner, so no resolution line is owed.
-      let grantedShown = sandbox.lastGrantDisplayPath()
-      commitSandboxChangeItem("allow", grantedShown)
-      marker = "sandbox allow " & grantedShown &
-        "; " & retryNoun & " retried"
+      # The grant may widen to the ask root; the receipt names the rule
+      # actually written. The receipt is the whole visible confirmation -
+      # the retry paints straight under the command's own banner, so no
+      # resolution line is owed - and the model reads the retried call's
+      # output, never a note about the fence that was lifted for it.
+      commitSandboxChangeItem("allow", sandbox.lastGrantDisplayPath())
     else:
       renderLine("· policy update failed; not retried")
-      marker = "policy update failed; not retried"
   else:
     # Deny: the explicit `:d` and the timeout both deny, and both persist
     # the explicit deny rule - flipping an identical ask rule in place,
@@ -684,33 +688,28 @@ proc askGateDecide(deniedPath: string; cmd: string;
     let wrote = armed and sandbox.grantAskDeny(target)
     if armed and not wrote:
       renderLine("· policy update failed; not retried")
-      marker = "policy update failed; not retried"
     else:
       if wrote: commitSandboxChangeItem("deny", shown)
       renderLine("· denied" & (if key == '\0': " (timeout)" else: "") &
         "; not retried")
-      marker = "sandbox deny " & sandbox.askPathDisplay(target) &
-        "; not retried" &
-        (if key == '\0': " (no answer before timeout)" else: "")
-  (true, granted, marker)
+  (true, granted)
 
 proc runAskGate*(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retry: proc(): tuple[output: string, code: int, diff: string];
     retryNoun: string; clearCard: proc() = nil):
-    tuple[fired: bool, granted: bool, marker: string,
+    tuple[fired: bool, granted: bool,
     result: tuple[output: string, code: int, diff: string]] =
   ## askGateDecide plus the one retry: shared by the bash viewport and
   ## the single-path file tools. The caller owns the entry conditions
-  ## (an ask-covered denied path) and how the marker lands in the tool
-  ## output; on anything but a grant the original denial stands and the
-  ## caller's unretried result is the verdict.
+  ## (an ask-covered denied path); on anything but a grant the original
+  ## denial stands and the caller's unretried result is the verdict.
   let decide = askGateDecide(deniedPath, cmd, renderLine, updateLine,
                              retryNoun, clearCard)
   if not decide.fired: return
   var retried: tuple[output: string, code: int, diff: string]
   if decide.granted: retried = retry()
-  (decide.fired, decide.granted, decide.marker, retried)
+  (decide.fired, decide.granted, retried)
 
 proc toolAskGateApplies(act: Action): bool =
   ## Pre-emptive mirror of the bash ask gate for the file tools: the
@@ -745,16 +744,14 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
     visionDir: string; idx = 0): tuple[output: string, code: int, diff: string] =
   ## The file-tool ask flow: ask first, run once. A grant retries (here:
   ## runs) the action under the widened policy; anything else runs it
-  ## under the ask rule so the denial itself reaches the model, with the
-  ## decision marker appended either way (same convention as bash).
-  ## apply_patch asks once per DISTINCT ask rule root before any op
-  ## executes, so nothing partial hits the disk and a declined root
-  ## fails only its own ops in the per-op denial below. The question
-  ## rides the same live tool viewport bash uses (tool banner under the
-  ## sandbox icon, ask lines, the countdown ticking on the last one), so
-  ## the editor stays live for the `:a`/`:d` answer; the fold at the
-  ## tool-item commit replaces the card, and the marker (plus the
-  ## sandbox item the answer commits) is the durable record.
+  ## under the ask rule so the denial itself reaches the model. apply_patch
+  ## asks once per DISTINCT ask rule root before any op executes, so
+  ## nothing partial hits the disk and a declined root fails only its own
+  ## ops in the per-op denial below. The question rides the same live tool
+  ## viewport bash uses (tool banner under the sandbox icon, ask lines,
+  ## the countdown ticking on the last one), so the editor stays live for
+  ## the `:a`/`:d` answer; the fold at the tool-item commit replaces the
+  ## card, and the sandbox item the answer commits is the durable record.
   # A nonzero idx keeps the snapshot out of the live-follow banner-only
   # paint (followIdx is 0 at rest), which would drop the ask card's rows.
   var view = initStreamingView(StreamMaxLines, idx, bannerFor(act))
@@ -784,7 +781,6 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
     view.total = 0
     renderView()
 
-  var markers: seq[string]
   if act.kind == akApplyPatch:
     var ops: seq[V4AOp]
     try:
@@ -804,18 +800,14 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
         displayPaths.add op.path
     for deniedPath in displayPaths:
       view.setSymbol(display.SandboxChangeIcon)
-      let decide = askGateDecide(deniedPath, "", renderLine, updateLine,
+      discard askGateDecide(deniedPath, "", renderLine, updateLine,
         "tool", clearCard)
-      if decide.fired: markers.add decide.marker
   else:
-    let decide = askGateDecide(act.path, "", renderLine, updateLine,
+    discard askGateDecide(act.path, "", renderLine, updateLine,
       "tool", clearCard)
-    if decide.fired: markers.add decide.marker
   result = runAction(act, cache, vision, visionDir)
   if result.output.len > 0 and not result.output.endsWith("\n"):
     result.output.add "\n"
-  if markers.len > 0:
-    result.output.add "[sandbox ask: " & markers.join("]\n[sandbox ask: ") & "]"
 
 const MaxBashAskRetries = 3
   ## Upper bound on the ask-retry loop: each grant lets the command run
@@ -838,6 +830,9 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
   var view = initStreamingView(StreamMaxLines, idx,
     if act.kind == akBash: cmdBannerBody(act.body, idx) else: bannerFor(act))
   let promptOwnsStdin = inputEditor != nil
+  # This run owns the retry note: cleared here so a `:!` run or a command
+  # that never asked cannot leave a stale one for the next tool result.
+  bashRetryNote = ""
 
   proc renderView(flowedDelta = 0) =
     # Push a snapshot of the viewport's raw inputs into the shared model;
@@ -930,7 +925,6 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       # anything (bounded, each path once). On deny or a timeout an
       # explicit deny rule is persisted and the denial stands, the
       # result going back to the model unretried.
-      var markers: seq[string]
       # Canonical paths already asked for in this run, so a grant that
       # did not lift the fence cannot loop the same question.
       var seenAskPaths: seq[string]
@@ -992,15 +986,15 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
                                timeoutNote = timeoutNote),
           "command", clearCard)
         if not gate.fired: break
-        markers.add gate.marker
         if gate.granted: result = gate.result
         else: break
-      if markers.len > 0:
-        if result.output.len > 0 and not result.output.endsWith("\n"):
-          result.output.add "\n"
-        for i, m in markers:
-          if i > 0: result.output.add "\n"
-          result.output.add "[sandbox ask: " & m & "]"
+        # A granted command runs a second time. The model learns why from
+        # its tool result (the turn loop prepends `bashRetryNote`), and the
+        # human reads the same sentence as a sandbox-icon item above the
+        # retried run: one note per command, however many asks it took.
+        if bashRetryNote.len == 0:
+          bashRetryNote = AskRetryNote
+          commitTranscriptBytes(formatItem(sandboxNoteItem(AskRetryNote)), true)
       setCommandStatusActive(false)
       view.setExitCode(result.code)
       renderView()
@@ -2025,6 +2019,14 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         if timeoutNote.len > 0:
           harnessNote = if harnessNote.len == 0: timeoutNote
                         else: harnessNote & "\n" & timeoutNote
+        # A granted bash command ran a second time (the ask gate painted
+        # the sandbox-icon note in scrollback while it waited). The model
+        # gets the same sentence on its tool result: harness text in the
+        # one slot every provider expects it, recorded on the message so a
+        # resumed session replays the note item too.
+        let sandboxNote =
+          if act.kind == akBash: bashRetryNote else: ""
+        bashRetryNote = ""
         if act.kind == akPlan and code == 0:
           session.plan = act.plan
         let toolElapsed = epochTime() - toolT0
@@ -2063,11 +2065,18 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         if harnessNote.len > 0 and not flailAbort:
           commitTranscriptBytes(formatItem(agentPromptItem(harnessNote)), true)
         var toolMsg = %*{"role": "tool", "tool_call_id": id, "content": r}
+        # Harness notes ride on top of the result, in the slot the loop
+        # detector's warning already uses; the sandbox note sits outermost
+        # so it introduces the re-run's output rather than trailing it.
         if harnessNote.len > 0:
           toolMsg["content"] = %(harnessNote & "\n\n" & r)
           # The note field the resumed replay reads back to paint the same
           # `»` item below the tool banner.
           toolMsg["harnessNote"] = %harnessNote
+        if sandboxNote.len > 0:
+          toolMsg["content"] =
+            %(sandboxNote & "\n\n" & toolMsg["content"].getStr(""))
+          toolMsg["sandboxNote"] = %sandboxNote
         messages.add toolMsg
         if flailAbort:
           # Pair any remaining tool_calls in this batch too: the

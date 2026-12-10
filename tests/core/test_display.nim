@@ -501,6 +501,33 @@ when not defined(windows):
       let rendered = captureReplay(msgs, toolLog, window = 1000)
       check BoldOn & "» " & Reset & note in rendered
       check rendered.count(note) == 1
+
+    test "a re-executed bash call replays its sandbox note above the item":
+      # A grant re-ran the command: the tool result the model read carries
+      # the note on top, `sandboxNote` marks the scrollback item, and replay
+      # paints it under the sandbox icon, ahead of the tool item, exactly
+      # where the live path committed it.
+      let note = "Note: Command was re-executed after user approval"
+      let toolLog = @[ToolRecord(banner: "$ echo hi", output: "hi\n",
+        code: 0, kind: akBash)]
+      let msgs = %*[
+        {"role": "assistant", "content": "",
+         "usage": {"promptTokens": 50, "completionTokens": 0,
+                   "totalTokens": 50, "cachedTokens": 0},
+         "tool_calls": [
+           {"id": "c1", "type": "function",
+            "function": {"name": "bash",
+              "arguments": "{\"command\": \"echo hi\"}"}}]},
+        {"role": "tool", "tool_call_id": "c1",
+         "content": note & "\n\nhi\n", "sandboxNote": note},
+        {"role": "assistant", "content": "Done.",
+         "usage": {"promptTokens": 60, "completionTokens": 5,
+                   "totalTokens": 65, "cachedTokens": 0}}]
+      let rendered = captureReplay(msgs, toolLog, window = 1000)
+      check BoldOn & "▤ " & Reset & note in rendered
+      check rendered.count(note) == 1     # once, as the icon item
+      check rendered.find(note) < rendered.find("$ echo hi")
+
     test "flail abort batch collapses duplicate notes into one » item":
       # fvAbort executes the flagged call (tool item + harnessNote) and
       # pairs the abort note onto every remaining call of the batch; live

@@ -81,6 +81,12 @@ proc assistantItem*(content: string): TranscriptItem =
   TranscriptItem(kind: tiAssistant, marker: "●", body: content,
                  attachSeparator: true)
 
+proc sandboxNoteItem*(note: string): TranscriptItem =
+  ## A harness note about the sandbox under the sandbox icon: the same
+  ## `tiAgentPrompt` shape the loop detector's `»` note takes, so it is a
+  ## normal transcript item (separators, replay and rebreak included).
+  agentPromptItem(note, util.SandboxChangeIcon)
+
 proc agentPromptItemFor*(m: JsonNode; c: string): TranscriptItem =
   ## The scrollback item for a harness-autosent message with body `c`:
   ## the marker by marking, and a kickoff's body stripped to the goal
@@ -200,7 +206,12 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
   # the same note onto every remaining call, exactly like the single live
   # commit.
   var agentNotes = initTable[string, string]()
+  # The harness note item (`») a call painted (`harnessNote`), and the
+  # sandbox note item (`▤`) a grant's re-execution painted (`sandboxNote`),
+  # both keyed by tool_call_id: a sandbox note introduces the call's output,
+  # a harness note sits under its banner.
   var noteByCall = initTable[string, string]()
+  var sandboxNotes = initTable[string, string]()
   for m in messages:
     if m.kind != JObject or m{"role"}.getStr != "tool": continue
     if m{"agentSent"}.getBool(false):
@@ -208,6 +219,9 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
     let fn = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
     if fn.len > 0:
       noteByCall[m{"tool_call_id"}.getStr] = fn
+    let sn = m{"sandboxNote"}.getStr("")
+    if sn.len > 0:
+      sandboxNotes[m{"tool_call_id"}.getStr] = sn
   # Verifier steps replay at their anchored position through the same
   # formatter the live commit used, so a resumed scrollback keeps the
   # verdict rows (the goal verify) the session painted: after the turn's
@@ -428,6 +442,14 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
             if banner.len == 0: banner = "?"
             bytes = toolTranscriptBytes(banner, kind, output, code, toolIdx)
             bytes.trimTranscriptTail()
+          # A sandbox note introduces the call it explains: live painted it
+          # while the ask was answered, before the retry streamed.
+          let sandboxNote = sandboxNotes.getOrDefault(tc{"id"}.getStr, "")
+          if sandboxNote.len > 0:
+            let noteBytes = formatItem(sandboxNoteItem(sandboxNote))
+            stdout.write "\n"
+            stdout.write noteBytes & "\n"
+            termengine.noteCommittedRows(noteBytes)
           stdout.write "\n"
           stdout.write bytes & "\n"
           termengine.noteCommittedRows(bytes)
@@ -477,6 +499,7 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
       break
   var agentNotes = initTable[string, string]()
   var noteByCall = initTable[string, string]()
+  var sandboxNotes = initTable[string, string]()
   for m in messages:
     if m.kind != JObject or m{"role"}.getStr != "tool": continue
     if m{"agentSent"}.getBool(false):
@@ -484,6 +507,9 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
     let fn = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
     if fn.len > 0:
       noteByCall[m{"tool_call_id"}.getStr] = fn
+    let sn = m{"sandboxNote"}.getStr("")
+    if sn.len > 0:
+      sandboxNotes[m{"tool_call_id"}.getStr] = sn
   var lastAgentNote = ""
   var toolIdx = 0
   type TailUnit = tuple[anchor: int, rows: seq[string]]
@@ -641,6 +667,9 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
             if banner.len == 0: banner = "?"
             bytes = toolTranscriptBytes(banner, kind, output, code, toolIdx)
             bytes.trimTranscriptTail()
+          let sandboxNote = sandboxNotes.getOrDefault(tc{"id"}.getStr, "")
+          if sandboxNote.len > 0:
+            emit anchor, formatItem(sandboxNoteItem(sandboxNote))
           emit anchor, bytes
           let harnessNote = noteByCall.getOrDefault(tc{"id"}.getStr, "")
           if harnessNote.len > 0 and harnessNote != lastAgentNote:
