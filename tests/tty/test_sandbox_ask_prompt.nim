@@ -727,7 +727,17 @@ suite "sandbox ask prompt":
       tty.drain(200)
 
       const want = "▤ Note: Command was re-executed after user approval"
-      let nr = noteRow(tty, want)
+      var nr = noteRow(tty, want)
+      # The `:!` run is not a model turn, so the turn-idle event
+      # `expectIdleCaret` waits on says nothing about this command: the
+      # granted re-run can still be streaming when the caret is back. Poll
+      # the recorded frames (a `drain` records each new frame) so the
+      # assertion reads a rendered row without pinning which frame paints
+      # it; the sibling legs wait the same 30s for the same note.
+      let rowDeadline = epochTime() + 30.0
+      while nr.row != want and epochTime() < rowDeadline:
+        tty.drain(50)
+        nr = noteRow(tty, want)
       if nr.row != want:
         # Another platform painted something else: print what this run
         # actually rendered, so the failure carries its own evidence.
