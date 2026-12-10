@@ -296,6 +296,18 @@ proc runShellCmd(s: TtySession; cmd: string) =
   s.send "\n"
   s.drain(200)
 
+proc noteRow(tty: TtySession; want: string): tuple[row: string, glyphW: int] =
+  ## The first recorded frame row that renders `want` EXACTLY, plus the
+  ## cells its leading glyph advanced: a row that reads right but pushes
+  ## its tail one cell over would fail the width arm. Empty when no
+  ## recorded frame painted the row.
+  for frame in tty.frames:
+    for r in 0 ..< frame.rows.len:
+      if frame.rows[r] == want:
+        let cells = frame.visual.cells[r]
+        return (frame.rows[r], if cells.len > 0: cells[0].width else: 0)
+  ("", 0)
+
 proc waitForSessionText(tty: TtySession; root, want: string;
     timeoutMs = 10_000): bool =
   ## Wait until the saved session records `want`. Write tool items paint
@@ -686,6 +698,45 @@ suite "sandbox ask prompt":
           @["deny /", "allow ./", "allow ./vault/out.txt", "deny ./locked"]
         tty.expect "\u276f"
         echo "  PASS: scripted :a flips an exact file ask"
+
+  test "a re-executed command renders the sandbox note":
+    # The note is a real scrollback item, not a model-side string: this leg
+    # keeps frame history (the rest of the suite does not, for memory) so
+    # the assertion reads a RENDERED row - exactly `▤ Note: Command was
+    # re-executed after user approval`, one row, the glyph advancing one
+    # cell - and it checks the old gate hints are gone from the same run.
+    when defined(windows):
+      # The rerun spawns via CreateProcessWithLogonW (see the legs above).
+      skip()
+    else:
+      let root = newFixture("note_row")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = askEnv(root, 20_000),
+                              keepHistory = true)
+      defer: tty.close()
+
+      tty.expect "\u276f"
+      runShellCmd(tty, scriptedDenial())
+
+      tty.expectInHistory "Ctrl-1 or :a      allow ./vault/out.txt", 30_000
+      tty.answerAsk ":a"
+      tty.expectInHistory "+allow ./vault", 30_000
+      tty.expectIdleCaret(240_000)
+      tty.drain(200)
+
+      let nr = noteRow(tty,
+        "▤ Note: Command was re-executed after user approval")
+      check nr.row == "▤ Note: Command was re-executed after user approval"
+      check nr.glyphW == 1
+      echo "  note row: ", nr.row.repr, "  (icon cells: ", nr.glyphW, ")"
+      # The old gate strings never rendered: no marker row, no resolution
+      # hint waiting to be scraped back out of the transcript.
+      for hint in ["[sandbox ask", "; not retried", "policy update failed"]:
+        check hint notin tty.historyText()
+        check hint notin tty.cleanRaw()
+      echo "  PASS: the note renders, no gate hints"
 
   test "scripted denial :a flips the folder ask in place":
     when defined(windows):
