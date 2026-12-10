@@ -84,7 +84,11 @@ when withDir(thisDir(), system.fileExists("config.local.nims")):
   include "config.local.nims"
 
 # begin Nimble config (version 2)
---noNimblePath
+# A generated `nimble.paths` pins the dependency tree (CI and `nimble setup`
+# trees). A checkout without one (a fresh `git archive`, a harness that
+# copies tracked files only) keeps Nim's normal nimble path so the installed
+# packages are still found instead of failing at `import streamhttp`.
 when withDir(thisDir(), system.fileExists("nimble.paths")):
+  --noNimblePath
   include "nimble.paths"
 # end Nimble config
