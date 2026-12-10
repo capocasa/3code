@@ -152,11 +152,6 @@ type
 const
   DefaultTtyCols* = 120
   DefaultTtyRows* = 40
-  InputPaceMs = 15
-    ## Windows only: the gap between typed characters (see `send`). Kept
-    ## well under the app's paste-burst depth (four records) for a repaint
-    ## of a few tens of milliseconds: a test that types must not look like
-    ## a clipboard paste.
 
 # Clear the child's environment before re-seeding it. clearenv() is a
 # glibc/BSD extension absent from macOS <stdlib.h> (undeclared -> compile
@@ -1122,19 +1117,27 @@ proc send*(s: TtySession; text: string) =
       # child's ConPTY host thread to drain; the settle below times out if it
       # doesn't, failing the next assertion cleanly instead of hanging.
       #
-      # One character per write, paced like a keyboard. ConPTY synthesizes
-      # the console input records for whatever a single write carries, so a
-      # whole line in one write lands in the child's console queue as one
-      # batch - which the app's paste latch (minline.consolePasteRun) reads
-      # as a clipboard paste, turning the trailing Enter into a line break
-      # instead of a submit. These tests type, so they must write the way
-      # typing arrives: a key at a time, with the app given room to consume
-      # each one before the next.
+      # One key per write, drained before the next one goes out. ConPTY
+      # turns whatever a single write carries into a batch of console input
+      # records, and the app's paste latch (minline.consolePasteRun) calls a
+      # batch a clipboard paste: the trailing Enter of a line written in one
+      # go becomes a line break instead of a submit. Waiting for the child
+      # to paint each key keeps that queue shallow, so a line typed here
+      # arrives the way a keyboard delivers it. Frame commits stay paused,
+      # as in the printable settle below: the per-key repaints are otherwise
+      # non-deterministic in count.
+      let wasPaused = s.frameRecordingPaused
+      s.frameRecordingPaused = true
       var written: int32 = 0
       for i in 0 ..< text.len:
+        if s.exited: break
         discard writeFile(s.masterWriteFd, text[i].unsafeAddr, 1, addr written,
                           nil)
-        sleep(InputPaceMs)
+        let consumeDeadline = epochTime() + 1.0
+        while epochTime() < consumeDeadline and not s.exited:
+          if not s.pollOnce(10, recordIdleFrame = false):
+            break
+      s.frameRecordingPaused = wasPaused
     else:
       var wfd: TPollfd
       wfd.fd = s.masterFd
