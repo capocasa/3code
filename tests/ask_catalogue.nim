@@ -342,6 +342,15 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     result.problems.add "missing the re-execution note: " & AskRetryNote
   elif not reRan and AskRetryNote in log:
     result.problems.add "the re-execution note appeared without a re-run"
+  # The human side of the same sentence: the scrollback item under the
+  # sandbox icon, painted before the retried command streams.
+  const iconNote = "▤ " & AskRetryNote
+  tty.drain(100)
+  let onScreen = iconNote in tty.historyText() or iconNote in tty.cleanRaw()
+  if reRan and not onScreen:
+    result.problems.add "missing the sandbox-icon note item: " & iconNote
+  elif not reRan and onScreen:
+    result.problems.add "the sandbox-icon note item appeared without a re-run"
   result.policy = policyLines(run)
   if wantPolicy.len > 0 and result.policy != wantPolicy:
     result.problems.add "policy is " & $result.policy & ", wanted " &
