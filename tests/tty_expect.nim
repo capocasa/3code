@@ -152,6 +152,11 @@ type
 const
   DefaultTtyCols* = 120
   DefaultTtyRows* = 40
+  InputPaceMs = 15
+    ## Windows only: the gap between typed characters (see `send`). Kept
+    ## well under the app's paste-burst depth (four records) for a repaint
+    ## of a few tens of milliseconds: a test that types must not look like
+    ## a clipboard paste.
 
 # Clear the child's environment before re-seeding it. clearenv() is a
 # glibc/BSD extension absent from macOS <stdlib.h> (undeclared -> compile
@@ -1116,9 +1121,20 @@ proc send*(s: TtySession; text: string) =
       # reading can fill the pipe buffer and block forever. We rely on the
       # child's ConPTY host thread to drain; the settle below times out if it
       # doesn't, failing the next assertion cleanly instead of hanging.
+      #
+      # One character per write, paced like a keyboard. ConPTY synthesizes
+      # the console input records for whatever a single write carries, so a
+      # whole line in one write lands in the child's console queue as one
+      # batch - which the app's paste latch (minline.consolePasteRun) reads
+      # as a clipboard paste, turning the trailing Enter into a line break
+      # instead of a submit. These tests type, so they must write the way
+      # typing arrives: a key at a time, with the app given room to consume
+      # each one before the next.
       var written: int32 = 0
-      discard writeFile(s.masterWriteFd, text[0].unsafeAddr, text.len.int32,
-                        addr written, nil)
+      for i in 0 ..< text.len:
+        discard writeFile(s.masterWriteFd, text[i].unsafeAddr, 1, addr written,
+                          nil)
+        sleep(InputPaceMs)
     else:
       var wfd: TPollfd
       wfd.fd = s.masterFd
