@@ -141,7 +141,9 @@ suite "ask answers never preload":
         tty.typeText ":a"
         # Ctrl-1 in the kitty keyboard protocol: CSI 49;5u (key '1', ctrl).
         tty.send "\x1b[49;5u"
-        tty.expectInHistory "allowed ./vault/out.txt - retrying", 30_000
+        # The receipt of the policy flip is the visible answer; the card
+        # and its resolution line are gone.
+        tty.expectInHistory "+allow ./vault/out.txt", 30_000
         # The sandboxed rerun spawns via CreateProcessWithLogonW, which
         # Defender/SmartScreen can stall for minutes on a cold runner;
         # 90s waits failed CI (2026-12).

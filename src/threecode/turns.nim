@@ -666,11 +666,12 @@ proc askGateDecide(deniedPath: string; cmd: string;
       widenMissing = (retryNoun == "command"))
     if wrote:
       granted = true
-      # The grant may widen to the ask root; the receipt, the
-      # resolution line and the marker name the rule actually written.
+      # The grant may widen to the ask root; the receipt and the marker
+      # name the rule actually written. The receipt is the whole visible
+      # confirmation - the retry paints straight under the command's own
+      # banner, so no resolution line is owed.
       let grantedShown = sandbox.lastGrantDisplayPath()
       commitSandboxChangeItem("allow", grantedShown)
-      renderLine("· allowed " & grantedShown & " - retrying")
       marker = "sandbox allow " & grantedShown &
         "; " & retryNoun & " retried"
     else:
@@ -761,7 +762,7 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
 
   proc renderView() =
     pushAnimViewport(view.banner, view.buf, view.exitCode, view.idx,
-                     view.maxLines, icon = display.SandboxChangeIcon)
+                     view.maxLines, icon = view.symbol)
     requestViewportPaint()
 
   proc renderLine(line: string) =
@@ -774,8 +775,11 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
     renderView()
 
   # An answered question drops its rows at once (the banner stays), so a
-  # second root's card - asked right after - is unmistakable.
+  # second root's card - asked right after - is unmistakable. The sandbox
+  # icon goes with the answered question: the banner the action runs under
+  # carries the tool's own icon again.
   proc clearCard() =
+    view.setSymbol(toolIcon(act.kind))
     view.buf = @[]
     view.total = 0
     renderView()
@@ -790,15 +794,16 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
     # First-seen order; the first op path under each root is the
     # display target ("patch touching three vault files" asks once).
     var roots: seq[string]
-    var display: seq[string]
+    var displayPaths: seq[string]
     for op in ops:
       if op.path.len == 0 or not sandbox.askCoveredPath(op.path): continue
       let r = sandbox.askRuleRoot(op.path)
       if r.len == 0: continue
       if roots.find(r) < 0:
         roots.add r
-        display.add op.path
-    for deniedPath in display:
+        displayPaths.add op.path
+    for deniedPath in displayPaths:
+      view.setSymbol(display.SandboxChangeIcon)
       let decide = askGateDecide(deniedPath, "", renderLine, updateLine,
         "tool", clearCard)
       if decide.fired: markers.add decide.marker
@@ -957,10 +962,14 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         renderView()
         emitTestFrameEvent()
         # The answer wipes the card the same way, leaving the banner the
-        # retry re-runs under. The card's rows are gone before the
-        # change receipt and the resolution line paint, so the resolved
-        # question never sits on screen beside the answer.
+        # retry re-runs under. The card's rows are gone before the change
+        # receipt paints, so the resolved question never sits on screen
+        # beside the answer. The sandbox icon belongs to the question
+        # alone: the banner returns to the command's own `$` ticker
+        # before the retry streams, so the retried call reads as the bash
+        # item it is.
         proc clearCard() =
+          view.setSymbol("$")
           view.buf = @[]
           view.total = 0
           renderView()
