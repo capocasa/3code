@@ -547,6 +547,28 @@ suite "seatbelt deny line":
       "2026-12-04 14:35:13.739 E  kernel[0:4b8a] (Sandbox) 1 duplicate report for Sandbox: ls(1278) deny(1) file-read-metadata /Users/u/p/vault")[0]
     check not sandbox.parseSeatbeltDenyLine("nothing here")[0]
 
+  test "PINNED: the capture cannot tell a foreign denial from the child's":
+    # macOS CI flake (OSX run 48587746646, test_ask_matrix case
+    # bash-named-denial-outranks-mutation): while a sandboxed bash run was
+    # capturing, CrashReporter wrote its DiagnosticMessagesHistory plist,
+    # Seatbelt denied it, and that event outranked the command's own named
+    # path - so an ask fired where the case expected none. The reader loop
+    # (streamexec seatbeltReaderLoop) admits EVERY parsed line while the
+    # capture window is open, and DenyEvent carries no pid, so another
+    # process's denial is indistinguishable from the child's.
+    #
+    # Pinned as observed, not as wanted: when per-pid attribution lands this
+    # expectation must flip to `not ... [0]` (recipe in
+    # .agents/osx-ask-matrix-flake.md).
+    const foreignLine =
+      "2026-12-10 17:33:10.123 Df sandboxd[551:7f] [com.apple.security: Sandbox] " &
+      "Sandbox: CrashReporter(mds)(551) deny(1) file-write-create " &
+      "/Library/Application Support/CrashReporter/DiagnosticMessagesHistory.plist"
+    let (ok, ev) = sandbox.parseSeatbeltDenyLine(foreignLine)
+    check ok and ev.op == doWrite
+    check ev.path == "/Library/Application Support/CrashReporter/" &
+      "DiagnosticMessagesHistory.plist"
+
 suite "ask necessity":
   test "case-insensitive denial shapes":
     for s in ["open /x: permission denied", "EACCES: permission denied, open '/x'",
