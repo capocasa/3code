@@ -192,3 +192,29 @@ suite "turn-finished notification body":
       %*{"role": "assistant", "content": "plain reply"},
     ]
     check turnFinishedBody(msgs) == "plain reply"
+
+suite "yielded tool results":
+  test "owed while the results are still in the conversation":
+    var msgs = %*[
+      %*{"role": "user", "content": "go"},
+      %*{"role": "assistant", "content": newJNull(),
+         "tool_calls": [%*{"id": "c1", "type": "function",
+           "function": {"name": "bash", "arguments": "{}"}}]},
+      %*{"role": "tool", "tool_call_id": "c1", "content": "ok"},
+    ]
+    turnYieldedToolIds = @["c1"]
+    check yieldedToolResultsPending(msgs)
+    # A deferred command that appends its own note (`:sandbox allow ...`
+    # prints as a user message) must not cancel the follow-up.
+    msgs.add %*{"role": "user", "content": "sandbox allow /tmp/x",
+                "agentSent": true}
+    check yieldedToolResultsPending(msgs)
+
+  test "a rewrite of the conversation drops the debt":
+    turnYieldedToolIds = @["c1"]
+    let cleared = %*[%*{"role": "user", "content": "fresh"}]
+    check not yieldedToolResultsPending(cleared)
+    # No yield recorded: nothing is owed.
+    turnYieldedToolIds.setLen 0
+    check not yieldedToolResultsPending(%*[
+      %*{"role": "tool", "tool_call_id": "c1", "content": "ok"}])

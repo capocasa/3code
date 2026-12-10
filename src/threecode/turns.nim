@@ -1301,10 +1301,33 @@ var pluginTurnCount = 0
 var turnYieldedToQueue* = false
   ## Set when a turn returns mid-loop because the user queued input (a
   ## prompt or a deferred system command) at a tool boundary: that batch's
-  ## tool results sit unanswered at the conversation tail. The
-  ## interactive drain reads this to send the model back in once the
-  ## queue has emptied, so a system command executed during a turn runs
-  ## without stranding the conversation until the next prompt.
+  ## tool results sit unanswered in the conversation. The interactive
+  ## drain reads this to send the model back in once the queue has
+  ## emptied, so a system command executed during a turn runs without
+  ## stranding the conversation until the next prompt.
+
+var turnYieldedToolIds*: seq[string] = @[]
+  ## Ids of the tool calls the yielded batch answered; the drain owes the
+  ## model a follow-up only while those results are still in the
+  ## conversation. A deferred command that merely appends to it (the
+  ## `:sandbox allow ...` note is a user message) keeps the debt, a
+  ## command that rewrites the history (`:clear`) drops it.
+
+proc yieldedToolResultsPending*(messages: JsonNode): bool =
+  ## True when every tool result the mid-loop yield left behind is still
+  ## in the conversation: the model has not seen them, so the follow-up
+  ## call is owed.
+  if turnYieldedToolIds.len == 0: return false
+  if messages == nil or messages.kind != JArray: return false
+  for id in turnYieldedToolIds:
+    var found = false
+    for m in messages:
+      if m.kind == JObject and m{"role"}.getStr == "tool" and
+          m{"tool_call_id"}.getStr == id:
+        found = true
+        break
+    if not found: return false
+  true
 
 func pluginToolBanner*(name, argsJson: string): string =
   ## Banner text for a plugin-registered tool: the tool name plus a
@@ -1335,6 +1358,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
     installApiStreamHooks()
   clearInterrupted()
   turnYieldedToQueue = false
+  turnYieldedToolIds.setLen 0
   # `beginTurn` hides the terminal cursor for the duration of the
   # turn (streaming + tool exec); the `❯ ` glyph remains on screen as
   # the visible-but-not-blinking caret. `endTurn` shows the cursor again so
@@ -2168,8 +2192,14 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
       if queuedUser:
         # The queue takes over from here; record that this was a mid-loop
         # yield (tool results unanswered) so the drain that runs the queued
-        # items can send the model back in afterwards.
+        # items can send the model back in afterwards. The ids keep that
+        # decision honest: a deferred command may append a user message on
+        # top of the results (`:sandbox allow ...`), and only a rewrite of
+        # the history may cancel the follow-up.
         turnYieldedToQueue = true
+        turnYieldedToolIds.setLen 0
+        for tc in toolCalls:
+          turnYieldedToolIds.add tc{"id"}.getStr
         endTurn(repaintPrompt = false)
         turnEnded = true
         return

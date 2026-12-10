@@ -144,7 +144,7 @@ proc syscmdResume() =
   doAssert pollInputEvent().kind == ieNone
   let interrupted = false
   if not interrupted and turnYieldedToQueue and
-      r.messages[^1]{"role"}.getStr == "tool":
+      yieldedToolResultsPending(r.messages):
     turnYieldedToQueue = false
     discard runTurns(r.profile, r.messages, r.session)
 
@@ -152,6 +152,34 @@ proc syscmdResume() =
   doAssert r.messages.len == 5
   doAssert r.messages[4]{"role"}.getStr == "assistant"
   doAssert "SECOND_REPLY" in r.messages[4]{"content"}.getStr
+  doAssert "tooldone" in r.messages[3]{"content"}.getStr
+
+proc syscmdResumeNote() =
+  # A deferred `:sandbox allow ...` prints its rule to the model as a user
+  # message, so the conversation tail stops being the tool result. That is
+  # an appended note, not a rewrite: the follow-up call is still owed and
+  # the drain must send the model back in.
+  var r = newTurnRun()
+  startQueuedEvent(ieCommand, ":sandbox allow /tmp/x", echoed = true,
+                   echoRows = 1)
+  discard runTurns(r.profile, r.messages, r.session)
+  joinQueuedEvent()
+
+  let ev = pollInputEvent()
+  doAssert ev.kind == ieCommand and ev.echoed
+  doAssert pollInputEvent().kind == ieNone
+  # What sandboxVerbBody does after appending the rule.
+  r.messages.add %*{"role": "user", "agentSent": true,
+                    "content": "sandbox allow /tmp/x"}
+  let interrupted = false
+  if not interrupted and turnYieldedToQueue and
+      yieldedToolResultsPending(r.messages):
+    turnYieldedToQueue = false
+    discard runTurns(r.profile, r.messages, r.session)
+
+  doAssert not turnYieldedToQueue
+  doAssert r.messages[^1]{"role"}.getStr == "assistant"
+  doAssert "SECOND_REPLY" in r.messages[^1]{"content"}.getStr
   doAssert "tooldone" in r.messages[3]{"content"}.getStr
 
 proc syscmdInline() =
@@ -625,6 +653,7 @@ when isMainModule:
     of "autosend": autosend()
     of "syscmd-yield": syscmdYield()
     of "syscmd-resume": syscmdResume()
+    of "syscmd-resume-note": syscmdResumeNote()
     of "syscmd-inline": syscmdInline()
     of "autosend-api": autosendApi()
     of "autosend-batch": autosendBatch()

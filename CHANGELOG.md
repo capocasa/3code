@@ -2,6 +2,20 @@ Changelog
 
 Unreleased
 
+- **A `:sandbox` policy verb typed mid-turn no longer strands the turn.**
+  A policy edit (`:sandbox allow|readonly|deny|ask <path>`, `:sandbox
+  clear`, and the `:a`/`:f`/`:d` spellings) defers to the tool boundary
+  and then prints its rule as a user message, so the tool results the
+  yielded turn left behind stopped being the conversation tail. The
+  drain read that tail role as "nothing owed" and parked the
+  conversation: the prompt came back, the model's follow-up call never
+  went out, and its tool results sat unanswered until the next prompt.
+  The resume now keys on the yielded batch's tool-call ids still sitting
+  in the conversation instead of on the tail's role - an appended note
+  keeps the debt, a rewrite (`:clear`) still cancels it.
+  (`src/threecode/turns.nim`, `src/threecode.nim`,
+  `tests/tty/test_sandbox_midturn.nim`, `tests/core/test_dmail.nim`)
+
 - **The ask card names the path the command actually failed on, not
   another statement's target.** A denied bash command's error line is
   now read before the command's own redirect/`cp`/`mv` target, so a

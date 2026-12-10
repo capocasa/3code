@@ -1255,15 +1255,16 @@ proc main() =
         # and not only in the repl loop's rest spin.
         flushSettingConfig()
         if not interrupted and turnYieldedToQueue and
-            messages.len > 0 and
-            messages[^1]{"role"}.getStr == "tool":
+            yieldedToolResultsPending(messages):
           # The turn yielded at a tool boundary for the command(s) that
           # just ran (a queued prompt ran its own turn above and cleared
           # the flag); the model never saw those tool results. Send it
           # back in instead of parking the conversation until the next
           # prompt. An interrupted turn stays stopped: the user
           # cancelled. A command that rewrote the conversation (`:clear`)
-          # leaves a non-tool tail, which opts out right here.
+          # took the results with it and opts out; one that merely
+          # appended its own note (`:sandbox allow ...` prints as a user
+          # message) does not.
           turnYieldedToQueue = false
           discard runTurnsInteractive(prof, messages, session)
           continue  # anything queued during the resumed turn drains next

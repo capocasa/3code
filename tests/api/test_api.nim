@@ -1499,6 +1499,37 @@ suite "api request shaping":
     if runCode != 0:
       checkpoint runOut
 
+  test "a deferred command's appended note still resumes the turn":
+    # `:sandbox allow ...` defers to the tool boundary and then prints its
+    # rule as a user message on top of the tool results. That note must not
+    # read as "nothing owed": the yielded turn's results are still in the
+    # conversation, so the drain sends the model back in.
+    let probeDir = getTempDir() / ("tc_syscmd_note_probe_" & $getCurrentProcessId())
+    createDir(probeDir)
+    defer:
+      try: removeDir(probeDir) except OSError: discard
+
+    writeFile(probeDir / "stub_responses.json", """[{
+  "role": "assistant",
+  "content": null,
+  "tool_calls": [{
+    "id": "call_1",
+    "type": "function",
+    "function": {
+      "name": "bash",
+      "arguments": "{\"command\":\"touch started; sleep 0.3; echo tooldone\"}"
+    }
+  }]
+},{
+  "role": "assistant",
+  "content": "SECOND_REPLY"
+}]""")
+    let (runOut, runCode) = execCmdEx(probeCommand("syscmd-resume-note"),
+                                      workingDir = probeDir)
+    check runCode == 0
+    if runCode != 0:
+      checkpoint runOut
+
   test "runTurns keeps running when an inline command was queued during a tool":
     # A safe command (`:tokens`, ...) typed during a turn runs inline on
     # the input thread the moment it is submitted; its un-echoed ieCommand
