@@ -1133,6 +1133,13 @@ proc send*(s: TtySession; text: string) =
         if s.exited: break
         discard writeFile(s.masterWriteFd, text[i].unsafeAddr, 1, addr written,
                           nil)
+        # Wait for the child to react (its repaint for this key), then for
+        # that repaint to finish: only then is the key off the console
+        # queue, so the next one cannot pile up behind it. A quiet-window
+        # check alone is not enough on a loaded runner: the child can take
+        # longer than the window to start painting, and the backlog that
+        # builds meanwhile is exactly what the paste latch looks for.
+        discard s.waitForOutput(300, recordFrame = false)
         let consumeDeadline = epochTime() + 1.0
         while epochTime() < consumeDeadline and not s.exited:
           if not s.pollOnce(10, recordIdleFrame = false):
