@@ -402,7 +402,8 @@ proc parseV4APatch*(text: string): seq[V4AOp] =
 proc runActionStreaming*(act: Action, cache: ReadCache = nil,
     onLine: proc(line: string) = nil, vision = false, visionDir = "",
     denyEvents: ptr seq[sandbox.DenyEvent] = nil,
-    unclippedOut: ptr string = nil): tuple[output: string, code: int, diff: string]
+    unclippedOut: ptr string = nil,
+    timeoutNote: ptr string = nil): tuple[output: string, code: int, diff: string]
 
 proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
     visionDir = ""): tuple[output: string, code: int, diff: string] =
@@ -775,16 +776,29 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
 
 export shell.semanticExitNote
 
+proc bashTimeoutNote*(cap: int): string =
+  ## The harness note a timed-out bash run carries: the cap it hit and
+  ## nothing else. What to do about it (raise the timeout, background the
+  ## work, drop the command) depends on what the command was, so the note
+  ## states the fact and leaves the next move to the model. The turn loop
+  ## shows it as a `»` item; a caller that takes no note gets it inline.
+  &"Timed out after {cap}s"
+
 proc runActionStreaming*(act: Action, cache: ReadCache = nil,
     onLine: proc(line: string) = nil, vision = false, visionDir = "",
     denyEvents: ptr seq[sandbox.DenyEvent] = nil,
-    unclippedOut: ptr string = nil): tuple[output: string, code: int, diff: string] =
+    unclippedOut: ptr string = nil,
+    timeoutNote: ptr string = nil): tuple[output: string, code: int, diff: string] =
   ## Like `runAction` but streams bash stdout line-by-line via `onLine`.
   ## Non-bash actions delegate to `runAction` (no streaming needed).
   ## `denyEvents` receives the structured sandbox denials of the run
   ## and `unclippedOut` the raw, unclipped output: both feed the ask
   ## gate in the turn loop, which needs more than the clipped,
   ## post-processed `output`.
+  ## `timeoutNote` is where a killed-at-the-cap run leaves its harness
+  ## note, so the turn loop can show it as a harness item instead of
+  ## burying it in the output; nil keeps it inline in `output`.
+  if timeoutNote != nil: timeoutNote[] = ""
   if act.kind != akBash:
     return runAction(act, cache, vision, visionDir)
   let cmd = act.body.strip
@@ -815,27 +829,9 @@ proc runActionStreaming*(act: Action, cache: ReadCache = nil,
     body.add outClip
     if not outClip.endsWith("\n"): body.add "\n"
   if code == 124:
-    # Name the cap and where it came from, and say exactly what unblocks
-    # a rerun. A bare "timed out" invites blind retries at the same cap.
-    let advCeiling = advertisedBashTimeouts().ceilingSecs
-    if forceTimeoutSetting > 0:
-      body.add &"[killed at the {cap}s cap (the user's force_timeout setting). " &
-                "It overrides any timeout you pass, so a bigger one will not " &
-                "help; background the work and poll its log instead.]"
-    elif cap < advCeiling:
-      let origin = if act.timeoutSecs > 0: "cap you requested"
-                   else: "default cap (you passed no timeout)"
-      body.add &"[killed at the {cap}s {origin}. Not a system limit: " &
-                &"pass timeout={advCeiling} (or any value up to it) and " &
-                "rerun. Or background the work.]"
-    elif act.timeoutSecs > 0:
-      body.add &"[killed at the {cap}s cap you requested, which is also the " &
-                "ceiling here. A bigger timeout will not help; background " &
-                "the work and poll its log.]"
-    else:
-      body.add &"[killed at the {cap}s default cap (the user's max_timeout, " &
-                "also the ceiling here). A bigger timeout will not help; " &
-                "background the work and poll its log.]"
+    let note = bashTimeoutNote(cap)
+    if timeoutNote != nil: timeoutNote[] = note
+    else: body.add "[" & note & "]"
   elif code > 0:
     let verdict = semanticExitNote(cmd, code, body)
     if verdict.len > 0: body.add verdict

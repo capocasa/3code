@@ -610,19 +610,19 @@ suite "session: renderSession → loadSessionFile round-trip":
     let (_, lm) = roundTrip(sess, msgs)
     check lm.len == 6
     check not lm[1].hasKey("agentSent")          # plain user stays plain
-    check lm[3]{"agentSent"}.getBool(false)       # flail note keeps the mark
+    check lm[3]{"agentSent"}.getBool(false)       # a harness note keeps the mark
     check lm[3]["content"].getStr == "Loop detected."
     check lm[4]{"agentSent"}.getBool(false)       # steer keeps the mark
     check lm[4]["role"].getStr == "user"          # wire role unchanged
     check lm[5]{"agentSent"}.getBool(false)       # goal autosend keeps both
     check lm[5]{"goalSent"}.getBool(false)        # marks (replays as `⚑`)
 
-  test "round-trips flailNote and strips it from the rebuilt toolLog":
-    # A flail-noted call executed: the wire content carries the note on
-    # top of the real result (byte-for-byte on resume), `flailNote` rides
-    # the `flail` record + `+flail` flag so replay renders the `»` item,
-    # and the rebuilt toolLog keeps only the bare result so the tool
-    # banner never shows the warning as output.
+  test "round-trips harnessNote and strips it from the rebuilt toolLog":
+    # A harness-noted call executed: the wire content carries the note on
+    # top of the real result (byte-for-byte on resume), `harnessNote` rides
+    # the `note` record + `+note` flag so replay renders the `»` item, and
+    # the rebuilt toolLog keeps only the bare result so the tool banner
+    # never shows the note as output.
     let sess = Session(created: "20250101T120000", profileName: "test",
                        cwd: "/tmp")
     let note = "Loop detected: you are repeating tool calls."
@@ -634,17 +634,40 @@ suite "session: renderSession → loadSessionFile round-trip":
                         "function": {"name": "bash",
                                      "arguments": "{\"command\": \"ls\"}"}}]},
       {"role": "tool", "tool_call_id": "call_f",
-       "content": note & "\n\nfile.txt\n", "flailNote": note}
+       "content": note & "\n\nfile.txt\n", "harnessNote": note}
     ]
     let text = renderSession(sess, msgs)
-    check "flail call_f" in text
-    check "tool_result call_f exit=0 +flail" in text
+    check "note call_f" in text
+    check "tool_result call_f exit=0 +note" in text
     writeFile(tmp, text)
     let (ls, lm) = loadSessionFile(tmp)
-    check lm[3]{"flailNote"}.getStr == note
+    check lm[3]{"harnessNote"}.getStr == note
     check lm[3]["content"].getStr == note & "\n\nfile.txt\n"
     check ls.toolLog.len == 1
     check ls.toolLog[0].output == "file.txt\n"
+
+  test "loads a legacy flail record as the same note slot":
+    # Files written before the slot went generic carry `flail <id>`
+    # records and `+flail` flags; resume must restore the note anyway, or
+    # the `»` item vanishes from the replayed scrollback.
+    let sess = Session(created: "20250101T120000", profileName: "test",
+                       cwd: "/tmp")
+    let note = "Loop detected: you are repeating tool calls."
+    let msgs = %*[
+      {"role": "system", "content": "sys"},
+      {"role": "user", "content": "go"},
+      {"role": "assistant", "content": "",
+       "tool_calls": [{"id": "call_f", "type": "function",
+                        "function": {"name": "bash",
+                                     "arguments": "{\"command\": \"ls\"}"}}]},
+      {"role": "tool", "tool_call_id": "call_f",
+       "content": note & "\n\nfile.txt\n", "harnessNote": note}
+    ]
+    let legacy = renderSession(sess, msgs).replace("note call_f",
+      "flail call_f").replace("+note", "+flail")
+    writeFile(tmp, legacy)
+    let (_, lm) = loadSessionFile(tmp)
+    check lm[3]{"harnessNote"}.getStr == note
 
   test "round-trips write action":
     let sess = Session(created: "20250101T120000", profileName: "test",

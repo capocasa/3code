@@ -72,7 +72,7 @@ for i, c in calls:
   if c.newBatch:
     det.flaggedInBatch = false
   let v = det.observeCall(c.name, c.args)
-  # Loop verdicts execute the call too (the +flail results carry the real
+  # Loop verdicts execute the call too (the +note results carry the real
   # output); only +agent notes (an abort batch's unexecuted remainder)
   # never ran, so only those skip the result signal.
   if not c.agent:

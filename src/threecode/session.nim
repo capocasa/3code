@@ -83,11 +83,15 @@ const SessionExt* = ".3log"
 #   tool_result - one per tool response. Header: id, exit=N, optional flags.
 #                 Body is the merged stdout/stderr returned to the model.
 #   tokens      - per-callModel token usage. Header-only, no body.
+#   note        - the harness note a tool_result was prefixed with (a loop
+#                 warning, a killed-at-the-cap timeout). Header: the call
+#                 id; body: the note text. `flail` is the older name for
+#                 the same record, still parsed.
 # ---------------------------------------------------------------------------
 
 const Roles = ["session", "skills", "system", "context", "project_notes",
                "user", "image", "reasoning", "assistant",
-               "tool_use", "tool_result", "tokens", "flail",
+               "tool_use", "tool_result", "tokens", "note", "flail",
                "goal_check", "btw_q", "btw_a"]
 
 # ---------- paths ----------
@@ -1380,19 +1384,21 @@ proc renderSession*(session: Session, messages: JsonNode): string =
     of "tool":
       let id = m{"tool_call_id"}.getStr
       let exitCode = idToExit.getOrDefault(id, 0)
-      # `+flail` marks a flail-noted result (the call executed; the note
-      # rides on top of the content). The preceding `flail` record carries
+      # `+note` marks a harness-noted result (the call executed; the note
+      # rides on top of the content). The preceding `note` record carries
       # the note itself so load can restore the field and the rebuilt
-      # toolLog can strip the note back out of the output.
-      let flailNote = m{"flailNote"}.getStr("")
-      if flailNote.len > 0:
-        emitRecord s, "flail " & id, flailNote
+      # toolLog can strip the note back out of the output. `flail`/`+flail`
+      # are the older names for the same slot (loop warnings only); load
+      # still accepts them.
+      let harnessNote = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
+      if harnessNote.len > 0:
+        emitRecord s, "note " & id, harnessNote
       var hdr = "tool_result " & id & " exit=" & $exitCode
       # `+agent` marks a harness-autosent note (an abort batch's unexecuted
       # remainder) so replay renders the `»` item the live path committed,
       # not a tool banner.
       if m{"agentSent"}.getBool(false): hdr.add " +agent"
-      if flailNote.len > 0: hdr.add " +flail"
+      if harnessNote.len > 0: hdr.add " +note"
       emitRecord s, hdr, m{"content"}.getStr("")
     else: discard
     emitBtwAfter(idx + 1)
@@ -1741,10 +1747,10 @@ proc buildToolLogFromMessages(messages: JsonNode,
     if m.kind != JObject: continue
     if m{"role"}.getStr != "tool": continue
     var content = m{"content"}.getStr("")
-    # A flail-noted call's content carries the note above the real result;
-    # the toolLog (and every replay banner built from it) wants the bare
-    # result, not the warning.
-    let note = m{"flailNote"}.getStr("")
+    # A harness-noted call's content carries the note above the real
+    # result; the toolLog (and every replay banner built from it) wants
+    # the bare result, not the harness text.
+    let note = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
     if note.len > 0 and content.startsWith(note & "\n\n"):
       content = content.substr(note.len + 2)
     idToContent[m{"tool_call_id"}.getStr] = content
@@ -1874,7 +1880,7 @@ proc loadSessionFile*(path: string): (Session, JsonNode) =
   var pendingNotes = ""
   var lastAssistant: JsonNode = nil
   var exitByCallId = initTable[string, int]()
-  var pendingFlail = initTable[string, string]()
+  var pendingNote = initTable[string, string]()
   var hasResolvedSystem = false
   for r in records:
     let (pos, kv, flags) = parseArgs(r.args)
@@ -2011,9 +2017,10 @@ proc loadSessionFile*(path: string): (Session, JsonNode) =
           completionTokens: uj{"completionTokens"}.getInt(0),
           totalTokens: uj{"totalTokens"}.getInt(0),
           cachedTokens: uj{"cachedTokens"}.getInt(0)))
-    of "flail":
-      # The flail note for the tool_result that follows it.
-      if pos.len > 0: pendingFlail[pos[0]] = r.body
+    of "note", "flail":
+      # The harness note for the tool_result that follows it (`flail` is
+      # the older record name, kept so old sessions still load).
+      if pos.len > 0: pendingNote[pos[0]] = r.body
     of "tool_result":
       let id = if pos.len > 0: pos[0] else: ""
       let exitCode = try: parseInt(kv.getOrDefault("exit", "0"))
@@ -2022,8 +2029,8 @@ proc loadSessionFile*(path: string): (Session, JsonNode) =
       let msg = %{"role": %"tool", "tool_call_id": %id,
                  "content": %r.body}
       if "agent" in flags: msg["agentSent"] = %true
-      if "flail" in flags and pendingFlail.hasKey(id):
-        msg["flailNote"] = %pendingFlail[id]
+      if ("note" in flags or "flail" in flags) and pendingNote.hasKey(id):
+        msg["harnessNote"] = %pendingNote[id]
       messages.add msg
       lastAssistant = nil
     else: discard

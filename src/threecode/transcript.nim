@@ -192,22 +192,22 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
   # item included, so a resumed screen shows the same hint/blank/echo shape
   # a fresh session does instead of starting flush under the "● resumed"
   # banner.
-  # Flail-noted calls executed, so they replay as their tool banner PLUS
-  # the `»` note item (`flailNote` field, keyed by tool_call_id).
+  # Harness-noted calls executed, so they replay as their tool banner PLUS
+  # the `»` note item (`harnessNote` field, keyed by tool_call_id).
   # Note-only pairings (an abort batch's unexecuted remainder,
   # `agentSent`) replay as the `»` item alone, never a tool banner. Both
   # kinds share the consecutive-duplicate collapse: an abort batch pairs
   # the same note onto every remaining call, exactly like the single live
   # commit.
   var agentNotes = initTable[string, string]()
-  var flailNotes = initTable[string, string]()
+  var noteByCall = initTable[string, string]()
   for m in messages:
     if m.kind != JObject or m{"role"}.getStr != "tool": continue
     if m{"agentSent"}.getBool(false):
       agentNotes[m{"tool_call_id"}.getStr] = m{"content"}.getStr("")
-    let fn = m{"flailNote"}.getStr("")
+    let fn = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
     if fn.len > 0:
-      flailNotes[m{"tool_call_id"}.getStr] = fn
+      noteByCall[m{"tool_call_id"}.getStr] = fn
   # Verifier steps replay at their anchored position through the same
   # formatter the live commit used, so a resumed scrollback keeps the
   # verdict rows (the goal verify) the session painted: after the turn's
@@ -431,12 +431,12 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
           stdout.write "\n"
           stdout.write bytes & "\n"
           termengine.noteCommittedRows(bytes)
-          # The flail-noted call's `»` warning rides below its tool item,
+          # The harness-noted call's `»` warning rides below its tool item,
           # the same position the live commit wrote it.
-          let flailNote = flailNotes.getOrDefault(tc{"id"}.getStr, "")
-          if flailNote.len > 0 and flailNote != lastAgentNote:
-            lastAgentNote = flailNote
-            let noteBytes = formatItem(agentPromptItem(flailNote))
+          let harnessNote = noteByCall.getOrDefault(tc{"id"}.getStr, "")
+          if harnessNote.len > 0 and harnessNote != lastAgentNote:
+            lastAgentNote = harnessNote
+            let noteBytes = formatItem(agentPromptItem(harnessNote))
             stdout.write "\n"
             stdout.write noteBytes & "\n"
             termengine.noteCommittedRows(noteBytes)
@@ -476,14 +476,14 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
       lastAssistant = i
       break
   var agentNotes = initTable[string, string]()
-  var flailNotes = initTable[string, string]()
+  var noteByCall = initTable[string, string]()
   for m in messages:
     if m.kind != JObject or m{"role"}.getStr != "tool": continue
     if m{"agentSent"}.getBool(false):
       agentNotes[m{"tool_call_id"}.getStr] = m{"content"}.getStr("")
-    let fn = m{"flailNote"}.getStr("")
+    let fn = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
     if fn.len > 0:
-      flailNotes[m{"tool_call_id"}.getStr] = fn
+      noteByCall[m{"tool_call_id"}.getStr] = fn
   var lastAgentNote = ""
   var toolIdx = 0
   type TailUnit = tuple[anchor: int, rows: seq[string]]
@@ -642,10 +642,10 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
             bytes = toolTranscriptBytes(banner, kind, output, code, toolIdx)
             bytes.trimTranscriptTail()
           emit anchor, bytes
-          let flailNote = flailNotes.getOrDefault(tc{"id"}.getStr, "")
-          if flailNote.len > 0 and flailNote != lastAgentNote:
-            lastAgentNote = flailNote
-            emit anchor, formatItem(agentPromptItem(flailNote))
+          let harnessNote = noteByCall.getOrDefault(tc{"id"}.getStr, "")
+          if harnessNote.len > 0 and harnessNote != lastAgentNote:
+            lastAgentNote = harnessNote
+            emit anchor, formatItem(agentPromptItem(harnessNote))
     of "tool":
       discard
     else: discard
