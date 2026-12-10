@@ -20,7 +20,7 @@
 # Each category is sequential inside testament.
 #
 # Usage: tests/tools/ci_tests.sh [global-timeout-secs] [categories...]
-#   PER_TEST_SECS env overrides the per-test cap (default 720, 0=off).
+#   PER_TEST_SECS env overrides the per-test cap (default 420, 0=off).
 #   The four tty stress tests run with the rest (parallel_tty.py
 #   --no-soak leaves them out).
 #   TTY_SHARD=i/n runs only tty subset i of n (duration-balanced by
@@ -45,17 +45,26 @@ case "${TTY_SHARD:-}" in
   *) sh tests/tools/build_binary.sh 3code src/threecode.nim $nimflags || exit $? ;;
 esac
 
-TIMEOUT_SECS=${1:-1500}
+TIMEOUT_SECS=${1:-480}
 [ $# -gt 0 ] && shift
 . "$(dirname "$0")/test_processes.sh"
 WATCH_SECS=30
-# 720, not 480: the caps keep pace with the slowest legitimate tests.
-# 300 died to the tty stress test (~310s on 3 cores); 480 later died to
-# the shakedown itself (651s local, longer on arm CI), which the cap
-# killed mid-suite as an all-[OK]-then-exit-1 mystery. OSX already ran
-# 720 for this class. The cap exists to catch hangs (no progress), which
-# it still does.
-PER_TEST_SECS=${PER_TEST_SECS:-720}
+# Every CI shard passes 480: the global watchdog bounds a run at eight
+# minutes, and exceeding it is a FAILURE (exit 1 with attribution), not a
+# reason to wait longer. A healthy shard finishes in 2-6 minutes, so the
+# cap only bites on a hang. It used to be 900-1500s, which let a run whose
+# tty tests each waited out their own expects (then got retried serially)
+# burn 20 minutes on Windows before reporting a single failure.
+# A full local sweep needs its own number on the command line (`nimble
+# test` passes 2400); the bare default is the CI shape.
+#
+# 420 for the per-test cap: it must sit BELOW the global one so a single
+# hung test is killed and named individually before the global watchdog
+# takes down the whole shard. 300 once died to the tty stress test (~310s
+# on 3 cores) and 480 to an older, slower shakedown; the slowest tests now
+# in tty_times.txt are ~121s (test_tty_functional) and ~79s
+# (test_ask_matrix), so 420 keeps 3x headroom over a legitimate test.
+PER_TEST_SECS=${PER_TEST_SECS:-420}
 
 LOG=$(mktemp "${TMPDIR:-/tmp}/3code_testament.XXXXXXXX") || exit 1
 SNAP=$(mktemp "${TMPDIR:-/tmp}/3code_watch.XXXXXXXX") || exit 1
@@ -124,7 +133,7 @@ run_testament() {
       command -v python3 >/dev/null 2>&1 || py=python
       # shellcheck disable=SC2086
       "$py" tests/tools/parallel_tty.py $tty_shard \
-        --timeout "${PER_TEST_SECS:-720}"
+        --timeout "${PER_TEST_SECS:-420}"
       return $?
     fi
     # Default selection: config, core, api, stream, and shell folded into
@@ -174,12 +183,12 @@ run_testament() {
     if [ -n "$all_units" ]; then
       # Word-splitting is intentional: unit names and test paths contain no spaces.
       python3 tests/tools/run_core_units.py \
-        --timeout "${PER_TEST_SECS:-720}" $all_units || rc_all=1
+        --timeout "${PER_TEST_SECS:-420}" $all_units || rc_all=1
     fi
     if [ "$tty_skip" = 0 ] && [ -n "$(ls tests/tty/t*.nim 2>/dev/null)" ]; then
       # The four stress tests (tests/tools/tty_soak.txt) ride along like
       # every other tty test.
-      python3 tests/tools/parallel_tty.py --timeout "${PER_TEST_SECS:-720}" || rc_all=1
+      python3 tests/tools/parallel_tty.py --timeout "${PER_TEST_SECS:-420}" || rc_all=1
     fi
     return $rc_all
   else

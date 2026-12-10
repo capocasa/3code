@@ -726,9 +726,18 @@ suite "sandbox ask prompt":
       tty.expectIdleCaret(240_000)
       tty.drain(200)
 
-      let nr = noteRow(tty,
-        "▤ Note: Command was re-executed after user approval")
-      check nr.row == "▤ Note: Command was re-executed after user approval"
+      const want = "▤ Note: Command was re-executed after user approval"
+      let nr = noteRow(tty, want)
+      if nr.row != want:
+        echo "  DIAG frames=", tty.frames.len, " rows=", tty.grid.rows.len
+        var seen: seq[string]
+        for frame in tty.frames:
+          for r in frame.rows:
+            if "re-executed" in r or "+allow" in r:
+              if r notin seen:
+                seen.add r
+                echo "  DIAG row: ", r.repr
+      check nr.row == want
       check nr.glyphW == 1
       echo "  note row: ", nr.row.repr, "  (icon cells: ", nr.glyphW, ")"
       # The old gate strings never rendered: no marker row, no resolution

@@ -322,13 +322,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Both shards get the same 8-minute watchdog (cap, seconds): a shard
+        # that cannot finish inside it is a FAILURE, reported by the watchdog
+        # with attribution. A healthy shard takes 2-4 minutes here; before
+        # the cap, runs whose tty tests failed slowly (each one waits out its
+        # own expects, then is retried serially) burned 20 minutes before the
+        # job reported anything.
         include:
           - suite: tty-1
             tty_shard: 1/2
-            cap: 1500
+            cap: 480
           - suite: tty-2
             tty_shard: 2/2
-            cap: 1500
+            cap: 480
     name: ${{ matrix.suite }}
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -502,10 +508,13 @@ jobs:
           done
 
       - name: Run tests
+        # The step timeout only has to lose to the 480s global watchdog (which
+        # exits 1 with attribution), so a shard that hangs past 8 minutes
+        # fails on the watchdog's report, never on GitHub's step kill.
         run: |
           which gcc && gcc --version | head -1
           OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        timeout-minutes: 30
+        timeout-minutes: 15
 
       - name: ccache stats
         if: always()
