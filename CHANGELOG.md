@@ -2,6 +2,20 @@ Changelog
 
 Unreleased
 
+- **ESC and Ctrl-C stop a running shell command that ignores SIGTERM.**
+  A cancel reached the running command's process tree as a single
+  SIGTERM, and nothing followed it up. A script that traps TERM, a
+  shell deferring the signal while it waits on a foreground job, or a
+  wrapper with its own handler kept running, so the turn stayed parked
+  in the tool until the command finished on its own - and the
+  "interrupted by user" notice only appeared after that. The run's
+  watcher thread now escalates to SIGKILL on the process tree 1.5s
+  after a cancel (the raw-stdin watcher path already did this; the
+  editor's ESC/Ctrl-C path, which the interactive prompt uses, did
+  not), so the command dies and the turn returns to the prompt.
+  (`src/threecode/streamexec.nim`, `tests/stream/test_streamexec.nim`,
+  `tests/tty/test_interrupt_shell_command.nim`)
+
 - **A `:sandbox` policy verb typed mid-turn no longer strands the turn.**
   A policy edit (`:sandbox allow|readonly|deny|ask <path>`, `:sandbox
   clear`, and the `:a`/`:f`/`:d` spellings) defers to the tool boundary
