@@ -703,6 +703,21 @@ suite "api: stripInternalFields":
     check "interrupted" notin stripped[0]
     check stripped[0]["content"].getStr == "partial"
 
+  test "strips the harness and sandbox note fields from a tool result":
+    # The notes reach the model inside the tool result's content; the
+    # bookkeeping fields are replay bookkeeping, and strict validators
+    # reject unknown keys.
+    let messages = %*[
+      {"role": "tool", "tool_call_id": "c1", "content": "out",
+       "harnessNote": "loop", "sandboxNote": "retried",
+       "flailNote": "old"}
+    ]
+    let stripped = stripInternalFields(messages)
+    check "harnessNote" notin stripped[0]
+    check "sandboxNote" notin stripped[0]
+    check "flailNote" notin stripped[0]
+    check stripped[0]["content"].getStr == "out"
+
   test "fills empty assistant content with EmptyReplyMsg":
     let messages = %*[
       {"role": "user", "content": "hi"},
