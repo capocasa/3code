@@ -447,10 +447,10 @@ when not defined(windows):
         check "\r\n  then ship it" in rendered
         check "\r\nthen ship it" notin rendered
 
-    test "flail-noted call replays as its tool item plus the » note":
-      # A flail-escalated call executes: replay renders the real tool item
-      # (banner + output) AND the `»` note item from `flailNote`, never the
-      # note buried inside the output rows.
+    test "harness-noted call replays as its tool item plus the » note":
+      # A harness-noted call executes: replay renders the real tool item
+      # (banner + output) AND the `»` note item from `harnessNote`, never
+      # the note buried inside the output rows.
       let note = "Loop detected: you are repeating tool calls."
       let toolLog = @[
         ToolRecord(banner: "printf hi", output: "hi\n", code: 0,
@@ -470,7 +470,7 @@ when not defined(windows):
               "arguments": "{\"command\": \"printf hi\"}"}}]},
         {"role": "tool", "tool_call_id": "c1", "content": "hi\n"},
         {"role": "tool", "tool_call_id": "c2",
-         "content": note & "\n\nhi\n", "flailNote": note},
+         "content": note & "\n\nhi\n", "harnessNote": note},
         {"role": "assistant", "content": "Recovered.",
          "usage": {"promptTokens": 60, "completionTokens": 5,
                    "totalTokens": 65, "cachedTokens": 0}}]
@@ -478,11 +478,34 @@ when not defined(windows):
       check BoldOn & "» " & Reset & note in rendered
       check rendered.count("$ printf hi") == 2  # both calls executed
       check rendered.count(note) == 1           # note once, as the » item
+    test "timeout note replays as its own » item":
+      # A run killed at its cap carries a harness note like a loop
+      # warning does: replay paints it as the `»` item above the tool
+      # banner, never a line inside the command's output.
+      let note = "Timed out after 600s"
+      let toolLog = @[ToolRecord(banner: "sleep 600", output: "", code: 124,
+        kind: akBash)]
+      let msgs = %*[
+        {"role": "assistant", "content": "",
+         "usage": {"promptTokens": 50, "completionTokens": 0,
+                   "totalTokens": 50, "cachedTokens": 0},
+         "tool_calls": [
+           {"id": "c1", "type": "function",
+            "function": {"name": "bash",
+              "arguments": "{\"command\": \"sleep 600\"}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": note & "\n\n",
+         "harnessNote": note},
+        {"role": "assistant", "content": "Done.",
+         "usage": {"promptTokens": 60, "completionTokens": 5,
+                   "totalTokens": 65, "cachedTokens": 0}}]
+      let rendered = captureReplay(msgs, toolLog, window = 1000)
+      check BoldOn & "» " & Reset & note in rendered
+      check rendered.count(note) == 1
     test "flail abort batch collapses duplicate notes into one » item":
-      # fvAbort executes the flagged call (tool item + flailNote) and pairs
-      # the abort note onto every remaining call of the batch; live commits
-      # one `»` item, so replay must collapse the consecutive duplicates
-      # the same way.
+      # fvAbort executes the flagged call (tool item + harnessNote) and
+      # pairs the abort note onto every remaining call of the batch; live
+      # commits one `»` item, so replay must collapse the consecutive
+      # duplicates the same way.
       let note = "Turn aborted: the model is stuck in a loop."
       let toolLog = @[ToolRecord(banner: "make", output: "made\n",
         code: 0, kind: akBash)]
@@ -501,7 +524,7 @@ when not defined(windows):
             "function": {"name": "bash",
               "arguments": "{\"command\": \"make\"}"}}]},
         {"role": "tool", "tool_call_id": "c1",
-         "content": note & "\n\nmade\n", "flailNote": note},
+         "content": note & "\n\nmade\n", "harnessNote": note},
         {"role": "tool", "tool_call_id": "c2", "content": note,
          "agentSent": true},
         {"role": "tool", "tool_call_id": "c3", "content": note,

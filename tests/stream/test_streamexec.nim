@@ -467,8 +467,8 @@ suite "streamexec: no external timeout dependency":
     let elapsed = epochTime() - started
     check code == 124
     check elapsed < 6.0
-    check "killed at the 2s cap you requested" in o
-    check "pass timeout=600" in o
+    # Nobody took the note, so this path keeps it inline in the output.
+    check "[Timed out after 2s]" in o
 
   test "native timeout via streaming path (exit 124)":
     let act = Action(kind: akBash, body: "sleep 30", timeoutSecs: 2)
@@ -477,12 +477,21 @@ suite "streamexec: no external timeout dependency":
     let elapsed = epochTime() - started
     check code == 124
     check elapsed < 6.0
-    check "killed at the 2s cap you requested" in o
+    check "[Timed out after 2s]" in o
+
+  test "a timed-out run hands its note to the sink, not the output":
+    let act = Action(kind: akBash, body: "sleep 30", timeoutSecs: 2)
+    var note = "stale"
+    let (o, code, _) = runActionStreaming(act, nil, nil,
+                                          timeoutNote = addr note)
+    check code == 124
+    check note == "Timed out after 2s"
+    check "Timed out" notin o
 
 suite "streamexec: force_timeout":
   # The config-level resolution rules are covered in
   # tests/config/test_config_extra.nim; these prove the cap actually
-  # reaches the process and the model-facing note changes tone.
+  # reaches the process and the note reports the cap that ended it.
   teardown:
     forceTimeoutSetting = 0
     maxTimeoutSetting = 0
@@ -495,7 +504,7 @@ suite "streamexec: force_timeout":
     let elapsed = epochTime() - started
     check code == 124
     check elapsed < 6.0
-    check "force_timeout" in o
+    check "[Timed out after 2s]" in o
 
   test "force_timeout applies when the model omits timeout":
     forceTimeoutSetting = 2
@@ -508,7 +517,7 @@ suite "streamexec: max_timeout raises the default":
   # The one-setting promise: a configured max_timeout governs runs the
   # model sent with no `timeout` at all. Resolution rules live in
   # tests/config/test_config_extra.nim; these prove the raised default
-  # reaches the executor and the kill note says where the cap came from.
+  # reaches the executor and the note names the cap that ended the run.
   setup:
     maxTimeoutSetting = 0
     forceTimeoutSetting = 0
@@ -525,8 +534,7 @@ suite "streamexec: max_timeout raises the default":
     let elapsed = epochTime() - started
     check code == 124
     check elapsed < 6.0
-    check "killed at the 2s default cap" in o
-    check "also the ceiling here" in o
+    check "[Timed out after 2s]" in o
 
   test "the same run completes under a raised cap":
     maxTimeoutSetting = 8
@@ -537,7 +545,7 @@ suite "streamexec: max_timeout raises the default":
     check code == 0
     check elapsed < 7.0
 
-  test "a request below the raised ceiling gets the raise hint":
+  test "a request below the raised ceiling is killed at the requested cap":
     maxTimeoutSetting = 60
     let act = Action(kind: akBash, body: "sleep 30", timeoutSecs: 2)
     let started = epochTime()
@@ -545,14 +553,14 @@ suite "streamexec: max_timeout raises the default":
     let elapsed = epochTime() - started
     check code == 124
     check elapsed < 6.0
-    check "pass timeout=60" in o
+    check "[Timed out after 2s]" in o
 
-  test "a request at the raised ceiling is told nothing higher exists":
+  test "a request above the ceiling is clamped, and the note says to what":
     maxTimeoutSetting = 2
-    let act = Action(kind: akBash, body: "sleep 30", timeoutSecs: 2)
+    let act = Action(kind: akBash, body: "sleep 30", timeoutSecs: 30)
     let (o, code, _) = runActionStreaming(act, nil, nil)
     check code == 124
-    check "cap you requested, which is also the ceiling" in o
+    check "[Timed out after 2s]" in o
 
 when defined(windows):
   suite "streamexec: Windows bash resolution":

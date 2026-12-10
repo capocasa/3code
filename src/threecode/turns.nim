@@ -826,12 +826,15 @@ var notifiedOptionalPaths: seq[string]
   ## per path per session, never a prompt.
 
 proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
-                          idx: int; streamedOutputShown: ptr bool):
+                          idx: int; streamedOutputShown: ptr bool;
+                          timeoutNote: ptr string = nil):
     tuple[output: string, code: int, diff: string] =
   ## Also the engine behind `:! CMD`: the live bash viewport (banner,
   ## streamed lines, bar-tick clock) is the same one a model-run bash
   ## call paints, and the caller's transcript commit folds it into one
-  ## scrollback item afterwards.
+  ## scrollback item afterwards. `timeoutNote` receives the harness note
+  ## of a run killed at its cap; a caller passing nil (the `:!` path) gets
+  ## it inline in the output instead.
   var view = initStreamingView(StreamMaxLines, idx,
     if act.kind == akBash: cmdBannerBody(act.body, idx) else: bannerFor(act))
   let promptOwnsStdin = inputEditor != nil
@@ -907,7 +910,8 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       var fullOut = ""
       result = runActionStreaming(act, cache, onLine,
                                   denyEvents = addr events,
-                                  unclippedOut = addr fullOut)
+                                  unclippedOut = addr fullOut,
+                                  timeoutNote = timeoutNote)
       # Sandbox ask gate: a command denied by the sandbox on an
       # `ask`-covered path (not a hard deny) can be redeemed by the
       # user, one path at a time. The verdict comes from the structured
@@ -984,7 +988,8 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
             events.setLen(0)
             fullOut.setLen(0)
             runActionStreaming(act, cache, onLine, denyEvents = addr events,
-                               unclippedOut = addr fullOut),
+                               unclippedOut = addr fullOut,
+                               timeoutNote = timeoutNote),
           "command", clearCard)
         if not gate.fired: break
         markers.add gate.marker
@@ -1897,15 +1902,16 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
           continue
         # Loop verdicts never skip execution: the result is real data for
         # the model to judge, and the scrollback shows exactly what was
-        # tried. The note rides on top of the tool result content, shows
-        # as a `»` agent-prompt item, and `flailNote` on the tool message
-        # lets the resumed replay render both the tool banner and the
-        # note instead of burying the note in the output.
-        var flailNote = ""
+        # tried. Every harness note on the call (this loop warning, a
+        # killed-at-the-cap run's timeout) rides on top of the tool result
+        # content, shows as its own `»` agent-prompt item, and the note
+        # field on the tool message lets the resumed replay render both
+        # the tool banner and the note instead of burying it in output.
+        var harnessNote = ""
         case flailDet.observeCall(name, argsStr)
         of fvOk: discard
         of fvEscalate:
-          flailNote = flailEscalationMessage(flailDet.escalations)
+          harnessNote = flailEscalationMessage(flailDet.escalations)
           debugOut &"flail: repeat of {name}, escalation " &
             "{flailDet.escalations}/{FlailMaxEscalations}; executing anyway"
         of fvAbort:
@@ -1918,7 +1924,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
           flailAbortNote =
             "Turn aborted: the same tool call was repeated after three " &
             "warnings; you did not change course."
-          flailNote = flailAbortNote
+          harnessNote = flailAbortNote
           flailAbort = true
         let (args, argsMalformed, parseErr) =
           block:
@@ -1983,6 +1989,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         var r: string
         var code: int
         var diff: string
+        var timeoutNote = ""  # harness note from a run killed at its cap
         withBarTick(currentBarLabel):
           try:
             (r, code, diff) =
@@ -1993,7 +2000,8 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
                 (pr.output, pr.code, "")
               elif act.kind == akBash:
                 runBashWithViewport(
-                  act, session.readCache, toolStub, idx, addr streamedOutputShown)
+                  act, session.readCache, toolStub, idx,
+                  addr streamedOutputShown, addr timeoutNote)
               else:
                 if toolStub != nil and toolStub.kind == JObject:
                   stubToolCallResult(toolStub)
@@ -2010,6 +2018,13 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         if pre.kind == tpkWrap:
           r = pre.note & "\n" & r &
               (if pre.post.len > 0: "\n" & pre.post else: "")
+        # A run killed at its cap gets the same treatment as a loop
+        # warning: its own `»` item above the tool result, and the text
+        # prefixed to what the model reads back. Both can land on one
+        # call (a repeated call that also timed out), so the notes stack.
+        if timeoutNote.len > 0:
+          harnessNote = if harnessNote.len == 0: timeoutNote
+                        else: harnessNote & "\n" & timeoutNote
         if act.kind == akPlan and code == 0:
           session.plan = act.plan
         let toolElapsed = epochTime() - toolT0
@@ -2045,12 +2060,14 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
         if isReceiptCap:
           deferredReceipt = ""
           emitFatPromptEvent clearPendingHintEvent()
-        if flailNote.len > 0 and not flailAbort:
-          commitTranscriptBytes(formatItem(agentPromptItem(flailNote)), true)
+        if harnessNote.len > 0 and not flailAbort:
+          commitTranscriptBytes(formatItem(agentPromptItem(harnessNote)), true)
         var toolMsg = %*{"role": "tool", "tool_call_id": id, "content": r}
-        if flailNote.len > 0:
-          toolMsg["content"] = %(flailNote & "\n\n" & r)
-          toolMsg["flailNote"] = %flailNote
+        if harnessNote.len > 0:
+          toolMsg["content"] = %(harnessNote & "\n\n" & r)
+          # The note field the resumed replay reads back to paint the same
+          # `»` item below the tool banner.
+          toolMsg["harnessNote"] = %harnessNote
         messages.add toolMsg
         if flailAbort:
           # Pair any remaining tool_calls in this batch too: the

@@ -1474,10 +1474,11 @@ suite "terminal visual contract":
   test "agent autosends: empty-reply steer and flail prod render as » items":
     # Harness-autosent prompts are their own scrollback category: the exact
     # text sent to the model under a `»` marker, never a user `❯` echo and
-    # never a paraphrased harness error line. Covers both producers (the
-    # empty-reply steer, the flail detector's escalation note) live, the
-    # persisted `+agent`/`+flail` marks, and the resumed replay painting
-    # the same items (the flagged commands execute and replay as banners).
+    # never a paraphrased harness error line. Covers every producer (the
+    # empty-reply steer, the flail detector's escalation note, and the note
+    # a bash run killed at its cap carries) live, the persisted
+    # `+agent`/`+note` marks, and the resumed replay painting the same
+    # items (the flagged commands execute and replay as banners).
     if scenarioOnly() notin ["", "agent_autosend_items"]:
       check true
     else:
@@ -1566,7 +1567,18 @@ max-tokens = "8192"
          "tool_calls": [toolCall("ab_6", "bash",
            %*{"command": "printf 'doomed-loop\\n'"})],
          "usage": {"promptTokens": 50, "completionTokens": 5,
-                   "totalTokens": 55, "cachedTokens": 0}}
+                   "totalTokens": 55, "cachedTokens": 0}},
+        # Turn 4: a command that outlives the cap it asked for. The note
+        # the harness attaches is a `»` item, not a line in the output.
+        {"role": "assistant", "content": "",
+         "tool_calls": [toolCall("to_1", "bash",
+           %*{"command": "sleep 10", "timeout": 1})],
+         "usage": {"promptTokens": 50, "completionTokens": 5,
+                   "totalTokens": 55, "cachedTokens": 0}},
+        {"role": "assistant", "content": "TIMEOUT-RECOVERED-MARKER",
+         "contentChunks": ["TIMEOUT-RECOVERED-MARKER"],
+         "usage": {"promptTokens": 60, "completionTokens": 6,
+                   "totalTokens": 66, "cachedTokens": 0}}
       ])
 
       block live:
@@ -1614,7 +1626,16 @@ max-tokens = "8192"
         tty.expectAlive()
         tty.drain(300)
 
-      # The .3log carries the `+agent`/`+flail` marks for both producers;
+        # --- a run killed at its cap: the note is its own » item ---
+        tty.send "slow please\n"
+        tty.expectInHistory "$ sleep 10"
+        tty.expectInHistory "» Timed out after 1s"
+        tty.expectInHistory "TIMEOUT-RECOVERED-MARKER"
+        tty.expect "❯"
+        tty.expectAlive()
+        tty.drain(300)
+
+      # The .3log carries the `+agent`/`+note` marks for every producer;
       # the escalated and aborting calls executed, so their results are
       # real (exit=0) with the note recorded alongside.
       let log = sessionLogText(root)
@@ -1622,11 +1643,15 @@ max-tokens = "8192"
       check "Your last reply came back empty." in log
       check "tool_result flail_a exit=0" in log
       check "tool_result flail_b exit=0" in log
-      check "tool_result flail_b exit=0 +flail" notin log
+      check "tool_result flail_b exit=0 +note" notin log
       check "Loop detected" in log
-      check "flail ab_5" in log
-      check "tool_result ab_5 exit=0 +flail" in log
+      check "note ab_5" in log
+      check "tool_result ab_5 exit=0 +note" in log
       check "Turn aborted" in log
+      # The killed run: exit 124, note recorded alongside the real result.
+      check "note to_1" in log
+      check "tool_result to_1 exit=124 +note" in log
+      check "Timed out after 1s" in log
 
       # --- resume: the replay paints the same » items, not echoes/banners ---
       block resumed:
@@ -1648,6 +1673,8 @@ max-tokens = "8192"
         tty.expectInHistory "❯ steer me"
         tty.expectInHistory "❯ flail please"
         tty.expectInHistory "❯ doom loop"
+        tty.expectInHistory "» Timed out after 1s"
+        tty.expectInHistory "❯ slow please"
 
       # --- non-glm family: the ladder fires there too ---
       # The detector is family-agnostic: the Nov 2026 mistral session
@@ -1701,8 +1728,8 @@ max-tokens = "8192"
         tty.expectAlive()
         tty.drain(300)
         let log = sessionLogText(root)
-        check "flail nf_5" in log
-        check "tool_result nf_5 exit=0 +flail" in log
+        check "note nf_5" in log
+        check "tool_result nf_5 exit=0 +note" in log
         check "Loop detected" in log
         check "Turn aborted" in log
 

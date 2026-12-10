@@ -969,11 +969,12 @@ shows exactly what was tried.
 ## Bash timeouts
 
 Every bash tool call runs under a cap: 120 seconds unless the model passes
-`timeout`, clamped to a 600 second ceiling. A model that knows a compile
-runs long can ask for more; a model that does not gets killed at the cap,
-reads `killed at the 120s default cap. Not a system limit: pass
-timeout=600 ... and rerun`, and retries with a bigger timeout. Weak models
-used to miss the hint and just flail.
+`timeout`, clamped to a 600 second ceiling. A run that outlives its cap is
+killed and the result carries a harness note stating the fact and nothing
+else: a `»` row reading `Timed out after 600s`, above that run's partial
+output, the same shape every other harness note has. What to do next (raise
+the timeout? background the work? change the command?) depends on the
+command, so the note leaves it to the model.
 
 One setting in the config file makes that whole dance unnecessary on a box
 where long builds are legitimate:
@@ -985,9 +986,9 @@ max_timeout = 1800
 
 That raises the ceiling *and* the default: every bash run is eligible for
 the full 1800 seconds whether or not the model asks for more time, and the
-model is told the real numbers (the tool description and the kill message
-both quote the configured values). A big Rust compile on a small VPS
-survives with no model cooperation at all.
+model is told the real numbers: the tool description quotes the configured
+values, the timeout note quotes the cap the run actually got. A big Rust
+compile on a small VPS survives with no model cooperation at all.
 
 `force_timeout = N` still exists for the blunt case (every run gets
 exactly N seconds, model requests ignored), but with `max_timeout` raising
