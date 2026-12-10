@@ -2,6 +2,23 @@ Changelog
 
 Unreleased
 
+- **Shift+Enter opens a newline on Windows, and a pasted block lands as one draft.**
+  The console hands Enter over as a bare CR whatever modifier is held,
+  so Shift+Enter (and Alt+Enter) submitted the prompt like a plain
+  Enter; the record now reports the chord in the kitty spelling
+  (`CSI 13;2u`) the editor's `shift+enter` binding already answers to.
+  A paste arrives as a batch of synthesized key records and conhost
+  strips the bracketed-paste markers whenever VT input is off
+  (microsoft/terminal#18094), so the line breaks inside it read as
+  Enter presses and a pasted block was submitted one prompt per line.
+  The record reader now latches on while a batch is still queued and
+  reports the line breaks (and tabs) inside a pasted run in the paste
+  grammar the editor inserts verbatim - CRLF pairs as one break - and
+  brackets paste mode on Windows for hosts that hand stdin over as a
+  byte stream. (`src/threecode/minline.nim`,
+  `src/threecode/fatprompt/runtime.nim`,
+  `tests/core/test_windows_keys.nim`)
+
 - **An answered ask card hands the bash item back its own icon.** The
   tool viewport's `▤` belongs to the question: once the card is answered
   the banner returns to the command's `$` ticker before the retry
