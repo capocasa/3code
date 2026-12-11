@@ -94,7 +94,9 @@ suite "prompt log on send":
     # The reply had not started streaming yet: the entry is on disk from the
     # send, not from the turn's completion.
     check "SLOW_REPLY" notin tty.cleanRaw()
-    tty.expectInHistory "SLOW_REPLY"
+    # The reply starts streaming seconds in (preStreamDelayMs), so the
+    # default five-second window is too tight for a loaded CI box.
+    tty.expectInHistory "SLOW_REPLY", 30_000
     tty.send ":q\n"
     tty.expectExit(0, timeoutMs = 8000)
     check histHas(root, "remember this prompt.")

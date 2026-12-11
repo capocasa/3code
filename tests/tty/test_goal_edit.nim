@@ -112,22 +112,33 @@ proc typeText(s: TtySession; text: string) =
     s.drain(10)
 
 proc writeHoldingEditor(root: string) =
-  ## A $VISUAL stand-in that holds the screen for two seconds and neither
-  ## reads stdin nor writes a byte: every byte on the pty in that window is
-  ## 3code's own, painted over the editor. It leaves the buffer untouched,
-  ## so the edit lands as `goal unchanged`.
+  ## A $VISUAL stand-in that holds the screen until the turn behind it has
+  ## finished and its check has retired the goal, and neither reads stdin
+  ## nor writes a byte: every byte on the pty in that window is 3code's
+  ## own, painted over the editor. It leaves the buffer untouched, so the
+  ## edit lands as `goal unchanged`.
+  ##
+  ## The hold is the transcript's `goal_check verdict=satisfied` record,
+  ## not wall-clock: a fixed two seconds races a slow machine, and the
+  ## retirement row this test wants replayed is painted only when the
+  ## check lands. An unchanged edit after that retirement is a no-op.
   writeFile(root / "editor-hold.sh", """#!/bin/sh
 R='""" & root & """'
 stty -a | tr ' ' '\n' | grep -x 'icanon\|-icanon\|echo\|-echo' > "$R/tty-flags.txt"
 touch "$R/editor-open"
-sleep 2
+n=0
+while [ "$n" -lt 600 ]; do
+  grep -rqs 'goal_check verdict=satisfied' "$R/data/3code/sessions" && break
+  sleep 0.05
+  n=$((n + 1))
+done
 touch "$R/editor-done"
 """)
   discard chmod(root / "editor-hold.sh", 0o755)
 
 proc slowStream(content: string; chunks: openArray[string]): JsonNode =
   ## A reply whose chunks arrive 300ms apart: the turn streams and finishes
-  ## well inside the editor's two seconds.
+  ## inside the holding editor's window.
   %*{"role": "assistant", "preStreamDelayMs": 50,
      "contentChunkDelayMs": 300,
      "content": content, "contentChunks": chunks, "usage": usage()}
