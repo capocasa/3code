@@ -35,7 +35,7 @@ import threecode/runtime
 import threecode/[types, util, prompts, shell, session, compact,
                   config, actions, api, display, ui, update, fatprompt,
                   toolstream, turns, transcript, sandbox, box, wall,
-                  auth_xai, auth_openai, auth_google, auth_anthropic,
+                  auth_xai, auth_openai, auth_anthropic,
                   streamexec, cli, search, tabtitle, plugins, goal,
                   dirsettings]
 import threecode/acp
@@ -936,8 +936,6 @@ proc main() =
     result = auth_xai.subscriptionTokenFor(provider)
     if result == "":
       result = auth_openai.subscriptionTokenFor(provider)
-    if result == "":
-      result = auth_google.subscriptionTokenFor(provider)
     if result == "":
       result = auth_anthropic.subscriptionTokenFor(provider)
   extraHeadersImpl = chatgptExtraHeaders

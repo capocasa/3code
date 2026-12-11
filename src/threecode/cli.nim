@@ -14,7 +14,7 @@
 ## name, url, api key, subscription login) but takes the key and models
 ## from flags instead of prompts. Like the wizard's registry-trusted
 ## path, no verification ping runs: a bad key surfaces on the first
-## turn. Subscription logins (chatgpt, claudecode, geminicli,
+## turn. Subscription logins (chatgpt, claudecode,
 ## supergrok) open the browser OAuth flow, which is the one
 ## interactive step; everything else is pipeable.
 

@@ -15,12 +15,12 @@
 ## globals.
 
 import std/[strformat, strutils, tables]
-import types, config, prompts, auth_anthropic, auth_google
+import types, config, prompts, auth_anthropic
 
 type
   OauthLoginProc* = proc(name: string): string
     ## Brings up the subscription browser login for a twin name
-    ## (supergrok, chatgpt, geminicli, claudecode) and returns "oauth".
+    ## (supergrok, chatgpt, claudecode) and returns "oauth".
     ## The terminal implementation lives in ui.nim (`oauthLoginFor`) —
     ## providerops stays TTY-free and takes it as a callback so both
     ## the CLI and non-terminal hosts share this entry resolution.
@@ -41,7 +41,7 @@ proc resolveProviderEntry*(entry, keyFlag: string;
   ## ValueError with a user-facing message on anything it cannot
   ## resolve.
   let entryLower = entry.toLowerAscii
-  if entryLower in ["supergrok", "chatgpt", "geminicli", "claudecode"]:
+  if entryLower in ["supergrok", "chatgpt", "claudecode"]:
     if providerNameTaken(entryLower):
       raise newException(ValueError, "already configured: " & entryLower)
     if oauthLogin == nil:
@@ -52,8 +52,7 @@ proc resolveProviderEntry*(entry, keyFlag: string;
       except Exception as e:
         raise newException(ValueError, e.msg)
     let url =
-      if entryLower == "geminicli": auth_google.CloudCodeApiUrl
-      elif entryLower == "claudecode": auth_anthropic.ClaudeApiUrl
+      if entryLower == "claudecode": auth_anthropic.ClaudeApiUrl
       else: catalogUrl(canonicalKnownGoodProvider(entryLower))
     return ProviderRec(name: entryLower, url: url, auth: auth)
   if entry.startsWith("http://") or entry.startsWith("https://"):

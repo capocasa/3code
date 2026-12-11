@@ -1553,7 +1553,7 @@ suite "gemini native wire over the real transport":
       "post /v1beta/models/gemini-4-neon:streamgeneratecontent?alt=sse http/1.1"
     check server.capturedHeaders.anyIt(it == "x-goog-api-key: aiza-test")
     check not server.capturedHeaders.anyIt(it.startsWith("authorization:"))
-    # Body: the native request, no Code Assist envelope.
+    # Body: the native generateContent request.
     let req = parseJson(server.capturedBody)
     check not req.hasKey("model")
     check not req.hasKey("request")

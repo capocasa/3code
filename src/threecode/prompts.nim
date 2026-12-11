@@ -398,8 +398,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
 
     # gemini (Google first-party; bare model ids on the native
     # generativelanguage.googleapis.com/v1beta generateContent wire, with
-    # the x-goog-api-key header; `geminicli` is the OAuth twin, riding the
-    # Code Assist envelope, canonicalized to `google`). 3.8 Flash: 1M context,
+    # the x-goog-api-key header). 3.8 Flash: 1M context,
     # 64k max output, thinking levels low/medium(default)/high (minimal
     # errors, no off), temperature/top_p deprecated (omitted on the wire).
     # Older 3.x flash tiers keep the same thinking-level surface; 3.1 Pro
@@ -4441,7 +4440,6 @@ proc canonicalKnownGoodProvider*(provider: string): string =
   if p == "supergrok": "xai"
   elif p == "chatgpt": "openai"
   elif p == "claudecode": "anthropic"
-  elif p == "geminicli": "google"
   elif p == "alephalpha": "kolibri"  # self-host alias, same vLLM surface
   else: p
 

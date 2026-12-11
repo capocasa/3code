@@ -47,7 +47,6 @@ Served by `src/threecode/runtime.nim` (a lock-guarded store that
 | `THREECODE_TERMDBG` | `[settings] termdbg = <path>` |
 | `THREECODE_FORCE_SYNC_OUTPUT` | `[settings] force_sync_output = on` |
 | `THREECODE_ASK_TIMEOUT_MS` | `[settings] ask_timeout_ms = <ms>` |
-| `GOOGLE_CLOUD_PROJECT` | `[settings] google_project = <id>` |
 | `THREECODE_PLUGIN_SYNC_MS` | `[plugins] sync_ms = <ms>` |
 | `THREECODE_PLUGIN_TOOL_MS` | `[plugins] tool_ms = <ms>` |
 | `THREECODE_STUB_RESPONSES` | `[test] stub_responses = <path>` |

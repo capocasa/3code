@@ -20,7 +20,6 @@ import images
 # meta-call itself (see stubNextSummarizerReply). api imports nothing
 # from compact, so this stays acyclic.
 import api
-import auth_google
 import codeassist
 
 proc contextWindowFor*(model: string): int =
@@ -241,8 +240,6 @@ type
     responses*: bool       ## parse shape: output[] (Responses) vs choices[]
     nativeGemini*: bool   ## Gemini-native wire: x-goog-api-key, native body
                           ## and a GenerateContentResponse to translate
-    codeAssist*: bool     ## Code Assist wire: OAuth bearer, wrapped
-                          ## envelope, same translated response shape
   MetaReply* = tuple[answer: string, usage: Usage]
   MetaAttempt* = object
     ## One wire attempt of a meta-request, failures itemized so a caller
@@ -289,9 +286,7 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
   ## as fresh input; with them, an aside costs the trailing question
   ## alone. `systemPrompt` is unused in this mode.
   if p.name == "" or p.url == "" or p.model == "": return
-  # geminicli authenticates with the OAuth token resolved below, so its
-  # config key is legitimately empty.
-  if p.key == "" and not geminicliProfile(p): return
+  if p.key == "": return
   var payload = newJArray()
   if keepCachePrefix:
     # The aside's context IS the conversation's wire copy — same
@@ -365,8 +360,6 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
                   proModeWire(p.model)
                 else: ""
   var nativeGemini = false
-  var codeAssistWire = false
-  var codeAssistToken = ""
   if useResponses:
     # Responses API (first-party openai): same role/content messages in
     # `input` (system is accepted), `max_output_tokens` budget, summary
@@ -412,25 +405,12 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
       nativeGemini = true
       result.endpoint = geminiApiBase(p) & "/models/" & p.model &
                         ":generateContent"
-    elif geminicliProfile(p):
-      # Same Code Assist wire as the main turn: the OAuth access token
-      # rides as a Bearer and the request takes the wrapped envelope. A
-      # logged-out profile yields no token, so the meta-call is unusable.
-      codeAssistToken = auth_google.accessToken()
-      if codeAssistToken == "": return
-      codeAssistWire = true
-      result.authKey = codeAssistToken
-      result.endpoint = auth_google.CloudCodeApiUrl &
-                        codeassist.CodeAssistGeneratePath
     else:
       result.endpoint = p.url & "/chat/completions"
-  result.responses = useResponses and not nativeGemini and not codeAssistWire
+  result.responses = useResponses and not nativeGemini
   result.nativeGemini = nativeGemini
-  result.codeAssist = codeAssistWire
   if nativeGemini:
     result.body = geminiBody(body)
-  elif codeAssistWire:
-    result.body = codeAssistBody(p, body, auth_google.projectId(codeAssistToken))
   else:
     result.body = $body
   if result.authKey == "": result.authKey = p.key
@@ -498,11 +478,10 @@ proc metaRequestAttempt*(req: ptr MetaRequest; label: string): MetaAttempt =
            except CatchableError as e:
              stderr.writeLine "3code: " & label & ": " & e.msg
              return MetaAttempt(status: status, errBody: respBody, err: e.msg)
-  if req.nativeGemini or req.codeAssist:
-    # Both Gemini wires answer with a GenerateContentResponse (the Code
-    # Assist one inside its envelope). A provider error body is checked on
-    # the raw shape first; the success shape is translated to the
-    # OpenAI completion this parser reads.
+  if req.nativeGemini:
+    # The Gemini wire answers with a GenerateContentResponse. A provider
+    # error body is checked on the raw shape first; the success shape is
+    # translated to the OpenAI completion this parser reads.
     let errNode = j{"error"}
     if errNode != nil and errNode.kind == JObject:
       stderr.writeLine "3code: " & label & ": " & $errNode

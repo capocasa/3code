@@ -418,10 +418,10 @@ key = ""
 models = "gpt-5.6-luna"
 
 [provider]
-name = "geminicli"
-url = "https://cloudcode-pa.googleapis.com"
+name = "claudecode"
+url = "https://api.anthropic.com"
 key = ""
-models = "gemini-3.8-flash"
+models = "claude-opus-5"
 """)
     let (_, readProvs, _, _, _, _) = parseConfigFile(tmp)
     check readProvs.len == 3
@@ -596,7 +596,7 @@ suite "config: known-good lookup with normalized pretty names":
 
   test "knownGoodWireModel maps subscription twins onto the table":
     for (twin, canonical) in [("supergrok", "xai"), ("chatgpt", "openai"),
-                             ("claudecode", "anthropic"), ("geminicli", "google")]:
+                             ("claudecode", "anthropic")]:
       for combo in KnownGoodCombos:
         if combo.provider.toLowerAscii == canonical:
           check knownGoodWireModel(twin, normalizeModelName(combo.model)) ==
