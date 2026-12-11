@@ -40,3 +40,6 @@ solo: test_build_provenance
 # and turns engine output on at suite scope, process-wide state a folded
 # binary would hand to every suite imported after it.
 solo: test_volatile_fit
+# Kept per-file: it rewires minline's global CommandProcs without restoring
+# them, process-wide state that would leak to every suite imported after it.
+solo: test_ctrlx_digits
