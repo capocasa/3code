@@ -551,7 +551,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # not a level on M4 - `none`/thinking-disabled answers 400 - so the
     # family offers none. Each hosting below was listed by the
     # provider's live /v1/models at curation time; M4 weights are still
-    # rolling out, so the other M3 hosts wait.
+    # rolling out, so the other M3 hosts wait.  First-party confirmation
+    # (Dec 11): minimax's own /v1/models lists MiniMax-M4 and the OpenAI
+    # surface takes reasoning_effort; a key without balance answers 402.
     ("minimax", "MiniMax-M4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("openrouter", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("venice", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
@@ -561,6 +563,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("vercel", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("commandcode", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("aihubmix", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("nanogpt", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("minimax", "MiniMax-M2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("minimax", "MiniMax-M2.7-highspeed", "minimax", "2", "7-high", "on", 0.2, 4096, tbNone, false, 204_800, false, false),
     ("together", "minimaxai/MiniMax-M2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, true, false),
@@ -608,6 +611,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # sibling. Venice serves Hy4 text-only (it 400s image parts), while
     # the other hosts take the native vision. Tencent and CommandCode
     # advertise a 1,024,000 window; Fireworks caps Hy4 flash at 524,288.
+    # TokenHub lists both GA ids as online at 1,024,000 ctx / 64,000 out
+    # while hy4-preview reads `discontinued`; a key whose console service
+    # is not activated answers 402/401006 (preview, same template, works).
     ("openrouter", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("openrouter", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("deepinfra", "tencent/Hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),

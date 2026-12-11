@@ -2,6 +2,28 @@ Changelog
 
 Unreleased
 
+- **Tencent's own hy4/hy3 route takes the depth knob top-level, and
+  MiniMax-M4 lands on nano-gpt.** A live sweep of Tencent TokenHub
+  showed the model list advertises `hy4` / `hy4-flash` as online
+  (1,024,000 context, 64k output) and that the platform only reads
+  `reasoning_effort` at the top level: `no_think` there returns no
+  `reasoning_content`, while the vLLM-style
+  `chat_template_kwargs.reasoning_effort` the tencent branch sent is
+  dropped and the model still thinks. The first-party hy4 and hy3 rows
+  now send the documented top-level field, with `no_think` spelled
+  verbatim. The same sweep checked every curated hosting whose catalog
+  was reachable: OpenRouter, DeepInfra, Novita, nano-gpt, Venice,
+  CheaperInference, Together and Fireworks all still list the ids the
+  rows carry (an unactivated TokenHub account answers 402/401006 for a
+  model it has not enabled; that is the console activation rule, not a
+  missing model). nano-gpt's live `/v1/models` also lists
+  `minimax/minimax-m4`, and its M3 rows were already curated, so the M4
+  row lands with the graded low/medium/high/xhigh/max ladder. Both
+  hosting sets are pinned by a test, so a dropped row fails there
+  instead of at a user's first turn.
+  (`src/threecode/api.nim`, `src/threecode/prompts.nim`,
+  `tests/api/test_api.nim`, `tests/config/test_vision.nim`)
+
 - **A sandbox rule without a trailing separator is one level; with it, the
   whole tree.** The policy file grew the depth rule that sandwall now
   implements: `allow /home/` is the home directory and everything under

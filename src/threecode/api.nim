@@ -3085,8 +3085,12 @@ proc applyHy3Reasoning(p: Profile, body: JsonNode) =
   ## `reasoning.enabled=false` (`no_think` is not a valid effort there),
   ## the vLLM and gateway surfaces take top-level `reasoning_effort`
   ## with `none` for no_think (verified on novita, together,
-  ## cheaperinference, fireworks, deepinfra and venice), and tencent's
-  ## first-party route keeps the chat-template kwarg verbatim.
+  ## cheaperinference, fireworks, deepinfra and venice), and Tencent's
+  ## first-party TokenHub takes the same top-level `reasoning_effort`
+  ## but spells the off level `no_think` (docs, and live on
+  ## `hy4-preview`: `no_think` there returns no `reasoning_content`,
+  ## while the vLLM-style `chat_template_kwargs` the platform ignores
+  ## still thinks).
   if p.reasoning == "": return
   if p.family == "hy" and p.version == "4":
     case providerOf(p)
@@ -3096,7 +3100,7 @@ proc applyHy3Reasoning(p: Profile, body: JsonNode) =
       else:
         body["reasoning"] = %*{"effort": p.reasoning}
     of "tencent":
-      body["chat_template_kwargs"] = %*{"reasoning_effort": p.reasoning}
+      body["reasoning_effort"] = %p.reasoning
     else:
       let effort = if p.reasoning == "no_think": "none" else: p.reasoning
       body["reasoning_effort"] = %effort
@@ -3104,6 +3108,10 @@ proc applyHy3Reasoning(p: Profile, body: JsonNode) =
   case providerOf(p)
   of "openrouter":
     body["reasoning"] = %*{"effort": p.reasoning}
+  of "tencent":
+    # TokenHub reads the depth knob top-level; it drops unknown
+    # chat-template kwargs, so the vLLM shape never landed here.
+    body["reasoning_effort"] = %p.reasoning
   else:
     body["chat_template_kwargs"] = %*{"reasoning_effort": p.reasoning}
 

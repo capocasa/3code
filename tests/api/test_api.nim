@@ -285,6 +285,18 @@ suite "api request shaping":
     applyReasoning(p, body)
     check body{"reasoning"}{"effort"}.getStr == "low"
 
+  test "hy on tencent sends the top-level depth knob":
+    # TokenHub takes `reasoning_effort` at the top level and spells the
+    # off level `no_think`; the template kwarg the vLLM hosts read is
+    # dropped by the platform (live: `no_think` there still thinks).
+    for level in ["high", "no_think", "low"]:
+      var body = %*{"stream": true}
+      let p = Profile(name: "tencent.hy3", family: "hy",
+                      model: "hy3", reasoning: level)
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == level
+      check "chat_template_kwargs" notin body
+
   test "together glm-5.2 sends reasoning_effort for high/max":
     block high:
       var body = %*{"stream": true}
@@ -431,6 +443,40 @@ suite "api request shaping":
     check maxOutputTokensFor(Profile(name: "openrouter.tencent/hy4",
       model: "tencent/hy4", family: "hy")) == 65_536
 
+  test "hy4 GA hostings are known-good wherever they are live":
+    # Tencent's own TokenHub rows are bare slugs; every aggregate keeps
+    # its own id spelling, checked against each live /v1/models when the
+    # GA rows were curated. Flash ships on a strict subset (Venice and
+    # Together serve the base model only).
+    for combo in [("tencent", "hy4"), ("tencent", "hy4-flash"),
+                  ("openrouter", "tencent/hy4"),
+                  ("openrouter", "tencent/hy4-flash"),
+                  ("deepinfra", "tencent/Hy4"),
+                  ("deepinfra", "tencent/Hy4-flash"),
+                  ("novita", "tencent/hy4"),
+                  ("novita", "tencent/hy4-flash"),
+                  ("nanogpt", "tencent/hy4"),
+                  ("nanogpt", "tencent/hy4-flash"),
+                  ("venice", "hy4"),
+                  ("cheaperinference", "hy4"),
+                  ("cheaperinference", "hy4-flash"),
+                  ("together", "tencent/Hy4"),
+                  ("fireworks", "accounts/fireworks/models/hy4-flash"),
+                  ("opencodego", "hy4"),
+                  ("opencodego", "hy4-flash"),
+                  ("huggingface", "tencent/Hy4"),
+                  ("huggingface", "tencent/Hy4-flash"),
+                  ("vercel", "tencent/hy4"),
+                  ("vercel", "tencent/hy4-flash"),
+                  ("commandcode", "tencent/hy4"),
+                  ("commandcode", "tencent/hy4-flash"),
+                  ("aihubmix", "hy4"),
+                  ("aihubmix", "hy4-flash")]:
+      let (prov, model) = combo
+      check isKnownGood(Profile(name: prov & "." & model, model: model))
+      check knownGoodFamily(prov, model) == "hy"
+      check knownGoodReasonings(prov, model) == @["no_think", "high"]
+
   test "hy4 off level is host-specific on the wire":
     block openrouter:
       var body = %*{"stream": true}
@@ -457,13 +503,15 @@ suite "api request shaping":
       check body{"reasoning_effort"}.getStr == "high"
       check "chat_template_kwargs" notin body
     block tencent:
+      # TokenHub reads the knob top-level and spells the off level
+      # `no_think`; the vLLM chat-template kwarg is silently dropped.
       var body = %*{"stream": true}
       let p = Profile(name: "tencent.hy4", family: "hy",
                       version: "4", model: "hy4",
                       reasoning: "no_think")
       applyReasoning(p, body)
-      check body{"chat_template_kwargs"}{"reasoning_effort"}.getStr ==
-        "no_think"
+      check body{"reasoning_effort"}.getStr == "no_think"
+      check "chat_template_kwargs" notin body
 
   test "minimax-m4 grades effort and cannot turn off":
     check knownGoodReasonings("minimax", "MiniMax-M4") ==
@@ -475,6 +523,23 @@ suite "api request shaping":
     check knownGoodContextWindow("tencent", "minimax-m4") == 1_024_000
     check maxOutputTokensFor(Profile(name: "openrouter.minimax/minimax-m4",
       model: "minimax/minimax-m4", family: "minimax")) == 524_288
+
+  test "minimax-m4 is known-good on minimax and every hosting":
+    for combo in [("minimax", "MiniMax-M4"),
+                  ("openrouter", "minimax/minimax-m4"),
+                  ("venice", "minimax-m4"),
+                  ("cheaperinference", "minimax-m4"),
+                  ("tencent", "minimax-m4"),
+                  ("nanogpt", "minimax/minimax-m4"),
+                  ("opencodego", "minimax-m4"),
+                  ("vercel", "minimax/minimax-m4"),
+                  ("commandcode", "minimax/minimax-m4"),
+                  ("aihubmix", "minimax-m4")]:
+      let (prov, model) = combo
+      check isKnownGood(Profile(name: prov & "." & model, model: model))
+      check knownGoodFamily(prov, model) == "minimax"
+      check knownGoodReasonings(prov, model) ==
+        @["low", "medium", "high", "xhigh", "max"]
 
   test "minimax-m4 sends graded effort, never the M3 toggle":
     block openrouter:
@@ -1330,6 +1395,15 @@ suite "api request shaping":
     check j{"generationConfig"}{"thinkingConfig"}{"thinkingLevel"}.getStr == "low"
 
   test "geminicli still rides the Code Assist envelope":
+    # The envelope's project id resolves from the token store, and a
+    # developer with a real Gemini CLI login would make this ping refresh
+    # that credential over the network. Point the data root at an empty
+    # directory so the test stays offline and never touches real auth.
+    let savedData = getEnv("XDG_DATA_HOME")
+    putEnv("XDG_DATA_HOME", getTempDir() / "3code-test-noauth")
+    defer:
+      if savedData == "": delEnv("XDG_DATA_HOME")
+      else: putEnv("XDG_DATA_HOME", savedData)
     let p = Profile(name: "geminicli.gemini-4-neon", family: "gemini",
                     model: "gemini-4-neon")
     check geminiWire(p)

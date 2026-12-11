@@ -44,12 +44,12 @@ suite "vision: known-good curation":
   test "every combo row carries the vision field":
     # Arity is compile-checked; what matters is the seeded rows: every
     # known-good row of a multimodal model, minus the probe exceptions.
-    # 385 as of the sference rows (only GLM-5.3-Flash sees there); 391
+    # 386 as of the nano-gpt M4 row on top of the sference rows; 392
     # with the six probed Muse rows.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 391
+    check visionRows == 392
 
   test "sference curates vision from its own catalog":
     # GLM-5.3-Flash is multimodal upstream and sference reports
