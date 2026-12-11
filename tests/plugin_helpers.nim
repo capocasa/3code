@@ -14,6 +14,7 @@ proc buildPluginFixtures*(dataRoot: string) =
   let libdir = dataRoot / "3code" / "lib"
   createDir(libdir)
   let cwd = getCurrentDir()
+
   proc build(src, outp: string) =
     # -p entries stay RELATIVE on purpose: absolute ones are searched
     # after config-file paths, and in a worktree the parent checkout's
@@ -21,9 +22,15 @@ proc buildPluginFixtures*(dataRoot: string) =
     # against a stale pluginabi and silently test the wrong ABI.
     # Relative entries resolve against this tree (the suites run from
     # the project root) and win.
+    #
+    # The nimcache is per call and under this (per-test-process) data
+    # root: a shared one keys on the project, so two parallel shards
+    # building the same fixture to different -o paths collide with
+    # "jsonscript command outputFile ... must match".
     let cmd = "nim c --noNimblePath --mm:orc --threads:on " &
-      "-d:release -p:src -p:tests " &
-      "--app:lib -o:" & outp & " " & src
+      "-d:release -p:src -p:tests --nimCache:" &
+      quoteShell(dataRoot / "nimcache" / src.extractFilename) &
+      " --app:lib -o:" & quoteShell(outp) & " " & quoteShell(src)
     let rc = execShellCmd(cmd)
     doAssert rc == 0, "fixture build failed: " & cmd
   let stamp = libdir / ".built"

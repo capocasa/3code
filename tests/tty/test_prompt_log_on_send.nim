@@ -18,6 +18,10 @@ proc newFixture(name: string): string =
   if dirExists(result): removeDir(result)
   createDir(result); createDir(result / "data"); createDir(result / "run")
   createDir(result / "xdg" / "3code")
+  # Resolved spelling: the app keys its pending draft by the cwd getcwd()
+  # reports, and on macOS /var is a symlink into /private, so an
+  # unresolved fixture path would name a different sidecar.
+  result = expandFilename(result)
 
 proc writeConfiguredProvider(root: string) =
   writeFile(root / "xdg" / "3code" / "config", """
@@ -90,7 +94,9 @@ suite "prompt log on send":
     # The reply had not started streaming yet: the entry is on disk from the
     # send, not from the turn's completion.
     check "SLOW_REPLY" notin tty.cleanRaw()
-    tty.expectInHistory "SLOW_REPLY"
+    # The reply starts streaming seconds in (preStreamDelayMs), so the
+    # default five-second window is too tight for a loaded CI box.
+    tty.expectInHistory "SLOW_REPLY", 30_000
     tty.send ":q\n"
     tty.expectExit(0, timeoutMs = 8000)
     check histHas(root, "remember this prompt.")
