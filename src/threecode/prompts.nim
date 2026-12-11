@@ -596,24 +596,25 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("novita", "tencent/hy3", "hy", "3", "", "no_think", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("openrouter", "tencent/hy3", "hy", "3", "", "no_think", 0.2, 8192, tbNone, false, 262_144, false, false),
 
-    # Hy4 preview (Tencent Hunyuan v4, Aug 2026): 770B total / 49B active,
-    # Apache 2.0, 1M ctx (960k in / 64k out). Two-level reasoning, high
-    # (default) or no_think; preserved thinking. Tencent recommends temp
-    # 0.9; held at 0.6 for agentic tool-call reliability.
-    ("openrouter", "tencent/hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
-    # DeepInfra's catalog gives the full 1,048,576-token window.
-    ("deepinfra", "tencent/Hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("tencent", "hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
-    # Hy4 GA (Tencent Hunyuan v4): the preview line above is gone from
-    # most catalogs, so curate the released ids on every host whose live
-    # /v1/models listed them. Same 1M window, high/no_think ladder and
-    # preserved thinking as the preview; flash is the quarter-size
-    # sibling. Venice serves Hy4 text-only (it 400s image parts), while
-    # the other hosts take the native vision. Tencent and CommandCode
-    # advertise a 1,024,000 window; Fireworks caps Hy4 flash at 524,288.
-    # TokenHub lists both GA ids as online at 1,024,000 ctx / 64,000 out
-    # while hy4-preview reads `discontinued`; a key whose console service
-    # is not activated answers 402/401006 (preview, same template, works).
+    # Hy4 (Tencent Hunyuan v4): 770B total / 49B active, Apache 2.0, 1M
+    # ctx (960k in / 64k out), two-level reasoning (high default /
+    # no_think) with preserved thinking, and native vision. Tencent
+    # recommends temp 0.9; held at 0.6 for agentic tool-call reliability.
+    # Curated on every host whose live /v1/models listed the released
+    # ids; flash is the quarter-size sibling. Venice serves Hy4 text-only
+    # (it 400s image parts), while the other hosts take the native
+    # vision. Tencent and CommandCode advertise a 1,024,000 window;
+    # Fireworks caps Hy4 flash at 524,288.
+    #
+    # The Aug-2026 preview build is gone: Tencent decommissioned
+    # `hy4-preview` at 2026-12-07 00:00 (Beijing) and answers the retired
+    # id with 402/401006 ("service ID does not exist, or the model does
+    # not match the service"). `normalizeModelName` folds the old
+    # spelling onto `hy4`, so a config still holding it keeps working on
+    # the GA row. A GA row of its own still has to be activated in the
+    # console for the key's site (Activation Management: claim the free
+    # quota or enable pay-as-you-go); TokenHub lists both GA ids as
+    # online at 1,024,000 ctx / 64,000 out.
     ("openrouter", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("openrouter", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("deepinfra", "tencent/Hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
@@ -1241,7 +1242,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("platte", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("platte", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("platte", "z-ai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbCurrentTurn, false, 1_000_000, false, true),
-    ("novita", "tencent/hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("openrouter", "google/gemini-3-flash-preview", "gemini", "3", "0-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "google/gemini-3.1-flash-lite", "gemini", "3", "1-flash-lite", "low", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "google/gemini-3.1-pro-preview", "gemini", "3", "1-pro", "high", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -1365,7 +1365,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "qwen/qwen3.8-flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "qwen/qwen3.8-max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "qwen/qwen3.8-max-0902", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("nanogpt", "tencent/hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("nanogpt", "z-ai/glm-4.7", "glm", "4", "7", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
     ("nanogpt", "z-ai/glm-4.7-flash", "glm", "4", "flash", "on", 0.2, 8192, tbAllTurns, false, 200_000, true, false),
     ("nanogpt", "z-ai/glm-5", "glm", "5", "", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
@@ -1393,7 +1392,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("tencent", "minimax-m3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("tencent", "minimax-m3.1-flash", "minimax", "3.1", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("opencodego", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
-    ("opencodego", "hy4-preview", "hy", "4", "preview", "high", 0.6, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("baseten", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("baseten", "zai-org/GLM-5.2-Fast", "glm", "5", "2-fast", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("baseten", "zai-org/GLM-5.3-Fast", "glm", "5", "3-fast", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
@@ -4355,7 +4353,7 @@ func matchesKnownGoodModel*(comboModel, model: string): bool =
   ## form. The wire id ("zai-org/GLM-5.1") stays the ground truth for
   ## cases the normalizer can't see; the normalized form is what
   ## config files and `Profile.model` carry now.
-  let m = model.toLowerAscii
+  let m = foldRetiredModelId(model).toLowerAscii
   comboModel.toLowerAscii == m or normalizeModelName(comboModel) == m
 
 func matchesWireRepairCandidate*(comboModel, model: string): bool =
@@ -4465,11 +4463,13 @@ proc knownGoodWireModel*(provider, model: string): string =
   ## off the table. Config files persist normalized ids (the author
   ## prefix is dropped), but the API needs the wire id
   ## (`qwen/qwen3.8-27b`, not `qwen-3.8-27b`). Also repairs
-  ## listed-but-unserved variants (`kimi-k3-256k` -> `k3`).
+  ## listed-but-unserved variants (`kimi-k3-256k` -> `k3`) and the
+  ## retired ids the table maps onto their successor
+  ## (`hy4-preview` -> `hy4`).
   let p = canonicalKnownGoodProvider(provider)
   let entries = wireRepairIndex.getOrDefault(p)
   if entries.len == 0: return ""
-  let m = model.toLowerAscii
+  let m = foldRetiredModelId(model).toLowerAscii
   let norm = normalizeModelName(model)
   for entry in entries:
     # Same match as `matchesWireRepairCandidate`, with the combo's

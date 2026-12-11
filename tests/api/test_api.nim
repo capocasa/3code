@@ -426,13 +426,25 @@ suite "api request shaping":
       check body{"enable_thinking"}.getBool == true
       check body{"reasoning_effort"}.getStr == "high"
 
-  test "hy4 narrows the knob to two levels":
+  test "hy4 keeps the two-level ladder":
     # Hy4's chat template accepts exactly high and no_think; Hy3 keeps low.
-    check knownGoodReasonings("openrouter", "tencent/hy4-preview") == @["no_think", "high"]
-    check knownGoodReasonings("tencent", "hy4-preview") == @["no_think", "high"]
-    check knownGoodReasonings("deepinfra", "tencent/Hy4-preview") == @["no_think", "high"]
+    check knownGoodReasonings("openrouter", "tencent/hy4") == @["no_think", "high"]
+    check knownGoodReasonings("tencent", "hy4") == @["no_think", "high"]
+    check knownGoodReasonings("deepinfra", "tencent/Hy4") == @["no_think", "high"]
     check knownGoodReasonings("openrouter", "tencent/hy3") == @["no_think", "low", "high"]
-    check knownGoodContextWindow("deepinfra", "tencent/Hy4-preview") == 1_000_000
+    check knownGoodContextWindow("deepinfra", "tencent/Hy4") == 1_048_576
+
+  test "a retired hy4 preview resolves onto GA":
+    # Tencent decommissioned `hy4-preview` at 2026-12-07 and answers the
+    # old id with 402/401006, so a config still spelling it is repaired
+    # onto the GA wire id before the request leaves.
+    for (prov, old, wire) in [("tencent", "hy4-preview", "hy4"),
+                              ("openrouter", "tencent/hy4-preview", "tencent/hy4"),
+                              ("deepinfra", "tencent/Hy4-preview", "tencent/Hy4"),
+                              ("novita", "tencent/hy4-preview", "tencent/hy4"),
+                              ("nanogpt", "tencent/hy4-preview", "tencent/hy4"),
+                              ("opencodego", "hy4-preview", "hy4")]:
+      check knownGoodWireModel(prov, old) == wire
 
   test "hy4 GA hostings keep the two-level ladder":
     check knownGoodReasonings("openrouter", "tencent/hy4") == @["no_think", "high"]

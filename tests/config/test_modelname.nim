@@ -18,9 +18,16 @@ suite "modelname: normalizeModelName":
   test "glued family and version":
     check normalizeModelName("hy3") == "hy3"
     check normalizeModelName("hy4") == "hy4"
-    check normalizeModelName("tencent/hy4-preview") == "hy4-preview"
     check normalizeModelName("qwen3.8-27b") == "qwen-3.8-27b"
     check normalizeModelName("glm5.3-flash") == "glm-5.3-flash"
+
+  test "a retired id folds onto its successor":
+    # Tencent decommissioned `hy4-preview` at 2026-12-07; the GA build
+    # answers to `hy4`. A config, session or picker still spelling the
+    # old id must resolve to the live row, not ship the dead wire id.
+    check normalizeModelName("tencent/hy4-preview") == "hy4"
+    check normalizeModelName("Hy4-Preview") == "hy4"
+    check normalizeModelName("hy4") == "hy4"
 
   test "qwen4 and minimax m4":
     check normalizeModelName("qwen4-max") == "qwen4-max"
