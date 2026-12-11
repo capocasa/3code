@@ -478,6 +478,23 @@ proc newHttpError*(code: int, errMsg, errBody: string;
   e.code = code
   e
 
+proc providerFixHint(provider, msg: string): string =
+  ## Actionable tail for provider errors whose own wording names a console
+  ## page but not the step: "" when the message needs none. TokenHub is
+  ## the case in hand — it creates a model's default inference service
+  ## only once the free quota is claimed or pay-as-you-go is enabled, and
+  ## a service activated on one site (Guangzhou / Singapore / Silicon
+  ## Valley) answers nothing on another, so a model the console does not
+  ## list as active comes back as 401006-401008 ("service ID does not
+  ## exist, or the model does not match the service").
+  if provider.toLowerAscii != "tencent": return ""
+  let m = msg.toLowerAscii
+  if "service id does not exist" in m or "match the service" in m or
+     "free trial quota" in m:
+    return ". activate the model for the key's site: TokenHub console > " &
+      "Online Inference (claim the free quota or enable pay-as-you-go)"
+  ""
+
 proc providerErrorDetail*(provider, errMsg, errBody: string;
                           code: int): string =
   ## Provider-attributed error detail in the `(code N)` suffix form: the
@@ -502,7 +519,10 @@ proc providerErrorDetail*(provider, errMsg, errBody: string;
     return
   result = provider & " error: " & msg
   if code != 0: result &= " (code " & $code & ")"
-  if code == 401 or code == 403:
+  let hint = providerFixHint(provider, msg)
+  if hint.len > 0:
+    result &= hint
+  elif code == 401 or code == 403:
     result &= ". re-enter the key: :provider edit " & provider
 
 proc newProviderHttpError*(p: Profile; code: int, errMsg,
@@ -3071,10 +3091,10 @@ proc applyHy3Reasoning(p: Profile, body: JsonNode) =
   ## with `none` for no_think (verified on novita, together,
   ## cheaperinference, fireworks, deepinfra and venice), and Tencent's
   ## first-party TokenHub takes the same top-level `reasoning_effort`
-  ## but spells the off level `no_think` (docs, and live on
-  ## `hy4-preview`: `no_think` there returns no `reasoning_content`,
-  ## while the vLLM-style `chat_template_kwargs` the platform ignores
-  ## still thinks).
+  ## but spells the off level `no_think` (docs, and live on the preview
+  ## build: `no_think` there returns no `reasoning_content`, while the
+  ## vLLM-style `chat_template_kwargs` the platform ignores still
+  ## thinks).
   if p.reasoning == "": return
   if p.family == "hy" and p.version == "4":
     case providerOf(p)

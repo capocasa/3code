@@ -93,6 +93,32 @@ func familyVersionLetter(fam: string): string =
   of "minimax": "m"
   else: ""
 
+const RetiredModelIds* = [
+  ("hy4-preview", "hy4"),
+]
+  ## Ids a host has decommissioned, mapped onto the row that replaced
+  ## them. Not an alias: the preview build was its own checkpoint, but
+  ## Tencent retired it at 2026-12-07 00:00 (Beijing) and now answers the
+  ## old id with 402/401006 ("service ID does not exist, or the model
+  ## does not match the service"). A config, session or picker still
+  ## spelling it resolves to the live GA row instead of shipping a dead
+  ## wire id. Applied after `ModelAliases` and before family parsing, so
+  ## every normalized comparison agrees with what the wire will get.
+
+func foldRetiredModelId*(name: string): string =
+  ## The retired-id table applied to a raw model id, keeping its author
+  ## prefix (`tencent/hy4-preview` -> `tencent/hy4`, `hy4-preview` ->
+  ## `hy4`). Matching code folds both sides through this so a config that
+  ## still spells a decommissioned id resolves to the same curated row as
+  ## its successor; ids the table does not know pass through untouched.
+  let slash = name.rfind('/')
+  let tail = if slash < 0: name else: name[slash + 1 .. ^1]
+  let bare = tail.strip.toLowerAscii
+  for (old, new) in RetiredModelIds:
+    if bare == old:
+      return (if slash < 0: "" else: name[0 .. slash]) & new
+  name
+
 func aliasExpansion*(name: string): string =
   ## Slash-stripped, suffix-stripped, alias-expanded form of a model id
   ## (`k3` -> `kimi-k3`, `moonshotai/kimi-k3:free` -> `kimi-k3`). Lets
@@ -108,6 +134,8 @@ func aliasExpansion*(name: string): string =
       return expansion
     if s.startsWith(a & "-"):
       return expansion & s[a.len .. ^1]
+  for (old, new) in RetiredModelIds:
+    if s == old: return new
   s
 
 func format*(m: ModelName): string =
@@ -150,6 +178,8 @@ func normalizeModelName*(name: string): string =
       break
   # (aliasExpansion duplicates this loop for callers that only need the
   # expansion; keep the two in sync.)
+  for (old, new) in RetiredModelIds:
+    if s == old: s = new
   # Bedrock-style dotted ids: region scopes (`us.`, `eu.`, `apac.`,
   # `global.`) are pure display noise and drop outright. Vendor
   # namespaces (`amazon.ergo-1.0`, `qwen.qwen3-32b-v1`) drop when what

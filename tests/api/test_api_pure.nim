@@ -993,6 +993,29 @@ suite "api: provider error attribution":
     check providerLabel(Profile(name: "OpenCode.flash")) == "OpenCode"
     check providerLabel(Profile(name: "dotless")) == "dotless"
 
+  test "TokenHub service errors name the console step":
+    # 401006/401007/401008: the model has no default inference service for
+    # this key's site. The body points at a console page without saying
+    # what to do there, so the fix hint names the step.
+    let body = "{\"error\":{\"message\":\"The service ID does not exist," &
+      " or the model does not match the service. Please confirm the " &
+      "service ID in the Online Inference Service list in the console.\"," &
+      "\"code\":\"401006\"}}"
+    check providerErrorDetail("tencent", "", body, 402) ==
+      "tencent error: The service ID does not exist, or the model does " &
+      "not match the service. Please confirm the service ID in the Online " &
+      "Inference Service list in the console. (code 402). activate the " &
+      "model for the key's site: TokenHub console > Online Inference " &
+      "(claim the free quota or enable pay-as-you-go)"
+
+  test "TokenHub keeps the re-key fix on a real auth failure":
+    let body = "{\"error\":{\"message\":\"The API Key does not exist or " &
+      "signature verification failed.\"}}"
+    check providerErrorDetail("tencent", "", body, 401) ==
+      "tencent error: The API Key does not exist or signature " &
+      "verification failed. (code 401). re-enter the key: " &
+      ":provider edit tencent"
+
 suite "api: bearerFor":
   template withBearerHook(hook: untyped, body: untyped) =
     ## Install `hook` as api.bearerHook for the duration of `body`,
