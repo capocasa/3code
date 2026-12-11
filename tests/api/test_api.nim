@@ -2597,3 +2597,48 @@ suite "runTurns request-size 400 recovery":
     # length (10).
     check "SCENARIO_D_OK" in runOut
     check "(72 messages; tesseracted message-count guard)" in runOut
+
+suite "api: muse request shape":
+  test "curated generation defaults: no temperature, 65536 max_tokens":
+    var body = %*{"stream": true}
+    let p = Profile(name: "meta.muse-spark-1.3", family: "muse",
+                    model: "muse-spark-1.3", reasoning: "high")
+    applyGenerationDefaults(p, body)
+    check "temperature" notin body
+    check body{"max_tokens"}.getInt == 65536
+    check maxTokensField(p) == "max_tokens"
+
+  test "the wizard ping lands on max_tokens before a family is resolved":
+    let p = Profile(name: "meta.muse-spark-1.3", model: "muse-spark-1.3")
+    check maxTokensField(p) == "max_tokens"
+
+  test "reasoning_effort carries ladder values and never an off":
+    for eff in ["minimal", "low", "medium", "high", "xhigh", "max"]:
+      var body = %*{"stream": true}
+      let p = Profile(name: "meta.muse-spark-1.3", family: "muse",
+                      model: "muse-spark-1.3", reasoning: eff)
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == eff
+      check "thinking" notin body
+      check "chat_template_kwargs" notin body
+    # Muse has no off: a stale "off"/"on" level sends nothing at all.
+    for off in ["off", "on", "none", ""]:
+      var body = %*{"stream": true}
+      let p = Profile(name: "meta.muse-spark-1.3", family: "muse",
+                      model: "muse-spark-1.3", reasoning: off)
+      applyReasoning(p, body)
+      check "reasoning_effort" notin body
+
+  test "no provider-specific streaming fields":
+    var body = %*{"stream": true}
+    let p = Profile(name: "meta.muse-spark-1.3", family: "muse",
+                    model: "muse-spark-1.3")
+    applyStreamingOptions(p, body)
+    check "tool_stream" notin body
+    check "include_reasoning" notin body
+    check body.len == 1
+
+  test "escalation ceiling is the documented output cap":
+    let p = Profile(name: "meta.muse-spark-1.3", family: "muse",
+                    model: "muse-spark-1.3")
+    check maxOutputTokensFor(p) == 131_072

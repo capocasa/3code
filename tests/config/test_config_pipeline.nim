@@ -91,6 +91,9 @@ suite "config: inferProvider":
   test "recognizes vck_ as vercel":
     check inferProvider("vck_xxxxxxxxxxxx") == "vercel"
 
+  test "recognizes LLM_ as meta (Model API key shape)":
+    check inferProvider("LLM_1607358788850350_nx9abcLJY") == "meta"
+
   test "recognizes sk-gateway- as aihubmix":
     check inferProvider("sk-gateway-xxxxxxxx") == "aihubmix"
 
@@ -146,6 +149,8 @@ suite "config: catalog urls":
     check catalogUrl("cortecs") == "https://api.cortecs.ai/v1"
     check catalogUrl("relace") == "https://models.relace.ai/v1"
     check catalogUrl("darkbloom") == "https://api.darkbloom.dev/v1"
+    check catalogUrl("meta") == "https://api.meta.ai/v1"
+    check defaultNameFromUrl("https://api.meta.ai/v1") == "meta"
 
   test "first-party google urls name their wire":
     check defaultNameFromUrl(
@@ -341,6 +346,17 @@ suite "config: resolveFamily":
     let prof = Profile(name: "google.gemma-9-it", model: "gemma-9-it")
     check resolveFamily(prov, prof) == "other"
 
+  test "uncurated meta model defaults to muse":
+    let prov = ProviderRec(name: "meta", models: @["muse-spark-9.9"])
+    let prof = Profile(name: "meta.muse-spark-9.9", model: "muse-spark-9.9")
+    check resolveFamily(prov, prof) == "muse"
+
+  test "muse family defaults only on the meta provider":
+    let prov = ProviderRec(name: "openrouter", models: @["muse-spark-1.3"])
+    let prof = Profile(name: "openrouter.muse-spark-1.3",
+                       model: "muse-spark-1.3")
+    check resolveFamily(prov, prof) == "glm"
+
   test "geminicli twin defaults to gemini too":
     let prov = ProviderRec(name: "geminicli", models: @["gemini-9-unreleased"])
     let prof = Profile(name: "geminicli.gemini-9-unreleased", model: "gemini-9-unreleased")
@@ -404,6 +420,16 @@ suite "config: buildProfile":
   test "returns empty profile for unknown provider":
     let prof = buildProfile("", @[], "nonexistent.model")
     check prof.name == ""
+
+  test "curated Muse pair builds without a family override":
+    let prov = ProviderRec(name: "meta", url: "https://api.meta.ai/v1",
+                           key: "LLM_test", models: @["muse-spark-1.3"])
+    let prof = buildProfile("meta", @[prov], "meta.muse-spark-1.3")
+    check prof.model == "muse-spark-1.3"
+    check prof.family == "muse"
+    check prof.reasoning == "high"
+    check prof.vision
+    check knownGoodGeneration(prof).maxTokens == 65536
 
   test "explicit current is honored even when not known-good":
     # [settings] current is the user's word: a curated combo elsewhere in

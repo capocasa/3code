@@ -11,7 +11,7 @@ const GoldenFamilies = [
   "laguna", "glm", "kolibri", "minimax", "longcat", "qwen", "hy",
   "mistral", "deepseek", "gpt", "gpt-oss", "other", "0xalpha",
   "inkling", "grok", "mimo", "kimi", "claude", "ling", "nemotron",
-  "ergo", "gemini"]
+  "ergo", "gemini", "muse"]
 
 func toolsDigest(tools: JsonNode): string =
   for t in tools:
@@ -732,6 +732,57 @@ suite "prompts: inkling family":
       "thinkingmachines/Inkling") == 1_000_000
     check knownGoodContextWindow("fireworks",
       "accounts/fireworks/models/inkling") == 1_040_000
+
+suite "prompts: muse family":
+  test "every listed chat id is curated under the muse family":
+    check knownGoodFamily("meta", "muse-spark-1.3") == "muse"
+    check knownGoodFamily("meta", "muse-wonder-1.0") == "muse"
+    check knownGoodFamily("meta", "muse-ember-1.1") == "muse"
+    check knownGoodFamily("meta", "MUSE-SPARK-1.2") == "muse"
+    # unlisted ids stay experimental
+    check knownGoodFamily("meta", "muse-spark-9.9") == ""
+
+  test "version/variant tags":
+    check knownGoodTags("meta", "muse-spark-1.3") == ("muse", "1", "3")
+    check knownGoodTags("meta", "muse-wonder-1.0") == ("muse", "1", "0")
+
+  test "default reasoning: high on Spark, max on Wonder and Ember":
+    check knownGoodReasoning("meta", "muse-spark-1.3") == "high"
+    check knownGoodReasoning("meta", "muse-wonder-1.0") == "max"
+    check knownGoodReasoning("meta", "muse-ember-1.1") == "max"
+
+  test "offers the no-off effort ladder":
+    let ladder = @["minimal", "low", "medium", "high", "xhigh", "max"]
+    check defaultReasoningsFor("meta", "muse-spark-1.3", "muse") == ladder
+    check "off" notin ladder
+    check "none" notin ladder
+
+  test "limits and vision from the live probe":
+    check knownGoodContextWindow("meta", "muse-spark-1.3") == 1_048_576
+    let p = Profile(name: "meta.muse-spark-1.3", model: "muse-spark-1.3",
+                    family: "muse")
+    check maxOutputTokensFor(p) == 131_072
+    check knownGoodVision("meta", "muse-spark-1.3")
+    check knownGoodVision("meta", "muse-ember-1.0")
+
+  test "bare Muse ids guess the muse family for the wizard ping":
+    check guessFamily("muse-spark-1.3") == "muse"
+    check guessFamily("MUSE-WONDER-1.0") == "muse"
+    check guessFamily("muse-ember-1.1") == "muse"
+
+  test "setup returns the Muse preamble with the shared tools":
+    let p = Profile(name: "meta.muse-spark-1.3", url: "x", key: "k",
+                    model: "muse-spark-1.3", family: "muse")
+    let s = setup(p)
+    check "Muse edition" in s.prompt
+    check "Meta's Muse family" in s.prompt
+    var names: seq[string]
+    for t in s.tools:
+      names.add t{"function"}{"name"}.getStr
+    check "bash" in names
+    check "read" in names
+    check "write" in names
+    check "patch" in names
 
 suite "compact: decideContextAction":
   test "returns caNone when under threshold":
