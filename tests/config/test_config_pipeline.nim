@@ -91,6 +91,9 @@ suite "config: inferProvider":
   test "recognizes vck_ as vercel":
     check inferProvider("vck_xxxxxxxxxxxx") == "vercel"
 
+  test "recognizes LLM_ as meta (Model API key shape)":
+    check inferProvider("LLM_1607358788850350_nx9abcLJY") == "meta"
+
   test "recognizes sk-gateway- as aihubmix":
     check inferProvider("sk-gateway-xxxxxxxx") == "aihubmix"
 
@@ -344,8 +347,8 @@ suite "config: resolveFamily":
     check resolveFamily(prov, prof) == "other"
 
   test "uncurated meta model defaults to muse":
-    let prov = ProviderRec(name: "meta", models: @["muse-spark-1.3"])
-    let prof = Profile(name: "meta.muse-spark-1.3", model: "muse-spark-1.3")
+    let prov = ProviderRec(name: "meta", models: @["muse-spark-9.9"])
+    let prof = Profile(name: "meta.muse-spark-9.9", model: "muse-spark-9.9")
     check resolveFamily(prov, prof) == "muse"
 
   test "muse family defaults only on the meta provider":
@@ -417,6 +420,16 @@ suite "config: buildProfile":
   test "returns empty profile for unknown provider":
     let prof = buildProfile("", @[], "nonexistent.model")
     check prof.name == ""
+
+  test "curated Muse pair builds without a family override":
+    let prov = ProviderRec(name: "meta", url: "https://api.meta.ai/v1",
+                           key: "LLM_test", models: @["muse-spark-1.3"])
+    let prof = buildProfile("meta", @[prov], "meta.muse-spark-1.3")
+    check prof.model == "muse-spark-1.3"
+    check prof.family == "muse"
+    check prof.reasoning == "high"
+    check prof.vision
+    check knownGoodGeneration(prof).maxTokens == 65536
 
   test "explicit current is honored even when not known-good":
     # [settings] current is the user's word: a curated combo elsewhere in

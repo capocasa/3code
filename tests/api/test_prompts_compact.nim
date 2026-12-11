@@ -734,11 +734,36 @@ suite "prompts: inkling family":
       "accounts/fireworks/models/inkling") == 1_040_000
 
 suite "prompts: muse family":
-  test "no Muse pair is curated before a live qualification":
-    check knownGoodFamily("meta", "muse-spark-1.3") == ""
-    check knownGoodFamily("meta", "muse-wonder-1.0") == ""
-    check knownGoodReasoning("meta", "muse-spark-1.3") == ""
-    check knownGoodVision("meta", "muse-spark-1.3") == false
+  test "every listed chat id is curated under the muse family":
+    check knownGoodFamily("meta", "muse-spark-1.3") == "muse"
+    check knownGoodFamily("meta", "muse-wonder-1.0") == "muse"
+    check knownGoodFamily("meta", "muse-ember-1.1") == "muse"
+    check knownGoodFamily("meta", "MUSE-SPARK-1.2") == "muse"
+    # unlisted ids stay experimental
+    check knownGoodFamily("meta", "muse-spark-9.9") == ""
+
+  test "version/variant tags":
+    check knownGoodTags("meta", "muse-spark-1.3") == ("muse", "1", "3")
+    check knownGoodTags("meta", "muse-wonder-1.0") == ("muse", "1", "0")
+
+  test "default reasoning: high on Spark, max on Wonder and Ember":
+    check knownGoodReasoning("meta", "muse-spark-1.3") == "high"
+    check knownGoodReasoning("meta", "muse-wonder-1.0") == "max"
+    check knownGoodReasoning("meta", "muse-ember-1.1") == "max"
+
+  test "offers the no-off effort ladder":
+    let ladder = @["minimal", "low", "medium", "high", "xhigh", "max"]
+    check defaultReasoningsFor("meta", "muse-spark-1.3", "muse") == ladder
+    check "off" notin ladder
+    check "none" notin ladder
+
+  test "limits and vision from the live probe":
+    check knownGoodContextWindow("meta", "muse-spark-1.3") == 1_048_576
+    let p = Profile(name: "meta.muse-spark-1.3", model: "muse-spark-1.3",
+                    family: "muse")
+    check maxOutputTokensFor(p) == 131_072
+    check knownGoodVision("meta", "muse-spark-1.3")
+    check knownGoodVision("meta", "muse-ember-1.0")
 
   test "bare Muse ids guess the muse family for the wizard ping":
     check guessFamily("muse-spark-1.3") == "muse"

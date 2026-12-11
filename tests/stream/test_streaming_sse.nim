@@ -443,7 +443,7 @@ proc testProfile(server: SseServer): Profile =
 
 proc museProfile(server: SseServer): Profile =
   Profile(name: "meta.muse-spark-1.3", url: server.url, key: "test-key",
-          model: "muse-spark-1.3", family: "muse")
+          model: "muse-spark-1.3", family: "muse", reasoning: "high")
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -1646,11 +1646,11 @@ suite "streaming SSE muse tool continuation":
     check followup{"messages"}[2]{"role"}.getStr == "tool"
     check followup{"messages"}[2]{"tool_call_id"}.getStr == callId
     check followup{"messages"}[2]{"content"}.getStr == "MUSE-MARKER-7F3A"
-    # Nothing Muse-specific rides the wire beyond the shared chat shape:
-    # no reasoning knob, no curated temperature or token cap yet.
-    check "reasoning_effort" notin followup
+    # The curated row's wire shape: top-level effort, the turn's
+    # max_tokens, and no temperature (the API default applies).
+    check followup{"reasoning_effort"}.getStr == "high"
+    check followup{"max_tokens"}.getInt == 65536
     check "temperature" notin followup
-    check "max_tokens" notin followup
     check followup{"model"}.getStr == "muse-spark-1.3"
     server.done.store(true, moRelease)
     joinThread(srv)

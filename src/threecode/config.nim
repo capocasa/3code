@@ -2470,6 +2470,7 @@ const KeyPrefixCatalog*: seq[(string, string)] = @[
   ("vck_",       "vercel"),
   ("sk-gateway-", "aihubmix"),
   ("sk-ant-",  "anthropic"),
+  ("LLM_",     "meta"),
   ("sk-or-",   "openrouter"),
   ("sk-proj-", "openai"),
   ("gsk_",     "groq"),

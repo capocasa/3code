@@ -1564,6 +1564,31 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("inceptron", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("inceptron", "moonshotai/Kimi-K2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("inceptron", "moonshotai/Kimi-K2.7-Code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
+
+    # meta (api.meta.ai/v1): Meta's first-party Muse line on the Chat
+    # Completions surface. Live 2026-12-11: every listed chat id answers
+    # a streamed and a non-streamed tool loop with the marker intact,
+    # and all six carry the same reasoning ladder. `reasoning_effort` is
+    # the chat field; "none" is a 400 for the whole line ("Supported
+    # values: [minimal, low, medium, high, xhigh, max]"), so no row
+    # offers an off. Omitted, the service reasons at high on every Spark
+    # version and max on Wonder and Ember. The private chain of thought
+    # is never returned (`reasoning_content` is redacted to empty for
+    # external keys), so there is nothing to replay and thinkBack stays
+    # tbNone. temperature is omitted: Meta's own agent guide sends none
+    # and the API defaults to 1.0. maxTokens 65536 is the per-turn
+    # default inside the documented 131072 output cap; the context
+    # window is 1,048,576 (a request that overshoots it is a 400 naming
+    # that number). Vision: all six read a 128px solid-color probe
+    # correctly, so vision is true. allowPrivate stays false: Standard
+    # Service data is not trained on, but zero data retention is a
+    # team-level grant, not the default.
+    ("meta", "muse-wonder-1.0", "muse", "1", "0", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("meta", "muse-spark-1.3", "muse", "1", "3", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("meta", "muse-spark-1.2", "muse", "1", "2", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("meta", "muse-spark-1.1", "muse", "1", "1", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("meta", "muse-ember-1.1", "muse", "1", "1", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("meta", "muse-ember-1.0", "muse", "1", "0", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
   ]
     ## (provider, model, family, version, variant, reasoning, temperature,
     ## maxTokens, thinkBack, contextWindow) tuples.
@@ -4706,6 +4731,10 @@ proc maxOutputTokensFor*(p: Profile): int =
     if "haiku" in m or "4-5" in m or "4.5" in m: return 65_536
     return 131_072
   if "glm-5.3" in m or "glm-5.4" in m: return 131_072
+  # muse: 131,072 output inside the 1M context (the documented
+  # generation cap; the service also accepts larger max_tokens, which
+  # the escalation ladder has no reason to ask for).
+  if "muse-" in m: return 131_072
   # qwen4 caps thinking + answer together at 262,144 inside its 1M window
   if "qwen4" in m: return 262_144
   # hy4 caps a generation at 64k inside its 1M window; M4 at 524,288.
@@ -4937,6 +4966,12 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
             (combo.variant.startsWith("6") or combo.variant.startsWith("7")):
           return @["low", "medium", "high", "xhigh"]
         return @ReasoningLevels
+      if fam == "muse":
+        # Muse reasons unconditionally: "none" is a 400 on every version.
+        # Wonder, Spark and Ember share the ladder, and max applies to
+        # every curated row (the Contributor variants, not curated,
+        # drop it).
+        return @["minimal", "low", "medium", "high", "xhigh", "max"]
       return @ReasoningLevels
   @[]
 

@@ -3197,6 +3197,15 @@ proc applyKolibriReasoning(p: Profile, body: JsonNode) =
       body["chat_template_kwargs"] = %*{"reasoning_effort": p.reasoning}
     else: discard
 
+proc applyMuseReasoning(p: Profile, body: JsonNode) =
+  ## Meta's Muse line takes the OpenAI top-level `reasoning_effort` on
+  ## Chat Completions: minimal/low/medium/high/xhigh/max. "none" is a
+  ## 400 on every version, so only a ladder value goes on the wire.
+  ## Reasoning is private and never returned, so there is nothing to
+  ## replay (knownGoodThinkBack stays tbNone).
+  if p.reasoning in ["minimal", "low", "medium", "high", "xhigh", "max"]:
+    body["reasoning_effort"] = %p.reasoning
+
 proc applyLagunaReasoning(p: Profile, body: JsonNode) =
   ## Laguna models (S 2.1, XS 2.1, M.1) toggle reasoning via
   ## the OpenAI-compatible `reasoning: {enabled: bool}` field, the same
@@ -3312,6 +3321,7 @@ proc applyReasoning*(p: Profile, body: JsonNode) =
   ## (2) write an `applyXReasoning` proc, (3) add a case branch.
   case p.family
   of "laguna": applyLagunaReasoning(p, body)
+  of "muse": applyMuseReasoning(p, body)
   of "kolibri": applyKolibriReasoning(p, body)
   of "gpt-oss": applyGptOssReasoning(p, body)
   of "gpt": applyGptReasoning(p, body)
