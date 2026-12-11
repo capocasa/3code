@@ -2644,7 +2644,13 @@ proc runInHandoffTerminal*(command: string): int {.gcsafe.} =
           else: execShellCmd(command)
       termui.finishHandoffOutput(handoff,
         "\x1b[?2004h\x1b[?25l" & minline.kittyKeyboardOn)
-      if haveRaw: discard tcSetAttr(STDIN_FILENO.cint, TCSADRAIN, addr raw)
+      # TCSANOW, not TCSADRAIN: the drain waits for the child's output to
+      # reach the pty, and on macOS the replay write above can still be
+      # in flight in the line discipline when this runs, so the raw
+      # restore lands seconds late (the prompt sits cooked while idle).
+      # The snapshot was taken from this same terminal, so applying it
+      # now cannot discard input that has not arrived yet.
+      if haveRaw: discard tcSetAttr(STDIN_FILENO.cint, TCSANOW, addr raw)
       inputOrigTermiosValid = hadCookedSnapshot
       recordRawMode()
     else:

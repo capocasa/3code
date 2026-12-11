@@ -86,8 +86,8 @@ suite "single active policy file":
     else:
       # bash needs /tmp for heredocs (and the model drops scratch files
       # there by the system prompt) are writable out of the box.
-      check s.checkPath("/tmp") == akWritable
-      check s.checkPath("/var/tmp") == akWritable
+      check s.checkPath(resolveRawPath("/tmp")) == akWritable
+      check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
       # Open network: the wildcard host rule passes all traffic
       # through the wall proxy.
       check s.resolve().hosts.len == 1
@@ -115,8 +115,8 @@ suite "single active policy file":
       check s.checkPath(h / ".config" / "hg") == akReadOnly
       check s.checkPath(h / ".local" / "bin") == akReadOnly
       check s.checkPath(h / ".cache" / "go-build") == akWritable
-      check s.checkPath("/tmp") == akWritable
-      check s.checkPath("/var/tmp") == akWritable
+      check s.checkPath(resolveRawPath("/tmp")) == akWritable
+      check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
       when defined(macosx):
         check s.checkPath(h / "Library" / "Caches") == akWritable
       else:

@@ -1,7 +1,7 @@
 ## Shared fixture builder for the plugin tests: compiles the fixture and
 ## bad-ABI .so files into a redirected XDG data root, plus the log-file
 ## conventions the fixture plugin reads (TC_FIXTURE_LOG / TC_FIXTURE_MODE).
-import std/[os, strutils, times]
+import std/[hashes, os, strutils, times]
 
 proc pluginFixtureName*(stem: string): string =
   when defined(windows): stem & ".dll"
@@ -21,8 +21,18 @@ proc buildPluginFixtures*(dataRoot: string) =
     # against a stale pluginabi and silently test the wrong ABI.
     # Relative entries resolve against this tree (the suites run from
     # the project root) and win.
+    # A per-output nimcache: the default cache dir is keyed by project
+    # path only, so two suites building the same fixture into different
+    # data roots share one cache and the second build fails with
+    # "jsonscript command outputFile ... must match ... specified during
+    # --compileOnly". Keying the cache by the output path keeps each
+    # suite's build independent.
+    let cacheDir = getTempDir() / ("3code_plugin_nimcache_" &
+      $hash(outp))
+    createDir(cacheDir)
     let cmd = "nim c --noNimblePath --mm:orc --threads:on " &
       "-d:release -p:src -p:tests " &
+      "--nimcache:" & cacheDir & " " &
       "--app:lib -o:" & outp & " " & src
     let rc = execShellCmd(cmd)
     doAssert rc == 0, "fixture build failed: " & cmd

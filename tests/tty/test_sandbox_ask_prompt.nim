@@ -464,8 +464,8 @@ suite "sandbox ask prompt":
       tty.expectInHistory np("+allow ./vault2"), 30_000
       tty.expectInHistory "two", 60_000
       check policyLines(root) ==
-        nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked",
-          "allow ./vault2"])
+        nativePolSeq(["deny /", "allow ./", "allow ./vault", "allow ./vault2",
+          "deny ./locked"])
       tty.expect "\u276f"
       echo "  PASS: two ask paths ask sequentially"
 

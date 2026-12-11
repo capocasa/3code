@@ -50,8 +50,12 @@ proc histHas(root, text: string): bool =
 
 proc seedDraftPath(root: string): string =
   ## The cwd-keyed draft a session reserves before its first turn.
+  ## The session's cwd is the getcwd spelling, which on macOS resolves
+  ## the /var symlink the temp dir carries (the pty child chdir's into
+  ## root/run, and getcwd answers /private/var/...), so mangle the
+  ## resolved form or the expected path names a file nobody writes.
   root / "xdg" / "3code" / "drafts" / "pending" /
-    (mangleCwd(root / "run") & ".prompt")
+    (mangleCwd(expandFilename(root / "run")) & ".prompt")
 
 proc sessionDraftPaths(root: string): seq[string] =
   let base = root / "xdg" / "3code" / "drafts"
