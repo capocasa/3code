@@ -418,6 +418,7 @@ login that rides on `anthropic`.
 | ★ xai | US | API key, or log in as `supergrok` on SuperGrok/X Premium+ |
 | anthropic | US | Claude on the Messages wire, or log in as `claudecode` on Pro/Max |
 | google | US | Gemini on the native generateContent wire |
+| meta | US | Meta Model API: Muse Wonder / Spark / Ember on the OpenAI-compatible `/v1`, 1,048,576-token context; Chat Completions and streaming. No Muse row is in the known-good table yet, so a Muse model runs only under `--experimental` |
 | mistral | France (EU) | Mistral first-party, plus hosted GLM |
 
 ### US inference clouds

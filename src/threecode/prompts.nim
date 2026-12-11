@@ -4580,6 +4580,7 @@ proc guessFamily*(model: string): string =
   ## effort) even when the exact version isn't curated yet.
   let m = model.toLowerAscii
   if m.startsWith("kolibri"): "kolibri"
+  elif m.startsWith("muse-"): "muse"
   elif m.startsWith("gpt-oss"): "gpt-oss"
   elif m.startsWith("gpt-") or m.startsWith("o1") or m.startsWith("o3") or
        m.startsWith("o4"):

@@ -216,6 +216,12 @@ suite "modelname: normalizeModelName":
     check normalizeModelName("kolibri-1") == "kolibri1"
     check normalizeModelName("Aleph-Alpha/Kolibri-1-BF16") == "kolibri1-bf16"
 
+  test "muse wire ids round-trip verbatim":
+    for id in ["muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1",
+               "muse-wonder-1.0", "muse-ember-1.1", "muse-ember-1.0"]:
+      check normalizeModelName(id) == id
+    check normalizeModelName("meta/muse-spark-1.3") == "muse-spark-1.3"
+
 suite "modelname: format":
 
   test "round trip":

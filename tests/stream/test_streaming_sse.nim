@@ -52,6 +52,24 @@ proc makeSseToolDeltas(cmd, id: string, toolName = "bash"): string =
     result.add("data: " & d & "\n\n")
   result.add("data: [DONE]\n\n")
 
+proc makeSseMuseToolCall(cmd, id: string, toolName = "bash"): string =
+  ## Complete SSE stream shaped like Model API's Chat Completions tool
+  ## call: the call id rides the first delta, the arguments arrive
+  ## fragmented across the later ones.
+  var deltas: seq[string]
+  deltas.add($(%*{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,
+    "id":id,"type":"function",
+    "function":{"name":toolName,"arguments":"{"}}]}}],"id":"muse-1"}))
+  for p in @["\"command\":\"", cmd, "\"}"]:
+    deltas.add($(%*{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,
+      "function":{"arguments":p}}]}}],"id":"muse-1"}))
+  deltas.add($(%*{"choices":[{"index":0,"delta":{},
+    "finish_reason":"tool_calls"}],"id":"muse-1"}))
+  result = ""
+  for d in deltas:
+    result.add("data: " & d & "\n\n")
+  result.add("data: [DONE]\n\n")
+
 proc makeSseTruncatedToolDelta(cmd, id: string, cutAfter: int): string =
   ## SSE stream that emits a tool_call whose arguments are CUT MID-STREAM:
   ## no finish_reason, no [DONE]. The server just closes the connection.
@@ -224,6 +242,9 @@ type
     capturedHeaders*: seq[string]
       ## Request header lines read by serveCaptureHeaders; read after
       # joinThread. Drives the OpenCode Zen/Go header contract tests.
+    bodies*: seq[string]
+      ## Every request body served by serveRetrySecondResponse, in order;
+      # read after joinThread. Drives the tool-call continuation test.
     capturedBody*: string
       ## Request body read by serveAnthropicCapture; read after
       # joinThread. Drives the Anthropic /messages translation tests.
@@ -404,7 +425,7 @@ proc serveRetrySecondResponse(server: SseServer) {.thread.} =
       let chunk = toHex(body.len).toLowerAscii() & "\r\n" & body & "\r\n"
       client.send(chunk)
       client.send("0\r\n\r\n")
-      discard client.drainRequestBody(contentLength)
+      server.bodies.add client.drainRequestBody(contentLength)
       server.served.store(round + 1, moRelease)
     except CatchableError:
       discard  # dead re-dialing client (the RST race)
@@ -419,6 +440,10 @@ proc url(server: SseServer): string =
 proc testProfile(server: SseServer): Profile =
   Profile(name: "test", url: server.url, key: "test-key",
           model: "test-model", family: "glm")
+
+proc museProfile(server: SseServer): Profile =
+  Profile(name: "meta.muse-spark-1.3", url: server.url, key: "test-key",
+          model: "muse-spark-1.3", family: "muse")
 
 # ---------------------------------------------------------------------------
 # Tests
@@ -1583,3 +1608,51 @@ suite "claudecode (Claude subscription) over the real transport":
       "You are Claude Code, Anthropic's official CLI for Claude."
     check req{"system"}[1]{"text"}.getStr == "you are the Claude edition of 3code"
     check req{"thinking"}{"type"}.getStr == "adaptive"
+
+suite "streaming SSE muse tool continuation":
+  test "fragmented Muse tool call completes and the follow-up echoes its id":
+    # The Chat Completions tool loop a Muse pair has to survive: a
+    # fragmented function call, then a second request that replays the
+    # assistant tool_calls and pairs the tool result by id. Asserted on
+    # the bytes on the wire, not on the model's prose.
+    let callId = "chatcmpl-tool-muse-1"
+    let server = newSseServer(makeSseMuseToolCall("cat marker.txt", callId))
+    server.secondResponse = makeSseCompleteContent("MUSE-MARKER-7F3A", "muse-2")
+    var srv: Thread[SseServer]
+    createThread(srv, serveRetrySecondResponse, server)
+    var usage = Usage()
+    let p = museProfile(server)
+    let first = callModel(p,
+      %*[{"role": "user", "content": "read marker.txt and quote it"}],
+      usage, 0)
+    check first != nil
+    check first{"tool_calls"}.len == 1
+    check first{"tool_calls"}[0]{"id"}.getStr == callId
+    check first{"tool_calls"}[0]{"function"}{"name"}.getStr == "bash"
+    check first{"tool_calls"}[0]{"function"}{"arguments"}.getStr ==
+      "{\"command\":\"cat marker.txt\"}"
+
+    closeCachedStreamConn()
+    let second = callModel(p, %*[
+      {"role": "user", "content": "read marker.txt and quote it"},
+      first,
+      {"role": "tool", "tool_call_id": callId, "content": "MUSE-MARKER-7F3A"}],
+      usage, 0)
+    check second != nil
+    check second{"content"}.getStr == "MUSE-MARKER-7F3A"
+    check server.bodies.len == 2
+    let followup = parseJson(server.bodies[1])
+    check followup{"messages"}[1]{"tool_calls"}[0]{"id"}.getStr == callId
+    check followup{"messages"}[2]{"role"}.getStr == "tool"
+    check followup{"messages"}[2]{"tool_call_id"}.getStr == callId
+    check followup{"messages"}[2]{"content"}.getStr == "MUSE-MARKER-7F3A"
+    # Nothing Muse-specific rides the wire beyond the shared chat shape:
+    # no reasoning knob, no curated temperature or token cap yet.
+    check "reasoning_effort" notin followup
+    check "temperature" notin followup
+    check "max_tokens" notin followup
+    check followup{"model"}.getStr == "muse-spark-1.3"
+    server.done.store(true, moRelease)
+    joinThread(srv)
+    server.socket.close()
+    closeCachedStreamConn()

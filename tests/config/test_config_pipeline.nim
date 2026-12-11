@@ -146,6 +146,8 @@ suite "config: catalog urls":
     check catalogUrl("cortecs") == "https://api.cortecs.ai/v1"
     check catalogUrl("relace") == "https://models.relace.ai/v1"
     check catalogUrl("darkbloom") == "https://api.darkbloom.dev/v1"
+    check catalogUrl("meta") == "https://api.meta.ai/v1"
+    check defaultNameFromUrl("https://api.meta.ai/v1") == "meta"
 
   test "first-party google urls name their wire":
     check defaultNameFromUrl(
@@ -340,6 +342,17 @@ suite "config: resolveFamily":
     let prov = ProviderRec(name: "google", models: @["gemma-9-it"])
     let prof = Profile(name: "google.gemma-9-it", model: "gemma-9-it")
     check resolveFamily(prov, prof) == "other"
+
+  test "uncurated meta model defaults to muse":
+    let prov = ProviderRec(name: "meta", models: @["muse-spark-1.3"])
+    let prof = Profile(name: "meta.muse-spark-1.3", model: "muse-spark-1.3")
+    check resolveFamily(prov, prof) == "muse"
+
+  test "muse family defaults only on the meta provider":
+    let prov = ProviderRec(name: "openrouter", models: @["muse-spark-1.3"])
+    let prof = Profile(name: "openrouter.muse-spark-1.3",
+                       model: "muse-spark-1.3")
+    check resolveFamily(prov, prof) == "glm"
 
   test "geminicli twin defaults to gemini too":
     let prov = ProviderRec(name: "geminicli", models: @["gemini-9-unreleased"])

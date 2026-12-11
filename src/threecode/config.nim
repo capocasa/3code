@@ -1951,7 +1951,10 @@ proc resolveFamily*(prov: ProviderRec, prof: Profile): string =
   ##    Gemini, so a not-yet-curated id (a brand-new launch before it gets
   ##    a KnownGoodCombos row) rides the right preamble and wire knobs
   ##    under --experimental instead of the glm default
-  ## 4. default → "glm"
+  ## 4. meta default → "muse": the Meta Model API serves only Muse chat
+  ##    models, so an uncurated Muse id picks the Muse preamble instead
+  ##    of the glm default
+  ## 5. default → "glm"
   let kg = knownGoodFamily(prof)
   if kg != "": return kg
   if experimentalEnabled and prov.family.strip != "":
@@ -1961,6 +1964,10 @@ proc resolveFamily*(prov: ProviderRec, prof: Profile): string =
     # curated rows already ride `other`, and an uncurated gemma id must
     # land there too so `applyReasoning` sends no thinking knob.
     return if prof.model.toLowerAscii.startsWith("gemma"): "other" else: "gemini"
+  if canonicalKnownGoodProvider(prov.name) == "meta":
+    # The image, voice and segmentation ids on that host never run a
+    # chat turn, so the family default costs them nothing.
+    return "muse"
   "glm"
 
 func paramsModelMatches*(spec, model: string): bool =
@@ -2402,6 +2409,7 @@ const ProviderCatalog*: seq[(string, string)] = @[
   ("kimicode",    "https://api.kimi.com/coding/v1"),
   ("kolibri",     "http://localhost:8000/v1"),
   ("lyceum",      "https://api.lyceum.technology/openai/v1"),
+  ("meta",        "https://api.meta.ai/v1"),
   ("minimax",     "https://api.minimax.io/v1"),
   ("minimax-cn",  "https://api.minimaxi.com/v1"),
   ("mistral",     "https://api.mistral.ai/v1"),

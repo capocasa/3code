@@ -2523,3 +2523,36 @@ suite "runTurns request-size 400 recovery":
     # length (10).
     check "SCENARIO_D_OK" in runOut
     check "(72 messages; tesseracted message-count guard)" in runOut
+
+suite "api: muse request shape":
+  test "no curated row, so no temperature and no token cap on the wire":
+    var body = %*{"stream": true}
+    let p = Profile(name: "meta.muse-spark-1.3", family: "muse",
+                    model: "muse-spark-1.3", reasoning: "high")
+    applyGenerationDefaults(p, body)
+    check "temperature" notin body
+    check "max_tokens" notin body
+    check maxTokensField(p) == "max_tokens"
+
+  test "the wizard ping lands on max_tokens before a family is resolved":
+    let p = Profile(name: "meta.muse-spark-1.3", model: "muse-spark-1.3")
+    check maxTokensField(p) == "max_tokens"
+
+  test "reasoning stays off the wire until a level is qualified":
+    var body = %*{"stream": true}
+    let p = Profile(name: "meta.muse-spark-1.3", family: "muse",
+                    model: "muse-spark-1.3", reasoning: "high")
+    applyReasoning(p, body)
+    check "reasoning" notin body
+    check "reasoning_effort" notin body
+    check "thinking" notin body
+    check "chat_template_kwargs" notin body
+
+  test "no provider-specific streaming fields":
+    var body = %*{"stream": true}
+    let p = Profile(name: "meta.muse-spark-1.3", family: "muse",
+                    model: "muse-spark-1.3")
+    applyStreamingOptions(p, body)
+    check "tool_stream" notin body
+    check "include_reasoning" notin body
+    check body.len == 1

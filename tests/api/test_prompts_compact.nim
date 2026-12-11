@@ -733,6 +733,32 @@ suite "prompts: inkling family":
     check knownGoodContextWindow("fireworks",
       "accounts/fireworks/models/inkling") == 1_040_000
 
+suite "prompts: muse family":
+  test "no Muse pair is curated before a live qualification":
+    check knownGoodFamily("meta", "muse-spark-1.3") == ""
+    check knownGoodFamily("meta", "muse-wonder-1.0") == ""
+    check knownGoodReasoning("meta", "muse-spark-1.3") == ""
+    check knownGoodVision("meta", "muse-spark-1.3") == false
+
+  test "bare Muse ids guess the muse family for the wizard ping":
+    check guessFamily("muse-spark-1.3") == "muse"
+    check guessFamily("MUSE-WONDER-1.0") == "muse"
+    check guessFamily("muse-ember-1.1") == "muse"
+
+  test "setup returns the Muse preamble with the shared tools":
+    let p = Profile(name: "meta.muse-spark-1.3", url: "x", key: "k",
+                    model: "muse-spark-1.3", family: "muse")
+    let s = setup(p)
+    check "Muse edition" in s.prompt
+    check "Meta's Muse family" in s.prompt
+    var names: seq[string]
+    for t in s.tools:
+      names.add t{"function"}{"name"}.getStr
+    check "bash" in names
+    check "read" in names
+    check "write" in names
+    check "patch" in names
+
 suite "compact: decideContextAction":
   test "returns caNone when under threshold":
     check decideContextAction(1000, 128_000, 10) == caNone
