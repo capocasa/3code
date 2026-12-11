@@ -47,6 +47,32 @@ Unreleased
   (`src/threecode/api.nim`, `src/threecode/prompts.nim`,
   `tests/api/test_api.nim`, `tests/config/test_vision.nim`)
 
+- **A prompt recorded on send stays in the prompt log, even with another
+  3code running.** The history file is keyed to the user, not to a session
+  or a directory, and every instance held its own snapshot and rewrote the
+  whole file from it: the next instance to submit a line erased what another
+  had just recorded on send. A prompt whose request failed or timed out was
+  therefore gone from Up-arrow recall after the restart that followed. A
+  submission now merges into the log as it stands on disk (staged through an
+  owner-only temp file and renamed, so a reader never sees a half-written
+  log and a crash mid-write keeps the previous one), so the entry written at
+  send time survives every other running session. (`src/threecode/minline.nim`,
+  `tests/core/test_history.nim`, `tests/tty/test_prompt_log_on_send.nim`)
+
+- **A sent `:goal` arm takes its draft sidecar with it, whichever scope it was
+  written under.** Arming the goal is a typed line, so the debounced draft
+  save shadows it. The submit cleared only the scope `currentDraftPath`
+  resolved at that moment - the cwd-keyed pending sidecar before the first
+  turn, the session-keyed one after - and the send itself (the kickoff's
+  `.3log` save, a `:clear`) flips that scope while the submit is in flight.
+  The arm could then survive the whole run and prefill the next launch or
+  resume with the goal statement, one Enter away from arming a second time.
+  A submitted line now clears both scopes, and the idle command path clears
+  them in the controller at the point the buffer is dropped (a queued
+  mid-turn arm already cleared at submit). (`src/threecode/fatprompt/runtime.nim`,
+  `src/threecode.nim`, `src/threecode/library.nim`,
+  `tests/tty/test_prompt_log_on_send.nim`)
+
 - **A sandbox rule without a trailing separator is one level; with it, the
   whole tree.** The policy file grew the depth rule that sandwall now
   implements: `allow /home/` is the home directory and everything under

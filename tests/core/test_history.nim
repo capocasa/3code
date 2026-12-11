@@ -263,6 +263,32 @@ suite "history file":
       check raw.split("\n") == @["first", "second"]
     removeFile(path)
 
+  test "an entry recorded on send survives another instance's write":
+    # The history file is shared by every running 3code: it lives under the
+    # user data root, not under a session. Two editors stand in for two live
+    # instances, each holding the view it loaded at startup. A whole-file
+    # rewrite from that snapshot used to erase the line the other instance
+    # had just recorded on send, so a submitted prompt vanished from history
+    # on the next restart.
+    let path = getTempDir() / "threecode_test_history_shared"
+    if fileExists(path): removeFile(path)
+    var a = initEditor(historyFile = path)
+    var b = initEditor(historyFile = path)
+    a.line.text = "from session a"
+    a.historyAdd()
+    b.line.text = "from session b"
+    b.historyAdd()
+    check readFile(path).split("\n") == @["from session a", "from session b"]
+    # A's next submission keeps both lines, and A's Up history becomes the
+    # union instead of the snapshot it loaded.
+    a.line.text = "from session a again"
+    a.historyAdd()
+    check readFile(path).split("\n") ==
+      @["from session a", "from session b", "from session a again"]
+    check a.history.entries.len == 3
+    check b.history.entries.len == 2
+    removeFile(path)
+
   test "drafts and pending edits never persist":
     let path = getTempDir() / "threecode_test_history_draft"
     if fileExists(path): removeFile(path)

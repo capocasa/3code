@@ -43,6 +43,7 @@ import
   strutils,
   tables,
   std/exitprocs,
+  std/tempfiles,
   os,
   times
 
@@ -1471,9 +1472,14 @@ proc renderBuffer*(text, prompt, cont: string, width: int,
 #
 # Two responsibilities, kept separate:
 #
-# 1. Persistence — `entries` is the on-disk log. `historyAdd` is the only
-#    mutator: it skips empty submissions, dedupes against the previous
-#    entry, evicts the oldest when at capacity, and rewrites the file.
+# 1. Persistence — the file is the log of every submitted line. `historyAdd`
+#    is the only mutator: it skips empty submissions, dedupes against the
+#    previous entry, evicts the oldest when at capacity, and writes the
+#    result. The file is shared by every running 3code (it is keyed to the
+#    user, not a session or a directory), so each mutation merges into the
+#    log as it stands on disk instead of rewriting this editor's own
+#    snapshot over it: a prompt recorded on send must never disappear
+#    because another instance happened to write its older view next.
 # 2. Navigation — Up/Down walk a view over `entries` plus a virtual
 #    "draft" slot at index -1 that holds the in-progress text the user
 #    had typed before they started navigating. The view is `cursor` plus
@@ -1510,13 +1516,42 @@ proc clearNav(h: var LineHistory) =
   h.drafts.clear()
   h.cursorPos.clear()
 
-proc persist(h: LineHistory) =
+proc histReadLog(file: string): seq[string] =
+  ## Decode the on-disk log, oldest entry first. A missing or unreadable
+  ## file reads as empty: the log is a convenience record, never a gate
+  ## on submitting a prompt.
+  if file == "" or not fileExists(file): return
+  var text = ""
+  try: text = readFile(file)
+  except CatchableError: return
+  for line in text.split("\n"):
+    if line == "": continue
+    result.add decodeHistEntry(line)
+
+proc histWriteLog(h: LineHistory; entries: seq[string]) =
+  ## Replace the log atomically: staged through an exclusive owner-only
+  ## temp file beside it, then renamed over it. Several 3code instances
+  ## share the file, so a reader must never observe a half-written log,
+  ## and a crash mid-write must leave the previous one intact. A failed
+  ## write is reported and dropped: history is a convenience record, and
+  ## raising here would take down the prompt that just submitted a line.
   if h.file == "": return
   let dir = parentDir(h.file)
-  if dir.len > 0:
-    createDir(dir)
-  let encoded = toSeq(h.entries.items).mapIt(encodeHistEntry(it)).join("\n")
-  h.file.writeFile(encoded)
+  try:
+    if dir.len > 0:
+      createDir(dir)
+    let encoded = entries.mapIt(encodeHistEntry(it)).join("\n")
+    let (f, staging) = createTempFile("3code-history-", ".stage", dir)
+    try:
+      f.write encoded
+      f.close()
+      moveFile(staging, h.file)
+    except CatchableError:
+      try: f.close() except CatchableError: discard
+      try: removeFile(staging) except OSError: discard
+      raise
+  except CatchableError as e:
+    stderr.writeLine "3code: history save failed: " & e.msg
 
 proc historyInit*(size = 256, file: string = ""): LineHistory =
   result.file = file
@@ -1544,19 +1579,46 @@ proc historyInit*(size = 256, file: string = ""): LineHistory =
       # chmod 0600 — history holds every typed prompt, pasted secrets included.
       discard posix.chmod(result.file.cstring, 0o600)
 
-proc historyAdd*(ed: var LineEditor) =
-  ## Append the just-submitted line to the persistent log. Empty
-  ## submissions and consecutive duplicates are dropped — they're noise
-  ## when scrolling back. Writes the file atomically each time.
-  let s = ed.line.text
+proc historyAddEntry*(ed: var LineEditor; s: string) =
+  ## Append `s` — a line this editor just sent — to the persistent log.
+  ## Empty submissions and consecutive duplicates are dropped: they're
+  ## noise when scrolling back.
+  ##
+  ## Callers pass the text they captured at send time, so the entry lands
+  ## the moment the line leaves the buffer, before the request goes out:
+  ## it survives a request that fails, times out, or never returns. The
+  ## write merges into the log read from disk, because the file is shared
+  ## by every running 3code and a rewrite from one editor's snapshot used
+  ## to erase a line another instance had recorded.
   if s == "": return
   let h = addr ed.history
-  if h[].entries.len > 0 and h[].entries[h[].entries.len - 1] == s:
+  if h[].file == "":
+    if h[].entries.len > 0 and h[].entries[h[].entries.len - 1] == s:
+      return
+    while h[].entries.len >= h[].max:
+      discard h[].entries.popFirst
+    h[].entries.addLast s
     return
-  while h[].entries.len >= h[].max:
-    discard h[].entries.popFirst
-  h[].entries.addLast s
-  persist(h[])
+  var log = histReadLog(h[].file)
+  var dirty = false
+  if log.len == 0 or log[log.len - 1] != s:
+    log.add s
+    dirty = true
+  if log.len > h[].max:
+    log.delete(0, log.len - h[].max - 1)
+    dirty = true
+  # The disk log is the shared truth: walking Up shows what is about to be
+  # saved, not a snapshot that another instance has already superseded.
+  h[].entries = initDeque[string](h[].max)
+  for e in log:
+    h[].entries.addLast e
+  if dirty:
+    histWriteLog(h[], log)
+
+proc historyAdd*(ed: var LineEditor) =
+  ## Append the editor's current line: the convenience form of
+  ## `historyAddEntry` for callers whose buffer still holds the text.
+  ed.historyAddEntry(ed.line.text)
 
 proc historyFlush*(ed: var LineEditor) =
   ## Reset the navigation view. Called once per submitted line so the
@@ -1572,17 +1634,26 @@ proc historyResetNav*(ed: var LineEditor) =
 proc historyRemove*(ed: var LineEditor, s: string) =
   ## Remove the most recent matching entry from the persistent log.
   ## Used to pull a secret (an api key pasted into a command line) back
-  ## out of the history file after the fact.
+  ## out of the history file after the fact. The removal applies to the
+  ## log as it stands on disk, so it scrubs the shared file rather than
+  ## this editor's view of it.
   if s == "": return
   let h = addr ed.history
-  for i in countdown(h[].entries.len - 1, 0):
-    if h[].entries[i] == s:
-      var kept = initDeque[string](h[].max)
-      for j, e in h[].entries:
-        if j != i: kept.addLast e
-      h[].entries = kept
-      persist(h[])
-      return
+  var log = if h[].file != "": histReadLog(h[].file)
+            else: toSeq(h[].entries.items)
+  var found = -1
+  for i in countdown(log.len - 1, 0):
+    if log[i] == s:
+      found = i
+      break
+  if found < 0: return
+  log.delete(found)
+  var kept = initDeque[string](h[].max)
+  for e in log:
+    kept.addLast e
+  h[].entries = kept
+  if h[].file != "":
+    histWriteLog(h[], log)
 
 # ---------- Render ----------
 

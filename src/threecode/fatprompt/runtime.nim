@@ -2651,10 +2651,14 @@ proc editBufferInExternalEditor(ed: var minline.LineEditor) =
 
 proc clearDraftSidecar() =
   ## The buffer's line was just sent, so the draft sidecar that shadows it
-  ## goes too: left on disk, a submitted command that ended at a sentence
-  ## end (a `:goal ...` arm) restores into the next launch's prompt as if it
-  ## were still an unsent draft. Input-thread context; a contended or
-  ## missing session skips (the submit's own commit path is unaffected).
+  ## goes too: left on disk, a submitted line that ended at a sentence end
+  ## (a `:goal ...` arm) restores into the next launch's prompt as if it
+  ## were still an unsent draft. Both scopes go: which one a sidecar was
+  ## written under depends on whether the `.3log` had committed content at
+  ## that moment, and the send itself (the first turn's save, a `:clear`)
+  ## flips that scope while the submit is still in flight. Input-thread
+  ## context; a contended or missing session skips (the submit's own
+  ## commit path is unaffected).
   {.cast(gcsafe).}:
     var sessionPtr: ptr Session = nil
     if tryAcquire(inputStateLock):
@@ -2663,7 +2667,7 @@ proc clearDraftSidecar() =
       finally:
         release inputStateLock
     if sessionPtr == nil: return
-    try: saveDraft(sessionPtr[], "")
+    try: clearDraft(sessionPtr[])
     except CatchableError: discard
 
 proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
@@ -2672,16 +2676,13 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
   ## row count, the input thread parked until the controller drains it.
   ## Input-thread context (the editor's own submit hook, `show-last`).
   {.cast(gcsafe).}:
-    # Record before the push: once the event is visible the controller's
-    # echo commit may clear the editor concurrently with readLineWith's
-    # own later historyAdd. The later add dedupes (same text) or no-ops
-    # (the buffer is clear by then), so this never double-records.
-    ed.historyAdd()
-    let rows = minline.totalRows(ed.line.text, ed.promptW,
+    # Capture the line first: the controller's echo commit clears the editor
+    # for a prompt, so the buffer may be gone by the time this returns.
+    let line = ed.line.text
+    let rows = minline.totalRows(line, ed.promptW,
                                  ed.contPromptW, max(2, ed.width))
-    pushInputEvent(InputEvent(kind: ieLine, text: ed.line.text,
-                               echoRows: rows))
-    ed.line.position = ed.line.text.len
+    pushInputEvent(InputEvent(kind: ieLine, text: line, echoRows: rows))
+    ed.line.position = line.len
     # Park the input thread so keystrokes don't append to the uncleared
     # editor before the controller drains this event.
     inputIdleLinePending.store(true, moRelease)
@@ -2691,7 +2692,7 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     # text and never matches. Drop only the text: the row model stays for
     # the controller's echo commit walk-up over the rows the terminal
     # still shows.
-    if startsWithCommandPrefix(ed.line.text):
+    if startsWithCommandPrefix(line):
       ed.line.text = ""
       ed.line.position = 0
       # A command is never a draft. The typed command's sidecar has to go
@@ -2699,6 +2700,10 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
       # on disk, and the next launch in this directory restored the arm as
       # the prompt, the goal statement showing up again.
       clearDraftSidecar()
+    # The entry is recorded the moment the line leaves the buffer, from the
+    # text captured above: on disk before the request goes out, so a request
+    # that fails or times out still leaves it recallable after a restart.
+    ed.historyAddEntry(line)
 
 proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
   ## Ctrl+6: `:show` as a key. Mid-turn the command hook runs it inline
