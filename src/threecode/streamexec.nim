@@ -1387,9 +1387,6 @@ export DEBIAN_FRONTEND=noninteractive
           let resolved = sandbox.canonicalRules(sandbox.current).resolve()
           var writable = resolved.writable
           var readonly = resolved.readonly
-          let writableSelf = resolved.writableSelf
-          let readonlySelf = resolved.readonlySelf
-          let deniedSelf = resolved.deniedSelf
           if fenced: writable.add tmp else: readonly.add tmp
           # The sandwall account re-spawns bash out of THIS user's
           # bundled tree (PortableGit or legacy MSYS2), which sits under
@@ -1415,10 +1412,7 @@ export DEBIAN_FRONTEND=noninteractive
           try:
             inProcCode = int(runSandboxed(writable, [b, "-c", childCmd],
                                           read = readonly,
-                                          denied = resolved.denied,
-                                          writableSelf = writableSelf,
-                                          readSelf = readonlySelf,
-                                          deniedSelf = deniedSelf))
+                                          denied = resolved.denied))
           except CatchableError as e:
             discard sandwallWall.endCapture()
             return ("3code sandbox: " & e.msg, 127, cap)

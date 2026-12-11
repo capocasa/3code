@@ -57,8 +57,8 @@ when defined(posix):
         # (`readonly`), the same way the dotnet leg grants ~/.dotnet.
         let javaHome = java.parentDir.parentDir  # <HOME>/bin/java
         let pol = dir / "policy"
-        writeFile(pol, "deny /\nallow " & dir & "/\nreadonly " &
-                       javaHome & "/\nallow *\n")
+        writeFile(pol, "deny /\nallow " & dir & "\nreadonly " &
+                       javaHome & "\nallow *\n")
         let p = startProcess(binPath(), args =
           @["sandbox", "--policy", pol, "restrict", "--", java, "-version"],
           options = {poStdErrToStdOut}, workingDir = dir)

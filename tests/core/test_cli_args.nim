@@ -746,8 +746,8 @@ suite "sandbox subcommand (built-in sandwall)":
     if backendWorks:
       let proj = boxTmp / "proj"
       createDir(proj)
-      # `allow ./` is the project tree: a bare access word (or `.`) is
-      # the project dir one level, which cannot create the file below.
+      # `allow ./` is the project tree: a path rule covers the whole
+      # tree, so the touch below lands inside it.
       writeFile(proj / ".sandbox", "deny /\nallow ./\n")
       let inside = proj / "ok.txt"
       let rIn = run(["sandbox", "--policy", proj / ".sandbox",
