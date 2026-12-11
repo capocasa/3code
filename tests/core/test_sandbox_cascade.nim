@@ -70,7 +70,7 @@ proc newFixture(name: string): tuple[home, proj: string] =
 
 suite "single active policy file":
   test "default text asks root, keeps tmp and cwd writable":
-    let s = parsePolicy(defaultPolicyText(), proj)
+    let s = canonicalRules(parsePolicy(defaultPolicyText(), proj))
     # The floor is ask, not deny: unmentioned paths close the same way
     # (and the OS backends enforce ask like deny), but the file tools
     # and bash offer the user a one-key grant instead of failing
@@ -101,7 +101,7 @@ suite "single active policy file":
     # binaries included - rides the `ask /` floor: closed, grantable
     # on one key. Lock the resolved behaviour in so a default-policy
     # edit has to notice.
-    let s = parsePolicy(defaultPolicyText(), proj)
+    let s = canonicalRules(parsePolicy(defaultPolicyText(), proj))
     let h = getHomeDir()
     when defined(windows):
       # HOME is the per-run tmp for the bash child, so VCS user config
@@ -124,8 +124,8 @@ suite "single active policy file":
       # System binaries are readable to the file tools (the gate sees
       # only this table, not the sandwall baseline the bash fence
       # auto-grants).
-      check s.checkPath("/usr/bin/env") == akReadOnly
-      check s.checkPath("/bin/sh") == akReadOnly
+      check s.checkPath(resolveRawPath("/usr/bin/env")) == akReadOnly
+      check s.checkPath(resolveRawPath("/bin/sh")) == akReadOnly
     # Toolchain homes are not pre-granted: `ask /` handles them on
     # demand (they used to be allow/readonly lines here).
     for p in [h / "go" / "pkg" / "mod", h / ".cargo" / "registry",
@@ -987,18 +987,15 @@ suite "policy reload (reloadIfChanged)":
       sandbox.current = saved
 
   test "resolve surfaces narrowing denies (deny under an allow)":
-    let s = parsePolicy("allow " & opt & "/\ndeny " & opt / "locked" & "/\n", proj)
-    let r = s.resolve()
+    let s = parsePolicy("allow " & opt & "\ndeny " & opt / "locked" & "\n", proj)
+    let r = canonicalRules(s).resolve()
     check r.writable == @[opt]
     check r.denied == @[opt / "locked"]
     # A deny for a path under no surviving allow is not carried...
     # unless it narrows a backend baseline root (macOS baselineRead
-    # includes /opt, so there it must be carried through). The deny is
-    # one level (no trailing separator, /opt exists), so it rides the
-    # one-level denied list on macOS, not the subtree one.
-    let s2 = parsePolicy("deny /\ndeny " & opt & "\n", proj)
+    # includes /opt, so there it must be carried through).
+    let s2 = canonicalRules(parsePolicy("deny /\ndeny " & opt & "\n", proj))
     when defined(macosx):
-      check s2.resolve().deniedSelf == @[opt]
-      check s2.resolve().denied.len == 0
+      check s2.resolve().denied == @[opt]
     else:
       check s2.resolve().denied.len == 0

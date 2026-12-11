@@ -695,7 +695,7 @@ when defined(posix):
         createDir(dir)
         # Paths only, no host rules: the contract under test is the
         # interpreter, so the wall-proxy leg stays out of the run.
-        writeFile(dir / ".sandbox", "deny /\nallow " & dir & "/\n")
+        writeFile(dir / ".sandbox", "deny /\nallow " & dir & "\n")
         let prevDir = getCurrentDir()
         let saved = (sandboxEnabled, sandbox.active, sandbox.procboxExe,
                      sandbox.current)

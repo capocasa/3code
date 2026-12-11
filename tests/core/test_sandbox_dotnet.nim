@@ -53,7 +53,7 @@ when defined(posix):
         createDir(dir)
         defer: removeDir(dir)
         let pol = dir / "policy"
-        writeFile(pol, &"deny /\nallow {dir}/\nallow *\n")
+        writeFile(pol, &"deny /\nallow {dir}\nallow *\n")
         # One process, the three syscalls the fence must let through:
         # bind+listen on a socket in the writable dir, connect to it,
         # accept the connection. `allow *` mirrors the default
@@ -116,9 +116,9 @@ print('SOCKET-OK')
         # getTempDir, not a hardcoded /tmp: TMPDIR is where dotnet
         # binds its diagnostic and MSBuild node sockets, and on macOS
         # runners that is /var/folders, not /tmp.
-        writeFile(pol, &"deny /\nallow {getTempDir()}/\nallow {dir}/\n" &
-          "allow ~/.nuget/packages/\nreadonly ~/.nuget/NuGet/\n" &
-          "allow ~/.dotnet/\nallow *\n")
+        writeFile(pol, &"deny /\nallow {getTempDir()}\nallow {dir}\n" &
+          "allow ~/.nuget/packages\nreadonly ~/.nuget/NuGet\n" &
+          "allow ~/.dotnet\nallow *\n")
         # dotnet's first-run NuGet migrations take their named mutex via
         # mkdtemp in $XDG_RUNTIME_DIR: on CI that is /run/user/<uid>,
         # outside the fence, and the build dies with EACCES before the

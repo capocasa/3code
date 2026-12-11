@@ -1617,11 +1617,8 @@ Type the command (`:a`, `:f`, `:d`) or press the key where the terminal
 reports it (kitty keyboard protocol or xterm `modifyOtherKeys`; on a
 terminal that drops Ctrl+digit, such as Apple's Terminal.app, the card
 names `Ctrl-X` then the digit instead): `a`
-allows the denied path itself, `f` the folder around it (the folder and
-the files directly in it, never the subdirectories in it: those ask on
-their own), and `d` keeps the denial. A grant is written without the
-trailing separator (`allow ~/vault/notes`, `allow ~/vault/notes/x.md`),
-so approving a folder never quietly opens a tree you did not name. The grant is written into the
+allows the denied path itself, `f` the whole folder around it, and `d`
+keeps the denial. The grant is written into the
 active policy file, so it sticks for the session and beyond. No answer
 within 60 seconds counts as `d`, and the failed call is never retried
 without an explicit grant. When the rule that denied names the granted
@@ -1669,13 +1666,13 @@ In practice:
   Windows, git gets a seeded copy of your global config, so it works
   there too.
 - Stacks you use a lot can be pre-granted with one rule so they never
-  ask: maven `:sandbox allow ~/.m2/repository/`, gradle `:sandbox allow
-  ~/.gradle/caches/`, an npm prefix like `~/.node_modules` becomes
-  `:sandbox readonly ~/.node_modules/` (plus `:sandbox allow ~/.npm/` for
+  ask: maven `:sandbox allow ~/.m2/repository`, gradle `:sandbox allow
+  ~/.gradle/caches`, an npm prefix like `~/.node_modules` becomes
+  `:sandbox readonly ~/.node_modules` (plus `:sandbox allow ~/.npm` for
   its cache).
 - Other directories need a rule. When a task will wander (a monorepo
   sibling, `~/src`, the directory where you keep checkouts), consider
-  adding them broadly (`:sandbox allow ~/src/`) rather than playing
+  adding them broadly (`:sandbox allow ~/src`) rather than playing
   whack-a-mole one path at a time; the model reads the policy and works
   within it without asking.
 - Keep backups of what the sandbox protects. The fence is there so a
@@ -1737,53 +1734,38 @@ policies still work, though mixing styles in one file is discouraged. If you
 commit ``.3code/sandbox`` to a repository shared across Windows, macOS, and
 Linux, use portable ``/`` paths (``ask /``, ``allow ./``, ``~/...``).
 
-The trailing separator is the depth:
+Paths cover the whole tree: a rule for a directory covers every entry
+beneath it, at any depth.
 
 ==============  ==============================================
 Target          Covers
 ==============  ==============================================
 ``./``          the project directory and everything under it
-``.``           the project directory and the files directly
-                in it
-``/``           every directory (the universal root has no
-                one-level form)
+``.``           the same
+``/``           every directory
 ``/home/``      the home directory and everything under it
-``/home``       the home directory and the files directly in it
+``/home``       the same
 ==============  ==============================================
 
-A rule without the trailing separator covers the path it names plus the
-entries directly inside it that are not directories; a rule with it covers
-the whole subtree. That distinction is the reason to write two lines
-instead of one. With `ask /` as the floor:
+With `ask /` as the floor:
 
 ```
 ask /
 deny ~
 ```
 
-denies the home directory itself while the directories in it stay merely
-unmentioned (they still ask). `deny ~/` denies the home directory and
-everything under it. And
+denies the home directory and everything under it. And
 
 ```
 ask /
-allow ~
+allow ~/.cache
 ```
 
-lets a task read and write the files sitting directly in the home
-directory without opening any of the directories there: `cat ~/notes.txt`
-works, `cat ~/proj/x` still asks.
-
-A one-level rule describes what a path *is* when it is checked: a
-candidate that does not exist yet counts as a file, so `allow ~` also
-covers the `~/notes.txt` a task is about to create. The kernel fence
-grants a one-level rule entry by entry (the directory itself plus each
-file in it), which is why it cannot create or delete entries there:
-a subtree rule is how you say "this whole tree is mine".
+opens the cache tree for reading and writing, nothing else in the home
+directory.
 
 Paths are intentionally explicit. Use `./foo` for a project-relative path. An
-access word on its own means the project directory itself, one level (the
-same as `.`); write `./` when you mean the tree:
+access word on its own means the project directory itself:
 
 ```
 deny /
@@ -1794,9 +1776,8 @@ deny ./secrets
 
 Rules are read from top to bottom and the last matching path rule wins. In this
 example the whole project is writable, `/var` and everything under it is
-read-only, and `./secrets` - that path itself, not the directories in it - is
-denied. Everything else is denied because unmatched paths are denied by
-default.
+read-only, and `./secrets` and everything under it is denied. Everything
+else is denied because unmatched paths are denied by default.
 
 Blank lines and lines beginning with `#` are ignored. An access word only has
 special meaning when followed by whitespace or the end of the line, so a host
@@ -1813,23 +1794,23 @@ On macOS, Linux, and other POSIX systems, the built-in policy is:
 
 ```
 ask /
-allow /tmp/
-allow /var/tmp/
+allow /tmp
+allow /var/tmp
 allow ./
-allow ~/.cache/
-readonly ~/.local/bin/
+allow ~/.cache
+readonly ~/.local/bin
 readonly ~/.gitconfig
-readonly ~/.config/git/
+readonly ~/.config/git
 readonly ~/.hgrc
-readonly ~/.config/hg/
+readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-readonly /usr/bin/
-readonly /bin/
+readonly /usr/bin
+readonly /bin
 allow *
 ```
 
-On macOS the same policy plus `allow ~/Library/Caches/` applies. This lets the
+On macOS the same policy plus `allow ~/Library/Caches` applies. This lets the
 model write in the project and temporary directories and `~/.cache` (the XDG
 spec defines it as non-essential data), not wander through other user files.
 The floor is `ask /`: a path the table does not name stays closed, but a call
@@ -1851,7 +1832,7 @@ On Windows, the built-in policy is:
 
 ```
 ask *:\
-allow ~\AppData\Local\Temp\
+allow ~\AppData\Local\Temp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
