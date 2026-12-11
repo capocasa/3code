@@ -2767,8 +2767,12 @@ proc modeVerbResult*(m: ModeDesc; parts: seq[string]; arg: string;
           if code != 0:
             result.ok = false
             result.line = "editor exited with status " & $code
-          elif after.strip == before.strip and
-              goalActiveIn(messages, session.goalSteps):
+          elif after.strip == before.strip and before.strip.len > 0:
+            # Unchanged is a no-op even when the goal retired behind the
+            # editor (a satisfied check landed while it held the screen):
+            # re-arming the same text would resurrect a goal the check
+            # just closed. An empty before-text is the never-armed edit:
+            # it stays with the emptied branch below ("not armed").
             result.line = m.name & " unchanged"
           elif after.strip.len == 0:
             if retireGoalCancelled(session, messages):

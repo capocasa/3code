@@ -316,7 +316,16 @@ suite ":goal edit (external editor handoff)":
     tty.expectInHistory "\u2713"
     tty.drain(300)
     tty.expect "\u276f"
-    check ptyIsRaw(tty)
+    # Raw mode is restored by the handoff thread as it replays; on a
+    # loaded macOS runner that can lag the prompt paint by a beat, so
+    # poll briefly instead of snapshotting one instant after the drain.
+    var raw = false
+    for _ in 0 ..< 50:
+      if ptyIsRaw(tty):
+        raw = true
+        break
+      tty.drain(100)
+    check raw
     tty.expectAlive()
     echo "  PASS: buffered frames replayed"
 
