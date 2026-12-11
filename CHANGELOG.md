@@ -2,6 +2,29 @@ Changelog
 
 Unreleased
 
+- **The Hy4 preview is gone, and a config that still spells it lands on
+  Hy4.** Tencent decommissioned `hy4-preview` at 2026-12-07 00:00
+  (Beijing) and now answers the retired id with 402/401006 ("the service
+  ID does not exist, or the model does not match the service"), so the
+  curated preview rows drop everywhere they were carried: OpenRouter,
+  DeepInfra, Novita, nano-gpt, OpenCode Zen/Go and Tencent's own
+  TokenHub list the GA `hy4` / `hy4-flash` pair instead. A saved config,
+  session or picker entry still spelled the old way is repaired onto the
+  GA wire id before the request leaves: a `RetiredModelIds` table folds
+  the old spelling onto `hy4` in `normalizeModelName`, and both
+  known-good matchers fold the same way, so the curated-row lookup, the
+  reasoning ladder and the wire id all agree on the successor. The turn
+  that used to reach the dead service ships `hy4`.
+  TokenHub's own 401006/401007/401008 class - a GA model the key's site
+  has not activated, either because no default inference service exists
+  yet or because the service sits on another site - now ends the error
+  line with the step instead of only echoing the console pointer: claim
+  the free quota or enable pay-as-you-go for the model in the console's
+  Online Inference page, with the key's own site selected.
+  (`src/threecode/modelname.nim`, `src/threecode/prompts.nim`,
+  `src/threecode/api.nim`, `tests/api/test_api.nim`,
+  `tests/api/test_api_pure.nim`, `tests/config/test_modelname.nim`)
+
 - **Tencent's own hy4/hy3 route takes the depth knob top-level, and
   MiniMax-M4 lands on nano-gpt.** A live sweep of Tencent TokenHub
   showed the model list advertises `hy4` / `hy4-flash` as online
