@@ -312,8 +312,11 @@ suite ":goal edit (external editor handoff)":
     # the reply the turn committed and the retire row its check printed
     # both land now, and 3code is back in its raw mode at the prompt.
     tty.advanceRawMark()
-    tty.expectInHistory "STREAM_ONE STREAM_TWO STREAM_THREE"
-    tty.expectInHistory "\u2713"
+    tty.expectInHistory "STREAM_ONE STREAM_TWO STREAM_THREE", 30_000
+    # The check behind the editor runs on the controller thread and its
+    # replay can lag the bash-stream replay on a loaded runner; 5s is
+    # not always enough for the retire row to land after the reply.
+    tty.expectInHistory "\u2713", 30_000
     tty.drain(300)
     tty.expect "\u276f"
     # Raw mode is restored by the handoff thread as it replays; on a
