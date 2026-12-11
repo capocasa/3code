@@ -1,20 +1,19 @@
 ## Gemini-native wire translation for the `google` (AI Studio API key)
-## and `geminicli` (OAuth subscription) providers.
+## provider.
 ##
-## generativelanguage.googleapis.com speaks `generateContent` directly;
-## cloudcode-pa.googleapis.com speaks the same
-## `v1internal:{generateContent,streamGenerateContent}` methods with the
-## request wrapped in `{model, project, request}`. This module builds the
-## shared request body and translates both response directions so the
-## rest of the pipeline (history, turn loop, tool dispatch, streamHttp's
-## chunk parser) keeps seeing chat-style messages:
+## generativelanguage.googleapis.com speaks `generateContent` directly.
+## This module builds the request body and translates both response
+## directions so the rest of the pipeline (history, turn loop, tool
+## dispatch, streamHttp's chunk parser) keeps seeing chat-style
+## messages:
 ##
 ## - request: OpenAI `messages` -> Gemini `contents` + `systemInstruction`
-##   + `tools[].functionDeclarations` + `generationConfig`; the API-key
-##   `google` wire sends it as-is, Code Assist wraps it in its envelope.
+##   + `tools[].functionDeclarations` + `generationConfig`.
 ## - SSE response: each `data:` event (a GenerateContentResponse) is
 ##   translated to one or more OpenAI `chat.completion.chunk` payloads
-##   before streamHttp's parse loop sees them.
+##   before streamHttp's parse loop sees them. An event whose payload
+##   arrives wrapped in `{"response": ...}` unwraps first, so both
+##   shapes parse.
 ## - non-streaming: the GenerateContentResponse becomes an OpenAI
 ##   `chat.completion` object.
 ##
@@ -23,18 +22,11 @@
 ## bypass `skip_thought_signature_validator`. We always send the bypass
 ## and never echo, which keeps the OpenAI-shaped history free of
 ## Gemini-only state (matches opencode-gemini-auth and LiteLLM).
-##
-## The envelope shape (`{model, project, request}`) is undocumented;
-## it is reverse-engineered from gemini-cli, opencode-gemini-auth, and
-## CLIProxyAPI, same as every third-party consumer.
 
 import std/[json, strutils, times]
-import types
 
 const
   ThoughtSignatureBypass = "skip_thought_signature_validator"
-  CodeAssistStreamPath* = "/v1internal:streamGenerateContent?alt=sse"
-  CodeAssistGeneratePath* = "/v1internal:generateContent"
 
 proc argsJson(fc: JsonNode): string =
   ## Gemini functionCall.args is already an object; OpenAI wants a JSON
@@ -216,15 +208,9 @@ proc geminiRequest*(openAiBody: JsonNode): JsonNode =
   inner
 
 proc geminiBody*(openAiBody: JsonNode): string =
-  ## The native `generateContent` body: `geminiRequest` serialized, no
-  ## envelope (the model rides in the URL, the key in the header).
+  ## The native `generateContent` body: `geminiRequest` serialized (the
+  ## model rides in the URL, the key in the header).
   $geminiRequest(openAiBody)
-
-proc codeAssistBody*(p: Profile, openAiBody: JsonNode, project: string): string =
-  ## The Code Assist request: the same Gemini-native request wrapped in
-  ## the reverse-engineered `{model, project, request}` envelope.
-  $(%*{"model": p.model, "project": project,
-       "request": geminiRequest(openAiBody)})
 
 type
   CodeAssistStreamState* = object

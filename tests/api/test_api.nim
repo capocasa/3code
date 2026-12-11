@@ -1296,13 +1296,6 @@ suite "api request shaping":
       check "reasoning" notin body
       check "thinking" notin body
 
-  test "geminicli aliases google known-good entries":
-    check canonicalKnownGoodProvider("geminicli") == "google"
-    check isKnownGood(Profile(name: "geminicli.gemini-3.8-flash", model: "gemini-3.8-flash"))
-    check isKnownGood(Profile(name: "geminicli.gemini-4-argon", model: "gemini-4-argon"))
-    check knownGoodFamily("geminicli", "gemini-3.8-flash") == "gemini"
-    check curatedFor("geminicli") == curatedFor("google")
-
   test "gemini reasoning_effort: 3.8 levels, no off, no minimal on 3.8":
     check knownGoodReasonings("google", "gemini-3.8-flash") == @["low", "medium", "high"]
     check knownGoodReasonings("google", "gemini-3.7-flash") == @["minimal", "low", "medium", "high"]
@@ -1352,25 +1345,11 @@ suite "api request shaping":
     check "temperature" notin body
     check body{"max_tokens"}.getInt == 65536
 
-  test "geminicli requestUrl pins Code Assist, not AI Studio":
-    let p = Profile(name: "geminicli.gemini-3.8-flash",
-                    model: "gemini-3.8-flash", family: "gemini",
-                    url: "https://generativelanguage.googleapis.com/v1beta/openai")
-    check geminicliProfile(p)
-    check requestUrl(p) == "https://cloudcode-pa.googleapis.com"
-    check endpointUrl(p, false, true).endsWith(
-      "/v1internal:streamGenerateContent?alt=sse")
-    check endpointUrl(p, false, false).endsWith(
-      "/v1internal:generateContent")
-    check not geminicliProfile(Profile(name: "google.gemini-3.8-flash",
-                                      model: "gemini-3.8-flash"))
-
   test "google rides the native generateContent wire":
     let p = Profile(name: "google.gemini-4-neon", family: "gemini",
                     model: "gemini-4-neon",
                     url: "https://generativelanguage.googleapis.com/v1beta/openai")
     check googleProfile(p)
-    check geminiWire(p)
     # The `/openai` suffix selects the compat surface; the native base is
     # the same host without it, and existing configs keep working.
     check endpointUrl(p, false, true) ==
@@ -1393,24 +1372,6 @@ suite "api request shaping":
     check j{"contents"}[0]{"parts"}[0]{"text"}.getStr == "ping"
     check j{"generationConfig"}{"maxOutputTokens"}.getInt == 1
     check j{"generationConfig"}{"thinkingConfig"}{"thinkingLevel"}.getStr == "low"
-
-  test "geminicli still rides the Code Assist envelope":
-    # The envelope's project id resolves from the token store, and a
-    # developer with a real Gemini CLI login would make this ping refresh
-    # that credential over the network. Point the data root at an empty
-    # directory so the test stays offline and never touches real auth.
-    let savedData = getEnv("XDG_DATA_HOME")
-    putEnv("XDG_DATA_HOME", getTempDir() / "3code-test-noauth")
-    defer:
-      if savedData == "": delEnv("XDG_DATA_HOME")
-      else: putEnv("XDG_DATA_HOME", savedData)
-    let p = Profile(name: "geminicli.gemini-4-neon", family: "gemini",
-                    model: "gemini-4-neon")
-    check geminiWire(p)
-    check not googleProfile(p)
-    let j = parseJson(verifyBody(p))
-    check j{"model"}.getStr == "gemini-4-neon"
-    check j{"request"}{"contents"}[0]{"parts"}[0]{"text"}.getStr == "ping"
 
   test "gemini setup resolves to GeminiPreamble + bash/patch tools":
     let p = Profile(name: "google.gemini-3.8-flash", family: "gemini",

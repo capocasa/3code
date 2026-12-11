@@ -574,7 +574,7 @@ proc applySettingsValue*(key, raw: string) =
       let n = part.strip
       if n.len > 0: providerWhitelist.add n
   of "allow_root", "trace_file", "debug_log", "force_sync_output",
-     "termdbg", "ask_timeout_ms", "google_project":
+     "termdbg", "ask_timeout_ms":
     # Runtime knobs served by the runtime.nim store. Applied here, never
     # recorded: only `parseConfigFile` captures the file's own line for
     # the `writeConfigFile` round-trip, so a store overlay's value can
@@ -609,8 +609,7 @@ const
                   "limitproviders", "limit-providers",
                   "limit_providers",
                   "allow_root", "trace_file", "debug_log",
-                  "force_sync_output", "termdbg", "ask_timeout_ms",
-                  "google_project"]
+                  "force_sync_output", "termdbg", "ask_timeout_ms"]
   SearchKeys = ["exa-key", "brave-key", "key", "engine"]
   ColorKeys = ["bright-white", "off-white", "dim-white", "token-bar",
                "private-bar"]
@@ -904,7 +903,7 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
       # subscription twins here instead of asking the user to re-add.
       if prov.auth == "" and prov.key == "" and
          prov.name.toLowerAscii in
-           ["supergrok", "chatgpt", "claudecode", "geminicli"]:
+           ["supergrok", "chatgpt", "claudecode"]:
         prov.auth = "oauth"
       providers.add prov
       prov = ProviderRec()
@@ -974,7 +973,7 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
         of "allow_root":
           if not isProjectStore: stashRuntime("settings", e.key, v)
         of "trace_file", "debug_log", "force_sync_output",
-           "termdbg", "ask_timeout_ms", "google_project":
+           "termdbg", "ask_timeout_ms":
           stashRuntime("settings", e.key, v)
         # The project layer's security switches belong to
         # dirsettings.applyDirConfig, the store overlay: applying them
@@ -1947,7 +1946,7 @@ proc resolveFamily*(prov: ProviderRec, prof: Profile): string =
   ## Family is resolved at profile-build time:
   ## 1. KnownGoodCombos hardcode (always wins; ignores config and -x)
   ## 2. provider-level `family = ...` — only honored under --experimental
-  ## 3. google/geminicli default → "gemini": every model they serve is
+  ## 3. google default → "gemini": every model they serve is
   ##    Gemini, so a not-yet-curated id (a brand-new launch before it gets
   ##    a KnownGoodCombos row) rides the right preamble and wire knobs
   ##    under --experimental instead of the glm default
@@ -2531,10 +2530,9 @@ proc echoMasksAsKey*(s: string): bool =
 proc defaultNameFromUrl*(url: string): string =
   let host = parseUri(url).hostname
   if host == "": return ""
-  # First-party Google hosts carry two different wires under one domain:
-  # name them for the provider that speaks the pasted base.
+  # Name the first-party Google host for the provider that speaks the
+  # pasted base.
   if host == "generativelanguage.googleapis.com": return "google"
-  if host == "cloudcode-pa.googleapis.com": return "geminicli"
   # Provider names live inside `provider.model` dot-joined ids everywhere
   # (config `current`, Profile.name, providerOf's find('.')), so a name
   # containing a dot breaks the split. Dotted-quad hosts therefore mangle

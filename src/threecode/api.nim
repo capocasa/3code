@@ -18,7 +18,7 @@ when defined(windows):
   import std/winlean
 import streamhttp
 import runtime
-import types, util, prompts, plugins, streamexec, netthread, auth_openai, auth_google,
+import types, util, prompts, plugins, streamexec, netthread, auth_openai,
        codeassist, anthropic, auth_anthropic, oauth
 
 type
@@ -1006,22 +1006,11 @@ proc chatgptProvider*(name: string): bool =
 proc chatgptProfile*(p: Profile): bool =
   chatgptProvider(p.name)
 
-proc geminicliProfile*(p: Profile): bool =
-  ## True when this profile speaks the Google Code Assist wire
-  ## (cloudcode-pa wrapped Gemini-native shape, OAuth token from
-  ## auth_google) instead of OpenAI chat completions.
-  providerOf(p) == "geminicli"
-
 proc googleProfile*(p: Profile): bool =
   ## True when this profile speaks the native Gemini `generateContent`
   ## wire with an AI Studio API key (provider `google`) instead of the
   ## OpenAI-compatible surface.
   providerOf(p) == "google"
-
-proc geminiWire*(p: Profile): bool =
-  ## True for both Gemini-native wires: the API-key `google` provider
-  ## and the OAuth `geminicli` Code Assist twin.
-  googleProfile(p) or geminicliProfile(p)
 
 func geminiApiBase*(p: Profile): string =
   ## Native Gemini API base for the `google` provider. Existing configs
@@ -1054,7 +1043,6 @@ proc requestUrl*(p: Profile): string =
   ## `chatgpt` profiles always post to the Codex backend regardless of
   ## the configured url.
   if chatgptProfile(p): auth_openai.CodexApiUrl
-  elif geminicliProfile(p): auth_google.CloudCodeApiUrl
   elif claudecodeProfile(p):
     # A local plain-http server url (transport tests, or a local
     # Messages-protocol proxy) keeps its url; everything else pins
@@ -1068,16 +1056,12 @@ proc endpointUrl*(p: Profile, responses, streaming: bool): string =
   ## Full URL the transport POSTs to for this profile. OpenAI-shaped
   ## providers append /responses or /chat/completions to the base;
   ## the native Gemini wire pins `/models/{model}:generateContent`
-  ## (`:streamGenerateContent?alt=sse` on the stream path), while
-  ## geminicli pins the Code Assist v1internal methods.
+  ## (`:streamGenerateContent?alt=sse` on the stream path).
   let base = requestUrl(p)
   if googleProfile(p):
     geminiApiBase(p) & "/models/" & p.model &
       (if streaming: ":streamGenerateContent?alt=sse"
        else: ":generateContent")
-  elif geminicliProfile(p):
-    if streaming: base & CodeAssistStreamPath
-    else: base & CodeAssistGeneratePath
   elif anthropicProfile(p): base & AnthropicMessagesPath
   elif responses: base & "/responses"
   else: base & "/chat/completions"
@@ -3677,7 +3661,7 @@ proc callModelThreaded*(p: Profile, bodyStr, baseLabel: string;
   args.baseLabel = baseLabel
   args.suppressXml = suppressXml
   args.responses = responses
-  args.codeAssist = geminiWire(p)
+  args.codeAssist = googleProfile(p)
   args.anthropic = anthropic
   let job = args.job
   try:
@@ -3843,11 +3827,6 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
           # generateContent wire takes the Gemini request as-is (the
           # model rides in the URL, the key in the header).
           sanitizeUtf8(geminiBody(body))
-        elif geminicliProfile(p):
-          # Same for Code Assist, which wants the request wrapped in the
-          # Gemini-native envelope. Project id is discovered once
-          # (loadCodeAssist/onboardUser) and persisted.
-          sanitizeUtf8(codeAssistBody(p, body, auth_google.projectId()))
         elif anthropicProfile(p):
           # Same trick for the Anthropic Messages wire: the OpenAI-shaped
           # body is an intermediate the translation consumes whole.
@@ -3927,7 +3906,7 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
     # profiles ride the streaming transport even when the user turned
     # streaming off (the body pins "stream": true the same way).
     let streamTransport = streamingEnabled or chatgptProfile(p)
-    let useCodeAssist = geminiWire(p)
+    let useCodeAssist = googleProfile(p)
     let useAnthropic = anthropicProfile(p)
     outcome =
       if streamTransport:
@@ -4163,25 +4142,14 @@ proc verifyBody*(p: Profile): string =
   ## so the test suite can assert it matches the streaming convention used
   ## by `callModel` (both must send `"stream": true`).
   $(if googleProfile(p):
-    # Native Gemini ping: the same request shape as a real turn, no
-    # envelope. One output token and the lowest thinking level keep the
-    # probe cheap.
+    # Native Gemini ping: the same request shape as a real turn. One
+    # output token and the lowest thinking level keep the probe cheap.
     parseJson(geminiBody(%*{
       "model": p.model,
       "messages": [%*{"role": "user", "content": "ping"}],
       "max_tokens": 1,
       "reasoning_effort": "low"
     }))
-  elif geminicliProfile(p):
-    # Code Assist ping: wrapped Gemini-native envelope, same shape as
-    # a real turn. Project id is empty until login+discovery; the
-    # verify then 400s with a clear message rather than hanging.
-    parseJson(codeAssistBody(p, %*{
-      "model": p.model,
-      "messages": [%*{"role": "user", "content": "ping"}],
-      "max_tokens": 1,
-      "reasoning_effort": "low"
-    }, auth_google.projectId()))
   elif anthropicProfile(p):
     # Anthropic ping: /messages translation of the same shape. The
     # 1-token budget forces the manual-mode thinking degrade inside

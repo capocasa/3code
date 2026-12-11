@@ -40,7 +40,7 @@
 
 import std/[json, os, strutils, tables, times, atomics, locks]
 import types, util, prompts, session, config, actions, api, compact, display,
-       ui, plugins, auth_xai, auth_openai, auth_google, sandbox, minline,
+       ui, plugins, auth_xai, auth_openai, sandbox, minline,
        transcript, turns, goal
 import btwthread
 import dirsettings
@@ -225,8 +225,6 @@ proc combinedSubscriptionTokenFor(provider: string): string =
   result = auth_xai.subscriptionTokenFor(provider)
   if result == "":
     result = auth_openai.subscriptionTokenFor(provider)
-  if result == "":
-    result = auth_google.subscriptionTokenFor(provider)
 
 proc resolveSessionProfile*(wanted, resumeProfile: string): Profile =
   ## Resolve the effective profile the same way the CLI does: explicit

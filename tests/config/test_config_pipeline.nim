@@ -150,8 +150,6 @@ suite "config: catalog urls":
   test "first-party google urls name their wire":
     check defaultNameFromUrl(
       "https://generativelanguage.googleapis.com/v1beta") == "google"
-    check defaultNameFromUrl(
-      "https://cloudcode-pa.googleapis.com") == "geminicli"
 
 suite "config: new known-good providers":
   test "glm rows ride the glm family":
@@ -340,11 +338,6 @@ suite "config: resolveFamily":
     let prov = ProviderRec(name: "google", models: @["gemma-9-it"])
     let prof = Profile(name: "google.gemma-9-it", model: "gemma-9-it")
     check resolveFamily(prov, prof) == "other"
-
-  test "geminicli twin defaults to gemini too":
-    let prov = ProviderRec(name: "geminicli", models: @["gemini-9-unreleased"])
-    let prof = Profile(name: "geminicli.gemini-9-unreleased", model: "gemini-9-unreleased")
-    check resolveFamily(prov, prof) == "gemini"
 
   test "experimental family override still wins over google default":
     var saved = experimentalEnabled

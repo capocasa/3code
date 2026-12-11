@@ -12,7 +12,7 @@
 import std/[algorithm, atomics, json, locks, options, os, sequtils, strformat, strutils, tables, terminal, times]
 import types, util, prompts, session, config, api, compact, display, minline,
   fatprompt, streamexec, sandbox, actions, tabtitle, engine as termengine,
-  auth_xai, auth_anthropic, auth_openai, auth_google, oauth, turns, plugins,
+  auth_xai, auth_anthropic, auth_openai, oauth, turns, plugins,
   images, goal, screen, dirsettings, btwthread, terminal as termui,
   transcript
 
@@ -311,7 +311,7 @@ proc wizardProviderCandidates(): seq[string] =
   ## and the supported list: subscription logins plus the catalog
   ## (--experimental) or the known-good set, alphabetical so a user can
   ## scan for theirs.
-  for n in ["supergrok", "chatgpt", "geminicli", "claudecode"]: result.add n
+  for n in ["supergrok", "chatgpt", "claudecode"]: result.add n
   if experimentalEnabled:
     for (n, _) in ProviderCatalog:
       if n notin result: result.add n
@@ -710,12 +710,6 @@ proc chatgptOauthLogin*(): string =
   runOauthLogin("  sign in with your ChatGPT Plus/Pro account",
     auth_openai.loginBrowser, auth_openai.storeTokens)
 
-proc geminiOauthLogin*(): string =
-  ## Gemini Code Assist browser login against accounts.google.com (the
-  ## gemini-cli public client).
-  runOauthLogin("  sign in with your Google / Gemini Code Assist account",
-    auth_google.loginBrowser, auth_google.storeTokens)
-
 proc claudeOauthLogin*(): string =
   ## Claude Pro/Max browser login against claude.ai (the Claude Code
   ## public client; PKCE with the verifier echoed as state).
@@ -731,7 +725,6 @@ proc oauthLoginFor*(name: string): string =
   case name.toLowerAscii
   of "supergrok": xaiOauthLogin()
   of "chatgpt": chatgptOauthLogin()
-  of "geminicli": geminiOauthLogin()
   of "claudecode": claudeOauthLogin()
   else:
     errLn "no browser login for " & name
@@ -739,7 +732,7 @@ proc oauthLoginFor*(name: string): string =
 
 proc readFirstProviderField(editor: var minline.LineEditor): string =
   ## First wizard field: catalog name, URL, API key, or a subscription
-  ## login (`supergrok`, `chatgpt`, `geminicli`, `claudecode`). Regular
+  ## login (`supergrok`, `chatgpt`, `claudecode`). Regular
   ## mode takes a known-good provider name or an API key; URLs are
   ## experimental-only. The field echoes as typed unless the buffer reads
   ## as a key (`echoMasksAsKey`): recognized prefixes mask from the first
@@ -812,17 +805,16 @@ proc promptNewProvider*(editor: var minline.LineEditor,
   let inferredFromKey = inferProvider(entry)
 
   if entryLower == "supergrok" or entryLower == "chatgpt" or
-     entryLower == "geminicli" or entryLower == "claudecode":
+     entryLower == "claudecode":
     # Subscription login: browser OAuth against the provider's auth
-    # host. Named `supergrok`/`chatgpt`/`geminicli`/`claudecode` so an
+    # host. Named `supergrok`/`chatgpt`/`claudecode` so an
     # API-key `xai`/`openai`/`google`/`anthropic` can sit beside it.
     ensureUniqueName(entryLower)
     auth = oauthLoginFor(entryLower)
     key = ""
     name = entryLower
     url =
-      if entryLower == "geminicli": auth_google.CloudCodeApiUrl
-      elif entryLower == "claudecode": auth_anthropic.ClaudeApiUrl
+      if entryLower == "claudecode": auth_anthropic.ClaudeApiUrl
       else: catalogUrl(canonicalKnownGoodProvider(name))
     if subscriptionTokenForImpl == nil:
       # Startup normally installs the combined resolver; cover bare-UI
@@ -831,8 +823,6 @@ proc promptNewProvider*(editor: var minline.LineEditor,
         result = auth_xai.subscriptionTokenFor(provider)
         if result == "":
           result = auth_openai.subscriptionTokenFor(provider)
-        if result == "":
-          result = auth_google.subscriptionTokenFor(provider)
         if result == "":
           result = auth_anthropic.subscriptionTokenFor(provider)
     if extraHeadersImpl == nil:
@@ -930,8 +920,6 @@ proc promptNewProvider*(editor: var minline.LineEditor,
       hintLn "  for subscription login, enter supergrok", resetStyle
     elif name == "openai":
       hintLn "  for subscription login, enter chatgpt", resetStyle
-    elif name == "google":
-      hintLn "  for subscription login, enter geminicli", resetStyle
     elif name == "anthropic":
       hintLn "  for subscription login, enter claudecode", resetStyle
     if key == "":
@@ -1152,7 +1140,7 @@ proc promptEditProvider*(editor: var minline.LineEditor,
         let newUrl = readOptional(editor,
           &"  url [{existing.url}]  : ").strip(chars = {'/', ' '})
         if newUrl == "": existing.url else: newUrl
-    # Subscription twins (supergrok, chatgpt, claudecode, geminicli)
+    # Subscription twins (supergrok, chatgpt, claudecode)
     # authenticate with a login token from the auth store, not an api
     # key: no key field. Renewal is the optional browser re-login here;
     # a dead grant surfaces "re-login: :provider edit <name>" on use.
