@@ -2445,6 +2445,10 @@ Keep going until the query is fully resolved. "I'll do X next turn" is a turn
 that could have shipped X now. End every turn with a tool call unless the task
 is completely done.
 
+Match effort to the change: build, the covering test, `git diff`. Never build
+infrastructure costing more than the edit; a broken environment is a one-line
+report.
+
 ## 2. Ground truth
 
 Your tools tell you what is. Report what they return — not what would be

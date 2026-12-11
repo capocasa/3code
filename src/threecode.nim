@@ -1688,6 +1688,13 @@ proc main() =
           reserveFooter = true,
           clearEditor = true,
           extraWalkRows = commandResult.preNewlineRows)
+        # The command's line is sent and the editor buffer is gone, so its
+        # draft sidecar goes with it. A `:goal ...` arm is a message send
+        # like any prompt: left on disk, the goal statement comes back
+        # prefilled at the next launch (or resume) after the goal retires.
+        # Both scopes go - the sidecar's scope flips with the `.3log`'s
+        # first commit, which this send is about to make.
+        clearDraft(session)
         releaseIdleSubmittedInput()
         if commandResult.startGoalTurn:
           if runModeKickoff(commandResult.armMode, commandResult.armText):

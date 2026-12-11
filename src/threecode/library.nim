@@ -635,6 +635,9 @@ proc command*(s: AgentSession; cmd: string): string =
     s.messages.add res.armMode.kickoffMessage(
       if res.armMode.transcript: res.armText
       else: readModeText(res.armMode, s.state.cwd, s.messages))
+    # The arm's line was sent, so its draft sidecar goes with the send,
+    # exactly like every other prompt this API commits.
+    clearDraft(s.state)
     saveSession(s.state, s.messages)
     result = normalizeItem(promptBody(s, ""))
   # A `:clear <text>` arm: the clear ran in the handler, the text now
