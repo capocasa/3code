@@ -6,10 +6,11 @@
 ## does not write them. `terminal.nim` is the only module that serializes those
 ## bytes to the terminal.
 
-import std/[strformat, strutils, terminal, unicode]
+import std/[strformat, strutils, unicode]
 import ../types, ../util
 import ../unicodewidth
 import ../minline
+import ../terminal as termui
 
 type
   PromptMode* = enum
@@ -730,7 +731,7 @@ proc footerFrameBytes*(frame: FooterFrame; termW = 0): string =
 
 proc addUserEcho(result: var string, line: string; trailingNewline = true,
                   marker = "❯") =
-  let termW = try: terminalWidth() except CatchableError: 0
+  let termW = try: termui.terminalWidth() except CatchableError: 0
   let lines = line.splitLines
   for idx, l in lines:
     let prefix = if idx == 0: marker & " " else: "  "
@@ -783,7 +784,7 @@ proc formatQueuedPromptItem*(line: string): string =
   ## bottom (see `queuedEchoPlainRows`), and the rows wrap identically
   ## with and without it so the commit lands exactly where the pinned
   ## rows sat.
-  let termW = try: terminalWidth() except CatchableError: 0
+  let termW = try: termui.terminalWidth() except CatchableError: 0
   result = join(queuedEchoPlainRows(line, termW, withMarker = false), "\r\n")
 
 proc formatAgentPromptItem*(line: string; marker = "»"): string =
@@ -797,7 +798,7 @@ proc formatAgentPromptItem*(line: string; marker = "»"): string =
   ## alarms. Wrapped like the user echo with continuation rows indented
   ## under the marker: wrapped chunks and newline-separated lines alike
   ## (a multiline goal body indents just like a multiline user echo).
-  let termW = try: terminalWidth() except CatchableError: 0
+  let termW = try: termui.terminalWidth() except CatchableError: 0
   let lines = line.splitLines
   for idx, l in lines:
     let chunks =

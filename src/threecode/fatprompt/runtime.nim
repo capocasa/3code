@@ -855,17 +855,18 @@ proc currentSpinnerFooterFrame(): FooterFrame {.gcsafe.} =
 
 proc currentTermW(): int =
   ## Best-effort terminal column count for width-aware fat-prompt geometry.
-  ## Returns 0 when stdout is not a tty (test harnesses, redirected runs) so
-  ## emitters fall back to their single-row default instead of guessing.
-  try: terminalWidth() except CatchableError: 0
+  ## Returns 0 when there is no terminal to ask (test harnesses, redirected
+  ## runs) so emitters fall back to their single-row default instead of
+  ## guessing.
+  try: termui.terminalWidth() except CatchableError: 0
 
 proc liveEditorFooterAnchored*(): bool =
   ## True when we can pin the live turn editor to absolute terminal rows.
   ## This is the production/PTY path. Pipe-backed unit tests and redirected
   ## output keep the older relative cursor contract because there is no real
   ## terminal floor to anchor to.
-  inputThreadRunning and inputEditor != nil and terminalHeight() > 0 and
-    stdout.isatty
+  inputThreadRunning and inputEditor != nil and termui.terminalHeight() > 0 and
+    termui.stdoutIsTty()
 
 proc pushInputEvent*(ev: InputEvent) =
   ## Called by the input thread to queue a completed line/command/interrupt.
@@ -1318,7 +1319,7 @@ proc expandedViewportMaxLines(): int {.gcsafe.} =
   ## the editor below. 0 (keep the capped tail) when the terminal is
   ## unavailable or too small to expand into.
   {.cast(gcsafe).}:
-    let h = try: terminalHeight() except CatchableError: 0
+    let h = try: termui.terminalHeight() except CatchableError: 0
     if h <= 0: return 0
     result = h - 5
     if result < StreamMaxLines: result = 0
@@ -1951,7 +1952,7 @@ proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
   startSpinner("")
 
 proc advanceLiveCol(s: var LiveMarkdownStream, text: string) =
-  let termW = max(1, try: terminalWidth() except CatchableError: 80)
+  let termW = max(1, try: termui.terminalWidth() except CatchableError: 80)
   s.liveCol += visibleWidth(text)
   while s.liveCol >= termW:
     s.liveCol -= termW
@@ -2055,7 +2056,7 @@ proc partialContentRows(s: LiveMarkdownStream): seq[string] =
   ## chunk) until a newline commits them to real scrollback. A line that
   ## carries only checkpoint bookkeeping paints nothing (no bare bullet
   ## row); see `commitPendingLine`.
-  let termW = max(1, try: terminalWidth() except CatchableError: 80)
+  let termW = max(1, try: termui.terminalWidth() except CatchableError: 80)
   let bodyW = max(1, termW - 2)
   let vis = s.pendingVisibleText()
   if vis.strip.len == 0:
@@ -2372,7 +2373,7 @@ proc apiProviderActivity*() =
 
 proc apiReasoningDelta*(reasoning, baseLabel: string; slurped: int;
                         contentStarted: bool) =
-  let termW = try: terminalWidth() except CatchableError: 80
+  let termW = try: termui.terminalWidth() except CatchableError: 80
   let budget = max(20, termW - 6)
   let tail =
     if reasoning.len > budget: reasoning[reasoning.len - budget .. ^1]
@@ -2572,6 +2573,30 @@ var onInputThread {.threadvar.}: bool
   ## (Alt+E, a mid-turn `:goal edit`) needs no park - that thread is the
   ## one running the editor, so it is not polling stdin itself.
 
+when defined(posix):
+  proc exitWithoutFlush(code: cint) {.importc: "_exit", header: "<unistd.h>".}
+
+  proc runTerminalClient(command: string; stdoutFd: cint): int =
+    ## Run `command` as the terminal's foreground client, with stdout handed
+    ## back to `stdoutFd`: by now the parent's stdout is the handoff buffer
+    ## (`termui.beginHandoffOutput`), so the child must be given the terminal
+    ## instead of inheriting it. Returns the shell's exit status, 128 + the
+    ## signal when something killed it - the shape `execShellCmd` reports,
+    ## which the editor paths print as "editor exited with status N".
+    ## Only async-signal-safe calls run between fork and exec.
+    let pid = fork()
+    if pid == 0:
+      discard dup2(stdoutFd, STDOUT_FILENO)
+      discard execl("/bin/sh", "sh", "-c", command.cstring, nil)
+      exitWithoutFlush(127)
+    var status: cint
+    while waitpid(pid, status, 0) < 0:
+      if errno != EINTR:
+        return -1
+    if WIFEXITED(status): WEXITSTATUS(status)
+    elif WIFSIGNALED(status): 128 + WTERMSIG(status)
+    else: -1
+
 proc runInHandoffTerminal*(command: string): int {.gcsafe.} =
   ## Run `command` (an $VISUAL/$EDITOR invocation) as the terminal's only
   ## client and return its exit status. While it runs the input thread is
@@ -2582,6 +2607,10 @@ proc runInHandoffTerminal*(command: string): int {.gcsafe.} =
   ## is shown, and SIGINT is ignored: Ctrl-C in the editor goes to the
   ## whole foreground process group, and the interrupt hook would
   ## otherwise cancel the running turn or quit at the prompt afterwards.
+  ## The screen goes with the terminal: `termui.beginHandoffOutput` points
+  ## stdout at a buffer, so a turn streaming behind the editor paints into
+  ## it instead of over the editor's screen, and the buffer is replayed the
+  ## moment the editor exits.
   inputEditorHandoff.store(true, moRelease)
   setControlCHook(proc() {.noconv.} = discard)
   try:
@@ -2603,27 +2632,35 @@ proc runInHandoffTerminal*(command: string): int {.gcsafe.} =
       let haveRaw = tcGetAttr(STDIN_FILENO.cint, addr raw) == 0
       let hadCookedSnapshot = inputOrigTermiosValid
       restoreInputTermios()
-      termui.writeRaw("\x1b[?2004l\x1b[?25h" & minline.kittyKeyboardOff)
+      # The editor owns the screen from here: the modes go off first, then
+      # stdout is pointed at the handoff buffer so no render thread can
+      # paint over the editor, and the frames painted meanwhile are
+      # replayed in order once the editor is gone.
+      var handoff = termui.beginHandoffOutput(
+        "\x1b[?2004l\x1b[?25h" & minline.kittyKeyboardOff)
       termui.withTerminalLockDroppedForJoin:
-        result = execShellCmd(command)
+        result =
+          if handoff.active: runTerminalClient(command, handoff.savedFd)
+          else: execShellCmd(command)
+      termui.finishHandoffOutput(handoff,
+        "\x1b[?2004h\x1b[?25l" & minline.kittyKeyboardOn)
       if haveRaw: discard tcSetAttr(STDIN_FILENO.cint, TCSADRAIN, addr raw)
       inputOrigTermiosValid = hadCookedSnapshot
       recordRawMode()
-      termui.writeRaw("\x1b[?2004h\x1b[?25l" & minline.kittyKeyboardOn)
     else:
       let h = getStdHandle(STD_INPUT_HANDLE)
       var rawMode: int32 = 0
       discard getConsoleMode(h, addr rawMode)
       let hadCookedSnapshot = inputOrigConsoleModeValid
       restoreInputTermios()
-      if stdout.isatty:
-        termui.writeRaw("\x1b[?2004l")
+      var handoff = termui.beginHandoffOutput(
+        if stdout.isatty: "\x1b[?2004l" else: "")
       termui.withTerminalLockDroppedForJoin:
         result = execShellCmd(command)
+      termui.finishHandoffOutput(handoff,
+        if stdout.isatty: "\x1b[?2004h" else: "")
       discard setConsoleMode(h, minline.consoleRawInputMode(rawMode))
       inputOrigConsoleModeValid = hadCookedSnapshot
-      if stdout.isatty:
-        termui.writeRaw("\x1b[?2004h")
   finally:
     installInterruptHook()
     inputEditorParked.store(false, moRelease)

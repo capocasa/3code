@@ -709,6 +709,14 @@ completes no chord is swallowed, and Esc abandons the chord without
 touching the line. A space still means alternatives, so `Home End`
 binds two keys, while `CtrlX>CtrlE` binds one chord.
 
+While the editor is up it owns the terminal. 3code parks its input reader,
+hands the tty over in cooked mode, and stops painting: every frame it would
+have written meanwhile - a turn still streaming behind the editor, the footer
+spinner - goes into a buffer instead, and the buffer is replayed in order the
+moment the editor exits. Nothing repaints the editor's screen, and 3code's
+own screen comes back exactly as its renderer last knew it, with the work the
+turn did while you were away.
+
 Key names look like `CtrlC`, `AltF`, `CmdE`, `ShiftTab`, `Home`, `End`,
 `Up`, `Down`, `Left`, `Right`, `Backspace`, `Delete`, `Insert`, `Tab`, or
 `ESC`. `CmdX` (alias `SuperX`) is the macOS Command key, delivered by

@@ -111,6 +111,27 @@ proc typeText(s: TtySession; text: string) =
     s.send($ch)
     s.drain(10)
 
+proc writeHoldingEditor(root: string) =
+  ## A $VISUAL stand-in that holds the screen for two seconds and neither
+  ## reads stdin nor writes a byte: every byte on the pty in that window is
+  ## 3code's own, painted over the editor. It leaves the buffer untouched,
+  ## so the edit lands as `goal unchanged`.
+  writeFile(root / "editor-hold.sh", """#!/bin/sh
+R='""" & root & """'
+stty -a | tr ' ' '\n' | grep -x 'icanon\|-icanon\|echo\|-echo' > "$R/tty-flags.txt"
+touch "$R/editor-open"
+sleep 2
+touch "$R/editor-done"
+""")
+  discard chmod(root / "editor-hold.sh", 0o755)
+
+proc slowStream(content: string; chunks: openArray[string]): JsonNode =
+  ## A reply whose chunks arrive 300ms apart: the turn streams and finishes
+  ## well inside the editor's two seconds.
+  %*{"role": "assistant", "preStreamDelayMs": 50,
+     "contentChunkDelayMs": 300,
+     "content": content, "contentChunks": chunks, "usage": usage()}
+
 suite ":goal edit (external editor handoff)":
   test "typed mid-turn, the editor opens at once on a cooked terminal; the drain re-arms":
     let root = newFixture("goal_edit_midturn")
@@ -237,3 +258,65 @@ suite ":goal edit (external editor handoff)":
     tty.expectNeverInHistory "NO_TURN_EXPECTED"
     tty.expectNeverInHistory "\u2691"
     echo "  PASS: Ctrl-C in the editor"
+
+  test "frames painted while the editor owns the screen land before it and are replayed after":
+    let root = newFixture("goal_edit_buffered")
+    writeConfiguredProvider(root)
+    writeHoldingEditor(root)
+    # Response 1: the kickoff turn, trickling a chunk every 300ms so it
+    # streams and finishes while the editor still holds the screen.
+    # Response 2: the check the turn end runs (satisfied: the goal
+    # retires), all of it painted behind the editor.
+    let tty = startStub(root, %*[
+      slowStream("STREAM_ONE STREAM_TWO STREAM_THREE",
+                 ["STREAM_ONE ", "STREAM_TWO ", "STREAM_THREE"]),
+      reply(Verdict)], editor = root / "editor-hold.sh")
+    defer:
+      tty.writeFrameArtifact(root / "frames.txt")
+      tty.close()
+
+    tty.expect "\u276f"
+    tty.send ":goal stream the budget"
+    tty.expect ":goal stream the budget"
+    tty.send "\n"
+    tty.expectInHistory "\u2691 stream the budget"
+    tty.drain(150)
+
+    # Mid-stream: the editor takes the screen away from the renderer.
+    tty.send ":goal edit"
+    tty.expect ":goal edit"
+    tty.send "\n"
+    require waitForFile(root / "editor-open")
+    check readFile(root / "tty-flags.txt").strip().splitLines() ==
+      @["icanon", "echo"]
+    tty.drain(50)
+    tty.advanceRawMark()
+
+    # While the editor holds the screen no byte may reach the pty: the
+    # turn streams on, commits its reply, and runs its check behind it,
+    # every frame buffered instead of painted over the editor.
+    var painted = 0
+    let deadline = epochTime() + 6.0
+    while epochTime() < deadline:
+      discard tty.pollOnce(10)
+      # Checked after the poll: the editor creates the marker before it
+      # exits, and the replay starts only after it is gone, so anything
+      # that arrives while the marker is absent is a painted frame.
+      if fileExists(root / "editor-done"): break
+      painted = tty.freshRaw().len
+      if painted > 0: break
+    check painted == 0
+    require fileExists(root / "editor-done")
+
+    # The editor is gone: the buffered frames are replayed in order, so
+    # the reply the turn committed and the retire row its check printed
+    # both land now, and 3code is back in its raw mode at the prompt.
+    tty.advanceRawMark()
+    tty.expectInHistory "STREAM_ONE STREAM_TWO STREAM_THREE"
+    tty.expectInHistory "\u2713"
+    tty.drain(300)
+    tty.expect "\u276f"
+    check ptyIsRaw(tty)
+    tty.expectAlive()
+    echo "  PASS: buffered frames replayed"
+
