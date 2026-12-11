@@ -352,7 +352,7 @@ proc diffLinkFor(l: string; st: var DiffLinkState): string =
 
 proc wrappedSubtleBytes(body: string; widthPad = 3;
                         elideLongLines = true): string =
-  let termW = try: terminalWidth() except CatchableError: 80
+  let termW = try: termui.terminalWidth() except CatchableError: 80
   let bodyW = max(20, termW - widthPad)
   # A logical line wider than the budget keeps a marked head; the full
   # line stays in the buffer and `:show` renders it whole.
@@ -407,7 +407,7 @@ proc subtleRowBytes(l: string; links: var DiffLinkState;
   ## One subtle body row: `wrappedSubtleBytes` for the plain case; when
   ## `linked`, the row rides the diff line-walk's OSC 8 file:line link.
   let url = if linked: diffLinkFor(l, links) else: ""
-  let termW = try: terminalWidth() except CatchableError: 80
+  let termW = try: termui.terminalWidth() except CatchableError: 80
   let bodyW = max(20, termW - 3)
   for chunk in wrapAnsi(shortenScreenLine(l, screenLineCols(termW)), bodyW):
     let row = if url.len > 0: osc8Link(url, chunk) else: chunk
@@ -446,7 +446,7 @@ proc compactHeadTailBytes(res: string; idx: int;
 
 proc addDiffPainted(outBytes: var string; l: string;
                     links: var DiffLinkState) =
-  let termW = try: terminalWidth() except CatchableError: 80
+  let termW = try: termui.terminalWidth() except CatchableError: 80
   let bodyW = max(20, termW - 2)
   let url = diffLinkFor(l, links)
   for chunk in wrapAnsi(shortenScreenLine(l, screenLineCols(termW, 2)),
@@ -604,7 +604,7 @@ proc handleMdLine*(s: MarkdownState, l: string, outFile: File): bool {.discardab
   ## `outFile` this call (table rows and code-block bodies buffer
   ## silently until flushed). State accumulates across calls.
   proc emitLine(l: string) =
-    let termW = try: terminalWidth() except CatchableError: 80
+    let termW = try: termui.terminalWidth() except CatchableError: 80
     let bodyW = max(20, termW - 2)
     let chunks = wrapAnsi(applyInlineMd(l), bodyW)
     var k = 0
@@ -614,7 +614,7 @@ proc handleMdLine*(s: MarkdownState, l: string, outFile: File): bool {.discardab
       inc k
     s.firstEmit = false
   proc emitHeader(text: string) =
-    let termW = try: terminalWidth() except CatchableError: 80
+    let termW = try: termui.terminalWidth() except CatchableError: 80
     let bodyW = max(20, termW - 2)
     let chunks = wrapAnsi(text, bodyW)
     var k = 0
@@ -631,7 +631,7 @@ proc handleMdLine*(s: MarkdownState, l: string, outFile: File): bool {.discardab
     if s.tableBuf.len < 2:
       for r in s.tableBuf: emitLine(r)
     else:
-      let termW = try: terminalWidth() except CatchableError: 80
+      let termW = try: termui.terminalWidth() except CatchableError: 80
       let rendered = renderMdTable(s.tableBuf, maxWidth = termW)
       outFile.write(rendered)
     s.tableBuf.setLen 0
@@ -689,7 +689,7 @@ proc finishMd*(s: MarkdownState, outFile: File): bool {.discardable.} =
       for r in s.tableBuf: handleMdLine(nested, r, outFile)
       s.firstEmit = nested.firstEmit
     else:
-      let termW = try: terminalWidth() except CatchableError: 80
+      let termW = try: termui.terminalWidth() except CatchableError: 80
       let rendered = renderMdTable(s.tableBuf, maxWidth = termW)
       outFile.write(rendered)
     s.tableBuf.setLen 0
@@ -896,7 +896,7 @@ proc toolBannerBytes*(banner: string; kind: ActionKind; code: int;
   ## `+N lines` tail when the command is longer.
   let icon = if kind == akBash and code > 0: "Ø" else: toolIcon(kind)
   let suffix = if elapsedS >= 1: GreyFg & &"  ({elapsedS}s)" & Reset else: ""
-  let termW = try: terminalWidth() except CatchableError: 80
+  let termW = try: termui.terminalWidth() except CatchableError: 80
   let body =
     if kind == akBash and command.len > 0: cmdBannerBody(command, idx)
     else: banner
@@ -1055,7 +1055,7 @@ proc goalStepBytes*(step: GoalStep): string =
     if step.verdict != gvkNone:
       result.add color & glyph & Reset
     return
-  let termW = try: terminalWidth() except CatchableError: 80
+  let termW = try: termui.terminalWidth() except CatchableError: 80
   let bodyW = max(20, termW - 5)
   let pad = spaces(glyph.len + 2)
   var first = true
@@ -1088,7 +1088,7 @@ proc btwAnswerBytes*(answer: string): string =
   ##
   ## Continuation rows pad to the icon plus its separating space.
   if answer.strip.len == 0: return
-  let termW = try: terminalWidth() except CatchableError: 80
+  let termW = try: termui.terminalWidth() except CatchableError: 80
   let bodyW = max(20, termW - 6)
   let pad = spaces(BtwIcon.len + 2)
   var first = true

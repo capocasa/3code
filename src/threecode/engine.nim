@@ -31,7 +31,6 @@
 ## must be read live — caching it leads to stale walk-ups that walk into
 ## committed scrollback.
 
-import std/terminal
 import std/os
 import std/strutils except toUpperAscii, toLowerAscii
 import runtime
@@ -239,10 +238,10 @@ proc termRows(): int =
   ## budget and the rebreak window's row budget both key off this.
   let pinned = runtime.num("term_rows", 0)
   if pinned > 0: return pinned
-  try: terminalHeight() except CatchableError: 0
+  try: termio.terminalHeight() except CatchableError: 0
 
 proc refreshEditorWidth(ed: var minline.LineEditor) =
-  let w = try: terminalWidth() except CatchableError: 0
+  let w = try: termio.terminalWidth() except CatchableError: 0
   if w > 0:
     ed.width = w
 
@@ -959,7 +958,7 @@ proc writeRaw*(bytes: string) {.gcsafe.} =
 
 proc beginEditorRedraw*(e: var TerminalEngine; ed: var minline.LineEditor;
                         ready: bool; frame: FooterFrame) =
-  let termW = try: terminalWidth() except CatchableError: 0
+  let termW = try: termio.terminalWidth() except CatchableError: 0
   let rows = e.clampedFooterRows(frame, termW)
   termio.beginEditorRedraw(ed, ready, frame.footerFrameBytes(termW),
                            rows)
@@ -989,7 +988,7 @@ proc diffEditorFrame*(e: var TerminalEngine; ed: var minline.LineEditor;
   ## live chrome exactly like beginEditorRedraw: a reserveFooter=false
   ## commit leaves no reserved rows to walk into.
   termio.withTerminalWriteLock:
-    let termW = try: terminalWidth() except CatchableError: 0
+    let termW = try: termio.terminalWidth() except CatchableError: 0
     refreshEditorWidth(ed)
     let rows = e.clampedFooterRows(frame, termW)
     let sig = "T\x1f" & $rows & "\x1f" & frame.footerFrameBytes(termW) &
@@ -1073,7 +1072,7 @@ proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool
   {.cast(gcsafe).}:
     termio.withTerminalWriteLock:
       let width = if termW > 0: termW else:
-        try: terminalWidth() except CatchableError: 0
+        try: termio.terminalWidth() except CatchableError: 0
       let bytes = frame.footerFrameBytes(width)
       let footerRowsAboveEditor = frame.rowsAboveEditor(width)
       if not (inputRunning and editor != nil):
@@ -1144,7 +1143,7 @@ proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
   {.cast(gcsafe).}:
     termio.withTerminalWriteLock:
       let width = if termW > 0: termW else:
-        try: terminalWidth() except CatchableError: 0
+        try: termio.terminalWidth() except CatchableError: 0
       let bytes = frame.footerFrameBytes(width)
       let footerRowsAboveEditor = frame.rowsAboveEditor(width)
       if not (inputRunning and editor != nil):
@@ -1232,7 +1231,7 @@ proc renderLiveContent*(e: var TerminalEngine; rows: openArray[string];
   {.cast(gcsafe).}:
     termio.withTerminalWriteLock:
       let width = if termW > 0: termW else:
-        try: terminalWidth() except CatchableError: 0
+        try: termio.terminalWidth() except CatchableError: 0
       let bytes = frame.footerFrameBytes(width)
       let footerRowsAboveEditor = frame.rowsAboveEditor(width)
       if not (inputRunning and editor != nil):
@@ -1317,7 +1316,7 @@ proc repaintLiveContent*(e: var TerminalEngine; frame: FooterFrame;
   {.cast(gcsafe).}:
     termio.withTerminalWriteLock:
       let width = if termW > 0: termW else:
-        try: terminalWidth() except CatchableError: 0
+        try: termio.terminalWidth() except CatchableError: 0
       let bytes = frame.footerFrameBytes(width)
       let footerRowsAboveEditor = frame.rowsAboveEditor(width)
       if not (inputRunning and editor != nil):
@@ -1458,7 +1457,7 @@ proc repaintVolatileAfterCommit(e: var TerminalEngine;
   # parked on the fresh row; the empty commit enters on the block top)
   # and parks below the queue where the footer bytes paint from.
   stdout.write e.pinnedEchoBlockBytes(
-    try: terminalWidth() except CatchableError: 0)
+    try: termio.terminalWidth() except CatchableError: 0)
   if footerBytes.len > 0:
     # The row model and the emitted bytes must agree on the footer's
     # height: the bar+ticker bytes are exactly footerRowsAboveEditor rows
@@ -1586,7 +1585,7 @@ proc appendTranscript*(e: var TerminalEngine; transcriptBytes: string;
   ## so the cursor advances past it. The footer's ticker row is separate
   ## volatile breathing room below the last item, so the two never stack.
   termio.withTerminalWriteLock:
-    let termW = try: terminalWidth() except CatchableError: 0
+    let termW = try: termio.terminalWidth() except CatchableError: 0
     let footerBytes = newFooter.footerFrameBytes(termW)
     let footerRowsAboveEditor = newFooter.rowsAboveEditor(termW)
     let transcript = trimTrailingNewlines(transcriptBytes)
@@ -1606,7 +1605,7 @@ proc prepareAssistantContentStart*(e: var TerminalEngine;
   ## Clear volatile footer chrome so live assistant content can begin as
   ## ordinary transcript output. Walk-up is derived from live state.
   termio.withTerminalWriteLock:
-    let termW = try: terminalWidth() except CatchableError: 0
+    let termW = try: termio.terminalWidth() except CatchableError: 0
     if inputRunning and editor != nil:
       refreshEditorWidth(editor[])
       terminaldbg.probeErase("assistantContentStart", max(0, e.walkUp(editor[])))
@@ -1665,7 +1664,7 @@ proc endTurn*(e: var TerminalEngine; inputRunning: bool;
   ## transition; `bytes` then erases and repaints downward from below
   ## them, leaving the queue glued above the idle chrome.
   termio.withTerminalWriteLock:
-    let termW = try: terminalWidth() except CatchableError: 0
+    let termW = try: termio.terminalWidth() except CatchableError: 0
     stdout.write termio.SyncBegin()
     if inputRunning and editor != nil:
       refreshEditorWidth(editor[])

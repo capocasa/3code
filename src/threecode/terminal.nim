@@ -4,13 +4,16 @@
 ## Scrollback content is appended once as ordinary terminal output; only the
 ## volatile fat-prompt region is cleared and repainted around those appends.
 
-import std/[locks, os, osproc, terminal]
+import std/[atomics, locks, os, osproc]
+import std/terminal as stdterm
 import minline
 import ./syncoutput
 
 when defined(posix):
   import posix
   import std/termios
+else:
+  import std/winlean
 
 proc SyncBegin*(): string = syncoutput.SyncBegin()
 proc SyncEnd*(): string = syncoutput.SyncEnd()
@@ -105,6 +108,50 @@ template withTerminalWriteLock*(body: untyped) =
   finally:
     releaseTerminalWrite()
 
+const StdoutFd = 1.cint
+  ## The C runtime's stdout descriptor, which is what every write in this
+  ## module and the renderer behind it goes through. Named instead of read
+  ## from the stream so a handoff can name it after stdout was repointed.
+
+var handoffTerminalFd: Atomic[int]
+  ## The terminal descriptor a window-size query can still reach while
+  ## `beginHandoffOutput` has stdout pointed at the handoff buffer, stored
+  ## as fd + 1 so the zero-initialized global means "no handoff in flight".
+
+proc terminalWidth*(): int =
+  ## The width of the terminal 3code paints on, 0 when it cannot be read.
+  ## While a handoff owns stdout (`beginHandoffOutput`), stdout is the
+  ## scratch file that buffers our frames, and a regular file answers no
+  ## window size; the handoff's saved terminal descriptor answers instead,
+  ## so every row wrapped (and replayed) during the handoff is wrapped at
+  ## the width the screen really has.
+  when defined(posix):
+    let handoffFd = handoffTerminalFd.load(moAcquire) - 1
+    if handoffFd >= 0:
+      let buffered = stdterm.terminalWidthIoctl([handoffFd])
+      if buffered > 0: return buffered
+  # The OS stdout handle - what the console answers - is untouched by the
+  # CRT-level redirect, so the ordinary query keeps working.
+  result = try: stdterm.terminalWidth() except CatchableError: 0
+
+proc terminalHeight*(): int =
+  ## The height of the terminal 3code paints on, 0 when it cannot be read.
+  ## Reads the handoff's saved terminal descriptor while one owns stdout, for
+  ## the same reason `terminalWidth` does: the buffer file answers nothing.
+  when defined(posix):
+    let handoffFd = handoffTerminalFd.load(moAcquire) - 1
+    if handoffFd >= 0:
+      let buffered = stdterm.terminalHeightIoctl([handoffFd])
+      if buffered > 0: return buffered
+  result = try: stdterm.terminalHeight() except CatchableError: 0
+
+proc stdoutIsTty*(): bool =
+  ## True when 3code paints on a terminal. While a handoff owns stdout that
+  ## descriptor is the buffer file, not the tty 3code is still painting
+  ## for, so the handoff answers for it.
+  if handoffTerminalFd.load(moAcquire) > 0: return true
+  stdterm.isatty(stdout)
+
 proc refreshEditorWidth(ed: var minline.LineEditor) =
   let w = try: terminalWidth() except CatchableError: 0
   if w > 0:
@@ -124,6 +171,112 @@ proc writeRaw*(bytes: string) =
     stdout.write bytes
     stdout.flushFile
 
+when defined(posix):
+  proc handoffOpen(path: string): cint =
+    open(path.cstring, O_WRONLY or O_CREAT or O_TRUNC, 0o600)
+  proc handoffDup(fd: cint): cint = dup(fd)
+  proc handoffDup2(fd, onto: cint): cint = dup2(fd, onto)
+  proc handoffClose(fd: cint) = discard close(fd)
+  proc handoffHoldOsStdout() = discard
+  proc handoffRestoreOsStdout() = discard
+else:
+  # The C runtime's own file calls: everything written through stdout goes
+  # through the CRT descriptor table, while a child process starts from the
+  # OS standard handles - which is exactly the split a handoff needs.
+  const
+    CrtWritable = 0x0001.cint
+    CrtCreate = 0x0100.cint
+    CrtTruncate = 0x0200.cint
+  proc crtOpen(path: cstring; oflag, mode: cint): cint
+    {.importc: "_open", header: "<io.h>".}
+  proc crtDup(fd: cint): cint {.importc: "_dup", header: "<io.h>".}
+  proc crtDup2(fd, onto: cint): cint {.importc: "_dup2", header: "<io.h>".}
+  proc crtClose(fd: cint): cint {.importc: "_close", header: "<io.h>".}
+  proc handoffOpen(path: string): cint =
+    crtOpen(path.cstring, CrtWritable or CrtCreate or CrtTruncate, 0o600)
+  proc handoffDup(fd: cint): cint = crtDup(fd)
+  proc handoffDup2(fd, onto: cint): cint = crtDup2(fd, onto)
+  proc handoffClose(fd: cint) = discard crtClose(fd)
+  var handoffOsStdout: Handle
+  proc handoffHoldOsStdout() =
+    ## `_dup2` can repoint the OS stdout handle along with the CRT
+    ## descriptor; the child must still inherit the console, so the OS handle
+    ## goes back right after the redirect.
+    handoffOsStdout = getStdHandle(STD_OUTPUT_HANDLE)
+  proc handoffRestoreOsStdout() =
+    discard setStdHandle(STD_OUTPUT_HANDLE, handoffOsStdout)
+
+type HandoffOutput* = object
+  ## The screen handed to a child process (an external editor). While one is
+  ## in flight stdout points at a scratch file, so every byte any thread
+  ## paints lands in the buffer instead of on the child's screen, and
+  ## `finishHandoffOutput` replays them in order once the screen is ours
+  ## again: the renderers' state model never saw a skipped frame, so the
+  ## replay puts the screen exactly where the model already thinks it is.
+  active*: bool
+  savedFd*: cint
+    ## The terminal's own descriptor, for the child to run with (posix) and
+    ## for `finishHandoffOutput` to restore.
+  fd: cint
+  path: string
+
+proc handoffScratchPath(): string =
+  getTempDir() / ("3code-handoff-" & $getCurrentProcessId() & ".out")
+
+proc beginHandoffOutput*(preBytes: string): HandoffOutput =
+  ## Take the screen away from the renderer: write `preBytes` (the terminal
+  ## modes the handoff switches off), flush the frame in flight, then point
+  ## stdout at a scratch file. Run the child with `savedFd` (posix) and call
+  ## `finishHandoffOutput` after it exits. `active` is false when the buffer
+  ## cannot be set up, in which case the caller runs its child as before and
+  ## the screen is left to the two of them.
+  result = HandoffOutput(savedFd: -1, fd: -1)
+  withTerminalWriteLock:
+    if preBytes.len > 0:
+      stdout.write preBytes
+    stdout.flushFile
+    let path = handoffScratchPath()
+    let fd = handoffOpen(path)
+    if fd < 0: return
+    let saved = handoffDup(StdoutFd)
+    if saved < 0:
+      handoffClose(fd)
+      removeFile(path)
+      return
+    handoffHoldOsStdout()
+    if handoffDup2(fd, StdoutFd) < 0:
+      handoffClose(fd)
+      handoffClose(saved)
+      removeFile(path)
+      return
+    handoffRestoreOsStdout()
+    handoffTerminalFd.store(int(saved) + 1, moRelease)
+    result = HandoffOutput(active: true, savedFd: saved, fd: fd, path: path)
+
+proc finishHandoffOutput*(h: var HandoffOutput; postBytes: string) =
+  ## Give stdout back to the terminal and replay everything the renderers
+  ## painted while the child owned the screen, in order, as one write.
+  ## `postBytes` (the modes the handoff switched off) follows the replay.
+  if not h.active:
+    if postBytes.len > 0: writeRaw(postBytes)
+    return
+  withTerminalWriteLock:
+    # Everything still in the stream's own buffer belongs to the handoff.
+    stdout.flushFile
+    discard handoffDup2(h.savedFd, StdoutFd)
+    handoffRestoreOsStdout()
+    handoffClose(h.fd)
+    handoffTerminalFd.store(0, moRelease)
+    let buffered = try: readFile(h.path) except CatchableError: ""
+    removeFile(h.path)
+    handoffClose(h.savedFd)
+    if buffered.len > 0:
+      stdout.write buffered
+    if postBytes.len > 0:
+      stdout.write postBytes
+    stdout.flushFile
+    h = HandoffOutput(savedFd: -1, fd: -1)
+
 proc ensureOutputProcessing*() =
   ## Own the tty's output discipline instead of inheriting it. A parent
   ## shell, multiplexer, or a previously crashed CLI can leave `OPOST`
@@ -135,7 +288,7 @@ proc ensureOutputProcessing*() =
   when defined(posix):
     for f in [stdout, stdin]:
       let fd = f.getFileHandle()
-      if isatty(fd) == 0: continue
+      if not stdterm.isatty(f): continue
       var mode: Termios
       if fd.tcGetAttr(addr mode) != 0: continue
       let wanted = mode.c_oflag or Cflag(OPOST) or Cflag(ONLCR)

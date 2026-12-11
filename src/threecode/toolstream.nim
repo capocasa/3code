@@ -3,8 +3,8 @@
 ## The live viewport is semantic state: command banner, streamed lines, cutoff
 ## policy, and final exit code. Terminal placement belongs to engine.
 
-import std/[terminal]
 import util
+import ./terminal as termui
 
 const
   StreamMaxLines* = 8
@@ -76,13 +76,13 @@ proc viewportRowsAt*(v: StreamingView; termW: int): seq[string] =
       result.add row
 
 proc viewportRows*(v: StreamingView): seq[string] =
-  viewportRowsAt(v, try: terminalWidth() except CatchableError: 80)
+  viewportRowsAt(v, try: termui.terminalWidth() except CatchableError: 80)
 
 proc bannerRowCountAt*(v: StreamingView; termW: int): int =
   bannerWrapRows(v.commandIcon & " ", v.banner, termW, bannerMaxRows()).len
 
 proc bannerRowCount*(v: StreamingView): int =
-  bannerRowCountAt(v, try: terminalWidth() except CatchableError: 80)
+  bannerRowCountAt(v, try: termui.terminalWidth() except CatchableError: 80)
 
 proc finalTranscriptRows*(banner: string; code: int; lines: openArray[string];
                           idx: int; maxLines = StreamMaxLines): seq[string] =
