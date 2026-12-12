@@ -170,10 +170,9 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Ctrl+H | delete backward, like Backspace |
 | Ctrl+I | complete, like Tab |
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts |
-| Ctrl+9 / Ctrl-X 9 | retry now while the retry countdown is on screen: cuts the backoff short and restarts its curve; the `retry` shortcut |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height; the `expand-shell` shortcut (Ctrl+5 / Ctrl-X 5 too; inert when nothing streams) |
 | Ctrl+6 or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline; the `show-last` shortcut |
-| Ctrl+G | answer a waiting sandbox ask with the allow-the-path row (`:a`); inert with no ask waiting, and never submits the typed command |
+| Ctrl+G | the countdown's retry key: cuts the backoff short and restarts its curve while a retry countdown is on screen, and does nothing with no countdown on screen; also the sandbox ask's allow-the-path answer (`:a`) while a card waits, never submitting the typed command |
 | Ctrl+O | answer it with the directory grant (`:f`); inert with no ask waiting |
 | Esc | answer it with a denial (`:d`); the turn keeps running and Ctrl+C stays the interrupt |
 | Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4 | the same three answers as digit aliases (kitty-protocol terminals and the Windows console report Ctrl+digit) |

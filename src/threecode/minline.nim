@@ -258,8 +258,8 @@ func consoleRawInputMode*(mode: int32): int32 =
   ## console re-encodes every key into VT byte sequences before the app
   ## can see it, and a chord with no legacy encoding has nothing to
   ## encode into, so it is dropped outright: Ctrl+1/2/4 (the sandbox ask
-  ## answers), Ctrl+9 (`retry`) and Ctrl+Space never reach the app, and
-  ## Ctrl+3 folds to a bare ESC that cancels the prompt. A record read
+  ## answers) and Ctrl+Space never reach the app, and Ctrl+3 folds to
+  ## a bare ESC that cancels the prompt. A record read
   ## keeps the full `(wVirtualKeyCode, UnicodeChar, dwControlKeyState)`
   ## tuple, which is what `consoleKeyVtBytes` translates into the kitty
   ## `CSI <codepoint>;<mods>u` form the ctrl+digit bindings are written

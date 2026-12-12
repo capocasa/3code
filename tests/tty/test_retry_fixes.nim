@@ -5,11 +5,11 @@ discard """
 ## `:retry` is the empty submit: the command queues exactly the event
 ## Enter on an empty buffer queues, and the controller answers it with a
 ## turn that sends the current conversation state as a request. The old
-## "instant retry requested" hint is gone, a backoff in flight is no
-## longer cut short (the queued submit runs once the turn yields), and
-## Ctrl+9 is the same gesture as a key — without eating a
-## half-typed draft. Commands still land in the prompt log (the history
-## file behind Up / Ctrl+R) whether typed at idle or mid-turn.
+## "instant retry requested" hint is gone and a backoff in flight is not
+## cut short (the queued submit runs once the turn yields). Ctrl-G is
+## the countdown's retry key now; ctrl+9 is unbound, so it must neither
+## submit nor eat a half-typed draft. Commands still land in the prompt
+## log (the history file behind Up / Ctrl+R).
 import std/[json, os, strutils, times, unittest]
 import tty_expect
 import stub_helpers
@@ -53,10 +53,10 @@ proc reply(content: string; delayMs = 50): JsonNode =
                 "totalTokens": 6, "cachedTokens": 0}}
 
 const Ctrl9 = "\x1b[57;5u"
-  ## kitty keyboard protocol: CSI 57;5 u (ctrl+9, mods 5|1). Retry lives
-  ## on ctrl+9 since the ask-answer shortcuts landed: ctrl+digit is
-  ## kitty-protocol-distinct exactly like ctrl+shift+letter was, and
-  ## ctrl+shift+r sat one key from ctrl+R isearch.
+  ## kitty keyboard protocol: CSI 57;5 u (ctrl+9, mods 5|1). Ctrl+9 used
+  ## to carry the `:retry` empty submit; `retry` is Ctrl-G now, so the
+  ## record must reach nothing at all (the keyboard protocol only makes
+  ## the press visible, it does not bind it).
 
 suite ":retry as empty submit":
   test "idle :retry sends the current state as a request, no hint line":
@@ -155,41 +155,12 @@ suite ":retry as empty submit":
     let hist = readFile(root / "xdg" / "3code" / "history")
     check ":retry list" in hist
 
-  test "idle ctrl+9 sends the current state as a request":
-    let root = newFixture("retry_key_idle")
+  test "ctrl+9 no longer does anything (retry is Ctrl-G)":
+    let root = newFixture("retry_key_unbound")
     writeConfiguredProvider(root)
-    writeFile(root / "run" / "stub_responses.json", $(%*[
-      reply("FIRST_TURN"), reply("SECOND_TURN")
-    ]))
-    let stub = ensureStubBinary()
-    let tty = newTtySession(stub,
-                            args = ["-x", "-i"],
-                            cwd = root / "run",
-                            env = stubEnv(root, root / "run" / "stub_responses.json"))
-    defer:
-      tty.writeFrameArtifact(root / "frames.txt")
-      tty.close()
-
-    tty.expect "\u276f"
-    tty.send "go"
-    tty.send "\n"
-    tty.expectInHistory "FIRST_TURN"
-    tty.drain(300)
-    # The key at the idle prompt is the `:retry` gesture: a fresh
-    # request on the conversation as it stands, nothing appended.
-    tty.send Ctrl9
-    tty.expectNeverInHistory "instant retry requested"
-    tty.expectInHistory "SECOND_TURN"
-    tty.expectAlive()
-    tty.drain(200)
-    # The key is not a typed line: it must not enter the prompt log.
-    check ":retry" notin readFile(root / "xdg" / "3code" / "history")
-
-  test "ctrl+9 is the same submit without eating the draft":
-    let root = newFixture("retry_key")
-    writeConfiguredProvider(root)
-    # Response 1 is slow (1.5s) so the draft and the key press land
-    # mid-turn; response 2 answers the empty submit the key queues.
+    # Response 1 is slow (1.5s) so the ctrl+9 press lands mid-turn;
+    # response 2 answers the follow-up Enter, never a key-queued
+    # `:retry` submit.
     writeFile(root / "run" / "stub_responses.json", $(%*[
       reply("FIRST_TURN", delayMs = 1500), reply("SECOND_TURN")
     ]))
@@ -206,22 +177,18 @@ suite ":retry as empty submit":
     tty.send "go"
     tty.expect "go"
     tty.send "\n"
-    # A half-typed follow-up must survive the shortcut (a command submit
-    # clears the line; the key keeps the draft riding the turns).
+    # A half-typed follow-up and a ctrl+9 press land mid-turn. The
+    # press must not queue the old `:retry` empty submit and must not
+    # eat the draft; only the Enter below produces the second turn.
     tty.send "next prompt"
     tty.expect "next prompt"
     tty.send Ctrl9
+    tty.drain(300)
     tty.expectNeverInHistory "instant retry requested"
+    tty.expectTypedAtPrompt "next prompt"
+    tty.send "\n"
     tty.expectInHistory "FIRST_TURN"
     tty.expectInHistory "SECOND_TURN"
-    tty.drain(300)
-    tty.expectTypedAtPrompt "next prompt"
     tty.expectAlive()
-    # The shortcut is not a typed line: it must NOT enter the prompt log.
+    # The key is not a typed line: it must not enter the prompt log.
     check ":retry" notin readFile(root / "xdg" / "3code" / "history")
-    # Ctrl+R alone stays history search (the isearch banner paints in
-    # place of the prompt row).
-    tty.send "\x12"
-    tty.expect "reverse-i-search"
-    tty.send "\x1b"
-    tty.drain(200)

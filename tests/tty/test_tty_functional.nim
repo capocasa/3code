@@ -1795,12 +1795,12 @@ max-tokens = "8192"
       require noticeRow + 3 < f.cells.len
       check f.cells[noticeRow][0].fgColor == colMagenta
       check not f.cells[noticeRow][0].attrs.hasAttr(saBold)
-      # The notice and its Ctrl-9 retry hint row sit boxed by one blank
+      # The notice and its Ctrl-G retry hint row sit boxed by one blank
       # row above and below: flush against the committed echo above and
       # the token bar below, they read as glued to both.
       require noticeRow >= 1
       check rows[noticeRow - 1].strip.len == 0
-      check "Ctrl-9" in rows[noticeRow + 1]
+      check "Ctrl-G" in rows[noticeRow + 1]
       check ":retry" in rows[noticeRow + 1]
       check rows[noticeRow + 2].strip.len == 0
       # The token bar below the blank row keeps token information; the

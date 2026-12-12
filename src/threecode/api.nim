@@ -153,12 +153,11 @@ proc interruptsSeen*(): int32 {.gcsafe.} =
   interruptCount.load(moAcquire)
 
 var retryNowFlag: Atomic[bool]
-  ## The retry key (Ctrl+9 / Ctrl-X 9) pressed while a backoff counts
-  ## down: the wait cuts short and the retry curve restarts from zero -
-  ## someone is waiting now. The flag is cleared at both edges of every
-  ## backoff wait, so a press that landed after a countdown left can
-  ## never cut a later one. Ctrl-G is not a retry key: it belongs to
-  ## the sandbox ask alone (3CODE.md hard rule).
+  ## The retry key (Ctrl-G) pressed while a backoff counts down: the wait
+  ## cuts short and the retry curve restarts from zero - someone is
+  ## waiting now. The flag is cleared at both edges of every backoff
+  ## wait, so a press that landed after a countdown left can never cut a
+  ## later one. The key handler acts only while the countdown shows.
 
 proc requestRetryNow*() {.gcsafe.} =
   retryNowFlag.store(true, moRelease)

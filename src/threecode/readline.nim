@@ -111,19 +111,20 @@ const ReadlineShortcuts* = {
     "delete-horizontal-space": "",
     "tab-insert": "",
     # The browser hard-reload analogue: retry the in-flight request now.
-    # Ctrl+9 is the digit key for kitty-protocol terminals and the
-    # Windows console, plus the CtrlX>9 chord (Ctrl-X then 9) every
-    # terminal delivers as two ordinary keys. Ctrl-G is NOT bound here:
-    # it is the sandbox ask's `allow` key, and only an ongoing ask may
-    # claim it (see the hard rule in 3CODE.md). The app installs the handler.
-    "retry": "Ctrl9 CtrlX>9",
+    # Ctrl-G is the classic "go again now" key and every terminal
+    # delivers it; it acts only while a retry countdown is on screen:
+    # with no wait showing the press does nothing at all (it never queues
+    # the `:retry` empty submit). The sandbox ask's `allow` shares Ctrl-G;
+    # while a countdown shows the allow key stands down, so one press is
+    # never both. The app installs the handler.
+    "retry": "CtrlG",
     # Expand/collapse the ongoing live shell viewport to a bit less than
-    # the terminal height. Same Ctrl+digit story as Ctrl9; the app
-    # installs the handler.
+    # the terminal height. Same Ctrl+digit story as the ask answers; the
+    # app installs the handler.
     "expand-shell": "Ctrl5 Ctrl8 CtrlX>5 CtrlX>8",
     # `:show` as a key: the latest tool call expanded inline (followed
-    # live while it still runs). Same Ctrl+digit story as Ctrl9; the app
-    # installs the handler.
+    # live while it still runs). Same Ctrl+digit story as the ask
+    # answers; the app installs the handler.
     "show-last": "Ctrl6 CtrlX>6",
     # Sandbox ask answers, armed only while an ask asks: the card's
     # answers as keys, gated on a card being on screen (the handlers
