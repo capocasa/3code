@@ -17,9 +17,10 @@ concurrency:
 
 jobs:
   build:
-    # Binary build + packaging on main and tags only: branch pushes exist
-    # to run the tests, and no binaries are published from branches.
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    # Binary build + packaging on main, the dev channel branch, and tags:
+    # every other branch push exists to run the tests, and no binaries are
+    # published from it.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-22.04-arm
     # Frozen toolchain, not the runner image: the ubuntu-22.04-arm label
     # re-rolls weekly (gcc/glibc/binutils drift). This digest and the
@@ -374,7 +375,9 @@ jobs:
   # Nov 19) must not skip the Linux test suites.
   deploy:
     needs: [build, test]
-    if: github.ref == 'refs/heads/main'
+    # main publishes the main channel, dev publishes dev; tags skip the
+    # site entirely and go out as a GitHub release.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -385,7 +388,8 @@ jobs:
           # --retry: 5xx is transient on the upload endpoint. The .sha256
           # rides along so the main-channel installer can verify.
           sha256sum 3code-linux-arm64.tar.gz > 3code-linux-arm64.tar.gz.sha256
+          channel=${{ github.ref == 'refs/heads/dev' && 'dev' || 'main' }}
           curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-linux-arm64.tar.gz" \
-            https://3code.capocasa.dev/main/builds/upload.nim
+            "https://3code.capocasa.dev/$channel/builds/upload.nim"
           curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-linux-arm64.tar.gz.sha256" \
-            https://3code.capocasa.dev/main/builds/upload.nim
+            "https://3code.capocasa.dev/$channel/builds/upload.nim"
