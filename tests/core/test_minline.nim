@@ -2120,7 +2120,10 @@ suite "minline editor: selection":
     d2.push Enter
     check d2.run(ed2, prompt = "> ") == "draft"
 
-  test "ctrl+x cuts the selection":
+  test "ctrl+x no longer cuts the selection":
+    # Ctrl-X is the emacs prefix again. A Ctrl-X press with a selection
+    # active must not cut: it opens the chord (or dies as a dead end)
+    # and leaves the text, the selection and the kill ring alone.
     var ed = initEditor()
     let d = newDriver()
     d.pushString "hello world"
@@ -2130,21 +2133,23 @@ suite "minline editor: selection":
     d.push ShiftRight
     d.push ShiftRight
     d.push ShiftRight
-    d.push @[24]
+    d.push @[24]        # Ctrl-X: chord prefix, not a cut
+    d.pushString "x"    # CtrlX>x: exchange point and mark
     d.push Enter
-    check d.run(ed, prompt = "> ") == " world"
-    check ed.lastKill == "hello"
+    check d.run(ed, prompt = "> ") == "hello world"
+    check ed.lastKill == ""
 
-  test "chord prefix yields to cut while a selection exists":
-    # Ctrl+X starts the CtrlX>CtrlE chord by default, but with a
-    # selection it must cut immediately (the text-widget contract);
-    # only without one does it become a chord prefix.
+  test "a user-bound cut key still cuts the selection":
+    # Cut ships unbound (Ctrl-X is the prefix), but binding it in
+    # [shortcuts] keeps the text-widget behavior: with a selection the
+    # key cuts instead of acting on the line.
     var ed = initEditor()
     let d = newDriver()
+    minline.configuredShortcuts = {"cut": "CtrlG"}.toTable
     d.pushString "hello world"
     d.push CtrlA
     d.push ShiftEnd
-    d.push @[24]   # selection spans the line: cut, not chord prefix
+    d.push @[7]   # Ctrl-G: this session's cut key
     d.push Enter
     check d.run(ed, prompt = "> ") == ""
     check ed.lastKill == "hello world"
@@ -2164,7 +2169,7 @@ suite "minline editor: selection":
     let d = newDriver()
     d.pushString "ab"
     d.push ShiftHome
-    d.push @[24]   # cut "ab"
+    d.push @[11]   # Ctrl-K kills to end of line
     d.push CtrlY
     d.push Enter
     check d.run(ed, prompt = "> ") == "ab"
@@ -2899,3 +2904,385 @@ suite "minline editor: readline word and mark commands":
     d.push Enter
     check d.run(ed, prompt = "> ") == "a\t"
     minline.configuredShortcuts = initTable[string, string]()
+
+# ---------------- Driver: classic keyboard defaults ----------------
+#
+# The unconfigured terminal's primary editing keys: readline's C-d/C-h/
+# C-i/C-v/C-@/C-x vocabulary, and the sandbox card's Ctrl-G / Ctrl-O /
+# Esc answers.
+
+const
+  CtrlL* = @[12]
+  CtrlV* = @[22]
+  CtrlN* = @[14]
+  CtrlXByte* = @[24]
+  KittyCtrlH* = @[27, 91, 49, 48, 52, 59, 53, 117]   # CSI 104;5u
+  KittyCtrlI* = @[27, 91, 49, 48, 53, 59, 53, 117]   # CSI 105;5u
+  KittyCtrlSpace* = @[27, 91, 51, 50, 59, 53, 117]   # CSI 32;5u
+
+suite "minline editor: Ctrl-D":
+  test "an empty draft still exits":
+    var ed = initEditor()
+    let d = newDriver()
+    d.push CtrlD
+    expect EOFError:
+      discard d.run(ed, prompt = "> ")
+    check ed.eof
+
+  test "with text it deletes the character under the cursor":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "abc"
+    d.push CtrlA
+    d.push CtrlD
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "bc"
+
+  test "deleting a newline joins the two lines":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "ab"
+    d.push AltEnter
+    d.pushString "cd"
+    d.push Left       # Home/End act on the logical line, so walk back
+    d.push Left
+    d.push Left       # parked on the '\n' between the lines
+    d.push CtrlD
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "abcd"
+
+  test "it is rune-safe":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "ébc"
+    d.push CtrlA
+    d.push CtrlD
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "bc"
+
+  test "at the end of a nonempty draft it does nothing":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "ab"
+    d.push CtrlD      # cursor is already past the last character
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "ab"
+
+  test "the wizard keeps Ctrl-D inert":
+    var ed = initEditor()
+    ed.wizardMode = true
+    let d = newDriver()
+    d.pushString "ab"
+    d.push CtrlA
+    d.push CtrlD
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "ab"
+    check not ed.eof
+
+suite "minline editor: Ctrl-H and Ctrl-I":
+  test "raw byte 08 deletes backward like Backspace":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "ab"
+    d.push @[8]
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "a"
+
+  test "an enhanced Ctrl-H report deletes backward too":
+    # A kitty-protocol / modifyOtherKeys terminal names Ctrl-H as a chord
+    # of its own instead of sending 08.
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "ab"
+    d.push KittyCtrlH
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "a"
+
+  test "raw byte 09 completes like Tab":
+    var ed = initEditor()
+    ed.completionCallback = proc(ed: LineEditor): seq[string] =
+      @[":model"]
+    let d = newDriver()
+    d.pushString ":mod"
+    d.push @[9]
+    d.push Enter
+    check d.run(ed, prompt = "> ") == ":model "
+
+  test "an enhanced Ctrl-I report completes too":
+    var ed = initEditor()
+    ed.completionCallback = proc(ed: LineEditor): seq[string] =
+      @[":model"]
+    let d = newDriver()
+    d.pushString ":mod"
+    d.push KittyCtrlI
+    d.push Enter
+    check d.run(ed, prompt = "> ") == ":model "
+
+  test "an enhanced Ctrl-I does not insert a literal i":
+    var ed = initEditor()
+    ed.completionCallback = proc(ed: LineEditor): seq[string] = @[]
+    let d = newDriver()
+    d.pushString "ab"
+    d.push KittyCtrlI
+    d.pushString "c"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "abc"
+
+suite "minline editor: Ctrl-L and Ctrl-V":
+  test "Ctrl-L is free: it neither clears the screen nor the draft":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "ab"
+    d.push CtrlL
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "ab"
+    check "\x1b[2J" notin d.terminal.output
+    check rowText(d.grid, 0) == "> ab"
+
+  test "Ctrl-V quoted-inserts the next key":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "a"
+    d.push CtrlV
+    d.push @[9]       # a literal tab, not the completion key
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "a\t"
+
+  test "Ctrl-Q still quoted-inserts":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "a"
+    d.push CtrlQ
+    d.push @[9]
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "a\t"
+
+suite "minline editor: mark and exchange":
+  test "NUL (Ctrl-@) sets the mark":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "abcd"
+    d.push CtrlAt     # mark at 4
+    d.push CtrlA      # plain motion keeps it
+    d.push CtrlXByte
+    d.pushString "x"  # C-x C-x: exchange
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "abcd"
+    check ed.line.position == 4
+    check ed.markPos == 0
+
+  test "an enhanced Ctrl-Space report sets the mark too":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "abcd"
+    d.push KittyCtrlSpace
+    d.push CtrlA
+    d.push CtrlXByte
+    d.pushString "x"
+    expect EOFError:
+      discard d.run(ed, prompt = "> ")
+    check ed.line.position == 4
+    check ed.selAnchor == 0
+    check selectionText(ed) == "abcd"
+
+  test "Ctrl-X x swaps twice and comes back":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "abcd"
+    d.push CtrlAt
+    d.push CtrlA
+    d.push CtrlXByte
+    d.pushString "x"
+    d.push CtrlXByte
+    d.pushString "x"   # second exchange: point back at 0, mark at 4
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "abcd"
+    check ed.line.position == 0
+    check ed.markPos == 4
+
+  test "Ctrl-X x accepts Ctrl held on the second key":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "abcd"
+    d.push CtrlAt
+    d.push CtrlA
+    d.push CtrlXByte
+    d.push @[24]      # Ctrl-X C-x: the same chord
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "abcd"
+    check ed.line.position == 4
+
+  test "Ctrl-X x with an active selection swaps back":
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "abcd"
+    d.push CtrlAt
+    d.push CtrlA
+    d.push ShiftRight # selection over "a", point at 1
+    d.push CtrlXByte
+    d.pushString "x"
+    d.push CtrlXByte
+    d.pushString "x"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "abcd"
+    check ed.line.position == 1
+
+  test "Ctrl-X e edits the draft in the editor without sending it":
+    var ed = initEditor()
+    var calls = 0
+    ed.editInEditor = proc(ed: var LineEditor) =
+      inc calls
+      ed.line.text = ed.line.text & " (edited)"
+      ed.line.position = ed.line.text.len
+    let d = newDriver()
+    d.pushString "draft"
+    d.push CtrlXByte
+    d.pushString "e"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "draft (edited)"
+    check calls == 1
+
+  test "Ctrl-X e accepts Ctrl held on the second key":
+    var ed = initEditor()
+    var calls = 0
+    ed.editInEditor = proc(ed: var LineEditor) =
+      inc calls
+    let d = newDriver()
+    d.pushString "draft"
+    d.push CtrlXByte
+    d.push @[5]       # Ctrl-X C-e
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "draft"
+    check calls == 1
+
+suite "minline editor: the ask card owns its answer keys":
+  test "Esc denies a displayed ask and leaves the draft alone":
+    # One key answers the card: the deny handler runs once and the line,
+    # its cursor and its selection are untouched (the read ends at EOF
+    # with the draft still in place).
+    var denied = 0
+    let denyKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      inc denied
+    minline.CommandProcs["deny"] = denyKey
+    minline.CommandProcsAll["deny"] = denyKey
+    minline.askPendingHook = proc(): bool = true
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "half a draft"
+    d.push CtrlA
+    d.push Right
+    d.push Right
+    d.push ShiftRight
+    d.push Esc
+    expect EOFError:
+      discard d.run(ed, prompt = "> ")
+    check denied == 1
+    check ed.line.text == "half a draft"
+    check ed.line.position == 3
+    check ed.selAnchor == 2
+    minline.askPendingHook = nil
+    minline.CommandProcs.del("deny")
+    minline.CommandProcsAll.del("deny")
+
+  test "Esc keeps clearing when no card is displayed":
+    var denied = 0
+    let denyKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      inc denied
+    minline.CommandProcs["deny"] = denyKey
+    minline.CommandProcsAll["deny"] = denyKey
+    minline.askPendingHook = proc(): bool = false
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "dropped"
+    d.push Esc
+    expect EOFError:
+      discard d.run(ed, prompt = "> ")
+    check denied == 0
+    check ed.line.text == ""
+    minline.askPendingHook = nil
+    minline.CommandProcs.del("deny")
+    minline.CommandProcsAll.del("deny")
+
+  test "an unbuffered Esc still interrupts an empty draft while a card shows":
+    # A displayed card owns Esc only as its deny key; with `deny` moved
+    # off Esc the key keeps its readline meaning (clear, else cancel).
+    var denied = 0
+    let denyKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      inc denied
+    minline.CommandProcs["deny"] = denyKey
+    minline.CommandProcsAll["deny"] = denyKey
+    minline.configuredShortcuts = {"deny": "Ctrl4"}.toTable
+    minline.askPendingHook = proc(): bool = true
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "draft"
+    d.push Esc
+    expect EOFError:
+      discard d.run(ed, prompt = "> ")
+    check denied == 0
+    minline.askPendingHook = nil
+    minline.configuredShortcuts = initTable[string, string]()
+    minline.CommandProcs.del("deny")
+    minline.CommandProcsAll.del("deny")
+
+  test "Esc during a history search accepts the match, not the card":
+    var denied = 0
+    let denyKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      inc denied
+    minline.CommandProcs["deny"] = denyKey
+    minline.CommandProcsAll["deny"] = denyKey
+    minline.askPendingHook = proc(): bool = true
+    var ed = initEditor()
+    ed.seedHistory(@["older prompt"])
+    let d = newDriver()
+    d.push CtrlR
+    d.pushString "older"
+    d.push Esc        # editor-local: ends the search keeping the match
+    expect EOFError:
+      discard d.run(ed, prompt = "> ")
+    check denied == 0
+    check ed.line.text == "older prompt"
+    minline.askPendingHook = nil
+    minline.CommandProcs.del("deny")
+    minline.CommandProcsAll.del("deny")
+
+  test "Ctrl-G and Ctrl-O reach the card's answer commands":
+    # The keys only ever run while the app's handler accepts them (it
+    # gates on the card being on screen); the editor's job is to
+    # dispatch them without touching the draft.
+    var fired: seq[string]
+    proc makeCb(tag: string): minline.KeyCallback =
+      result = proc(ed: var minline.LineEditor) =
+        fired.add tag
+    for name in ["allow", "allow-dir"]:
+      let cb = makeCb(name)
+      minline.CommandProcs[name] = cb
+      minline.CommandProcsAll[name] = cb
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "ab"
+    d.push @[7]       # Ctrl-G: allow
+    d.push @[15]      # Ctrl-O: allow the directory
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "ab"
+    check fired == @["allow", "allow-dir"]
+    for name in ["allow", "allow-dir"]:
+      minline.CommandProcs.del(name)
+      minline.CommandProcsAll.del(name)
+
+  test "Ctrl-X still opens chords, so Ctrl-X digit answers reach the card":
+    var fired: seq[string]
+    let allowKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      fired.add "allow"
+    minline.CommandProcs["allow"] = allowKey
+    minline.CommandProcsAll["allow"] = allowKey
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "ab"
+    d.push CtrlXByte
+    d.pushString "1"  # CtrlX>1: the digit alias for Ctrl-1
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "ab"
+    check fired == @["allow"]
+    minline.CommandProcs.del("allow")
+    minline.CommandProcsAll.del("allow")

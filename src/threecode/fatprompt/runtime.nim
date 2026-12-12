@@ -301,17 +301,27 @@ var inputThreadRunning* = false
 # controller (main thread) arms this gate and paints the question into
 # the tool viewport (runBashWithViewport). Typing is never diverted:
 # the editor stays live, and the answer arrives as a submitted command
-# (`:a` / `:f` / `:d`, the card's typed spellings) or as a Ctrl-1/2/4
-# press, which posts the decision here directly - no command is typed
-# or echoed. The command hook recognizes a typed answer while the gate
-# is armed and posts the decision; the wait then returns and the
-# controller grants (and retries) or denies. Silence
-# until the timeout (default 60s, override with the [settings]
-# ask_timeout_ms config key) counts as deny, with the deadline ticking
-# down on the card the whole while.
+# (`:a` / `:f` / `:d`, the card's typed spellings) or as the card's own
+# answer keys (Ctrl-G allow the path, Ctrl-O allow its directory, Esc
+# deny), which post the decision here directly - no command is typed or
+# echoed, and the editor's draft is left exactly as it was. The command
+# hook recognizes a typed answer while the gate is armed and posts the
+# decision; the wait then returns and the controller grants (and
+# retries) or denies. Silence until the timeout (default 60s, override
+# with the [settings] ask_timeout_ms config key) counts as deny, with
+# the deadline ticking down on the card the whole while.
+#
+# Every arm carries a generation. A key press stamps its decision with
+# the generation it saw, and the wait accepts only a decision stamped
+# with its own: an expired countdown or a card replaced under the
+# user's fingers can never turn a stale press into a grant on the next
+# request. A press answers only while the gate is armed, and the gate's
+# one arm is the card's own: nothing is armed by a card that is gone.
 var
   askGatePending: Atomic[bool]
+  askGateArmGen: Atomic[int]
   askGateAnswer: Atomic[int]
+  askGateAnswerGen: Atomic[int]
   askGateAnswered: Atomic[bool]
   askGateCancelled: Atomic[bool]
 
@@ -348,26 +358,40 @@ proc armAskGate*(): bool =
   if not askGateAvailable(): return false
   askGateAnswered.store(false, moRelease)
   askGateAnswer.store(0, moRelaxed)
+  askGateAnswerGen.store(0, moRelaxed)
   askGateCancelled.store(false, moRelease)
+  discard askGateArmGen.fetchAdd(1, moRelease)
   askGatePending.store(true, moRelease)
   true
+
+func acceptsAnswer*(answered: bool; answerGen, waitGen: int;
+                    cancelled: bool): bool =
+  ## Whether a posted decision belongs to the wait that is still open.
+  ## The generation is what keeps one press to one prompt: a decision
+  ## stamped with another card's generation is a press that landed on a
+  ## card already gone, and honouring it would grant a request the press
+  ## was never about.
+  answered and answerGen == waitGen and not cancelled
 
 proc waitAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
   ## Block for the answer of an armed gate. Returns 'a' (allow) or 'd'
   ## (deny); 'c' when the user cancelled the turn or the ask while the
   ## card waited; '\0' when the wait timed out - which also denies at
   ## the call site. An interrupt must end the wait at once: the input
-  ## thread raises it from ESC/Ctrl-C, and a gate that kept sleeping
+  ## thread raises it from Ctrl-C, and a gate that kept sleeping
   ## left "interrupted by user" unpainted until the countdown expired.
   ## `onSecond` fires whenever the whole seconds left on the deadline
   ## change (starting with the full budget), so the card can repaint
-  ## its countdown.
+  ## its countdown. ESC is the card's deny key while it waits, so the
+  ## explicit whole-turn interrupt that reaches here is Ctrl-C.
   let cap = if timeoutMs > 0: timeoutMs else: askTimeoutMs()
   let deadline = epochTime() + cap.float / 1000.0
+  let myGen = askGateArmGen.load(moAcquire)
   var shownS = -1
   while true:
     let now = epochTime()
-    if askGateAnswered.load(moAcquire): break
+    if askGateAnswered.load(moAcquire) and
+        askGateAnswerGen.load(moRelaxed) == myGen: break
     if askGateCancelled.load(moAcquire) or isInterrupted(): break
     if not inputThreadRunning: break
     if now >= deadline: break
@@ -378,8 +402,12 @@ proc waitAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
     sleep(20)
   askGatePending.store(false, moRelease)
   # An explicit answer wins over a stale interrupt flag; a cancel with no
-  # answer reports itself so the caller changes no sandbox rule.
-  if askGateAnswered.load(moAcquire) and not askGateCancelled.load(moAcquire):
+  # answer reports itself so the caller changes no sandbox rule. An
+  # answer stamped with another request's generation is not ours: that
+  # press landed on a card already gone.
+  if acceptsAnswer(askGateAnswered.load(moAcquire),
+                   askGateAnswerGen.load(moRelaxed), myGen,
+                   askGateCancelled.load(moAcquire)):
     return char(askGateAnswer.load(moRelaxed))
   if askGateCancelled.load(moAcquire) or isInterrupted(): return 'c'
   '\0'
@@ -406,21 +434,39 @@ proc isAskAnswerLine*(text: string): bool =
 proc askGateArmed*(): bool =
   ## Whether an ask is waiting for an answer right now. The command
   ## hook consults this to run a typed `:a`/`:f`/`:d` inline (posting
-  ## the decision) instead of queueing it behind the blocked turn; the
-  ## Ctrl-1/2/4 keys consult it before posting their answer directly.
+  ## the decision) instead of queueing it behind the blocked turn. The
+  ## answer keys gate on it too, one card generation at a time.
   askGatePending.load(moAcquire)
 
-proc postAskAnswer*(answer: char) =
+func askKeyStandsDown*(primary, countdownShown: bool): bool =
+  ## Whether an ask answer key must stand down. A retry countdown and a
+  ## permission card can be on screen at once, and Ctrl-G means both
+  ## "allow" and "retry now": the allow key yields rather than letting one
+  ## press silently become a grant the user did not mean, and the written
+  ## commands (`:a`/`:f`/`:d`) answer the card. Pure so the rule is
+  ## testable without a live gate.
+  primary and countdownShown
+
+proc askGateGeneration*(): int =
+  ## The generation stamped on the ask that owns the keyboard right now.
+  ## A key press reads it before checking that a card is displayed and
+  ## hands it back with its answer, so a decision taken for one card can
+  ## never satisfy another.
+  askGateArmGen.load(moAcquire)
+
+proc postAskAnswer*(answer: char; gen = -1) =
   ## Input-thread side: deliver a submitted ask answer to the waiting
   ## controller. 'a' allows, 'A' allows the directory component, 'd'
   ## denies; anything else is ignored so a bogus recognition can never
   ## answer a real ask.
   if answer notin {'a', 'A', 'd'}: return
+  askGateAnswerGen.store(
+    if gen >= 0: gen else: askGateArmGen.load(moAcquire), moRelaxed)
   askGateAnswer.store(answer.ord, moRelaxed)
   askGateAnswered.store(true, moRelease)
 
 proc postAskCancel*() =
-  ## Input-thread side: ESC/Ctrl-C while the card waits. Wake the gate
+  ## Input-thread side: Ctrl-C while the card waits. Wake the gate
   ## without an answer so it changes no rule and the turn can paint its
   ## interrupt at once instead of waiting out the countdown.
   askGateCancelled.store(true, moRelease)
@@ -609,6 +655,15 @@ proc clearAnimRetryWait*() {.gcsafe.} =
   {.cast(gcsafe).}:
     acquire frameModelLock
     frameModelShared.retryWait = RetryWaitState()
+    release frameModelLock
+
+proc retryCountdownShown*(): bool {.gcsafe.} =
+  ## Whether the retry-backoff countdown is on the notice row right now.
+  ## The retry key acts only while it shows: an expired countdown must
+  ## not cut a later backoff short.
+  {.cast(gcsafe).}:
+    acquire frameModelLock
+    result = frameModelShared.retryWait.active
     release frameModelLock
 
 proc setAnimViewport*(banner: string; lines: openArray[string];
@@ -3125,25 +3180,22 @@ proc inputThreadProc() {.thread.} =
         inputIdleLinePending.store(true, moRelease)
       ed.renderSuffix = ""
       ed.renderSuffixCursor = false
-    # Ctrl+9 (kitty keyboard protocol; `retry` in DefaultShortcuts,
-    # rebindable via [shortcuts]): the `:retry` command as a key — same
-    # empty submit. At idle the submit transition resets the editor like
-    # Enter on an empty buffer does, so a draft is stashed into
-    # `prefillText` (the idle Ctrl-C path's trick) and returns with the
-    # next prompt; mid-turn nothing clears the editor and the draft
-    # rides out the queued submit. A modal wizard owns the keys, so the
-    # press is inert there.
+    # Ctrl-G while a retry countdown is on screen (`retry` in
+    # DefaultShortcuts; Ctrl-9 and the CtrlX>9 chord stay bound as the
+    # digit aliases, all rebindable via [shortcuts]): cut the backoff
+    # short and retry at once. Only a visible countdown answers, so an
+    # expired one can never arm a retry that cuts the NEXT backoff short,
+    # and a press while a sandbox ask card is also up stands down - the
+    # card's Ctrl-G allow decides that one. Nothing in the editor is
+    # touched: the draft, its cursor and its selection stay put. A modal
+    # wizard owns the keys, so the press is inert there.
     let retryKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
       {.cast(gcsafe).}:
         if inputModalActive.load(moAcquire): return
-        if inputTurnActive.load(moAcquire):
-          # Mid-turn the press means "stop waiting": a live backoff cuts
-          # short and its curve restarts from zero.
-          requestRetryNow()
-        if not inputTurnActive.load(moAcquire) and ed.line.text.len > 0:
-          ed.prefillText = ed.line.text
-          ed.clearLine()
-        queueEmptySubmit()
+        if not inputTurnActive.load(moAcquire): return
+        if askGateArmed(): return
+        if not retryCountdownShown(): return
+        requestRetryNow()
     minline.CommandProcs["retry"] = retryKey
     # Ctrl+8 (`expand-shell` in DefaultShortcuts, Ctrl5 bound too,
     # [shortcuts]): expand/collapse the ongoing live shell viewport.
@@ -3160,49 +3212,55 @@ proc inputThreadProc() {.thread.} =
       {.cast(gcsafe).}:
         if inputModalActive.load(moAcquire): return
         showLastKey(ed)
-    # Ctrl+1 / Ctrl+2 / Ctrl+4 (kitty-protocol / modifyOtherKeys terminals;
-    # `allow`, `allow-dir`, `deny` in DefaultShortcuts, rebindable via
-    # [shortcuts]): the card's answers as keys. While an ask waits they
-    # answer it, so a mid-draft press answers the card; with no ask
-    # pending they are the ordinary `:allow` / `:allow-dir` / `:deny`
-    # commands, submitted exactly as if typed (the last asked path is
-    # what the bare command names). Either way the stashed draft rides
-    # out the commit the way the mid-turn Ctrl-C path stashes text across
-    # an editor reset. A posted answer types, queues and echoes nothing:
-    # the sandbox event is the decision, and the waiting turn applies the
-    # rule and paints the receipt.
-    let askAnswerKey = proc(ans: char; cmd: string): minline.KeyCallback =
+    # Ctrl-G allows the requested path, Ctrl-O its directory, Esc denies
+    # the request (`allow`, `allow-dir`, `deny` in DefaultShortcuts;
+    # Ctrl-1/2/4 and the CtrlX>N chords stay bound as digit aliases, all
+    # rebindable via [shortcuts]). While a card waits, a press counts
+    # only for that card: it is stamped with the gate's generation before
+    # the armed check, so a decision meant for a card that is gone can
+    # never grant on the next one. The press posts the decision straight
+    # to the waiting gate - the sandbox event is the answer, so no
+    # command is typed, queued, or echoed; the waiting turn applies the
+    # rule and paints the receipt. The editor is not touched at all: the
+    # draft, its cursor and its selection stay exactly where they were.
+    # With no card waiting, a side (non-primary) key is its bare command
+    # submitted exactly as if typed (the last asked path is what it
+    # names); the primary keys (Ctrl-G allow, Esc deny) stay inert idle,
+    # so no stray classic key becomes an accidental grant or denial.
+    let askAnswerKey = proc(ans: char; cmd: string; primary = false): minline.KeyCallback =
       result = proc(ed: var minline.LineEditor) =
         {.cast(gcsafe).}:
           if inputModalActive.load(moAcquire): return
-          if ed.line.text.len > 0:
+          let gen = askGateGeneration()
+          if askGateArmed():
+            # A retry countdown on screen too: Ctrl-G must not silently
+            # become a grant, so the allow key stands down and the
+            # written commands (:a / :f / :d) answer the card.
+            if askKeyStandsDown(primary, retryCountdownShown()): return
             if isAskAnswerLine(ed.line.text):
-              # The buffer held the answer itself: it was just sent, so
-              # drop it entirely - no history record, no prefill stash,
-              # and the draft sidecar is cleared so a debounced save of
-              # the typed answer can't preload it at the next startup.
+              # The buffer held the answer itself: that text WAS the
+              # answer the user meant to send, so it leaves with the
+              # press - no history entry, no prefill stash, and the
+              # draft sidecar is cleared so a debounced save cannot
+              # preload it later. Any other draft stays where it is.
               ed.clearLine()
               draftArmed = false
               clearDraftSidecar()
-            else:
-              # Record the draft, then stash it across the answer commit's
-              # editor clear: the next prompt comes back with it.
-              ed.historyAdd()
-              ed.prefillText = ed.line.text
-              ed.clearLine()
-          if askGateArmed():
-            postAskAnswer(ans)
-            return
-          # No ask is waiting: the key is its command. An idle press queues
-          # the command for the controller, which runs it like a typed
-          # submit; mid-turn the hook runs the same path a typed command
-          # takes (queue-time echo, execution at the drain).
-          pushInputEvent(InputEvent(kind: ieCommand, text: cmd))
-          if inputTurnActive.load(moAcquire) and activeCommandHook != nil:
-            activeCommandHook(cmd)
-    minline.CommandProcs["allow"] = askAnswerKey('a', ":allow")
+            postAskAnswer(ans, gen)
+          elif not primary:
+            pushInputEvent(InputEvent(kind: ieCommand, text: cmd))
+            if inputTurnActive.load(moAcquire) and activeCommandHook != nil:
+              activeCommandHook(cmd)
+    minline.CommandProcs["allow"] = askAnswerKey('a', ":allow", primary = true)
     minline.CommandProcs["allow-dir"] = askAnswerKey('A', ":allow-dir")
-    minline.CommandProcs["deny"] = askAnswerKey('d', ":deny")
+    minline.CommandProcs["deny"] = askAnswerKey('d', ":deny", primary = true)
+    # The editor's Esc handling asks whether a sandbox ask owns the keys
+    # right now (`minline.runEscCommands`): a forwarder to this module's
+    # gate, so the answer keys and Esc share one definition of "an ask is
+    # waiting" (the generation stamped on the wait scopes each press).
+    minline.askPendingHook = proc(): bool =
+      {.cast(gcsafe).}:
+        askGateArmed()
     edPtr[].preRedraw = proc(ed: var minline.LineEditor) =
       reserveEditorFooterForRedraw(ed)
     edPtr[].painter = proc(ed: var minline.LineEditor) =

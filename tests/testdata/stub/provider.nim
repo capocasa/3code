@@ -395,6 +395,11 @@ proc callModelStub(p: Profile, messages: JsonNode, usage: var Usage,
         "/" & $StubMaxAttempts & " in"
       hookRetryNotice retryLabel & " " & humanDuration(backoff)
       hookStartSpinner("")
+      # Same edges as the real transport (api.nim): a retry-now press that
+      # landed while no countdown was on screen is dropped before this one
+      # shows, and one that lands after it leaves is dropped before the
+      # next wait - so a stale press can never cut a later backoff short.
+      discard takeRetryNow()
       hookRetryWait(retryLabel, backoff)
       var waitMs = backoff * 1000
       var lastShown = backoff
@@ -402,6 +407,12 @@ proc callModelStub(p: Profile, messages: JsonNode, usage: var Usage,
         if isInterrupted():
           hookRetryWaitClear()
           raise newException(ApiError, "interrupted by user during retry backoff")
+        if takeRetryNow():
+          # Someone watching pressed the retry key: restart the curve from
+          # its floor and fire the next attempt now.
+          rateRetryLevel = 0
+          serverRetryLevel = 0
+          break
         let step = min(100, waitMs)
         sleep(step)
         waitMs -= step
@@ -410,6 +421,7 @@ proc callModelStub(p: Profile, messages: JsonNode, usage: var Usage,
           lastShown = shown
           hookRetryWaitTick(shown)
       hookRetryWaitClear()
+      discard takeRetryNow()
       if category == "rate":
         inc rateRetryLevel
         rateLastTs = epochTime()

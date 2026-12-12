@@ -398,6 +398,23 @@ suite "windows console input mode":
     check consoleRawInputMode(otherBits) == otherBits
     check consoleRawInputMode(rawBits or otherBits) == otherBits
 
+  test "a Ctrl+Space record is reported as its own chord, never a space":
+    # Ctrl+Space sets the mark. Conhost hands the press over as a space
+    # character (or a charless record) with Ctrl held; reporting it as a
+    # space would type one, so it becomes the kitty `CSI 32;5u` the
+    # ctrl+space binding answers to.
+    check asStr(consoleKeyVtBytes(vk = 0x20'i32, ch = 32,
+                                  mods = leftCtrlPressed, down = true)) ==
+      "\e[32;5u"
+    check asStr(consoleKeyVtBytes(vk = 0x20'i32, ch = 0,
+                                  mods = leftCtrlPressed, down = true)) ==
+      "\e[32;5u"
+    # A plain space still types a space, and its key-up carries nothing.
+    check asStr(consoleKeyVtBytes(vk = 0x20'i32, ch = 32,
+                                  mods = 0, down = true)) == " "
+    check asStr(consoleKeyVtBytes(vk = 0x20'i32, ch = 32,
+                                  mods = 0, down = false)) == ""
+
   test "the records the native-mode console delivers answer and never cancel":
     # The mode the prompt sets keeps a chord's virtual key and control
     # state, so a charless Ctrl+1 and a Ctrl+3 the host folded to ESC both

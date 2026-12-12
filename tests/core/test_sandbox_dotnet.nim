@@ -164,8 +164,13 @@ print('SOCKET-OK')
         # by design, keep the inherited stdout pipe open, and the harness
         # reads to EOF - without these flags the build succeeds, dotnet
         # exits, and readAll still waits on the lingering server forever.
+        # SourceLink's git targets read the worktree metadata, and the
+        # recipe's `deny /` fence refuses that read when the fixture lives
+        # inside a repo. The contract here is the build under the fence,
+        # not provenance, so the query is turned off.
         let r = runSandboxed(pol, dir,
-          [dn, "build", "-nologo", "/nr:false", "/p:UseSharedCompilation=false"])
+          [dn, "build", "-nologo", "/nr:false", "/p:UseSharedCompilation=false",
+           "/p:EnableSourceControlManagerQueries=false"])
         check r.exitCode == 0
         check "Build succeeded" in r.output
         check "Permission denied" notin r.output

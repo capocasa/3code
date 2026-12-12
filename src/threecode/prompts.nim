@@ -4339,17 +4339,16 @@ input:
                 on an empty prompt pulls the last queued line back into
                 the editor
   ask answer    a sandbox ask shows the sandbox icon card
-                with a live countdown: Ctrl-1 or :a allows the path and
-                retries, Ctrl-2 or :f allows its directory, Ctrl-4 or :d
-                denies it (as does the elapsed countdown; every answer
-                persists as a sandbox rule); terminals that drop
-                Ctrl+digit name the Ctrl-X then digit fallback (Terminal.app
-                does), and other typing reaches the editor as usual
-  quick answer  while an ask waits the Ctrl-1/2/4 keys answer the card
-                directly - no command is typed or echoed (rebindable in
-                [shortcuts]; kitty-protocol / modifyOtherKeys terminals
-                and the Windows console; elsewhere Ctrl-X then the digit
-                spells the same answer, and the typed commands remain)
+                with a live countdown: Ctrl-G allows the requested path
+                and retries it, Ctrl-O allows the folder around it,
+                Esc denies this request (not the turn); the typed :a / :f
+                / :d spell the same answers (every answer persists as a
+                sandbox rule, and the elapsed countdown denies too)
+  quick answer  the card's keys answer it in place, draft and all - no
+                command is typed or echoed, and the half-written prompt
+                above stays exactly as it was (rebindable in [shortcuts];
+                Ctrl-1/2/4 and Ctrl-X then the digit spell the same
+                answers where the terminal sends them)
   arrows        full cursor navigation across lines and visual wraps
   ctrl+arrow    word-by-word jumps (also crosses logical lines)
   home / end    jump to start / end of the current logical line
@@ -4364,9 +4363,9 @@ input:
   alt+.         insert the last word of the previous entry
   ctrl+_        undo (also ctrl+/); a typed run retracts in one step
   alt+r         revert to the recalled entry (or the empty draft)
-  ctrl+q        insert the next key literally (e.g. a real tab)
+  ctrl+q        insert the next key literally (e.g. a real tab) [also ctrl+v]
   ctrl+]        jump to the next occurrence of the next typed char
-  ctrl+@        set the mark (alt+space too; bind exchange-point-and-mark)
+  ctrl+@        set the mark; ctrl+x x swaps point and mark (ctrl+space and alt+space too)
   up / down     visual-row up/down inside the buffer; on the top/bottom row recalls history
   ctrl+r / s    incremental history search (enter submits, esc accepts, ctrl+g aborts)
   ctrl+8        expand/collapse the ongoing live shell output to a bit
@@ -4376,22 +4375,21 @@ input:
   ctrl+6        :show as a key: the latest tool call, full output inline
                 while it runs (kitty-protocol terminals and the Windows
                 console; elsewhere Ctrl-X then 6, and :show remains)
-  ctrl+9        retry immediately: cuts a backoff wait and resets its
-                timer (kitty-protocol terminals and the Windows console;
-                elsewhere Ctrl-X then 9, and the :retry command remains)
+  ctrl+g        retry immediately while a retry countdown shows: cuts the
+                backoff and resets its timer (ctrl+9 and ctrl+x then 9
+                are the same key; :retry still works)
   alt+p / n     history search completed at enter
   alt+< / >     jump to the oldest entry / back to your draft
-  tab           complete :commands, provider names, model names
-  ctrl+l        clear the screen
-  alt+e         edit the prompt buffer in $VISUAL/$EDITOR
-  ctrl+x ctrl+e same (emacs edit-and-execute-command)
+  tab           complete :commands, provider names, model names (ctrl+i too)
+  alt+e         edit the whole draft in $VISUAL/$EDITOR, unsent
+  ctrl+x e      same (emacs edit-and-execute-command; ctrl+x ctrl+e too)
   shift+arrows  select text (also shift+home/end, ctrl+shift+arrows,
                 ctrl+shift+home/end for the whole buffer)
   cmd+a         select all (kitty keyboard protocol terminals)
-  ctrl+x        cut the selection (without one: the emacs prefix above)
   alt+w         copy the selection
-  ctrl+v        paste from the system clipboard
   ctrl+y        paste the last cut/copied text
+  ctrl+d        end-of-file on an empty draft, else delete the char under
+                the cursor (backspace is ctrl+h too)
   @path         inline file contents (e.g. @src/foo.nim)
   @.            splice the model's last output in place
   @>            splice your previous prompt in place

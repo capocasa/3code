@@ -379,11 +379,13 @@ func waitBarLabel*(w: RetryWaitState): string =
   w.label & " " & humanDuration(w.remainingS)
 
 proc retryHintText*(): string =
-  ## Second notice row: how to cut the wait short and retry now. A
-  ## terminal that drops Ctrl+digit gets the Ctrl-X digit spelling that
-  ## works everywhere (see `ctrlDigitReported`).
-  if ctrlDigitReported(): ":retry or Ctrl-9 to retry immediately"
-  else: ":retry or Ctrl-X 9 to retry immediately"
+  ## Second notice row: how to cut the wait short and retry now. The
+  ## countdown's key is Ctrl-G (the `retry` shortcut); the label comes
+  ## from the active shortcut table, so a user override renames it, and
+  ## an unbound retry falls back to the written `:retry`.
+  let label = keyLabel("retry")
+  let keyHint = if label.len > 0: " or " & label else: ""
+  ":retry" & keyHint & " to retry now"
 
 proc spinnerBarBytes*(frame, label: string, elapsed: int): string =
   ## `elapsed < 0` means the label already carries its own clock; do not

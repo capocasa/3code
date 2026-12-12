@@ -2,7 +2,7 @@ discard """
   ## The ask gate's answers are submitted commands on a real tty (posix
   ## PTY or Windows ConPTY): typing stays in the editor while an ask
   ## waits, and `:a` / `:d` submitted mid-turn answer it. The card is
-  ## a sandbox ask card (Ctrl-1 or :a to allow the path,
+  ## a sandbox ask card (Ctrl-G or :a to allow the path,
   ## :f or Ctrl-2 to allow its directory, :d or Ctrl-4 to deny) with the
   ## deadline counting down on the deny row; allow and deny (explicit or
   ## timeout) both persist a rule, flipping an identical ask rule in
@@ -372,7 +372,7 @@ suite "sandbox ask prompt":
       runShellCmd(tty, "echo granted > vault/out.txt")
 
       tty.expectInHistory "▤ echo granted > vault/out.txt", 30_000
-      tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+      tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
       tty.answerAsk ":a"
       # The grant's receipt is the durable answer: the card and its
       # resolution line are gone, and the retry paints under the
@@ -418,7 +418,7 @@ suite "sandbox ask prompt":
         tty.expect "\u276f"
         runShellCmd(tty, "cat vault/k.txt 2>/dev/null")
 
-        tty.expectInHistory "Ctrl-1 or :a      allow ./vault/k.txt", 30_000
+        tty.expectInHistory "Ctrl-G or :a      allow ./vault/k.txt", 30_000
         tty.answerAsk ":a"
         tty.expectInHistory np("+allow ./vault"), 30_000
         # The retry is announced: a bash command a grant re-ran gets one
@@ -456,10 +456,10 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "cat vault/k.txt && cat vault2/k2.txt")
 
-      tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/k.txt"), 30_000
+      tty.expectInHistory np("Ctrl-G or :a      allow ./vault/k.txt"), 30_000
       tty.answerAsk ":a"
       tty.expectInHistory np("+allow ./vault"), 30_000
-      tty.expectInHistory np("Ctrl-1 or :a      allow ./vault2/k2.txt"), 60_000
+      tty.expectInHistory np("Ctrl-G or :a      allow ./vault2/k2.txt"), 60_000
       tty.answerAsk ":a"
       tty.expectInHistory np("+allow ./vault2"), 30_000
       tty.expectInHistory "two", 60_000
@@ -483,7 +483,7 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "echo nope > vault/out.txt")
 
-      tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+      tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
       tty.answerAsk ":d"
       tty.expectInHistory "denied; not retried", 30_000
       tty.drain(500)
@@ -515,7 +515,7 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "echo granted > vault/out.txt")
 
-      tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+      tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
       tty.answerAsk ":a"
       tty.expectInHistory np("+allow ./vault/out.txt"), 30_000
       # The sandboxed rerun spawns via CreateProcessWithLogonW, which
@@ -544,7 +544,7 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "echo late > vault/out.txt")
 
-      tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+      tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
       tty.expectInHistory "denied (timeout); not retried", 10_000
       tty.drain(300)
       check not fileExists(root / "run" / "vault" / "out.txt")
@@ -573,9 +573,9 @@ suite "sandbox ask prompt":
     runShellCmd(tty, scriptedDenial())
 
     tty.expectInHistory "▤ sh -c \"echo ./vault/out.txt: Permission denied; exit 13\"", 30_000
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
-    tty.expectInHistory np("Ctrl-2 or :f      allow ./vault"), 30_000
-    tty.expectInHistory np("Ctrl-4 or :d      deny  ./vault/out.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
+    tty.expectInHistory np("Ctrl-O or :f      allow ./vault"), 30_000
+    tty.expectInHistory np("Esc or :d         deny  ./vault/out.txt"), 30_000
     # The deadline counts down on the card's own line: the next whole
     # second replaces 20s with 19s.
     tty.expectInHistory "auto-deny in 19s", 30_000
@@ -607,7 +607,7 @@ suite "sandbox ask prompt":
     tty.expect "\u276f"
     runShellCmd(tty, scriptedDenial())
 
-    tty.expectInHistory np("Ctrl-4 or :d      deny  ./vault/out.txt"), 30_000
+    tty.expectInHistory np("Esc or :d         deny  ./vault/out.txt"), 30_000
     when defined(windows):
       tty.send "\x1b[52;0;0;1;8;1_\x1b[52;0;0;0;8;1_"
     else:
@@ -634,7 +634,7 @@ suite "sandbox ask prompt":
     runShellCmd(tty,
       "sh -c \"echo ./vault/out.txt: Permission denied; exit 13\" | cat")
 
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":d"
     tty.expectInHistory "denied; not retried", 30_000
     check policyLines(root) ==
@@ -657,7 +657,7 @@ suite "sandbox ask prompt":
     runShellCmd(tty,
       "sh -c \"echo ./vault/out.txt: Access is denied.; exit 5\"")
 
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":d"
     tty.expectInHistory "denied; not retried", 30_000
     check policyLines(root) ==
@@ -686,7 +686,7 @@ suite "sandbox ask prompt":
         tty.expect "\u276f"
         runShellCmd(tty, scriptedDenial())
 
-        tty.expectInHistory "Ctrl-1 or :a      allow ./vault/out.txt", 30_000
+        tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
         tty.answerAsk ":a"
         tty.expectInHistory "+allow ./vault/out.txt", 30_000
         # The re-execution is announced once, before the retry streams.
@@ -720,7 +720,7 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, scriptedDenial())
 
-      tty.expectInHistory "Ctrl-1 or :a      allow ./vault/out.txt", 30_000
+      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
       tty.answerAsk ":a"
       tty.expectInHistory "+allow ./vault", 30_000
       tty.expectIdleCaret(240_000)
@@ -775,7 +775,7 @@ suite "sandbox ask prompt":
         tty.expect "\u276f"
         runShellCmd(tty, scriptedDenial())
 
-        tty.expectInHistory "Ctrl-1 or :a      allow ./vault/out.txt", 30_000
+        tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
         tty.answerAsk ":a"
         # The re-execution is announced once, before the retry streams.
         tty.expectInHistory "Note: Command was re-executed after user approval",
@@ -839,7 +839,7 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "save it\n"
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
     check policyLines(root) ==
@@ -867,7 +867,7 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "save it\n"
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
     check policyLines(root) ==
@@ -894,7 +894,7 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "show it\n"
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/ro.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/ro.txt"), 30_000
     tty.answerAsk ":a"
     check waitForSessionText(tty, root, "readable")
     check policyLines(root) ==
@@ -916,7 +916,7 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "save it\n"
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":d"
     check waitForSessionText(tty, root, "is denied by the policy")
     tty.drain(300)
@@ -939,7 +939,7 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "patch it\n"
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/ap.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/ap.txt"), 30_000
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "ap.txt", "granted\n")
     check policyLines(root) ==
@@ -961,7 +961,7 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "patch it\n"
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/ap_a.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/ap_a.txt"), 30_000
     tty.answerAsk ":d"
     check waitForFileContent(tty, root / "run" / "open_b.txt", "yes\n")
     tty.drain(300)
@@ -993,9 +993,9 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "patch it\n"
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/ap1.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/ap1.txt"), 30_000
     tty.answerAsk ":a"
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault2/ap2.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault2/ap2.txt"), 30_000
     tty.answerAsk ":d"
     check waitForFileContent(tty, root / "run" / "vault" / "ap1.txt", "one\n")
     tty.drain(300)
@@ -1022,7 +1022,7 @@ suite "sandbox ask prompt":
       const hardDenyText = when defined(macosx): "Operation not permitted"
                            else: "Permission denied"
       tty.expectInHistory hardDenyText
-      tty.expectNo "Ctrl-1 or :a"
+      tty.expectNo "Ctrl-G or :a"
       tty.drain(300)
       check not fileExists(root / "run" / "locked" / "out.txt")
       tty.expect "\u276f"
@@ -1047,7 +1047,7 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "save it\n"
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":a"
     check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "granted\n")
     let localPol = root / "run" / ".3code" / "sandbox"
@@ -1081,12 +1081,12 @@ suite "sandbox ask prompt":
     runShellCmd(tty,
       "sh -c \"echo ./vault/out.txt: Permission denied; sleep 3; exit 13\"")
 
-    tty.expectInHistory np("Ctrl-1 or :a      allow ./vault/out.txt"), 30_000
-    check np("Ctrl-1 or :a      allow ./vault/out.txt") in tty.screenText()
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
+    check np("Ctrl-G or :a      allow ./vault/out.txt") in tty.screenText()
     tty.answerAsk ":a"
 
-    check waitScreenGone(tty, "Ctrl-1 or :a")
-    check "Ctrl-1 or :a" notin tty.screenText()
+    check waitScreenGone(tty, "Ctrl-G or :a")
+    check "Ctrl-G or :a" notin tty.screenText()
     # The sandbox icon is the question's alone: the answered card's
     # banner repaints under the command's own `$`, so the retried bash
     # item never reads as a sandbox item. The retry is still streaming,
@@ -1148,7 +1148,7 @@ suite "sandbox ask prompt":
           # it can settle the question. The quiet notice for an
           # uncorroborated directory probe is pinned in
           # tests/core/test_sandbox_ask.nim.
-          tty.expectInHistory "Ctrl-1 or :a      allow ./vault", 30_000
+          tty.expectInHistory "Ctrl-G or :a      allow ./vault", 30_000
           tty.answerAsk ":d"
           tty.expectInHistory "denied; not retried", 30_000
           echo "  PASS: optional read probe asks on macOS (corroborated cd error)"

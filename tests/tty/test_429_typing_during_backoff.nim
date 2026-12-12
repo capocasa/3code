@@ -13,7 +13,7 @@ discard """
 ## `test_interrupt_prestream_freeze`. This file covers the 429 path
 ## specifically (its own backoff schedule, rateRetryLevel capped at 90s),
 ## which is the path users actually hit.
-import std/[json, os, strutils, unittest]
+import std/[json, os, strutils, times, unittest]
 import tty_expect
 import stub_helpers
 
@@ -47,6 +47,61 @@ proc stubEnv(root, responsesPath: string): seq[EnvVar] =
     (key: "HOME", val: root),
     (key: "test.stub_responses", val: responsesPath),
   ]
+
+suite "retry countdown keys":
+  test "Ctrl-G cuts a live backoff short":
+    let root = newFixture("retry_key")
+    writeConfiguredProvider(root)
+    # A 429 with a long Retry-After: only a key can end that wait early.
+    writeFile(root / "run" / "stub_responses.json", $(%*[
+      {"failure": "429", "retryAfter": "20", "delayMs": 0,
+       "body": "{\"error\":\"rate limit\"}"},
+      {"role": "assistant", "preStreamDelayMs": 50,
+       "content": "recovered", "contentChunks": ["recovered"],
+       "usage": {"promptTokens": 5, "completionTokens": 1,
+                  "totalTokens": 6, "cachedTokens": 0}},
+      # The follow-up turn below ("again") needs a script row of its own: an
+      # exhausted stub script is a fatal provider error, and the app would
+      # exit instead of showing it still takes prompts.
+      {"role": "assistant",
+       "content": "second reply", "contentChunks": ["second reply"],
+       "usage": {"promptTokens": 5, "completionTokens": 1,
+                  "totalTokens": 6, "cachedTokens": 0}}
+    ]))
+    let tty = newTtySession(ensureStubBinary(),
+                            args = ["-x", "-i"],
+                            cwd = root / "run",
+                            env = stubEnv(root, root / "run" / "stub_responses.json"))
+    defer:
+      tty.writeFrameArtifact(root / "retry_key_frames.txt")
+      tty.close()
+
+    tty.expect "\u276f"
+    tty.send "go"
+    tty.expect "go"
+    tty.send "\n"
+    # The notice row and its Ctrl-G hint: the countdown the key answers.
+    # Both are live-row content, painted only by the gui thread, so they need
+    # the ticker handshake (expectNoticeRow). Scrollback never carries the
+    # countdown by design: it is a live notice row, not log noise.
+    tty.expectNoticeRow("retry 2/", 15_000)
+    tty.expectNoticeRow("Ctrl-G", 5_000)
+    let t0 = epochTime()
+    tty.send "\x07"          # the countdown is on screen: retry now
+    tty.expectInHistory "recovered", 12_000
+    let elapsed = epochTime() - t0
+    doAssert elapsed < 8.0,
+      "Ctrl-G did not cut the 20s backoff short: took " &
+      formatFloat(elapsed, ffDecimal, 1) & "s"
+    # One press, one retry: with the countdown gone a later press is a
+    # no-op, and the session keeps taking prompts.
+    tty.send "\x07"
+    tty.drain(200)
+    tty.send "again"
+    tty.send "\n"
+    tty.expectInHistory "again", 10_000
+    tty.expectAlive()
+    echo "  PASS: Ctrl-G retried in ", formatFloat(elapsed, ffDecimal, 2), "s"
 
 suite "429 backoff with buffered typing":
   test "ESC during 429 backoff cancels the retrying request, draft survives":

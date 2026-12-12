@@ -8,7 +8,7 @@ discard """
 """
 
 import std/[os, times, unittest]
-import threecode/[config, util]
+import threecode/[config, dirsettings, util]
 
 suite "config: flag scan":
   test "no flags means no layers and no clear":
@@ -59,6 +59,16 @@ suite "config: flag scan":
     # -xc v: booleans pass through, the c takes the next token.
     check scanConfigFlags(@["-xc", "v"]).layers == @["v"]
 
+proc pollutingAncestorConfig(): string =
+  ## The first `.3code/config` at or above the temp root, "" when clean.
+  ## A machine that has run 3code before carries guard files along the
+  ## ancestor chain of every fixture under getTempDir(), so the walk finds
+  ## one exactly as designed and "no config anywhere" is unshowable
+  ## there. The caller names the culprit and skips.
+  for d in dirsettings.ancestorsNearestFirst(getTempDir()):
+    let p = d / ".3code" / "config"
+    if fileExists(p): return p
+
 suite "config: project discovery":
   var tmp: string
 
@@ -74,7 +84,17 @@ suite "config: project discovery":
     let savedLayers = configLayers
     let savedCleared = configCleared
     applyConfigFlags(@[])
-    check discoverProjectConfig(tmp) == ""
+    # The walk finds an ancestor `.3code/config` on any machine that has
+    # run 3code from this tree before (the app writes guard files along
+    # the chain), so the empty-cascade half is unshowable there.
+    let dirt = pollutingAncestorConfig()
+    if dirt.len > 0:
+      echo "skip: machine ancestor config " & dirt & " owns the walk"
+      configLayers = savedLayers
+      configCleared = savedCleared
+      skip()
+    else:
+      check discoverProjectConfig(tmp) == ""
     check discoverProjectConfig("") == ""
     configLayers = savedLayers
     configCleared = savedCleared

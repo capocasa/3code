@@ -17,7 +17,8 @@
 ## Mode switching mirrors bash: lines start in insert mode; ESC (or the
 ## user-rebound ``vi-mode`` key) enters command mode. The `[shortcuts]`
 ## key is ``vi-mode``. When the vi-mode key is ESC, ESC is removed from
-## readline's cancel/clear bindings so it is free to switch modes.
+## readline's cancel/clear bindings so it is free to switch modes; the
+## sandbox ask card then offers `:d` as its denial.
 ##
 ## The ``editing`` setting selects ``readline`` (default), ``vim`` or
 ## ``both``. ``both`` keeps every readline binding and layers vi command
@@ -711,9 +712,11 @@ proc configureEditing*(userShortcuts: Table[string, string]) =
     effective["vi-mode"] = "ESC"
   if viKeyEsc:
     # ESC switches modes, so readline must not also claim it: strip the
-    # ESC token from cancel/clear (readline's ESC-to-clear/cancel). With
-    # any other vi-mode key ESC keeps its readline meaning.
-    for cmd in ["cancel", "clear"]:
+    # ESC token from cancel/clear (readline's ESC-to-clear/cancel) and
+    # from `deny` (the sandbox ask card's answer, which readline would
+    # otherwise fire while the key means "Normal mode" here). With any
+    # other vi-mode key ESC keeps those readline meanings.
+    for cmd in ["cancel", "clear", "deny"]:
       if effective.hasKey(cmd):
         var kept: seq[string] = @[]
         for tok in strutils.splitWhitespace(effective[cmd]):

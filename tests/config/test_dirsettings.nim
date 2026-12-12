@@ -26,6 +26,18 @@ proc writeStoreConfig(dir, body: string) =
   createDir(dir / ".3code")
   writeFile(dir / ".3code" / "config", body)
 
+proc pollutingAncestorSlot(): string =
+  ## The first policy slot at or above the temp root, "" when clean. A
+  ## machine whose temp root sits inside a tree that owns a
+  ## `.3code/sandbox` or `.sandbox` decides the ancestor cascade of every
+  ## fixture here, so an assertion about the user-file fallback cannot be
+  ## shown on it: the slot loads exactly as designed, the fixture just
+  ## cannot control machine-global ancestors. The check names the culprit
+  ## and the caller skips, like `tests/core/test_sandbox_cascade.nim`.
+  for d in dirsettings.ancestorsNearestFirst(getTempDir()):
+    for p in [d / ".3code" / "sandbox", d / ".sandbox"]:
+      if fileExists(p): return p
+
 suite "dirsettings: store resolution":
   test "project location is <dir>/.3code":
     let f = newFixture("loc")
@@ -272,8 +284,16 @@ suite "dirsettings: sandbox policy selection":
     let f = newFixture("policyslot")
     defer: dropFixture(f.base)
     check sandbox.repoPolicyPath(f.proj) == f.proj / ".3code" / "sandbox"
-    check sandbox.activePolicyPath(f.proj) ==
-      getConfigDir() / "3code" / "sandbox"
+    check sandbox.systemPolicyPath() == getConfigDir() / "3code" / "sandbox"
+    # The user file is the fallback only when the whole ancestor cascade is
+    # empty; that precondition is the machine's, not the fixture's.
+    let dirt = pollutingAncestorSlot()
+    if dirt.len > 0:
+      echo "skip: machine ancestor slot " & dirt & " owns the cascade"
+      skip()
+    else:
+      check sandbox.activePolicyPath(f.proj) ==
+        getConfigDir() / "3code" / "sandbox"
 
   test "legacy .sandbox still reads, the store file wins":
     let f = newFixture("legacysb")

@@ -153,8 +153,10 @@ proc interruptsSeen*(): int32 {.gcsafe.} =
   interruptCount.load(moAcquire)
 
 var retryNowFlag: Atomic[bool]
-  ## Ctrl-9 / `:retry` pressed while a backoff counts down: the wait cuts
-  ## short and the retry curve restarts from zero — someone is waiting now.
+  ## Ctrl-G pressed while a backoff counts down: the wait cuts short and
+  ## the retry curve restarts from zero - someone is waiting now. The
+  ## flag is cleared at both edges of every backoff wait, so a press that
+  ## landed after a countdown left can never cut a later one.
 
 proc requestRetryNow*() {.gcsafe.} =
   retryNowFlag.store(true, moRelease)
@@ -594,6 +596,9 @@ proc emptyReplyWait*(): bool =
   ## live and honoring Ctrl-C. Returns true when interrupted (caller
   ## aborts the turn); false when the wait elapsed.
   let backoff = emptyReplyBackoffS()
+  # No countdown is shown for this wait, so a retry keypress has nothing
+  # to act on: drop a stale press instead of cutting it short.
+  discard takeRetryNow()
   hookStartSpinner("")
   block wait:
     var remaining = backoff * 1000
@@ -4080,6 +4085,9 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
     hookRetryNotice retryLabel & " " & humanDuration(backoff)
     pluginOnModelRetry(p.name, p.model, code, category, backoff, attempt + 1)
     hookStartSpinner("")
+    # A press that arrived while no countdown was on screen is stale: drop
+    # it before showing the new one, so it cannot cut this backoff short.
+    discard takeRetryNow()
     hookRetryWait(retryLabel, backoff)
     block wait:
       var remaining = backoff * 1000
@@ -4113,6 +4121,10 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
       raise newException(ApiError,
         InterruptedByUserMsg & " during retry backoff")
     hookRetryWaitClear()
+    # A press landing after the countdown left cannot cut anything: the
+    # flag is cleared with the notice, so it never carries into the next
+    # backoff.
+    discard takeRetryNow()
     clearNetworkQuiet()
     # Reset the quiet watchdog's activity timer so the next attempt gets a
     # fresh QuietTooLongMs window. Without this, the watchdog's idle clock is

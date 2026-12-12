@@ -7,7 +7,7 @@
 ## pin the ``editing = readline`` default and the ESC routing rules for
 ## ``both``.
 
-import std/[unittest, tables]
+import std/[critbits, unittest, tables]
 import threecode/minline
 import threecode/vim
 import minline_testutils
@@ -24,10 +24,14 @@ proc enableVi(mode = emBoth) =
   ## Arm vi editing the way the config loader does.
   vim.editingMode = mode
   vim.configureEditing(initTable[string, string]())
+  minline.initKeyTables()
+  minline.applyShortcuts(minline.configuredShortcuts)
 
 proc enableReadline() =
   vim.editingMode = emReadline
   vim.configureEditing(initTable[string, string]())
+  minline.initKeyTables()
+  minline.applyShortcuts(minline.configuredShortcuts)
 
 proc newViEd(): (Driver, LineEditor) =
   let d = viDriver()
@@ -331,3 +335,39 @@ suite "readline default is untouched":
     var (d, ed) = newViEd()
     d.pushString "hji"
     check submit(d, ed) == "hji"
+
+suite "vim mode: the sandbox ask card's keys":
+  enableVi()
+  test "ESC is Normal mode, not the card's deny":
+    # With vi-mode on ESC, readline withdraws ESC from cancel/clear and
+    # from `deny`: the key belongs to vi, and the card offers `:d`.
+    check "deny" notin minline.DISPATCH["esc"]
+    check minline.keyLabel("deny") == "Ctrl-4"
+    var denied = 0
+    let denyKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      inc denied
+    minline.CommandProcs["deny"] = denyKey
+    minline.CommandProcsAll["deny"] = denyKey
+    minline.askPendingHook = proc(): bool = true
+    var (d, ed) = newViEd()
+    d.pushString "abc"
+    d.push Esc
+    check denied == 0
+    # ESC entered command mode: `x` deletes a character there.
+    d.pushString "x"
+    check submit(d, ed) == "ab"
+    minline.askPendingHook = nil
+    minline.CommandProcs.del("deny")
+    minline.CommandProcsAll.del("deny")
+  test "Ctrl-G and Ctrl-O still answer the card":
+    check minline.keyLabel("allow") == "Ctrl-G"
+    check minline.keyLabel("allow-dir") == "Ctrl-O"
+
+suite "readline mode: the card's keys":
+  enableReadline()
+  test "ESC denies, Ctrl-G allows, Ctrl-O allows the directory":
+    check "deny" in minline.DISPATCH["esc"]
+    check minline.keyLabel("deny") == "Esc"
+    check minline.keyLabel("allow") == "Ctrl-G"
+    check minline.keyLabel("allow-dir") == "Ctrl-O"
+    check minline.keyLabel("retry") == "Ctrl-G"

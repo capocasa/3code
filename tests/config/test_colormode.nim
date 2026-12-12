@@ -77,17 +77,39 @@ when defined(posix):
     discard close(slaveFd)
     (mode, leftover)
 
+  proc ptyAvailable(): bool =
+    ## A host whose devpts refuses a pair (a sandbox, an exhausted pty
+    ## table) cannot run the scripted OSC 11 reply: the tests below skip
+    ## with the reason there instead of failing on the environment.
+    var m, s: cint
+    if openpty(addr m, addr s, nil, nil, nil) != 0: return false
+    discard close(m)
+    discard close(s)
+    true
+
   suite "OSC 11 late reply does not leak into the prompt":
     test "prompt reply is consumed":
-      let (mode, leftover) = runWithScriptedReply(0)
-      check mode == cmDark
-      check leftover == ""
+      if not ptyAvailable():
+        echo "skip: no pty available on this host"
+        skip()
+      else:
+        let (mode, leftover) = runWithScriptedReply(0)
+        check mode == cmDark
+        check leftover == ""
     test "reply past the deadline is drained":
-      let (_, leftover) = runWithScriptedReply(200)
-      check leftover == ""
+      if not ptyAvailable():
+        echo "skip: no pty available on this host"
+        skip()
+      else:
+        let (_, leftover) = runWithScriptedReply(200)
+        check leftover == ""
     test "very late reply is drained":
-      let (_, leftover) = runWithScriptedReply(300)
-      check leftover == ""
+      if not ptyAvailable():
+        echo "skip: no pty available on this host"
+        skip()
+      else:
+        let (_, leftover) = runWithScriptedReply(300)
+        check leftover == ""
 
 suite "OSC 11 background reply parsing":
   test "parseHex16 scales 1/2/4-digit channels to 0..255":

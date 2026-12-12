@@ -454,6 +454,29 @@ suite "spelled ask-answer commands":
     check askAnswerOf(":deny ./x") == '\0'
     check askAnswerOf(":sandbox allow ./x") == '\0'
 
+suite "ask decisions belong to the card they answered":
+  test "a decision stamped with another card's generation is not an answer":
+    # Two cards in a row: the first card's press must not grant the
+    # second request. The wait accepts only its own generation.
+    check acceptsAnswer(true, 2, 2, false)
+    check not acceptsAnswer(true, 1, 2, false)
+    check not acceptsAnswer(true, 3, 2, false)
+    check not acceptsAnswer(false, 2, 2, false)
+  test "a cancel outranks a same-generation decision":
+    # Ctrl-C wakes the gate without an answer, and the caller must
+    # change no rule even if a decision landed in the same instant.
+    check not acceptsAnswer(true, 2, 2, true)
+
+suite "ask keys that collide with another live key":
+  test "the allow key stands down while the retry countdown shows":
+    # Ctrl-G is both "allow" and "retry now". With a countdown on screen
+    # the allow key yields, so one press never silently becomes a grant;
+    # the directory grant, deny and the written commands still answer.
+    check askKeyStandsDown(true, true)
+    check not askKeyStandsDown(true, false)
+    check not askKeyStandsDown(false, true)
+    check not askKeyStandsDown(false, false)
+
 suite "ask answers never ride the draft":
   test "isAskAnswerLine recognizes every bare answer spelling":
     # The Ctrl-key answer path drops a buffer holding one of these

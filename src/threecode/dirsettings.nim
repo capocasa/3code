@@ -96,7 +96,13 @@ proc storeFileFor*(dir, name: string): string =
 proc ancestorsNearestFirst*(cwd: string): seq[string] =
   ## `cwd` and every ancestor, nearest first. Stops at the filesystem
   ## root; a relative `cwd` degenerates to just itself.
+  # A trailing separator is dropped first: `splitPath` reports an empty
+  # tail for it, which ends the walk before the first parent. `getTempDir()`
+  # and user-supplied directories both come spelled that way.
   var d = cwd
+  while d.len > 1 and d[^1] == DirSep: d.setLen(d.len - 1)
+  when DirSep != '/':
+    while d.len > 1 and d[^1] == '/': d.setLen(d.len - 1)
   result.add d
   while true:
     let (head, tail) = splitPath(d)

@@ -534,12 +534,16 @@ The daily keys:
 | Up / Down | history |
 | Ctrl+Arrow | move by word |
 | Ctrl+R / Ctrl+S | search history as you type |
-| Ctrl+9 or Ctrl-X 9 | send the current state as a request, like Enter on an empty prompt (`:retry` as a key; kitty-protocol terminals and the Windows console report Ctrl+9, the Ctrl-X digit fallback works everywhere) |
+| Ctrl+G | retry now while the retry countdown shows: cuts the backoff short (`retry`; Ctrl+9 / Ctrl-X 9 are the same key) |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command) |
 | Ctrl+6 or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`) |
-| Alt+E | edit the input in $VISUAL/$EDITOR |
-| Ctrl+C or Esc | cancel the running request (a typed draft survives and returns prefilled); at the idle prompt clear the input, or cancel when it is empty |
-| Ctrl+D | exit |
+| Alt+E or Ctrl+X e | edit the whole draft in $VISUAL/$EDITOR and return with it, unsent |
+| Ctrl+C | interrupt the running request (a typed draft survives and returns prefilled) |
+| Esc | answer a sandbox ask with a denial; otherwise clear the input, or cancel when it is empty |
+| Ctrl+D | exit on an empty prompt; with text, delete the character under the cursor |
+| Ctrl+H / Ctrl+I | backspace / completion, the classic bytes for Backspace and Tab |
+| Ctrl+Q or Ctrl+V | insert the next key literally |
+| Ctrl+Space | set the mark; Ctrl+X x exchanges point and mark (press twice to swap back) |
 
 If you forget one, `:help` prints the keys in effect. The full table,
 kill ring and all, lives in the [reference](reference.html#key-bindings).
@@ -576,7 +580,8 @@ their readline meaning in every mode.
 `editing = vim` is the same command set with the readline letter
 bindings out of the way; `editing = readline` (the default) is the
 classic keymap. When the vi-mode key is ESC, ESC is withdrawn from
-readline's cancel/clear so one key switches modes; bind
+readline's cancel/clear — and from the sandbox card's deny, which then
+falls back to its next key and `:d` — so one key switches modes; bind
 `[shortcuts] vi-mode` to any other key and ESC keeps its readline
 role.
 
@@ -612,18 +617,22 @@ buffer. Then:
 
 | key | action |
 | --- | --- |
-| Ctrl+X | cut the selection (without one, Ctrl+X is the emacs prefix) |
 | Alt+W | copy the selection |
-| Ctrl+V | paste from the system clipboard |
 | Ctrl+Y | paste the last cut/copied text (kill ring) |
+| Ctrl+X x | exchange point and mark (after Ctrl+Space) |
+| Ctrl+X e | edit the whole draft in $VISUAL/$EDITOR, unsent |
 
 Any edit (typing, backspace, delete) replaces the selection, and any
 plain cursor motion drops it, the way every desktop text field behaves.
-Copy and cut also publish to the system clipboard through OSC 52, which
-most modern terminals honor (xterm needs `allowWindowOps`); paste reads
-the clipboard through the platform helper (`pbpaste`, `wl-paste`,
-`xclip`, `xsel`, or PowerShell) and falls back to the kill ring when the
-platform has none.
+Copy publishes to the system clipboard through OSC 52, which most modern
+terminals honor (xterm needs `allowWindowOps`), and the kill ring keeps
+every kill, so Ctrl+Y (and Alt+Y for older kills) bring text back inside
+3code. Cut, and the platform clipboard read (`paste`), ship unbound: Ctrl+X
+is the emacs chord prefix, and Ctrl+V is quoted-insert. Bind `cut = <key>`
+or `paste = <key>` in `[shortcuts]` if you want them on a key of their own;
+pasting from the clipboard otherwise arrives through the terminal's own
+paste (bracketed paste), which is what a mouse or Cmd+V/Ctrl+Shift+V
+sends.
 
 ### Rebinding keys
 
@@ -652,7 +661,7 @@ The commands: `cancel`, `clear`, `quit-if-empty`, `home`, `end`, `left`,
 `right`, `word-left`, `word-right`, `up`, `down`, `history-previous`,
 `history-next`, `backspace`, `delete`, `insert`, `delete-word-left`,
 `delete-to-boundary-left`, `delete-word-right`, `delete-to-boundary-right`,
-`delete-to-eol`, `delete-to-bol`, `clear-screen`, `suspend`, `complete`,
+`delete-to-eol`, `delete-to-bol`, `suspend`, `complete`,
 `reverse-complete`, `edit-in-editor`, `insert-newline`, `buffer-start`,
 `buffer-end`, `select-left`, `select-right`, `select-up`, `select-down`,
 `select-home`, `select-end`, `select-word-left`, `select-word-right`,
@@ -666,18 +675,14 @@ The commands: `cancel`, `clear`, `quit-if-empty`, `home`, `end`, `left`,
 `delete-horizontal-space`, `tab-insert`, `retry`, `expand-shell`,
 `allow`, `allow-dir`, `deny`, `show-last`, `vi-mode`.
 
-`retry` is the `:retry` command as a key: it queues the same empty
-submit Enter on an empty prompt produces, so a fresh request goes out
-on the conversation exactly as it stands (the half-typed draft is kept
-for the next prompt). It defaults to Ctrl+9, which a terminal reports
-distinctly when it speaks the kitty keyboard protocol (kitty, ghostty,
-foot, WezTerm, iTerm2), xterm `modifyOtherKeys` (iTerm2, xterm, tmux
-with `extended-keys`, VS Code), or when it is the Windows console
-(3code translates its key records into the kitty reports). Elsewhere
-the terminal drops Ctrl+digit before the app ever sees it — Apple's
-Terminal.app and Alacritty do — so the same command answers to
-`Ctrl-X` then the digit (two ordinary keys, delivered everywhere),
-and the `:retry` command remains the spelling that works everywhere. `expand-shell`
+`retry` is the retry-backoff key: while the countdown is on screen it
+cuts the wait short and retries at once. It defaults to Ctrl+G — every
+terminal delivers it, so the card's hint reads the same everywhere —
+with Ctrl+9 and `Ctrl-X` then `9` bound to the same command (kitty
+protocol terminals and the Windows console report Ctrl+digit; the
+chord works everywhere). A press with no countdown on screen does
+nothing: an expired wait can never cut a later one short, and the
+half-typed draft is never touched. `expand-shell`
 does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool
 streams it toggles the live viewport between its capped 8-line tail and
 an expanded tail a bit less than the terminal height; with a follow
@@ -687,11 +692,18 @@ streaming.
 call printed in full (followed live while it still runs), and a draft in
 the editor goes to history first (Up recalls it).
 
-The sandbox ask card's answers have keys too: `allow` (Ctrl+1),
-`allow-dir` (Ctrl+2) and `deny` (Ctrl+4). Same protocol caveat as
-Ctrl+9 (and on macOS, ensure Mission Control does not capture Ctrl+1/2/4
-for switching Desktops): elsewhere the typed `:a`/`:f`/`:d` commands are
-the spellings that work.
+The sandbox ask card's answers have keys too, one key per card:
+`allow` (Ctrl+G) grants the requested path, `allow-dir` (Ctrl+O) grants
+the folder around it, and `deny` (Esc) turns just that request down —
+the turn itself keeps running, and Ctrl+C remains the whole-turn
+interrupt. Ctrl+1/Ctrl+2/Ctrl+4 and `Ctrl-X` then the digit stay bound
+to the same commands where the terminal reports Ctrl+digit, and the
+written `:a` / `:f` / `:d` always work. The keys answer only while the
+card is up, and a press answers at most the card it was pressed on: an
+expired card or a replaced one cannot be granted by a stale keystroke.
+The card names the key you actually have, so a `[shortcuts]` override
+shows up in its rows. In vi mode Esc belongs to vi (Normal mode), so
+the card names the next key and `:d` instead.
 
 Keys joined by `>` form a chord: pressed in sequence, they run the
 command once. The default `edit-in-editor` binding is exactly that:
@@ -895,9 +907,11 @@ conversation (a system-only session has nothing to continue); at idle
 without one it does nothing. Typed while a turn runs, it never
 touches a request in flight — but a live backoff cuts short: the
 wait ends, the curve restarts from zero, and the next attempt fires
-immediately (the notice row's `:retry or Ctrl-9 to retry immediately` hint
-names the key). At idle the submit lines up behind the turn and
-fires when the turn yields.
+immediately (the notice row's `:retry or Ctrl-G to retry now` hint names
+the key). At idle the submit lines up behind the turn and fires when the
+turn yields. The key itself is the countdown's own: with no countdown on
+screen Ctrl+G does nothing, so an expired wait never cuts a later one
+short.
 
 Even with patient retry off, 3code gives transient failures about a minute
 before returning to the interactive prompt. The setting is stored as
@@ -1615,18 +1629,24 @@ question on screen:
 
     ▤ cat ~/vault/notes/x.md
 
-      Ctrl-1 or :a      allow ~/vault/notes/x.md
-      Ctrl-2 or :f      allow ~/vault/notes
-      Ctrl-4 or :d      deny  ~/vault/notes/x.md
+      Ctrl-G or :a      allow ~/vault/notes/x.md
+      Ctrl-O or :f      allow ~/vault/notes
+      Esc or :d         deny  ~/vault/notes/x.md
 
       auto-deny in 60s
 
-Type the command (`:a`, `:f`, `:d`) or press the key where the terminal
-reports it (kitty keyboard protocol or xterm `modifyOtherKeys`; on a
-terminal that drops Ctrl+digit, such as Apple's Terminal.app, the card
-names `Ctrl-X` then the digit instead): `a`
-allows the denied path itself, `f` the whole folder around it, and `d`
-keeps the denial. The grant is written into the
+Press Ctrl-G (or type `:a`) to
+allow the denied path itself, Ctrl-O (or `:f`) for the folder around it
+(the folder and the files directly in it, never the subdirectories in
+it: those ask on their own), and Esc (or `:d`) to keep the denial. Esc
+answers the question, not the turn: the turn goes on, and Ctrl+C is
+still the interrupt. The keys are the plain ones every terminal
+delivers; Ctrl+1/2/4 and `Ctrl-X` then the digit stay bound to the same
+answers where the terminal reports Ctrl+digit, and the written commands
+always work. One press answers one card, and a draft typed while the
+card waits stays in the editor untouched. A grant is written without the
+trailing separator (`allow ~/vault/notes`, `allow ~/vault/notes/x.md`),
+so approving a folder never quietly opens a tree you did not name. The
 active policy file, so it sticks for the session and beyond. No answer
 within 60 seconds counts as `d`, and the failed call is never retried
 without an explicit grant. When the rule that denied names the granted

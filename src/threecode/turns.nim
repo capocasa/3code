@@ -16,7 +16,7 @@ import runtime
 import types, util, prompts, session, compact, config, actions, api, plugins,
   display, fatprompt, streamexec, toolstream, transcript, images, screen
 from shell import bashMutationPath
-from minline import ctrlDigitReported
+from minline import keyLabel
 import snap
 import snapthread
 import sandbox
@@ -606,15 +606,16 @@ proc askGateDecide(deniedPath: string; cmd: string;
     retryNoun: string; clearCard: proc() = nil):
     tuple[fired, granted: bool] =
   ## The interactive half of the sandbox ask gate: render the key card
-  ## (`Ctrl-1 or :a` to allow the path, `Ctrl-2 or :f` to allow its
-  ## directory, `Ctrl-4 or :d` to deny), count the deadline down on the
-  ## countdown row, and wait for the answer - a submitted answer or a
-  ## key press posted straight to the gate, or the timeout, which denies
-  ## too. Allow persists an allow rule via sandbox.grantAskAllow, flipping
-  ## an ask rule that names the target exactly in place. Deny (explicit or
-  ## timeout) changes no rule at all: a denial is the absence of a grant,
-  ## so the ask rule that raised the card keeps its meaning and the
-  ## command simply is not retried. No retry runs here:
+  ## (`Ctrl-G` allows the path, `Ctrl-O` its directory, `Esc` denies it;
+  ## the written `:a` / `:f` / `:d` spell the same answers), count the
+  ## deadline down on the countdown row, and wait for the answer - a
+  ## submitted answer or a key press posted straight to the gate, or the
+  ## timeout, which denies too. Allow persists an allow rule via
+  ## sandbox.grantAskAllow, flipping an ask rule that names the target
+  ## exactly in place. Deny (explicit or timeout) changes no rule at
+  ## all: a denial is the absence of a grant, so the ask rule that
+  ## raised the card keeps its meaning and the command simply is not
+  ## retried. No retry runs here:
   ## callers that have something to rerun use runAskGate, callers that
   ## ask pre-emptively (apply_patch) run their single action after all
   ## asks are decided. The gate says nothing to the model: a grant's
@@ -648,17 +649,23 @@ proc askGateDecide(deniedPath: string; cmd: string;
   let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
     "auto-deny in " & $remainS & "s"
-  # Ctrl+digit needs a terminal that reports the chord; Terminal.app and
-  # Alacritty drop it outright, so name the `CtrlX>N` fallback there
-  # (two ordinary keys, delivered everywhere).
-  let ctrlDigits = ctrlDigitReported()
-  proc answerKey(n: int): string =
-    if ctrlDigits: "Ctrl-" & $n else: "Ctrl-X " & $n
+  # The card leads with the classic keys, each answering exactly the
+  # request on screen: Ctrl-G allows the path, Ctrl-O its containing
+  # directory, Esc denies the request (not the turn). The labels come
+  # from the active shortcut table, so a user override renames them, and
+  # a command with no plain key falls back to its written spelling. Esc
+  # is only offered while the editor still owns it: vi mode takes it for
+  # Normal mode, leaving `:d` as the card's denial.
+  let allowKey = keyLabel("allow")
+  let dirKey = keyLabel("allow-dir")
+  let denyKey = keyLabel("deny")
+  proc choice(label, cmd: string): string =
+    if label.len > 0: label & " or " & cmd else: cmd
   renderLine("")
-  renderLine(answerKey(1) & " or :a      allow " & shown)
+  renderLine(alignLeft(choice(allowKey, ":a"), 18) & "allow " & shown)
   if dirShown != shown:
-    renderLine(answerKey(2) & " or :f      allow " & dirShown)
-  renderLine(answerKey(4) & " or :d      deny  " & shown)
+    renderLine(alignLeft(choice(dirKey, ":f"), 18) & "allow " & dirShown)
+  renderLine(alignLeft(choice(denyKey, ":d"), 18) & "deny  " & shown)
   renderLine("")
   renderLine(askLine(askTimeoutMs() div 1000))
   if armed and onAskNotification != nil:
@@ -672,8 +679,8 @@ proc askGateDecide(deniedPath: string; cmd: string;
   # repaint below shows the decision, never the card it resolved.
   if clearCard != nil: clearCard()
   if key == 'c':
-    # ESC/Ctrl-C interrupted the turn (or cancelled an idle `:!` ask)
-    # while the card waited. That is not an answer: change no rule and
+    # Ctrl-C interrupted the turn (or cancelled an idle `:!` ask) while
+    # the card waited. That is not an answer: change no rule and
     # return at once so the turn loop paints its own interrupt notice
     # instead of leaving the question up until the countdown expires.
     if not isInterrupted(): renderLine("· cancelled; not retried")
