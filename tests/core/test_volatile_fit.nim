@@ -172,10 +172,11 @@ suite "volatile block fits the terminal":
       check newestRows == 1
       check grid.rowText(grid.rows.len - 1).strip.startsWith("❯")
 
-    test "the sandbox ask card paints magenta, and back":
-      # 3CODE.md hard rule: the permission request (banner) and its
-      # key-combo lines are magenta while the card is up, never the
-      # off-white/grey tool tones; clearing the card restores them.
+    test "the sandbox ask card paints bright white, and back":
+      # The permission request (banner) and its key-combo lines are
+      # bright white while the card is up, never the magenta
+      # error/warning tone nor the off-white/grey tool tones;
+      # clearing the card restores them.
       defaultEngine = TerminalEngine()
       var ed = newEditor()
       var grid = newGrid()
@@ -202,15 +203,15 @@ suite "volatile block fits the terminal":
             return grid.rows[r][at].fgColor
         colDefault
       askTick(true)
-      check rowFg("cat ~/vault") == colMagenta
-      check rowFg("Ctrl-G or :a") == colMagenta
-      check rowFg("Ctrl-O or :f") == colMagenta
-      check rowFg("Esc or :d") == colMagenta
-      check rowFg("auto-deny") == colMagenta
+      check rowFg("cat ~/vault") == colBrightWhite
+      check rowFg("Ctrl-G or :a") == colBrightWhite
+      check rowFg("Ctrl-O or :f") == colBrightWhite
+      check rowFg("Esc or :d") == colBrightWhite
+      check rowFg("auto-deny") == colBrightWhite
       # A repaint with the card still up keeps the tone (no stale row,
       # no duplicated row), and clearing it restores the tool tones.
       askTick(true)
-      check rowFg("Ctrl-G or :a") == colMagenta
+      check rowFg("Ctrl-G or :a") == colBrightWhite
       askTick(false)
       check rowFg("cat ~/vault") == col256
       check rowFg("Ctrl-G or :a") == col256

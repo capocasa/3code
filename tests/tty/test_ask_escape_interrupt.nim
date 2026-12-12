@@ -347,12 +347,12 @@ suite "the sandbox ask card's classic keys":
       tty.expectAlive()
       echo "  PASS: idle Ctrl-G/Ctrl-O did nothing (no command, no fill)"
 
-  test "the ask card paints magenta, key rows included":
+  test "the ask card paints bright white, key rows included":
     # Hard rule (3CODE.md): the permission request and its key-combo
-    # message are magenta, not off-white.
+    # message are bright white, not magenta.
     when defined(windows): skip()
     else:
-      let root = newFixture("magenta")
+      let root = newFixture("brightcard")
       defer: removeDir(root)
       writeConfiguredProvider(root)
       writeDenialResponses(root)
@@ -360,7 +360,7 @@ suite "the sandbox ask card's classic keys":
                               cwd = root / "run", env = askEnv(root),
                               keepHistory = true)
       defer:
-        tty.writeFrameArtifact(root / "magenta_frames.txt")
+        tty.writeFrameArtifact(root / "brightcard_frames.txt")
         tty.close()
 
       tty.expect "\u276f"
@@ -377,8 +377,8 @@ suite "the sandbox ask card's classic keys":
       # row has been painted with the card up. Assert each card row's
       # leading cell in that frame.
       var cardFrame = -1
-      let magentaDeadline = epochTime() + 15.0
-      while epochTime() < magentaDeadline and cardFrame < 0 and
+      let cardDeadline = epochTime() + 15.0
+      while epochTime() < cardDeadline and cardFrame < 0 and
           not tty.exited:
         tty.advanceTicker()
         tty.drain(100, recordFrame = true)
@@ -399,13 +399,13 @@ suite "the sandbox ask card's classic keys":
               tty.frames[cardFrame].visual.cells[r].len > 0:
             return tty.frames[cardFrame].visual.cells[r][0].fgColor
         colDefault
-      check fgAt("Ctrl-G or :a") == colMagenta
-      check fgAt("Esc or :d") == colMagenta
-      check fgAt("auto-deny") == colMagenta
+      check fgAt("Ctrl-G or :a") == colBrightWhite
+      check fgAt("Esc or :d") == colBrightWhite
+      check fgAt("auto-deny") == colBrightWhite
       tty.send "\x07"       # answer it so the session ends clean
       tty.expectInHistory "+allow ./vault/out.txt", 30_000
       tty.expectAlive()
-      echo "  PASS: the ask card (request + key rows) is magenta"
+      echo "  PASS: the ask card (request + key rows) is bright white"
 
   test "ask keys rebind per action in [shortcuts]":
     # allow/allow-dir/deny are configurable per action: with allow

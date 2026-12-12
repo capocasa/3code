@@ -126,13 +126,13 @@ proc writeApplyPatchResponses(root: string; body: string) =
 
 proc startAskSession(root: string; askTimeoutMs: int;
                       tmpDir = ""; responses = "";
-                      visual = ""): TtySession =
+                      visual = ""; keepHistory = false): TtySession =
   var env = askEnv(root, askTimeoutMs, responses, visual)
   if tmpDir.len > 0:
     for i in 0 ..< env.len:
       if env[i].key == "TMPDIR": env[i].val = tmpDir
   newTtySession(ensureStubBinary(), args = ["-x", "-i"], cwd = root / "run",
-                env = env, keepHistory = false)
+                env = env, keepHistory = keepHistory)
 
 proc typeText(s: TtySession; text: string) =
   for ch in text:
@@ -715,7 +715,7 @@ suite "sandbox ask prompt":
     let root = newFixture("card")
     defer: removeDir(root)
     writeConfiguredProvider(root)
-    let tty = startAskSession(root, 20_000)
+    let tty = startAskSession(root, 20_000, keepHistory = true)
     defer: tty.close()
 
     tty.expect "\u276f"
@@ -729,15 +729,21 @@ suite "sandbox ask prompt":
     # request reads as ordinary agent output, never as the magenta
     # error/warning tone.
     block cardColor:
+      # Frames are only recorded with keepHistory: drain until a
+      # recorded frame carries the card row (same poll as the escape
+      # suite's card-colour leg), then assert its leading cell.
       var checked = false
-      for frame in tty.frames:
-        for r in 0 ..< frame.rows.len:
-          if np("Ctrl-G or :a      allow ./vault/out.txt") in frame.rows[r] and
-              r < frame.visual.cells.len and frame.visual.cells[r].len > 0:
-            check frame.visual.cells[r][0].fgColor == colBrightWhite
-            checked = true
-            break
-        if checked: break
+      let cardDeadline = epochTime() + 15.0
+      while epochTime() < cardDeadline and not checked and not tty.exited:
+        tty.drain(100, recordFrame = true)
+        for frame in tty.frames:
+          for r in 0 ..< frame.rows.len:
+            if np("Ctrl-G or :a      allow ./vault/out.txt") in frame.rows[r] and
+                r < frame.visual.cells.len and frame.visual.cells[r].len > 0:
+              check frame.visual.cells[r][0].fgColor == colBrightWhite
+              checked = true
+              break
+          if checked: break
       check checked
     # The deadline counts down on the card's own line: the next whole
     # second replaces 20s with 19s.
