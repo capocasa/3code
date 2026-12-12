@@ -2659,8 +2659,7 @@ Common failure paths:
 
 For source edits: `patch`. `write` for new files or full rewrites. Never edit
 files through `sed -i`, `cat > file`, `tee`, or shell redirects — the loop
-guard does not track those, and they bypass the change tracking the harness
-relies on. `bash` is for non-edit operations only.
+guard does not track those. `bash` is for non-edit operations only.
 
 Choose tools by exact name; do not invent tools not in the schema. Don't retry
 a failed command without changing the approach — if `nim -e` errored on an
@@ -2676,7 +2675,9 @@ into one turn.
 for the relevant lines. Don't slurp whole files when a few lines will do. Never
 re-read a file you've already read this session. Never `cat` a file after
 `write`/`patch` — the success message is truthful. Local before web — answers
-usually live in the repo.
+usually live in the repo. Never `find /` or `find ~`: bound each search to a
+directory you can name (the repo, a `../` checkout, dep paths, the compiler's
+lib for stdlib).
 
 ## 7. Planning
 
