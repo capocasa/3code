@@ -219,6 +219,30 @@ suite ":btw side questions":
     let sent = parseJson(h.srv.payloads[0])
     check sent{"reasoning_effort"}.getStr == "high"
 
+  test "muse aside sends tool_choice auto: Meta 400s on none":
+    # Meta's tool-calling docs: only "auto" is supported for
+    # tool_choice on Muse — "none" (the aside's usual guard) 400s the
+    # whole request, so every :btw on muse-ember came back "no answer".
+    # The roster still rides (cache prefix); the prose-only trailing
+    # prefix is what keeps the answer tool-free.
+    let h = startBtwSrv()
+    defer: stopBtwSrv(h)
+    var prof = h.prof
+    prof.name = "meta.muse-ember-1.1"
+    prof.family = "muse"
+    prof.model = "muse-ember-1.1"
+    prof.version = "1"
+    prof.variant = "1"
+    prof.reasoning = "max"
+    var messages = history()
+    let reply = askBtw("why?", messages, prof)
+    check reply.answer == "SIDE ANSWER"
+    check h.srv.payloads.len == 1
+    let sent = parseJson(h.srv.payloads[0])
+    check sent["tools"].kind == JArray
+    check sent["tool_choice"].getStr == "auto"
+    check sent{"reasoning_effort"}.getStr == "max"
+
   test "command returns at once; the answer arrives when the worker lands":
     # The dev-guidelines contract: a system command never blocks. The
     # server holds its response; the command must already have returned
