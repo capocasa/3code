@@ -302,7 +302,7 @@ suite "config: new known-good providers":
     check knownGoodFamily("bedrock", "global.amazon.ergo-1.0") == "ergo"
     check knownGoodTags("bedrock", "us.amazon.ergo-1.0") == ("ergo", "1", "0")
     check knownGoodReasonings("bedrock", "global.amazon.ergo-1.0") ==
-      @["low", "medium", "high"]
+      @["low", "medium", "high", "xhigh", "max"]
     check knownGoodContextWindow("bedrock", "global.amazon.ergo-1.0") == 1_048_568
 
   test "bedrock dotted wire ids resolve and normalize region prefixes away":

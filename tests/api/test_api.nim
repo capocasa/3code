@@ -176,7 +176,20 @@ suite "api request shaping":
     applyGenerationDefaults(p, body)
 
     check "temperature" notin body
-    check body{"max_tokens"}.getInt == 8192
+    check body{"max_tokens"}.getInt == 32768
+
+  test "bedrock ergo sends the documented five-level effort ladder":
+    for level in ["low", "medium", "high", "xhigh", "max"]:
+      var body = %*{"stream": true}
+      let p = Profile(name: "bedrock.us.amazon.ergo-1.0", family: "ergo",
+                      model: "us.amazon.ergo-1.0", reasoning: level)
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == level
+    var noneBody = %*{"stream": true}
+    let noneP = Profile(name: "bedrock.us.amazon.ergo-1.0", family: "ergo",
+                        model: "us.amazon.ergo-1.0", reasoning: "none")
+    applyReasoning(noneP, noneBody)
+    check "reasoning_effort" notin noneBody
 
   test "kimicode k3 omits temperature (server rejects != 1.0)":
     var body = %*{"stream": true}
