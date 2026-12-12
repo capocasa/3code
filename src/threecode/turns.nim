@@ -610,10 +610,11 @@ proc askGateDecide(deniedPath: string; cmd: string;
   ## directory, `Ctrl-4 or :d` to deny), count the deadline down on the
   ## countdown row, and wait for the answer - a submitted answer or a
   ## key press posted straight to the gate, or the timeout, which denies
-  ## too. Allow persists an allow rule via sandbox.grantAskAllow, deny
-  ## (explicit or timeout) an explicit deny rule via sandbox.grantAskDeny;
-  ## both flip an ask rule that names the target exactly in place. No
-  ## retry runs here:
+  ## too. Allow persists an allow rule via sandbox.grantAskAllow, flipping
+  ## an ask rule that names the target exactly in place. Deny (explicit or
+  ## timeout) changes no rule at all: a denial is the absence of a grant,
+  ## so the ask rule that raised the card keeps its meaning and the
+  ## command simply is not retried. No retry runs here:
   ## callers that have something to rerun use runAskGate, callers that
   ## ask pre-emptively (apply_patch) run their single action after all
   ## asks are decided. The gate says nothing to the model: a grant's
@@ -696,16 +697,13 @@ proc askGateDecide(deniedPath: string; cmd: string;
     else:
       renderLine("· policy update failed; not retried")
   else:
-    # Deny: the explicit `:d` and the timeout both deny, and both persist
-    # the explicit deny rule - flipping an identical ask rule in place,
-    # appending otherwise - but only when a user could have answered.
-    let wrote = armed and sandbox.grantAskDeny(target)
-    if armed and not wrote:
-      renderLine("· policy update failed; not retried")
-    else:
-      if wrote: commitSandboxChangeItem("deny", shown)
-      renderLine("· denied" & (if key == '\0': " (timeout)" else: "") &
-        "; not retried")
+    # Deny: the explicit `:d` and the timeout both deny, and a denial
+    # writes no rule. It is the absence of a grant, not a policy edit: the
+    # ask rule that raised the card keeps its meaning, so the denial
+    # stands here - and the next attempt asks again. The command is not
+    # retried, and nothing changes on disk.
+    renderLine("· denied" & (if key == '\0': " (timeout)" else: "") &
+      "; not retried")
   (true, granted)
 
 proc runAskGate*(deniedPath: string; cmd: string;

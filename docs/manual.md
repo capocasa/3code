@@ -56,9 +56,8 @@ similar names.
 
 #### EU providers
 
-When data must stay under EU jurisdiction, I use
-[GreenPT](https://greenpt.com). Nebius and Eurouter are also in the provider
-catalog.
+For EU hosting, I recommend [entrim.ai](https://entrim.ai/). It runs models in
+its own EU data center. To connect it to 3code, run `:provider add entrim`.
 
 #### Low-cost providers
 
@@ -448,9 +447,9 @@ Where to point 3code when data must stay under EU jurisdiction.
 
 | provider | hosting | notes |
 | --- | --- | --- |
-| ★ greenpt | EU | **quantized**; my EU pick anyway |
+| ★ [entrim.ai](https://entrim.ai/) | EU (own data center) | Recommended EU provider. GPU host serving GLM-5.3 / 5.3-flash, DeepSeek V4.1 flash and Qwen3.8-27B on an OpenAI-compatible API, plus abliterated "Uncensored" builds of the GLM pair and the DeepSeek flash snapshot; no training on API data, prepaid credits |
+| greenpt | EU | **quantized** |
 | nebius | EU (Netherlands) | |
-| entrim | EU (own data center) | GPU host serving GLM-5.3 / 5.3-flash, DeepSeek V4.1 flash and Qwen3.8-27B on an OpenAI-compatible API, plus abliterated "Uncensored" builds of the GLM pair and the DeepSeek flash snapshot; no training on API data, prepaid credits |
 | inceptron | EU (Sweden) | zero data retention, EU residency; GLM-5.3 / 5.3-flash, the DeepSeek V4 / V4.1 flash snapshots, Kimi K2.6 and K2.7 Code |
 | ovh | France | no training, billing-only retention |
 | scaleway | France | |

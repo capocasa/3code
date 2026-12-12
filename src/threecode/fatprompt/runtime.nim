@@ -3162,19 +3162,19 @@ proc inputThreadProc() {.thread.} =
         showLastKey(ed)
     # Ctrl+1 / Ctrl+2 / Ctrl+4 (kitty-protocol / modifyOtherKeys terminals;
     # `allow`, `allow-dir`, `deny` in DefaultShortcuts, rebindable via
-    # [shortcuts]): the card's answers as keys. Armed only while
-    # an ask waits, so a mid-draft press answers the card and nothing
-    # else can ever fire them; the stashed draft rides out the answer
-    # commit the way the mid-turn Ctrl-C path stashes text across an
-    # editor reset. The press posts the decision straight to the waiting
-    # gate - the sandbox event is the answer, so no command is typed,
-    # queued, or echoed; the waiting turn applies the rule and paints
-    # the receipt.
-    let askAnswerKey = proc(ans: char): minline.KeyCallback =
+    # [shortcuts]): the card's answers as keys. While an ask waits they
+    # answer it, so a mid-draft press answers the card; with no ask
+    # pending they are the ordinary `:allow` / `:allow-dir` / `:deny`
+    # commands, submitted exactly as if typed (the last asked path is
+    # what the bare command names). Either way the stashed draft rides
+    # out the commit the way the mid-turn Ctrl-C path stashes text across
+    # an editor reset. A posted answer types, queues and echoes nothing:
+    # the sandbox event is the decision, and the waiting turn applies the
+    # rule and paints the receipt.
+    let askAnswerKey = proc(ans: char; cmd: string): minline.KeyCallback =
       result = proc(ed: var minline.LineEditor) =
         {.cast(gcsafe).}:
           if inputModalActive.load(moAcquire): return
-          if not askGateArmed(): return
           if ed.line.text.len > 0:
             if isAskAnswerLine(ed.line.text):
               # The buffer held the answer itself: it was just sent, so
@@ -3190,10 +3190,19 @@ proc inputThreadProc() {.thread.} =
               ed.historyAdd()
               ed.prefillText = ed.line.text
               ed.clearLine()
-          postAskAnswer(ans)
-    minline.CommandProcs["allow"] = askAnswerKey('a')
-    minline.CommandProcs["allow-dir"] = askAnswerKey('A')
-    minline.CommandProcs["deny"] = askAnswerKey('d')
+          if askGateArmed():
+            postAskAnswer(ans)
+            return
+          # No ask is waiting: the key is its command. An idle press queues
+          # the command for the controller, which runs it like a typed
+          # submit; mid-turn the hook runs the same path a typed command
+          # takes (queue-time echo, execution at the drain).
+          pushInputEvent(InputEvent(kind: ieCommand, text: cmd))
+          if inputTurnActive.load(moAcquire) and activeCommandHook != nil:
+            activeCommandHook(cmd)
+    minline.CommandProcs["allow"] = askAnswerKey('a', ":allow")
+    minline.CommandProcs["allow-dir"] = askAnswerKey('A', ":allow-dir")
+    minline.CommandProcs["deny"] = askAnswerKey('d', ":deny")
     edPtr[].preRedraw = proc(ed: var minline.LineEditor) =
       reserveEditorFooterForRedraw(ed)
     edPtr[].painter = proc(ed: var minline.LineEditor) =

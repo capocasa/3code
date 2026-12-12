@@ -157,7 +157,7 @@
 <h4 id="flatminusrate-coding-plans">Flat-rate coding plans</h4><p>The <a class="reference external" href="https://z.ai/subscribe">z.ai coding plan</a> is my main setup. GLM is capable, inexpensive, and happy to keep working through a long task.</p>
 <p>3code can also log in with ChatGPT Plus/Pro and SuperGrok or X Premium+ subscriptions. These are separate from OpenAI and xAI API billing, despite the similar names.</p>
 
-<h4 id="eu-providers">EU providers</h4><p>When data must stay under EU jurisdiction, I use <a class="reference external" href="https://greenpt.com">GreenPT</a>. Nebius and Eurouter are also in the provider catalog.</p>
+<h4 id="eu-providers">EU providers</h4><p>For EU hosting, I recommend <a class="reference external" href="https://entrim.ai/">entrim.ai</a>. It runs models in its own EU data center. To connect it to 3code, run <tt class="docutils literal"><span class="pre">:provider add entrim</span></tt>.</p>
 
 <h4 id="lowminuscost-providers">Low-cost providers</h4><p>DeepInfra, OpenCode, nano-gpt, Novita, and similar aggregators serve quantized open models cheaply. Quality and availability vary, so a little comparison shopping pays off.</p>
 
@@ -298,9 +298,9 @@ nimble install https://github.com/capocasa/3code</pre></p>
 </table>
 <h3 id="eu-providers">EU providers</h3><p>Where to point 3code when data must stay under EU jurisdiction.</p>
 <table border="1" class="docutils"><tr><th>provider</th><th>hosting</th><th>notes</th></tr>
-<tr><td>★ greenpt</td><td>EU</td><td><strong>quantized</strong>; my EU pick anyway</td></tr>
+<tr><td>★ <a class="reference external" href="https://entrim.ai/">entrim.ai</a></td><td>EU (own data center)</td><td>Recommended EU provider. GPU host serving GLM-5.3 / 5.3-flash, DeepSeek V4.1 flash and Qwen3.8-27B on an OpenAI-compatible API, plus abliterated &quot;Uncensored&quot; builds of the GLM pair and the DeepSeek flash snapshot; no training on API data, prepaid credits</td></tr>
+<tr><td>greenpt</td><td>EU</td><td><strong>quantized</strong></td></tr>
 <tr><td>nebius</td><td>EU (Netherlands)</td><td></td></tr>
-<tr><td>entrim</td><td>EU (own data center)</td><td>GPU host serving GLM-5.3 / 5.3-flash, DeepSeek V4.1 flash and Qwen3.8-27B on an OpenAI-compatible API, plus abliterated &quot;Uncensored&quot; builds of the GLM pair and the DeepSeek flash snapshot; no training on API data, prepaid credits</td></tr>
 <tr><td>inceptron</td><td>EU (Sweden)</td><td>zero data retention, EU residency; GLM-5.3 / 5.3-flash, the DeepSeek V4 / V4.1 flash snapshots, Kimi K2.6 and K2.7 Code</td></tr>
 <tr><td>ovh</td><td>France</td><td>no training, billing-only retention</td></tr>
 <tr><td>scaleway</td><td>France</td><td></td></tr>
@@ -342,9 +342,9 @@ nimble install https://github.com/capocasa/3code</pre></p>
 <tr><td>Up / Down</td><td>history</td></tr>
 <tr><td>Ctrl+Arrow</td><td>move by word</td></tr>
 <tr><td>Ctrl+R / Ctrl+S</td><td>search history as you type</td></tr>
-<tr><td>Ctrl+9</td><td>send the current state as a request, like Enter on an empty prompt (<tt class="docutils literal"><span class="pre">:retry</span></tt> as a key; needs a kitty-protocol terminal or the Windows console, see below)</td></tr>
-<tr><td>Ctrl+8</td><td>expand/collapse the running shell viewport to a bit less than the terminal height (<tt class="docutils literal"><span class="pre">expand-shell</span></tt> as a key; Ctrl+5 is bound to the same command; kitty-protocol terminals and the Windows console)</td></tr>
-<tr><td>Ctrl+6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: the latest tool call's full output inline, followed live while it still runs (<tt class="docutils literal"><span class="pre">show-last</span></tt>; kitty-protocol terminals and the Windows console)</td></tr>
+<tr><td>Ctrl+9 or Ctrl-X 9</td><td>send the current state as a request, like Enter on an empty prompt (<tt class="docutils literal"><span class="pre">:retry</span></tt> as a key; kitty-protocol terminals and the Windows console report Ctrl+9, the Ctrl-X digit fallback works everywhere)</td></tr>
+<tr><td>Ctrl+8 or Ctrl-X 8</td><td>expand/collapse the running shell viewport to a bit less than the terminal height (<tt class="docutils literal"><span class="pre">expand-shell</span></tt> as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command)</td></tr>
+<tr><td>Ctrl+6 or Ctrl-X 6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: the latest tool call's full output inline, followed live while it still runs (<tt class="docutils literal"><span class="pre">show-last</span></tt>)</td></tr>
 <tr><td>Alt+E</td><td>edit the input in $VISUAL/$EDITOR</td></tr>
 <tr><td>Ctrl+C or Esc</td><td>cancel the running request (a typed draft survives and returns prefilled); at the idle prompt clear the input, or cancel when it is empty</td></tr>
 <tr><td>Ctrl+D</td><td>exit</td></tr>
@@ -380,7 +380,7 @@ cancel = DoubleESC</pre></p>
 <p><pre class="listing">[shortcuts]
 suspend =</pre></p>
 <p>The commands: <tt class="docutils literal"><span class="pre">cancel</span></tt>, <tt class="docutils literal"><span class="pre">clear</span></tt>, <tt class="docutils literal"><span class="pre">quit-if-empty</span></tt>, <tt class="docutils literal"><span class="pre">home</span></tt>, <tt class="docutils literal"><span class="pre">end</span></tt>, <tt class="docutils literal"><span class="pre">left</span></tt>, <tt class="docutils literal"><span class="pre">right</span></tt>, <tt class="docutils literal"><span class="pre">word-left</span></tt>, <tt class="docutils literal"><span class="pre">word-right</span></tt>, <tt class="docutils literal"><span class="pre">up</span></tt>, <tt class="docutils literal"><span class="pre">down</span></tt>, <tt class="docutils literal"><span class="pre">history-previous</span></tt>, <tt class="docutils literal"><span class="pre">history-next</span></tt>, <tt class="docutils literal"><span class="pre">backspace</span></tt>, <tt class="docutils literal"><span class="pre">delete</span></tt>, <tt class="docutils literal"><span class="pre">insert</span></tt>, <tt class="docutils literal"><span class="pre">delete-word-left</span></tt>, <tt class="docutils literal"><span class="pre">delete-to-boundary-left</span></tt>, <tt class="docutils literal"><span class="pre">delete-word-right</span></tt>, <tt class="docutils literal"><span class="pre">delete-to-boundary-right</span></tt>, <tt class="docutils literal"><span class="pre">delete-to-eol</span></tt>, <tt class="docutils literal"><span class="pre">delete-to-bol</span></tt>, <tt class="docutils literal"><span class="pre">clear-screen</span></tt>, <tt class="docutils literal"><span class="pre">suspend</span></tt>, <tt class="docutils literal"><span class="pre">complete</span></tt>, <tt class="docutils literal"><span class="pre">reverse-complete</span></tt>, <tt class="docutils literal"><span class="pre">edit-in-editor</span></tt>, <tt class="docutils literal"><span class="pre">insert-newline</span></tt>, <tt class="docutils literal"><span class="pre">buffer-start</span></tt>, <tt class="docutils literal"><span class="pre">buffer-end</span></tt>, <tt class="docutils literal"><span class="pre">select-left</span></tt>, <tt class="docutils literal"><span class="pre">select-right</span></tt>, <tt class="docutils literal"><span class="pre">select-up</span></tt>, <tt class="docutils literal"><span class="pre">select-down</span></tt>, <tt class="docutils literal"><span class="pre">select-home</span></tt>, <tt class="docutils literal"><span class="pre">select-end</span></tt>, <tt class="docutils literal"><span class="pre">select-word-left</span></tt>, <tt class="docutils literal"><span class="pre">select-word-right</span></tt>, <tt class="docutils literal"><span class="pre">select-all</span></tt>, <tt class="docutils literal"><span class="pre">select-buffer-start</span></tt>, <tt class="docutils literal"><span class="pre">select-buffer-end</span></tt>, <tt class="docutils literal"><span class="pre">cut</span></tt>, <tt class="docutils literal"><span class="pre">copy</span></tt>, <tt class="docutils literal"><span class="pre">paste</span></tt>, <tt class="docutils literal"><span class="pre">yank</span></tt>, <tt class="docutils literal"><span class="pre">yank-pop</span></tt>, <tt class="docutils literal"><span class="pre">yank-last-arg</span></tt>, <tt class="docutils literal"><span class="pre">transpose-chars</span></tt>, <tt class="docutils literal"><span class="pre">transpose-words</span></tt>, <tt class="docutils literal"><span class="pre">upcase-word</span></tt>, <tt class="docutils literal"><span class="pre">downcase-word</span></tt>, <tt class="docutils literal"><span class="pre">capitalize-word</span></tt>, <tt class="docutils literal"><span class="pre">undo</span></tt>, <tt class="docutils literal"><span class="pre">revert-line</span></tt>, <tt class="docutils literal"><span class="pre">isearch-backward</span></tt>, <tt class="docutils literal"><span class="pre">isearch-forward</span></tt>, <tt class="docutils literal"><span class="pre">nonincremental-search-backward</span></tt>, <tt class="docutils literal"><span class="pre">nonincremental-search-forward</span></tt>, <tt class="docutils literal"><span class="pre">history-begin</span></tt>, <tt class="docutils literal"><span class="pre">history-end</span></tt>, <tt class="docutils literal"><span class="pre">set-mark</span></tt>, <tt class="docutils literal"><span class="pre">exchange-point-and-mark</span></tt>, <tt class="docutils literal"><span class="pre">quoted-insert</span></tt>, <tt class="docutils literal"><span class="pre">char-search</span></tt>, <tt class="docutils literal"><span class="pre">char-search-backward</span></tt>, <tt class="docutils literal"><span class="pre">delete-horizontal-space</span></tt>, <tt class="docutils literal"><span class="pre">tab-insert</span></tt>, <tt class="docutils literal"><span class="pre">retry</span></tt>, <tt class="docutils literal"><span class="pre">expand-shell</span></tt>, <tt class="docutils literal"><span class="pre">allow</span></tt>, <tt class="docutils literal"><span class="pre">allow-dir</span></tt>, <tt class="docutils literal"><span class="pre">deny</span></tt>, <tt class="docutils literal"><span class="pre">show-last</span></tt>, <tt class="docutils literal"><span class="pre">vi-mode</span></tt>.</p>
-<p><tt class="docutils literal"><span class="pre">retry</span></tt> is the <tt class="docutils literal"><span class="pre">:retry</span></tt> command as a key: it queues the same empty submit Enter on an empty prompt produces, so a fresh request goes out on the conversation exactly as it stands (the half-typed draft is kept for the next prompt). It defaults to Ctrl+9, which a terminal reports distinctly when it speaks the kitty keyboard protocol (kitty, ghostty, foot, WezTerm, iTerm2), xterm <tt class="docutils literal"><span class="pre">modifyOtherKeys</span></tt> (iTerm2, xterm, tmux with <tt class="docutils literal"><span class="pre">extended-keys</span></tt>, VS Code), or when it is the Windows console (3code translates its key records into the kitty reports). Elsewhere the terminal folds Ctrl+digit into the digit itself or drops it — the <tt class="docutils literal"><span class="pre">:retry</span></tt> command remains the spelling that works everywhere. <tt class="docutils literal"><span class="pre">expand-shell</span></tt> does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool streams it toggles the live viewport between its capped 8-line tail and an expanded tail a bit less than the terminal height; with a follow (<tt class="docutils literal"><span class="pre">:show</span></tt>) running it collapses the follow first. Inert when nothing is streaming. <tt class="docutils literal"><span class="pre">show-last</span></tt> does the same on Ctrl+6: <tt class="docutils literal"><span class="pre">:show</span></tt> as a key, the latest tool call printed in full (followed live while it still runs), and a draft in the editor goes to history first (Up recalls it).</p>
+<p><tt class="docutils literal"><span class="pre">retry</span></tt> is the <tt class="docutils literal"><span class="pre">:retry</span></tt> command as a key: it queues the same empty submit Enter on an empty prompt produces, so a fresh request goes out on the conversation exactly as it stands (the half-typed draft is kept for the next prompt). It defaults to Ctrl+9, which a terminal reports distinctly when it speaks the kitty keyboard protocol (kitty, ghostty, foot, WezTerm, iTerm2), xterm <tt class="docutils literal"><span class="pre">modifyOtherKeys</span></tt> (iTerm2, xterm, tmux with <tt class="docutils literal"><span class="pre">extended-keys</span></tt>, VS Code), or when it is the Windows console (3code translates its key records into the kitty reports). Elsewhere the terminal drops Ctrl+digit before the app ever sees it — Apple's Terminal.app and Alacritty do — so the same command answers to <tt class="docutils literal"><span class="pre">Ctrl-X</span></tt> then the digit (two ordinary keys, delivered everywhere), and the <tt class="docutils literal"><span class="pre">:retry</span></tt> command remains the spelling that works everywhere. <tt class="docutils literal"><span class="pre">expand-shell</span></tt> does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool streams it toggles the live viewport between its capped 8-line tail and an expanded tail a bit less than the terminal height; with a follow (<tt class="docutils literal"><span class="pre">:show</span></tt>) running it collapses the follow first. Inert when nothing is streaming. <tt class="docutils literal"><span class="pre">show-last</span></tt> does the same on Ctrl+6: <tt class="docutils literal"><span class="pre">:show</span></tt> as a key, the latest tool call printed in full (followed live while it still runs), and a draft in the editor goes to history first (Up recalls it).</p>
 <p>The sandbox ask card's answers have keys too: <tt class="docutils literal"><span class="pre">allow</span></tt> (Ctrl+1), <tt class="docutils literal"><span class="pre">allow-dir</span></tt> (Ctrl+2) and <tt class="docutils literal"><span class="pre">deny</span></tt> (Ctrl+4). Same protocol caveat as Ctrl+9 (and on macOS, ensure Mission Control does not capture Ctrl+1/2/4 for switching Desktops): elsewhere the typed <tt class="docutils literal"><span class="pre">:a</span></tt>/<tt class="docutils literal"><span class="pre">:f</span></tt>/<tt class="docutils literal"><span class="pre">:d</span></tt> commands are the spellings that work.</p>
 <p>Keys joined by <tt class="docutils literal"><span class="pre">&gt;</span></tt> form a chord: pressed in sequence, they run the command once. The default <tt class="docutils literal"><span class="pre">edit-in-editor</span></tt> binding is exactly that:</p>
 <p><pre class="listing">[shortcuts]
@@ -637,15 +637,15 @@ Task: add test coverage to the parser module.</pre></p>
   Ctrl-4 or :d      deny  ~/vault/notes/x.md
   
   auto-deny in 60s</pre>
-<p>Type the command (<tt class="docutils literal"><span class="pre">:a</span></tt>, <tt class="docutils literal"><span class="pre">:f</span></tt>, <tt class="docutils literal"><span class="pre">:d</span></tt>) or press the key where the terminal reports it (kitty keyboard protocol or xterm <tt class="docutils literal"><span class="pre">modifyOtherKeys</span></tt>): <tt class="docutils literal"><span class="pre">a</span></tt> allows the denied path itself, <tt class="docutils literal"><span class="pre">f</span></tt> the whole folder around it, and <tt class="docutils literal"><span class="pre">d</span></tt> keeps the denial. The grant is written into the active policy file, so it sticks for the session and beyond. No answer within 60 seconds counts as <tt class="docutils literal"><span class="pre">d</span></tt>, and the failed call is never retried without an explicit grant. When the rule that denied names the granted target (the path for <tt class="docutils literal"><span class="pre">a</span></tt> once it widens to an ask root, the folder for <tt class="docutils literal"><span class="pre">f</span></tt>), that rule flips to the grant in its own line, so a rule below it keeps the last word; anything broader keeps its meaning and the grant is appended after every existing rule. The file tools ask before running (the target path is known exactly, so there is no failed call first); bash asks after the denial, because the blocked path only surfaces in the command's error output. The gate itself records nothing in the tool result: a denial reaches the model as the fence's own error, and a grant as the retried call's ordinary result. The one exception is bash running a command a second time: that tool result opens with <tt class="docutils literal"><span class="pre">Note: Command was re-executed after user approval</span></tt>, and the same sentence is committed to scrollback under the sandbox icon. A <tt class="docutils literal"><span class="pre">read</span></tt> of a file that does not exist still asks (the denial hides existence, and skipping the ask would leak exactly that under a policy written to gate it); a skill read of an ask path asks mid-load and commits silently when answered. An <tt class="docutils literal"><span class="pre">apply_patch</span></tt> with ops under several ask roots asks once per root, before any op runs.</p>
+<p>Type the command (<tt class="docutils literal"><span class="pre">:a</span></tt>, <tt class="docutils literal"><span class="pre">:f</span></tt>, <tt class="docutils literal"><span class="pre">:d</span></tt>) or press the key where the terminal reports it (kitty keyboard protocol or xterm <tt class="docutils literal"><span class="pre">modifyOtherKeys</span></tt>; on a terminal that drops Ctrl+digit, such as Apple's Terminal.app, the card names <tt class="docutils literal"><span class="pre">Ctrl-X</span></tt> then the digit instead): <tt class="docutils literal"><span class="pre">a</span></tt> allows the denied path itself, <tt class="docutils literal"><span class="pre">f</span></tt> the folder around it (the folder and the files directly in it, never the subdirectories in it: those ask on their own), and <tt class="docutils literal"><span class="pre">d</span></tt> keeps the denial. A grant is written without the trailing separator (<tt class="docutils literal"><span class="pre">allow ~/vault/notes</span></tt>, <tt class="docutils literal"><span class="pre">allow ~/vault/notes/x.md</span></tt>), so approving a folder never quietly opens a tree you did not name. The grant is written into the active policy file, so it sticks for the session and beyond. No answer within 60 seconds counts as <tt class="docutils literal"><span class="pre">d</span></tt>, and the failed call is never retried without an explicit grant. When the rule that denied names the granted target - the path for <tt class="docutils literal"><span class="pre">a</span></tt> once it widens to an ask root (an allow for a file under a directory <tt class="docutils literal"><span class="pre">ask</span></tt> has to cover that directory, or the kernel mask would keep denying the retry), the folder for <tt class="docutils literal"><span class="pre">f</span></tt> - that rule flips to the grant in its own line, so a rule below it keeps the last word. Anything broader keeps its meaning and the grant is appended after every existing rule. The file tools ask before running (the target path is known exactly, so there is no failed call first); bash asks after the denial, because the blocked path only surfaces in the command's error output. The gate itself records nothing in the tool result: a denial reaches the model as the fence's own error, and a grant as the retried call's ordinary result. The one exception is bash running a command a second time: that tool result opens with <tt class="docutils literal"><span class="pre">Note: Command was re-executed after user approval</span></tt>, and the same sentence is committed to scrollback under the sandbox icon. A <tt class="docutils literal"><span class="pre">read</span></tt> of a file that does not exist still asks (the denial hides existence, and skipping the ask would leak exactly that under a policy written to gate it); a skill read of an ask path asks mid-load and commits silently when answered. An <tt class="docutils literal"><span class="pre">apply_patch</span></tt> with ops under several ask roots asks once per root, before any op runs.</p>
 <p>Use <tt class="docutils literal"><span class="pre">ask</span></tt> for the gray zone: paths you would probably allow if you were watching, like a browser profile or a notes vault, where <tt class="docutils literal"><span class="pre">deny</span></tt> would cost a manual policy edit and <tt class="docutils literal"><span class="pre">allow</span></tt> feels too broad unattended.</p>
 <p>In practice:</p>
 <ul class="simple"><li>The project directory is writable out of the box (<tt class="docutils literal"><span class="pre">allow ./</span></tt> is in the built-in default), plus the temp directories. A fresh clone needs no setup at all.</li>
 <li>The default is short on purpose: the project, the temp dirs, and <tt class="docutils literal"><span class="pre">~/.cache</span></tt> are writable, git and mercurial user config and the system binaries are readable, and <tt class="docutils literal"><span class="pre">~/.ssh/config</span></tt> plus <tt class="docutils literal"><span class="pre">known_hosts</span></tt> keep <tt class="docutils literal"><span class="pre">ssh</span></tt> working. Everything else - toolchain caches included - rides the <tt class="docutils literal"><span class="pre">ask /</span></tt> floor: the first build that touches <tt class="docutils literal"><span class="pre">~/.cargo</span></tt>, <tt class="docutils literal"><span class="pre">~/go/pkg/mod</span></tt> or <tt class="docutils literal"><span class="pre">~/.npm</span></tt> pops the one-key grant, and the grant settles it for good. Files that carry tokens (<tt class="docutils literal"><span class="pre">~/.git-credentials</span></tt>, <tt class="docutils literal"><span class="pre">~/.npmrc</span></tt>, <tt class="docutils literal"><span class="pre">~/.cargo/credentials</span></tt>) and the private keys in <tt class="docutils literal"><span class="pre">~/.ssh</span></tt> stay fenced the same way. Every rule is listed in <a class="reference external" href="#builtminusin-default">the built-in default</a> below, and stacks beyond it get recipes in <a class="reference external" href="#sandbox-settings-collection">sandbox settings</a>. On Windows, git gets a seeded copy of your global config, so it works there too.</li>
-<li>Stacks you use a lot can be pre-granted with one rule so they never ask: maven <tt class="docutils literal"><span class="pre">:sandbox allow ~/.m2/repository</span></tt>, gradle <tt class="docutils literal"><span class="pre">:sandbox allow ~/.gradle/caches</span></tt>, an npm prefix like <tt class="docutils literal"><span class="pre">~/.node_modules</span></tt> becomes <tt class="docutils literal"><span class="pre">:sandbox readonly ~/.node_modules</span></tt> (plus <tt class="docutils literal"><span class="pre">:sandbox allow ~/.npm</span></tt> for its cache).</li>
-<li>Other directories need a rule. When a task will wander (a monorepo sibling, <tt class="docutils literal"><span class="pre">~/src</span></tt>, the directory where you keep checkouts), consider adding them broadly (<tt class="docutils literal"><span class="pre">:sandbox allow ~/src</span></tt>) rather than playing whack-a-mole one path at a time; the model reads the policy and works within it without asking.</li>
+<li>Stacks you use a lot can be pre-granted with one rule so they never ask: maven <tt class="docutils literal"><span class="pre">:sandbox allow ~/.m2/repository/</span></tt>, gradle <tt class="docutils literal"><span class="pre">:sandbox allow ~/.gradle/caches/</span></tt>, an npm prefix like <tt class="docutils literal"><span class="pre">~/.node_modules</span></tt> becomes <tt class="docutils literal"><span class="pre">:sandbox readonly ~/.node_modules/</span></tt> (plus <tt class="docutils literal"><span class="pre">:sandbox allow ~/.npm/</span></tt> for its cache).</li>
+<li>Other directories need a rule. When a task will wander (a monorepo sibling, <tt class="docutils literal"><span class="pre">~/src</span></tt>, the directory where you keep checkouts), consider adding them broadly (<tt class="docutils literal"><span class="pre">:sandbox allow ~/src/</span></tt>) rather than playing whack-a-mole one path at a time; the model reads the policy and works within it without asking.</li>
 <li>Keep backups of what the sandbox protects. The fence is there so a confused model cannot rewrite <tt class="docutils literal"><span class="pre">~/.ssh</span></tt> or dotfiles; it is not a substitute for version control, and <tt class="docutils literal"><span class="pre">git</span></tt> inside a writable project remains your real undo.</li>
-<li>Use <tt class="docutils literal"><span class="pre">deny</span></tt> for sensitive data you know the model should never see or send: <tt class="docutils literal"><span class="pre">deny ./secrets</span></tt>, <tt class="docutils literal"><span class="pre">deny ~/.ssh</span></tt>, credentials directories. Denial is cheap, silent, and total (read, write, and network), so err on the side of denying.</li>
+<li>Use <tt class="docutils literal"><span class="pre">deny</span></tt> for sensitive data you know the model should never see or send: <tt class="docutils literal"><span class="pre">deny ./secrets</span></tt>, <tt class="docutils literal"><span class="pre">deny ~/.ssh/</span></tt>, credentials directories. Denial is cheap, silent, and total (read, write, and network), so err on the side of denying.</li>
 </ul>
 <p>Exactly one policy source is active:</p>
 <ol class="simple"><li><tt class="docutils literal"><span class="pre">.sandbox</span></tt> in the project directory, if it exists</li>
@@ -671,35 +671,50 @@ Task: add test coverage to the parser module.</pre></p>
 <tr><td><tt class="docutils literal"><span class="pre">.</span></tt></td><td>path relative to the project directory (<tt class="docutils literal"><span class="pre">./</span></tt> or <tt class="docutils literal"><span class="pre">.\</span></tt>)</td></tr>
 <tr><td>letter/digit</td><td>hostname or IP address, with an optional port</td></tr>
 </table><p>On Windows, write native Windows paths (<tt class="docutils literal"><span class="pre">*:\</span></tt> for all drives, <tt class="docutils literal"><span class="pre">.\</span></tt>, <tt class="docutils literal"><span class="pre">~\...</span></tt>, <tt class="docutils literal"><span class="pre">C:\...</span></tt>). POSIX and Git-Bash spellings (<tt class="docutils literal"><span class="pre">/</span></tt>, <tt class="docutils literal"><span class="pre">./</span></tt>, <tt class="docutils literal"><span class="pre">~/</span></tt>, <tt class="docutils literal"><span class="pre">/c/...</span></tt>) are also accepted on input so pasted bash paths and shared policies still work, though mixing styles in one file is discouraged. If you commit <tt class="docutils literal"><span class="pre">.3code/sandbox</span></tt> to a repository shared across Windows, macOS, and Linux, use portable <tt class="docutils literal"><span class="pre">/</span></tt> paths (<tt class="docutils literal"><span class="pre">ask /</span></tt>, <tt class="docutils literal"><span class="pre">allow ./</span></tt>, <tt class="docutils literal"><span class="pre">~/...</span></tt>).</p>
-<p>Paths are intentionally explicit. Use <tt class="docutils literal"><span class="pre">./foo</span></tt> for a project-relative path. An access word on its own means the project directory itself:</p>
+<p>The trailing separator is the depth:</p>
+<table border="1" class="docutils"><tr><th>Target</th><th>Covers</th></tr>
+<tr><td><tt class="docutils literal"><span class="pre">./</span></tt></td><td>the project directory and everything under it</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">.</span></tt></td><td>the project directory and the files directly in it</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">/</span></tt></td><td>every directory (the universal root has no one-level form)</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">/home/</span></tt></td><td>the home directory and everything under it</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">/home</span></tt></td><td>the home directory and the files directly in it</td></tr>
+</table><p>A rule without the trailing separator covers the path it names plus the entries directly inside it that are not directories; a rule with it covers the whole subtree. That distinction is the reason to write two lines instead of one. With <tt class="docutils literal"><span class="pre">ask /</span></tt> as the floor:</p>
+<p><pre class="listing">ask /
+deny ~</pre></p>
+<p>denies the home directory itself while the directories in it stay merely unmentioned (they still ask). <tt class="docutils literal"><span class="pre">deny ~/</span></tt> denies the home directory and everything under it. And</p>
+<p><pre class="listing">ask /
+allow ~</pre></p>
+<p>lets a task read and write the files sitting directly in the home directory without opening any of the directories there: <tt class="docutils literal"><span class="pre">cat ~/notes.txt</span></tt> works, <tt class="docutils literal"><span class="pre">cat ~/proj/x</span></tt> still asks.</p>
+<p>A one-level rule describes what a path <em>is</em> when it is checked: a candidate that does not exist yet counts as a file, so <tt class="docutils literal"><span class="pre">allow ~</span></tt> also covers the <tt class="docutils literal"><span class="pre">~/notes.txt</span></tt> a task is about to create. The kernel fence grants a one-level rule entry by entry (the directory itself plus each file in it), which is why it cannot create or delete entries there: a subtree rule is how you say &quot;this whole tree is mine&quot;.</p>
+<p>Paths are intentionally explicit. Use <tt class="docutils literal"><span class="pre">./foo</span></tt> for a project-relative path. An access word on its own means the project directory itself, one level (the same as <tt class="docutils literal"><span class="pre">.</span></tt>); write <tt class="docutils literal"><span class="pre">./</span></tt> when you mean the tree:</p>
 <p><pre class="listing">deny /
-allow
-readonly /var
+allow ./
+readonly /var/
 deny ./secrets</pre></p>
-<p>Rules are read from top to bottom and the last matching path rule wins. In this example the project is writable, <tt class="docutils literal"><span class="pre">/var</span></tt> is read-only, and <tt class="docutils literal"><span class="pre">./secrets</span></tt> is denied. Everything else is denied because unmatched paths are denied by default.</p>
+<p>Rules are read from top to bottom and the last matching path rule wins. In this example the whole project is writable, <tt class="docutils literal"><span class="pre">/var</span></tt> and everything under it is read-only, and <tt class="docutils literal"><span class="pre">./secrets</span></tt> - that path itself, not the directories in it - is denied. Everything else is denied because unmatched paths are denied by default.</p>
 <p>Blank lines and lines beginning with <tt class="docutils literal"><span class="pre">#</span></tt> are ignored. An access word only has special meaning when followed by whitespace or the end of the line, so a host such as <tt class="docutils literal"><span class="pre">deny.example.com</span></tt> remains a hostname.</p>
 
 <h3 id="builtminusin-default">Built-in default</h3><p>The default is a plain text table in the source, one literal block per OS, so it is as inspectable as any policy file: <a class="reference external" href="https://github.com/capocasa/3code/blob/main/src/threecode/defaults.nim">src/threecode/defaults.nim</a>. It changes only through ordinary commits.</p>
 <p>On macOS, Linux, and other POSIX systems, the built-in policy is:</p>
 <p><pre class="listing">ask /
-allow /tmp
-allow /var/tmp
+allow /tmp/
+allow /var/tmp/
 allow ./
-allow ~/.cache
-readonly ~/.local/bin
+allow ~/.cache/
+readonly ~/.local/bin/
 readonly ~/.gitconfig
-readonly ~/.config/git
+readonly ~/.config/git/
 readonly ~/.hgrc
-readonly ~/.config/hg
+readonly ~/.config/hg/
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-readonly /usr/bin
-readonly /bin
+readonly /usr/bin/
+readonly /bin/
 allow *</pre></p>
-<p>On macOS the same policy plus <tt class="docutils literal"><span class="pre">allow ~/Library/Caches</span></tt> applies. This lets the model write in the project and temporary directories and <tt class="docutils literal"><span class="pre">~/.cache</span></tt> (the XDG spec defines it as non-essential data), not wander through other user files. The floor is <tt class="docutils literal"><span class="pre">ask /</span></tt>: a path the table does not name stays closed, but a call that lands on one offers the one-key grant instead of failing silently (headless sessions treat <tt class="docutils literal"><span class="pre">ask</span></tt> exactly like <tt class="docutils literal"><span class="pre">deny</span></tt>). Toolchain homes are deliberately not pre-granted: the first build that touches a cache or binary dir under <tt class="docutils literal"><span class="pre">$HOME</span></tt> (<tt class="docutils literal"><span class="pre">~/.cargo</span></tt>, <tt class="docutils literal"><span class="pre">~/go/pkg/mod</span></tt>, <tt class="docutils literal"><span class="pre">~/.npm</span></tt>, a JDK) asks, and the grant (or a rule in the policy file) settles it for good. System binaries and <tt class="docutils literal"><span class="pre">~/.local/bin</span></tt> are read-only by rule because the file tools' in-process gate reads this table, not the kernel baseline the bash fence auto-grants. Under <tt class="docutils literal"><span class="pre">~/.ssh</span></tt> only <tt class="docutils literal"><span class="pre">config</span></tt> and <tt class="docutils literal"><span class="pre">known_hosts</span></tt> are readable, so <tt class="docutils literal"><span class="pre">ssh</span></tt> keeps resolving hosts and identities; the private keys, OpenSSH default names and your own alike, stay under <tt class="docutils literal"><span class="pre">ask /</span></tt>. The version-control config lines exist because git and mercurial abort when their user config exists but is unreadable. <tt class="docutils literal"><span class="pre">allow *</span></tt> leaves the network open.</p>
+<p>On macOS the same policy plus <tt class="docutils literal"><span class="pre">allow ~/Library/Caches/</span></tt> applies. This lets the model write in the project and temporary directories and <tt class="docutils literal"><span class="pre">~/.cache</span></tt> (the XDG spec defines it as non-essential data), not wander through other user files. The floor is <tt class="docutils literal"><span class="pre">ask /</span></tt>: a path the table does not name stays closed, but a call that lands on one offers the one-key grant instead of failing silently (headless sessions treat <tt class="docutils literal"><span class="pre">ask</span></tt> exactly like <tt class="docutils literal"><span class="pre">deny</span></tt>). Toolchain homes are deliberately not pre-granted: the first build that touches a cache or binary dir under <tt class="docutils literal"><span class="pre">$HOME</span></tt> (<tt class="docutils literal"><span class="pre">~/.cargo</span></tt>, <tt class="docutils literal"><span class="pre">~/go/pkg/mod</span></tt>, <tt class="docutils literal"><span class="pre">~/.npm</span></tt>, a JDK) asks, and the grant (or a rule in the policy file) settles it for good. System binaries and <tt class="docutils literal"><span class="pre">~/.local/bin</span></tt> are read-only by rule because the file tools' in-process gate reads this table, not the kernel baseline the bash fence auto-grants. Under <tt class="docutils literal"><span class="pre">~/.ssh</span></tt> only <tt class="docutils literal"><span class="pre">config</span></tt> and <tt class="docutils literal"><span class="pre">known_hosts</span></tt> are readable, so <tt class="docutils literal"><span class="pre">ssh</span></tt> keeps resolving hosts and identities; the private keys, OpenSSH default names and your own alike, stay under <tt class="docutils literal"><span class="pre">ask /</span></tt>. The version-control config lines exist because git and mercurial abort when their user config exists but is unreadable. <tt class="docutils literal"><span class="pre">allow *</span></tt> leaves the network open.</p>
 <p>On Windows, the built-in policy is:</p>
 <p><pre class="listing">ask *:\
-allow ~\AppData\Local\Temp
+allow ~\AppData\Local\Temp\
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
@@ -709,7 +724,7 @@ allow *</pre></p>
 
 <h3 id="sandbox-settings-collection">Sandbox settings collection</h3><p>Recipes for stacks past the basics. The default policy already covers git, mercurial, C, Zig, Go, Nim, Python (pip, uv, venv), Rust, and the npm/pip caches; on macOS <tt class="docutils literal"><span class="pre">javac</span></tt> itself runs too (the JDK homes are read-only by default, the JVM's system-level lookups ride the sandbox profile: the <tt class="docutils literal"><span class="pre">kern.grade_cputype</span></tt> sysctl, opendirectoryd for user lookups, and the dirhelper mach service that backs temp-dir resolution - without the last one <tt class="docutils literal"><span class="pre">java</span></tt> hangs before <tt class="docutils literal"><span class="pre">main</span></tt> on a Mac) - nothing below is needed for those. Copy the lines you need into <tt class="docutils literal"><span class="pre">.sandbox</span></tt> (via <tt class="docutils literal"><span class="pre">:sandbox allow</span></tt> / <tt class="docutils literal"><span class="pre">:sandbox readonly</span></tt>), or into <tt class="docutils literal"><span class="pre">~/.config/3code/sandbox</span></tt> to make them your baseline. Each entry is the tool's own documented home, narrowed wherever the tool keeps credentials next to its data; the Windows line is given when the paths move.</p>
 <p><tt class="docutils literal"><span class="pre">maven</span></tt> (Java)::</p>
-<pre>allow ~/.m2/repository
+<pre>allow ~/.m2/repository/
 
 `~/.m2/settings.xml` holds server passwords, so never allow
 `~/.m2` whole. The rule is inert until the directory exists:
@@ -718,15 +733,15 @@ Inside a fenced network, JVM tools ignore `http_proxy`; pass
 `-Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=&lt;port&gt;` with the port
 from the `http_proxy` value 3code set for the fenced command.</pre>
 <p><tt class="docutils literal"><span class="pre">gradle</span></tt>::</p>
-<pre>allow ~/.gradle/caches
-allow ~/.gradle/wrapper
-allow ~/.gradle/jdks
+<pre>allow ~/.gradle/caches/
+allow ~/.gradle/wrapper/
+allow ~/.gradle/jdks/
 
 Not `~/.gradle` whole: `gradle.properties` often holds
 credentials. Same JVM proxy note as maven.</pre>
 <p><tt class="docutils literal"><span class="pre">dotnet</span></tt> (.NET / MSBuild)::</p>
-<pre>allow ~/.nuget/packages
-readonly ~/.nuget/NuGet
+<pre>allow ~/.nuget/packages/
+readonly ~/.nuget/NuGet/
 
 NuGet dies on an unreadable config (`~/.nuget/NuGet/NuGet.Config`
 can hold feed tokens, so it is readable, not writable - the same
@@ -750,9 +765,9 @@ the readonly grant refuses: on a fresh machine run one unfenced
 build. Inside a fenced network, dotnet honors
 `http_proxy`/`https_proxy`.</pre>
 <p><tt class="docutils literal"><span class="pre">ruby</span></tt> (RubyGems + Bundler)::</p>
-<pre>allow ~/.gem/ruby
-allow ~/.local/share/gem
-allow ~/.bundle/cache
+<pre>allow ~/.gem/ruby/
+allow ~/.local/share/gem/
+allow ~/.bundle/cache/
 
 `gem install --user-install` writes the first two (macOS uses
 ~/.gem/ruby, Linux's RubyGems prefers the XDG dir). Bundler needs
@@ -762,45 +777,45 @@ system gem dir is read-only. Fenced on purpose:
 ~/.gem/credentials (the rubygems push token) and ~/.bundle/config
 (can hold API tokens).</pre>
 <p><tt class="docutils literal"><span class="pre">pnpm</span></tt>::</p>
-<pre>allow ~/.local/share/pnpm     (Windows: allow ~/AppData/Local/pnpm)</pre>
+<pre>allow ~/.local/share/pnpm/     (Windows: allow ~/AppData/Local/pnpm/)</pre>
 <p><tt class="docutils literal"><span class="pre">yarn</span></tt> (berry)::</p>
-<pre>allow ~/.yarn
+<pre>allow ~/.yarn/
 readonly ~/.yarnrc            (can hold npm tokens)</pre>
 <p><tt class="docutils literal"><span class="pre">bun</span></tt>::</p>
-<pre>allow ~/.bun</pre>
+<pre>allow ~/.bun/</pre>
 <p><tt class="docutils literal"><span class="pre">deno</span></tt>:: cache already rides <tt class="docutils literal"><span class="pre">~/.cache</span></tt> / <tt class="docutils literal"><span class="pre">~/Library/Caches</span></tt>; add <tt class="docutils literal"><span class="pre">readonly ~/.deno</span></tt> only for the old standalone layout.</p>
 <p><tt class="docutils literal"><span class="pre">nvm</span></tt> / <tt class="docutils literal"><span class="pre">volta</span></tt> (node version managers)::</p>
-<pre>readonly ~/.nvm
-readonly ~/.volta</pre>
+<pre>readonly ~/.nvm/
+readonly ~/.volta/</pre>
 <p><tt class="docutils literal"><span class="pre">pyenv</span></tt> / <tt class="docutils literal"><span class="pre">rbenv</span></tt>::</p>
-<pre>readonly ~/.pyenv             (add allow ~/.pyenv/versions to install)
-readonly ~/.rbenv             (add allow ~/.rbenv/versions to install)</pre>
+<pre>readonly ~/.pyenv/             (add allow ~/.pyenv/versions to install)
+readonly ~/.rbenv/             (add allow ~/.rbenv/versions to install)</pre>
 <p><tt class="docutils literal"><span class="pre">conda</span></tt>::</p>
-<pre>readonly ~/miniconda3
+<pre>readonly ~/miniconda3/
 
 Writable envs belong in projects (`conda create -p ./env`).</pre>
 <p><tt class="docutils literal"><span class="pre">asdf</span></tt> / <tt class="docutils literal"><span class="pre">mise</span></tt>::</p>
-<pre>readonly ~/.asdf
-allow ~/.local/share/mise     (mise's installs; Windows:
-                               allow ~/AppData/Local/mise)</pre>
+<pre>readonly ~/.asdf/
+allow ~/.local/share/mise/     (mise's installs; Windows:
+                               allow ~/AppData/Local/mise/)</pre>
 <p><tt class="docutils literal"><span class="pre">zig toolchain</span></tt>:: the build caches are already covered (<tt class="docutils literal"><span class="pre">~/.cache/zig</span></tt>, project <tt class="docutils literal"><span class="pre">.zig-cache</span></tt>, Windows <tt class="docutils literal"><span class="pre">~/AppData/Local/zig</span></tt>). The compiler itself is wherever you unpacked it - typically <tt class="docutils literal"><span class="pre">readonly ~/zig</span></tt> or <tt class="docutils literal"><span class="pre">/opt/zig</span></tt>.</p>
 <p><tt class="docutils literal"><span class="pre">flutter</span></tt> / <tt class="docutils literal"><span class="pre">dart</span></tt>::</p>
-<pre>allow ~/.pub-cache
-readonly ~/flutter            (wherever the SDK is cloned)</pre>
+<pre>allow ~/.pub-cache/
+readonly ~/flutter/            (wherever the SDK is cloned)</pre>
 <p><tt class="docutils literal"><span class="pre">android</span></tt>::</p>
-<pre>readonly ~/Android/Sdk
-allow ~/.android/avd          (emulator state, only if you run sims)</pre>
+<pre>readonly ~/Android/Sdk/
+allow ~/.android/avd/          (emulator state, only if you run sims)</pre>
 <p><tt class="docutils literal"><span class="pre">julia</span></tt>::</p>
-<pre>allow ~/.julia                (depots, artifacts, registries)</pre>
+<pre>allow ~/.julia/                (depots, artifacts, registries)</pre>
 <p><tt class="docutils literal"><span class="pre">R packages</span></tt>::</p>
-<pre>allow ~/R                     (Windows: allow ~/Documents/R)</pre>
+<pre>allow ~/R/                     (Windows: allow ~/Documents/R/)</pre>
 <p><tt class="docutils literal"><span class="pre">composer</span></tt> (PHP):: cache rides <tt class="docutils literal"><span class="pre">~/.cache/composer</span></tt>; <tt class="docutils literal"><span class="pre">~/.config/composer/auth.json</span></tt> is a token file - keep it out and pass credentials via env.</p>
 <p><tt class="docutils literal"><span class="pre">terraform</span></tt>::</p>
-<pre>allow ~/.terraform.d/plugin-cache</pre>
+<pre>allow ~/.terraform.d/plugin-cache/</pre>
 <p><tt class="docutils literal"><span class="pre">xcode</span></tt>::</p>
-<pre>allow ~/Library/Developer/Xcode/DerivedData
-allow ~/Library/Developer/CoreSimulator
-readonly ~/Library/MobileDevice
+<pre>allow ~/Library/Developer/Xcode/DerivedData/
+allow ~/Library/Developer/CoreSimulator/
+readonly ~/Library/MobileDevice/
 
 Prefer `-derivedDataPath &lt;project&gt;/build` so DerivedData stays in
 the project. Executing Xcode needs no rule: `/Applications` is a
@@ -949,7 +964,7 @@ Arguments: --acp</pre></p>
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-10 13:55:17 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-11 11:03:47 UTC</small>
       </div>
     </div>
   </div>
