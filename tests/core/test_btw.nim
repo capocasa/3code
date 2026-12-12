@@ -31,8 +31,22 @@ type
                           # any real provider eventually forces, and the
                           # reap handshake stops depending on how the
                           # runner delivers the would-be reply
+    sse: bool  # answer as a Codex-style event stream, not a JSON body
+    accepts: seq[string]  # the Accept header of each request, in order
     thread: Thread[BtwSrv]  # inside the ref: the OS trampoline keeps a
                            # pointer to this object, so it must not move
+
+# A Codex-backend event stream as captured live from
+# chatgpt.com/backend-api/codex: the completed response carries an empty
+# `output[]` (the prose lives only in the deltas) and the done/part frames
+# repeat text that must not be counted twice.
+const CodexSseReply =
+  "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n" &
+  "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\"}}\n\n" &
+  "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"SIDE \"}\n\n" &
+  "event: response.output_text.delta\ndata:{\"type\":\"response.output_text.delta\",\"delta\":\"ANSWER\"}\n\n" &
+  "event: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"text\":\"SIDE ANSWER\"}\n\n" &
+  "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[],\"usage\":{\"input_tokens\":11,\"output_tokens\":7,\"total_tokens\":18}}}\n\n"
 
 proc srvTrace(s: BtwSrv; msg: string) =
   # Timestamped stderr beats for the server half of each handshake; CI
@@ -67,11 +81,14 @@ proc serve(s: BtwSrv) {.thread.} =
       srvTrace(s, "accepted")
       try:
         var contentLength = 0
+        var accept = ""
         while true:
           let line = client.recvLine(5000)
           if line.len == 0 or line.strip.len == 0: break
           if line.toLowerAscii.startsWith("content-length:"):
             contentLength = parseInt(line.split(":")[1].strip)
+          elif line.toLowerAscii.startsWith("accept:"):
+            accept = line.split(":", 1)[1].strip
         var body = ""
         while body.len < contentLength:
           let chunk = client.recv(min(4096, contentLength - body.len))
@@ -79,6 +96,7 @@ proc serve(s: BtwSrv) {.thread.} =
           body.add chunk
         if body.len == 0: continue
         s.payloads.add body
+        s.accepts.add accept
         srvTrace(s, "body " & $body.len & "B")
         # Gate: the test releases the response to observe the command
         # returning while the answer is still in flight. Bounded so a
@@ -95,6 +113,19 @@ proc serve(s: BtwSrv) {.thread.} =
           # answers or drops it eventually; dropping keeps the handshake
           # under test off the runner's reply-delivery timing.
           srvTrace(s, "dropping the abandoned call")
+          continue
+        if s.sse:
+          # Chunked, and in two pieces, the way the real backend answers a
+          # streaming request over HTTP/1.1: the client must reassemble the
+          # body before the SSE lines mean anything.
+          let half = CodexSseReply.len div 2
+          let a = CodexSseReply[0 ..< half]
+          let b = CodexSseReply[half .. ^1]
+          send(client, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" &
+            "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n" &
+            toHex(a.len) & "\r\n" & a & "\r\n" &
+            toHex(b.len) & "\r\n" & b & "\r\n0\r\n\r\n")
+          srvTrace(s, "replied sse")
           continue
         if s.failFirst.load(moAcquire) > 0:
           discard s.failFirst.fetchSub(1, moAcquire)
@@ -115,8 +146,8 @@ proc serve(s: BtwSrv) {.thread.} =
 
 type BtwHarness = tuple[srv: BtwSrv, prof: Profile]
 
-proc startBtwSrv(): BtwHarness =
-  let s = BtwSrv(listener: newSocket())
+proc startBtwSrv(sse = false): BtwHarness =
+  let s = BtwSrv(listener: newSocket(), sse: sse)
   s.gate.store(true, moRelease)
   s.listener.setSockOpt(OptReuseAddr, true)
   s.listener.bindAddr(Port(0), "127.0.0.1")
@@ -242,6 +273,94 @@ suite ":btw side questions":
     check sent["tools"].kind == JArray
     check sent["tool_choice"].getStr == "auto"
     check sent{"reasoning_effort"}.getStr == "max"
+
+  test "chatgpt aside rides the Codex backend wire":
+    # Regression: the subscription twin stores no api key (the bearer is
+    # minted by the OAuth hook) and its token only works against
+    # chatgpt.com/backend-api/codex. The aside used to fail the profile
+    # check on the empty key and die as "btw: could not start the side
+    # question"; it now resolves the bearer and speaks the one request
+    # shape that backend serves.
+    let prevBearer = api.bearerHook
+    let prevExtra = api.extraHeadersHook
+    api.bearerHook = proc(p: Profile): string {.closure.} =
+      if chatgptProfile(p): "sub-token" else: ""
+    api.extraHeadersHook = proc(p: Profile): seq[(string, string)]
+        {.closure.} =
+      @[("chatgpt-account-id", "acct-1")]
+    defer:
+      api.bearerHook = prevBearer
+      api.extraHeadersHook = prevExtra
+    let prof = Profile(name: "chatgpt.gpt-5.4", family: "gpt",
+                       model: "gpt-5.4", url: "https://api.openai.com/v1")
+    const question = "what did foo.nim have?"
+    let req = buildBtwRequest(prof, history(), question)
+    check req.endpoint == "https://chatgpt.com/backend-api/codex/responses"
+    check req.authKey == "sub-token"
+    check req.streamSse
+    check req.responses
+    # The provider headers that are not the bearer ride along.
+    check req.extraHeaders == @[("chatgpt-account-id", "acct-1")]
+    let sent = parseJson(req.body)
+    # Codex-only gates: SSE `store: false`, no `max_output_tokens` (the
+    # backend 400s on it), and the system prompt as a top-level
+    # `instructions` string instead of an input item.
+    check sent["stream"].getBool
+    check sent["store"].getBool == false
+    check sent{"max_output_tokens"} == nil
+    check sent["instructions"].getStr == "sysprompt"
+    for item in sent["input"]:
+      check item{"role"}.getStr notin ["system", "developer"]
+    check sent["input"].len == 3
+    check sent["input"][^1]{"content"}.getStr == BtwTrailingPrefix & question
+    # The same cache prefix the main call warms: the flattened roster,
+    # with tool use switched off for this one request.
+    check sent["tools"][0]{"type"}.getStr == "function"
+    check sent["tools"][0]{"function"} == nil
+    check sent["tool_choice"].getStr == "none"
+    # The summarizer's meta-call rides the same wire: it failed the same
+    # empty-key profile check and lost its recap on every chatgpt session.
+    let sumReq = buildMetaRequest(prof, history(), "summarize this", "", 500)
+    check sumReq.endpoint == "https://chatgpt.com/backend-api/codex/responses"
+    check sumReq.streamSse
+    check parseJson(sumReq.body)["instructions"].getStr == "summarize this"
+
+  test "chatgpt stream body: answer from deltas, usage from completed":
+    # The Codex backend's completed response carries an empty output[],
+    # so the JSON shape parsers find nothing: the prose exists only as
+    # `response.output_text.delta` frames. The done/part frames repeat
+    # the text and must not double it.
+    let a = consumeResponsesSse(CodexSseReply, "btw")
+    check a.status == 200
+    check a.err == ""
+    check a.reply.answer == "SIDE ANSWER"
+    check a.reply.usage.promptTokens == 11
+    check a.reply.usage.completionTokens == 7
+    check a.reply.usage.totalTokens == 18
+
+  test "chatgpt stream error frame reports like a JSON error":
+    let sse = "event: response.failed\ndata: {\"type\":\"response.failed\"," &
+      "\"error\":{\"message\":\"overloaded\"}}\n\n"
+    let a = consumeResponsesSse(sse, "btw")
+    check a.reply.answer == ""
+    check a.errBody.len > 0
+    check a.err == "overloaded"
+
+  test "a streamed meta-request consumes its SSE reply":
+    # The transport half: a meta-request marked `streamSse` asks for the
+    # event stream and parses the body as one, all the way through
+    # `metaRequestAttempt` (the summarizer's inline path and the aside
+    # worker both go through it).
+    let h = startBtwSrv(sse = true)
+    defer: stopBtwSrv(h)
+    var req = MetaRequest(endpoint: h.prof.url & "/responses", body: "{}",
+                          authKey: "k", responses: true, streamSse: true)
+    let a = metaRequestAttempt(addr req, "btw")
+    check a.status == 200
+    check a.err == ""
+    check a.reply.answer == "SIDE ANSWER"
+    check a.reply.usage.totalTokens == 18
+    check h.srv.accepts == @["text/event-stream"]
 
   test "command returns at once; the answer arrives when the worker lands":
     # The dev-guidelines contract: a system command never blocks. The

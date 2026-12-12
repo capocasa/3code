@@ -1156,7 +1156,7 @@ proc requestHeaders*(p: Profile, key: string;
     for kv in extraHeadersHook(p):
       result.add kv
 
-proc sseFieldValue(line: string): string =
+proc sseFieldValue*(line: string): string =
   ## Value of an SSE `data:` line per the WHATWG spec: everything after
   ## the colon with ONE optional leading space stripped. vLLM gateways
   ## (inference.hetzner.com) frame chunks `data:{...}` without the space;
@@ -1657,7 +1657,7 @@ proc streamHttp(url: string, headers: seq[(string, string)],
 # (function_call / function_call_output); OpenAI drops unknown fields
 # like `reasoning_content` on replayed message items.
 
-proc responsesInput(messages: JsonNode): JsonNode =
+proc responsesInput*(messages: JsonNode): JsonNode =
   ## Translate the chat-style history into Responses `input` items.
   ## `system` becomes the v1 `developer` role; an assistant message with
   ## `tool_calls` is split into standalone `function_call` items, each
