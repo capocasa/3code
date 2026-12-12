@@ -3,12 +3,16 @@ discard """
   # in-process validateConfig checks run everywhere.
   disabled: "win"
 """
-import std/[os, osproc, strutils, tables, unittest]
+import std/[os, osproc, strtabs, strutils, tables, times, unittest]
 import threecode/config
 
 const binName = when defined(windows): "3code.exe" else: "3code"
 
 proc binPath(): string = getCurrentDir() / binName
+
+const ProbeTimeoutMs = 30_000
+  ## A config-error probe answers in milliseconds; anything slower is a
+  ## wedged child, and its case fails instead of stalling the file.
 
 suite "config validation: schema (in-process)":
   const P = "/tmp/cfg.ini"
@@ -282,9 +286,40 @@ suite "config validation: end-to-end exit code":
     let workDir = getTempDir() / ("3code-cfgval-cwd-" & $getCurrentProcessId())
     createDir(workDir)
     defer: removeDir(workDir)
-    let probe = "XDG_CONFIG_HOME=" & cfgDir.quoteShell & " " &
-                binPath().quoteShell & " hi"
-    execCmdEx(probe, workingDir = workDir, options = {poUsePath, poStdErrToStdOut})
+    # Redirected to a file rather than piped: a child that wedges (a
+    # preloaded sandbox shim denying its own config read, say) must not
+    # leave the reader blocked on a pipe that never closes. `exec` makes
+    # the shell replace itself, so the handle we time out on is 3code
+    # itself and the kill reaches the process that is spinning.
+    let logPath = workDir / "probe.log"
+    var env = newStringTable(modeCaseSensitive)
+    for k, v in envPairs(): env[k] = v
+    env["XDG_CONFIG_HOME"] = cfgDir
+    let p = startProcess("exec " & binPath().quoteShell & " hi >" &
+                         logPath.quoteShell & " 2>&1",
+                         workingDir = workDir, env = env,
+                         options = {poEvalCommand, poUsePath})
+    var exitCode = 0
+    var wedged = false
+    let deadline = epochTime() + ProbeTimeoutMs.float / 1000
+    while p.running:
+      if epochTime() > deadline:
+        wedged = true
+        p.terminate()
+        if p.running: p.kill()
+        break
+      sleep(10)
+    exitCode = if wedged: -1 else: p.waitForExit()
+    p.close()
+    var output = ""
+    try: output = readFile(logPath)
+    except CatchableError: discard
+    if wedged:
+      # A wedged child fails the case instead of hanging the whole file:
+      # the case reports what it printed before it stopped answering.
+      output &= "\n[test harness] 3code hi did not exit within " &
+                $(ProbeTimeoutMs div 1000) & "s; killed"
+    (output, exitCode)
 
   test "bad section exits with ExitConfig (3)":
     let r = runWithConfig("[foo]\nbar = \"baz\"\n")
