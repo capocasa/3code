@@ -1007,6 +1007,13 @@ suite "api request shaping":
       @["low", "medium", "high", "xhigh", "max"]
     check knownGoodReasonings("openrouter", "openai/gpt-6.2-astra-pro") ==
       @["low", "medium", "high", "xhigh", "max"]
+    # 6.3 Astra keeps the astra contract: no `none`, low..max.
+    check knownGoodReasonings("openai", "gpt-6.3-astra") ==
+      @["low", "medium", "high", "xhigh", "max"]
+    check knownGoodReasonings("chatgpt", "gpt-6.3-astra") ==
+      @["low", "medium", "high", "xhigh", "max"]
+    check knownGoodReasonings("openrouter", "openai/gpt-6.3-astra") ==
+      @["low", "medium", "high", "xhigh", "max"]
 
   test "openai chat body sends reasoning_effort passthrough":
     for level in ["none", "low", "medium", "high", "xhigh", "max"]:
@@ -1188,6 +1195,30 @@ suite "api request shaping":
                                   model: "openai-gpt-6.2-astra"))
     check not isKnownGood(Profile(name: "cheaperinference.gpt-6.2-astra",
                                   model: "gpt-6.2-astra"))
+
+  test "gpt-6.3-astra is known-good first-party and on its day-one hosts":
+    # Same line as 6.2-astra: 1.05M context, 8192 table generation
+    # default, 128k architectural output cap. chatgpt resolves through
+    # the openai catalog; openrouter and nano-gpt carry the base row
+    # only so far (public catalogs, no -pro variant listed yet).
+    check isKnownGood(Profile(name: "openai.gpt-6.3-astra",
+                              model: "gpt-6.3-astra"))
+    check isKnownGood(Profile(name: "chatgpt.gpt-6.3-astra",
+                              model: "gpt-6.3-astra"))
+    check knownGoodContextWindow("openai", "gpt-6.3-astra") == 1_050_000
+    check knownGoodContextWindow("chatgpt", "gpt-6.3-astra") == 1_050_000
+    check knownGoodGeneration("openai", "gpt-6.3-astra").maxTokens == 8192
+    check maxOutputTokensFor(Profile(name: "openai.gpt-6.3-astra",
+      model: "gpt-6.3-astra")) == 128_000
+    check isKnownGood(Profile(name: "openrouter.openai/gpt-6.3-astra",
+                              model: "openai/gpt-6.3-astra"))
+    check isKnownGood(Profile(name: "nanogpt.openai/gpt-6.3-astra",
+                              model: "openai/gpt-6.3-astra"))
+    # No -pro tier shipped with 6.3; venice lists no 6.3 row yet.
+    check not isKnownGood(Profile(name: "openrouter.openai/gpt-6.3-astra-pro",
+                                  model: "openai/gpt-6.3-astra-pro"))
+    check not isKnownGood(Profile(name: "venice.openai-gpt-6.3-astra",
+                                  model: "openai-gpt-6.3-astra"))
 
   test "grok-4.7 is known-good for xai and supergrok":
     # The subscription twin resolves through the xai catalog; same

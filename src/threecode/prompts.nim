@@ -293,6 +293,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # (no API key here); the chatgpt twin live-tested on the Codex
     # backend (see the changelog).
     ("openai", "gpt-6.2-astra", "gpt", "", "6.2-astra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
+    # GPT-6.3 Astra (Dec 11, 2026): same 1.05M context, 128k output cap
+    # and effort ladder (low/medium/high/xhigh/max, no `none`) as 6.2.
+    # Table-verified against the OpenAI model page; no 6.3 Sol/Luna/Pro
+    # shipped with it.
+    ("openai", "gpt-6.3-astra", "gpt", "", "6.3-astra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
 
     # amazon ergo (Dec 2026): 1.1T MoE (55B active) open-weight
     # reasoning model for agentic coding, first-party on Bedrock's
@@ -1265,6 +1270,10 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # completion cap); no key here to ping one-token completions.
     ("openrouter", "openai/gpt-6.2-astra", "gpt", "", "6.2-astra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("openrouter", "openai/gpt-6.2-astra-pro", "gpt", "", "6.2-astra-pro", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
+    # GPT-6.3 Astra day-one row, table-verified against OpenRouter's
+    # public catalog (1.05M context, 128k completion cap); no -pro
+    # variant listed yet.
+    ("openrouter", "openai/gpt-6.3-astra", "gpt", "", "6.3-astra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("openrouter", "qwen/qwen-plus", "qwen", "3", "plus", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "qwen/qwen3.8-max-0902", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "qwen/qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
@@ -1339,6 +1348,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # /models listing (same ids as OpenRouter).
     ("nanogpt", "openai/gpt-6.2-astra", "gpt", "", "6.2-astra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("nanogpt", "openai/gpt-6.2-astra-pro", "gpt", "", "6.2-astra-pro", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
+    # GPT-6.3 Astra base row, verified in nano-gpt's public /models
+    # listing (same id as OpenRouter; no -pro variant listed yet).
+    ("nanogpt", "openai/gpt-6.3-astra", "gpt", "", "6.3-astra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("nanogpt", "openai/gpt-6-sol", "gpt", "", "6-sol", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("nanogpt", "openai/gpt-6-luna", "gpt", "", "6-luna", "medium", 0.2, 4096, tbNone, false, 1_050_000, false, true),
     ("nanogpt", "openai/gpt-6.1-sol", "gpt", "", "6.1-sol", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
@@ -4801,8 +4813,8 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
           return @["none", "low", "medium", "high", "xhigh", "max"]
         # 6.1 Sol always thinks like Astra; 6.1 Terra keeps a true off
         # (effort none verified live on cheaperinference and venice).
-        # 6.2 Astra keeps rejecting `none` (per its model page).
-        if combo.variant in ["6-astra", "6.1-sol", "6.2-astra"]:
+        # 6.2/6.3 Astra keep rejecting `none` (per their model pages).
+        if combo.variant in ["6-astra", "6.1-sol", "6.2-astra", "6.3-astra"]:
           return @["low", "medium", "high", "xhigh", "max"]
         if combo.variant in ["6-sol", "6-luna", "6.1-terra"]:
           return @["none", "low", "medium", "high", "xhigh", "max"]

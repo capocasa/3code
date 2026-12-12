@@ -45,11 +45,11 @@ suite "vision: known-good curation":
     # Arity is compile-checked; what matters is the seeded rows: every
     # known-good row of a multimodal model, minus the probe exceptions.
     # 386 as of the nano-gpt M4 row on top of the sference rows; 392
-    # with the six probed Muse rows.
+    # with the six probed Muse rows; 395 with the three 6.3 Astra rows.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 392
+    check visionRows == 395
 
   test "sference curates vision from its own catalog":
     # GLM-5.3-Flash is multimodal upstream and sference reports
@@ -122,6 +122,12 @@ suite "vision: known-good curation":
     check knownGoodVision("openrouter", "openai/gpt-6.2-astra-pro")
     check knownGoodVision("nanogpt", "openai/gpt-6.2-astra")
     check knownGoodVision("nanogpt", "openai/gpt-6.2-astra-pro")
+    # 6.3 Astra accepts text+image (and audio) input per its model
+    # page; the day-one rows carry the mark.
+    check knownGoodVision("openai", "gpt-6.3-astra")
+    check knownGoodVision("chatgpt", "gpt-6.3-astra")
+    check knownGoodVision("openrouter", "openai/gpt-6.3-astra")
+    check knownGoodVision("nanogpt", "openai/gpt-6.3-astra")
     check not knownGoodVision("nebius", "zai-org/GLM-5.3-Flash")
     check not knownGoodVision("nebius", "deepseek-ai/DeepSeek-V4.1-Flash")
     check not knownGoodVision("nebius", "nvidia/Nemotron-3.5-Super-VL")
