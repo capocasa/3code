@@ -426,13 +426,13 @@ login that rides on `anthropic`.
 | --- | --- | --- |
 | baseten | US | |
 | cerebras | US | wafer-scale serving, fast GLM |
-| deepinfra | US | **quantized** (fp8 weights) |
+| deepinfra | US | **quantized** (fp8 weights); hosts Muse Glimmer 30B (`meta-models/Muse-Glimmer-30B`) |
 | fireworks | US | zero data retention by default |
 | groq | US | fast small models |
 | hyperbolic | US | |
 | nvidia | US | free credits to start |
 | sambanova | US | |
-| together | US | no training on API data by default |
+| together | US | no training on API data by default; hosts the open-weight Muse pair (`meta-models/Muse-Glimmer-30B`, `meta-models/Muse-Spark-Open-816B-A42B`) |
 | venice | US | privacy-leaning |
 | arcee | US | |
 | friendli | US | Korean-founded inference cloud |
@@ -471,16 +471,16 @@ route before blaming the model.
 
 | provider | hosting | notes |
 | --- | --- | --- |
-| ★ openrouter | US company, upstreams worldwide | the easy way to try many models |
+| ★ openrouter | US company, upstreams worldwide | the easy way to try many models; serves the Muse line first-party (`meta/muse-spark-1.3` / `1.2` / `1.1`, unversioned `meta/muse-wonder` / `meta/muse-ember`, plus open-weight `meta/muse-spark-open` and `meta/muse-glimmer-30b`); reasoning mandatory there (`none` is a 400), as on Meta itself |
 | novita | Singapore | free tier; often **quantized** |
 | nanogpt | varies | crypto payments; often **quantized** |
 | opencode / opencodego | gateway | OpenCode Zen (metered) and Go (subscription) gateways |
-| vercel | US company, upstreams worldwide | Vercel AI Gateway; no markup on list prices, DeepSeek routes below list (`vck_...` keys) |
+| vercel | US company, upstreams worldwide | **parked.** Vercel AI Gateway lists the Muse line, but every inference call answers 403 `customer_verification_required` ("add a credit card") until the account is payment-verified, at any key tier and for every model, so the provider is out of the wizard catalog and its curated rows are commented out. `:provider add vercel https://ai-gateway.vercel.sh/v1` still works by hand on a verified account (rows run under `--experimental` until they are curated again) |
 | aihubmix | China | aggregator speaking four wire protocols; a one-time $1 top-up unlocks permanent daily free GLM/Kimi/MiniMax coding quotas |
 | engy | varies (GPU fleet) | verified inference from a permissionless fleet; cheapest DS 4.1 flash around, GLM capped at 328K context |
 | jarvislabs | India | GPU cloud's per-token Token Factory API: GLM, DeepSeek, Qwen, Nemotron on their own H200s (fp8/fp4), one credit balance with their GPU rentals |
 | huggingface | varies | router to partner clouds |
-| cheaperinference | varies | discount aggregator |
+| cheaperinference | varies | discount aggregator; serves Muse at below-OpenRouter prices (Spark 1.3 / 1.2, Wonder, Ember, Spark Open, Glimmer 30B) and, unlike Meta/OpenRouter, honors `reasoning_effort: "none"` |
 
 The known-good registry also covers a few providers that are not in the
 wizard catalog: TensorX (EU, Dublin and Helsinki), poolside, kilo, LongCat,
@@ -1235,6 +1235,10 @@ hostings that still serve it. The V4/V3 ids (`deepseek-v4-flash`,
 `deepseek-v4-pro`, `v3.2`, `deepseek-chat`) are text-only weights, and the
 dated `-1017` gateway snapshots stay unmarked until a live image probe
 earns them: `[params] vision = "on"` opts one in after you've probed it.
+
+Muse sees on every curated row: Meta first-party, OpenRouter, and the
+cheaperinference, together and deepinfra hostings of Glimmer 30B and Spark
+Open (all read a 128px solid-color probe).
 
 You can overrule the mark with `[params] vision = "off"` or `"on"` (set
 via `:provider edit`). Nothing fails quietly either way: on a model

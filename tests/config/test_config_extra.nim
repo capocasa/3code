@@ -638,8 +638,8 @@ suite "config: known-good lookup with normalized pretty names":
     check knownGoodWireModel("commandcode", "moonshotai/Kimi-K3.1-Pro") ==
       "moonshotai/Kimi-K3.1-Pro"
     check knownGoodWireModel("volccode", "kimi-k3.1-pro") == "kimi-k3.1-pro"
-    check knownGoodWireModel("vercel", "moonshotai/kimi-k3.1-pro") ==
-      "moonshotai/kimi-k3.1-pro"
+    check knownGoodWireModel("baseten", "moonshotai/Kimi-K3.1-Pro") ==
+      "moonshotai/Kimi-K3.1-Pro"
     check knownGoodWireModel("cheaperinference", "kimi-k3.1-pro-highspeed") ==
       "kimi-k3.1-pro-highspeed"
     check knownGoodFamily("cheaperinference", "kimi-k3.1-pro") == "kimi"

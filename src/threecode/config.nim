@@ -1952,7 +1952,10 @@ proc resolveFamily*(prov: ProviderRec, prof: Profile): string =
   ##    under --experimental instead of the glm default
   ## 4. meta default → "muse": the Meta Model API serves only Muse chat
   ##    models, so an uncurated Muse id picks the Muse preamble instead
-  ##    of the glm default
+  ##    of the glm default. The third-party Muse hosts (openrouter,
+  ##    cheaperinference, together, deepinfra) get the same default for
+  ##    an uncurated `muse-...` id (short name after the last `/`), since
+  ##    a new Muse launch there should ride the Muse preamble too
   ## 5. default → "glm"
   let kg = knownGoodFamily(prof)
   if kg != "": return kg
@@ -1966,6 +1969,10 @@ proc resolveFamily*(prov: ProviderRec, prof: Profile): string =
   if canonicalKnownGoodProvider(prov.name) == "meta":
     # The image, voice and segmentation ids on that host never run a
     # chat turn, so the family default costs them nothing.
+    return "muse"
+  if canonicalKnownGoodProvider(prov.name) in ["openrouter",
+      "cheaperinference", "together", "deepinfra"] and
+     shortModel(prof.model).toLowerAscii.startsWith("muse-"):
     return "muse"
   "glm"
 
@@ -2443,7 +2450,14 @@ const ProviderCatalog*: seq[(string, string)] = @[
   ("together",    "https://api.together.xyz/v1"),
   ("together-eu", "https://eu.api.together.xyz/v1"),
   ("venice",      "https://api.venice.ai/api/v1"),
-  ("vercel",      "https://ai-gateway.vercel.sh/v1"),
+  # vercel is parked: every inference call answers 403
+  # `customer_verification_required` ("add a credit card") until the
+  # account is payment-verified, at any key tier and for every model, so
+  # the wizard must not hand it to a first run. The url and its curated
+  # rows come back when that changes; `:provider add vercel
+  # https://ai-gateway.vercel.sh/v1` still works by hand for an account
+  # that already is verified.
+  # ("vercel", "https://ai-gateway.vercel.sh/v1"),
   ("volccode",    "https://ark.cn-beijing.volces.com/api/coding/v3"),
   ("xai",         "https://api.x.ai/v1"),
   ("xiaomi",      "https://api.xiaomimimo.com/v1"),
@@ -2453,9 +2467,8 @@ const ProviderCatalog*: seq[(string, string)] = @[
   ## Routers stay out when they only re-sell providers we already list
   ## (the many OpenRouter clones models.dev catalogues); a router earns a
   ## catalog entry when it adds something the direct list lacks, like
-  ## vercel's below-list pricing, cortecs' EU-sovereign upstreams, or
-  ## aihubmix's free coding tiers. Anything narrower belongs in user
-  ## config, not in the catalog.
+  ## cortecs' EU-sovereign upstreams or aihubmix's free coding tiers.
+  ## Anything narrower belongs in user config, not in the catalog.
 
 proc catalogUrl*(name: string): string =
   when defined(providerStub):
@@ -2466,7 +2479,11 @@ proc catalogUrl*(name: string): string =
   ""
 
 const KeyPrefixCatalog*: seq[(string, string)] = @[
-  ("vck_",       "vercel"),
+  # `vck_` is the AI Gateway's shape; parked with the provider entry
+  # above (an unverified account 403s before any model runs), so a pasted
+  # `vck_` key falls through to the provider prompt like any other key
+  # nobody claims.
+  # ("vck_", "vercel"),
   ("sk-gateway-", "aihubmix"),
   ("sk-ant-",  "anthropic"),
   ("LLM_",     "meta"),
