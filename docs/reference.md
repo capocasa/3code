@@ -149,24 +149,27 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Alt+R | revert to the recalled entry as recorded (empty draft at the prompt) |
 | Alt+T | transpose the words around the cursor |
 | Alt+U / Alt+L / Alt+C | upcase / downcase / capitalize the next word |
-| Ctrl+Q | insert the next key literally (a real tab, an escape byte) |
+| Ctrl+Q or Ctrl+V | insert the next key literally (a real tab, an escape byte) |
 | Ctrl+] | jump to the next occurrence of the next typed character |
-| Ctrl+@ or Alt+Space | set the mark (binds `exchange-point-and-mark` to swap back) |
+| Ctrl+@ or Ctrl+Space or Alt+Space | set the mark |
+| Ctrl+X x | exchange point and mark (a second press swaps back) |
+| Ctrl+H | delete backward, like Backspace |
+| Ctrl+I | complete, like Tab |
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts |
-| Ctrl+9 or Ctrl-X 9 | send the current state as a request, like Enter on an empty prompt; the `retry` shortcut, distinct on kitty-protocol terminals and the Windows console (legacy terminals drop the chord; the Ctrl-X digit fallback works everywhere) |
+| Ctrl+G | retry now while the retry countdown is on screen: cuts the backoff short and restarts its curve; the `retry` shortcut, with Ctrl+9 / Ctrl-X 9 bound to the same command |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height; the `expand-shell` shortcut (Ctrl+5 / Ctrl-X 5 too; inert when nothing streams) |
 | Ctrl+6 or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline; the `show-last` shortcut |
-| Ctrl+1 or Ctrl-X 1 | answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals and the Windows console report Ctrl+1; the Ctrl-X digit fallback works everywhere) - the decision is posted to the gate, nothing is typed or echoed |
-| Ctrl+2 or Ctrl-X 2 | answer it with the directory grant (`:f`) |
-| Ctrl+4 or Ctrl-X 4 | answer it with `:deny` |
+| Ctrl+G | answer a waiting sandbox ask with the allow-the-path row (`:a`); with a retry countdown also on screen the allow key stands down, so one key never answers two prompts |
+| Ctrl+O | answer it with the directory grant (`:f`) |
+| Esc | answer it with a denial (`:d`); the turn keeps running and Ctrl+C stays the interrupt |
+| Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4 | the same three answers as digit aliases (kitty-protocol terminals and the Windows console report Ctrl+digit) |
 | Alt+P / Alt+N | history search completed at Enter |
 | Alt+< / Alt+> | jump to the oldest entry / back to the draft |
-| Ctrl+L | clear the screen |
-| Alt+E | edit the input buffer in $VISUAL/$EDITOR |
-| Ctrl+X Ctrl+E | same (emacs edit-and-execute-command) |
-| Ctrl+C | cancel the running request; at the idle prompt clear the current input, or cancel when it is empty |
-| Esc | same as Ctrl+C |
-| Ctrl+D | exit |
+| Alt+E | edit the whole draft in $VISUAL/$EDITOR, returned unsent |
+| Ctrl+X e | same (emacs edit-and-execute-command; Ctrl+X Ctrl+E too) |
+| Ctrl+C | interrupt the running request; at the idle prompt clear the current input, or cancel when it is empty |
+| Esc | clear the current input, or cancel when it is empty (a waiting sandbox ask takes Esc as its denial) |
+| Ctrl+D | exit on an empty prompt; with text, delete the character under the cursor (at the end of a nonempty draft, nothing) |
 
 ## Config file
 

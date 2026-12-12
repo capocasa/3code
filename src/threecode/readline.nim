@@ -19,11 +19,16 @@ const ReadlineShortcuts* = {
     # ESC and CtrlC cancel the ongoing request even when the line holds
     # a typed draft (the app preserves the draft across the interrupt);
     # at the idle prompt they clear a non-empty line (discarding the
-    # text into history) and only cancel when it is empty. Up/Down move
+    # text into history) and only cancel when it is empty. While a
+    # sandbox ask card waits, ESC answers it (`deny`) instead of
+    # touching the line: one key, one prompt, draft intact. Up/Down move
     # by visual row and fall through to history at the boundary;
     # CtrlP/CtrlN are history-only.
     "cancel": "ESC CtrlC",
     "clear": "ESC CtrlC",
+    # Readline's C-d: end-of-file on an empty draft, delete the character
+    # under the cursor otherwise (nothing happens at the end of a
+    # nonempty draft). The provider wizard keeps its own no-op.
     "quit-if-empty": "CtrlD",
     "home": "Home CtrlA",
     "end": "End CtrlE",
@@ -35,16 +40,20 @@ const ReadlineShortcuts* = {
     "down": "Down",
     "history-previous": "CtrlP",
     "history-next": "CtrlN",
-    "backspace": "Backspace",
+    # Ctrl-H and Ctrl-I are the classic bytes for Backspace and Tab:
+    # legacy terminals send 08/09 for them, and a terminal that speaks
+    # the kitty keyboard protocol reports them as distinct chords
+    # (`CSI 104;5u` / `CSI 105;5u`) instead. Both spellings reach the
+    # same command, so the keys work everywhere.
+    "backspace": "Backspace CtrlH",
     "delete": "Delete",
     "insert": "Insert",
     "delete-word-left": "CtrlW",
     "delete-to-boundary-left": "AltH",
-    "clear-screen": "CtrlL",
     "suspend": "CtrlZ",
-    "complete": "Tab",
+    "complete": "Tab CtrlI",
     "reverse-complete": "ShiftTab",
-    "edit-in-editor": "AltE CtrlX>CtrlE",
+    "edit-in-editor": "AltE CtrlX>e",
     "insert-newline": "ShiftEnter AltEnter",
     "select-left": "ShiftLeft",
     "select-right": "ShiftRight",
@@ -59,9 +68,17 @@ const ReadlineShortcuts* = {
     "select-buffer-end": "CtrlShiftEnd",
     "buffer-start": "",
     "buffer-end": "",
-    "cut": "CtrlX",
+    # Cut is app-local (no default key): Ctrl-X is the emacs prefix, and
+    # a bare Ctrl-X press must not cut under the user's hands while it
+    # waits for the chord's second key. Copy stays on Alt-W; the kill
+    # ring (Ctrl-K/Ctrl-U/Ctrl-Y) is untouched.
+    "cut": "",
     "copy": "AltW",
-    "paste": "CtrlV",
+    # Clipboard paste lives on the terminal's own paste (bracketed paste);
+    # the platform clipboard read is available as the `paste` command for
+    # a user who wants a key for it. Ctrl-V is quoted-insert instead, the
+    # readline meaning every terminal delivers.
+    "paste": "",
     "yank": "CtrlY",
     "yank-pop": "AltY",
     "yank-last-arg": "Alt.",
@@ -82,20 +99,24 @@ const ReadlineShortcuts* = {
     "upcase-word": "AltU",
     "downcase-word": "AltL",
     "capitalize-word": "AltC",
-    "set-mark": "Ctrl@ AltSpace",
-    "exchange-point-and-mark": "",
-    "quoted-insert": "CtrlQ",
+    # Ctrl-@ is NUL, which is also what a legacy terminal sends for
+    # Ctrl-Space; an enhanced keyboard report names Ctrl-Space as its own
+    # chord (`CSI 32;5u`). Both spellings set the mark. M-SPC keeps its
+    # emacs meaning.
+    "set-mark": "Ctrl@ CtrlSpace AltSpace",
+    "exchange-point-and-mark": "CtrlX>x",
+    "quoted-insert": "CtrlQ CtrlV",
     "char-search": "Ctrl]",
     "char-search-backward": "",
     "delete-horizontal-space": "",
     "tab-insert": "",
     # The browser hard-reload analogue: retry the in-flight request now.
-    # Kitty-protocol terminals and the Windows console (whose key records
-    # 3code translates into the kitty reports) give Ctrl+digit a key of
-    # its own; legacy terminals drop it, so the same command also answers
-    # to the CtrlX>9 chord (Ctrl-X then 9), which every terminal sends as
-    # two ordinary keys. The app installs the handler.
-    "retry": "Ctrl9 CtrlX>9",
+    # Ctrl-G while a retry countdown is on screen cuts the backoff short
+    # (the classic "go again now" key, and one every terminal delivers).
+    # Ctrl+9 is kept as the digit alias for kitty-protocol terminals and
+    # the Windows console, plus the CtrlX>9 chord (Ctrl-X then 9) they
+    # all send as two ordinary keys. The app installs the handler.
+    "retry": "CtrlG Ctrl9 CtrlX>9",
     # Expand/collapse the ongoing live shell viewport to a bit less than
     # the terminal height. Same Ctrl+digit story as Ctrl9; the app
     # installs the handler.
@@ -104,13 +125,14 @@ const ReadlineShortcuts* = {
     # live while it still runs). Same Ctrl+digit story as Ctrl9; the app
     # installs the handler.
     "show-last": "Ctrl6 CtrlX>6",
-    # Sandbox ask answers, armed only while an ask waits (the handlers
-    # gate on the ask gate): fire the matching typed command. Distinct
-    # keys on kitty-protocol terminals and the Windows console; elsewhere
-    # the CtrlX>N chord (Ctrl-X then the digit) spells the same answer
-    # and the typed :allow/:deny remain.
-    "allow": "Ctrl1 CtrlX>1",
-    "allow-dir": "Ctrl2 CtrlX>2",
-    "deny": "Ctrl4 CtrlX>4"
+    # Sandbox ask answers, armed only while an ask asks: the card's
+    # answers as keys, gated on a card being on screen (the handlers
+    # gate on the ask gate + the card's generation). Ctrl-G allows the
+    # requested path, Ctrl-O the containing directory, Esc denies the
+    # request (not the turn). Ctrl+digit and the CtrlX>N chord stay as
+    # the digit aliases; the typed :allow/:deny/:f remain everywhere.
+    "allow": "CtrlG Ctrl1 CtrlX>1",
+    "allow-dir": "CtrlO Ctrl2 CtrlX>2",
+    "deny": "Esc Ctrl4 CtrlX>4"
   }.toTable
 

@@ -73,7 +73,6 @@ const ShortcutNames* = [
   "insert",
   "delete-word-left",
   "delete-to-boundary-left",
-  "clear-screen",
   "suspend",
   "complete",
   "reverse-complete",
@@ -231,6 +230,7 @@ const
   vkReturn = 0x0D'i32
   vkTab = 0x09'i32
   vkEscape = 0x1B'i32
+  vkSpace = 0x20'i32
   vkDigit0 = 0x30'i32
   vkDigit9 = 0x39'i32
   vkA = 0x41'i32
@@ -412,6 +412,14 @@ proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool;
         if prev == 13: return @[]
         return pasteSeq("\n")
       if ch == 9: return pasteSeq("\t")
+  if down and hasCtrl and not hasAlt and vk == vkSpace and
+      (ch == 0 or ch == 32):
+    # Ctrl+Space sets the mark (readline's C-@; a legacy terminal sends
+    # it as NUL). The console hands the chord over as a space character
+    # with Ctrl held, which would otherwise insert a space, so report it
+    # the way a kitty-protocol terminal does: `CSI 32;5u`.
+    lastSynthDownVk = vk
+    return csiSeq($vk & ";" & $consoleModParam(mods) & "u")
   if ch != 0 and ch >= 32:
     if not down: return @[]
     # Pair UTF-16 surrogates across consecutive KEY_EVENT_RECORDs.
@@ -2626,7 +2634,8 @@ proc setMark*(ed: var LineEditor) =
 
 proc exchangePointAndMark*(ed: var LineEditor) =
   ## Swap the cursor with the mark and select the region between them
-  ## (Emacs C-x C-x; unbound by default because Ctrl+X is cut).
+  ## (Emacs C-x C-x, bound to `CtrlX>x`). A second press swaps back, so
+  ## the key pairs with `set-mark` the way readline's C-x C-x does.
   breakChains(ed)
   if ed.markPos < 0:
     ed.markPos = ed.line.position
@@ -2973,16 +2982,6 @@ KEYMAP["ctrl+c"]    = proc(ed: var LineEditor) =
   else:
     ed.canceled = true
     raise newException(InputCancelled, "")
-KEYMAP["ctrl+d"]    = proc(ed: var LineEditor) =
-  ## Ctrl-D on an empty line asks to exit (EOFError). With text present
-  ## it is a no-op: it never edits and never cancels a turn.
-  if ed.line.text.len == 0:
-    ed.eof = true
-    raise newException(EOFError, "")
-KEYMAP["ctrl+l"]    = proc(ed: var LineEditor) =
-  ed.write "\x1b[H\x1b[2J"
-  ed.renderRow = 0
-  fullRedraw(ed)
 when defined(posix):
   KEYMAP["ctrl+z"]  = proc(ed: var LineEditor) =
     ed.write "\n\e[?2004l"
@@ -3040,10 +3039,16 @@ proc cmdClear(ed: var LineEditor) =
   ed.clearLine()
 
 proc cmdQuitIfEmpty(ed: var LineEditor) =
+  ## Readline's C-d. On an empty draft it asks to exit (EOFError); with
+  ## text it deletes the character under the cursor, exactly like the
+  ## Delete key, and at the end of a nonempty draft it does nothing. The
+  ## wizard owns the key: inert there, like Ctrl-C and ESC are its
+  ## aborts.
   if ed.wizardMode: return
   if ed.line.text.len == 0:
     ed.eof = true
     raise newException(EOFError, "")
+  ed.deleteNext()
 
 proc cmdHome(ed: var LineEditor) = ed.goToStart()
 proc cmdEnd(ed: var LineEditor) = ed.goToEnd()
@@ -3067,10 +3072,6 @@ proc cmdInsert(ed: var LineEditor) =
   ed.mode = if ed.mode == mdInsert: mdReplace else: mdInsert
 proc cmdDeleteWordLeft(ed: var LineEditor) = ed.deleteWordLeft()
 proc cmdDeleteToBoundaryLeft(ed: var LineEditor) = ed.deleteToBoundaryLeft()
-proc cmdClearScreen(ed: var LineEditor) =
-  ed.write "\x1b[H\x1b[2J"
-  ed.renderRow = 0
-  fullRedraw(ed)
 proc completeLine*(ed: var LineEditor) {.nimcall.}
 proc reverseCompleteLine*(ed: var LineEditor) {.nimcall.}
 proc cmdComplete(ed: var LineEditor) =
@@ -3221,6 +3222,7 @@ proc normalizeKeyToken(token: string): string =
   if t == "ctrlf": return "ctrl+f"
   if t == "ctrlg": return "ctrl+g"
   if t == "ctrlh": return "ctrl+h"
+  if t == "ctrli": return "ctrl+i"
   if t == "ctrlj": return "ctrl+j"
   if t == "ctrlk": return "ctrl+k"
   if t == "ctrll": return "ctrl+l"
@@ -3258,6 +3260,7 @@ proc normalizeKeyToken(token: string): string =
   if t == "altl": return "alt+l"
   if t == "altc": return "alt+c"
   if t == "altspace": return "alt+space"
+  if t == "ctrlspace": return "ctrl+space"
   if t == "ctrl@": return "ctrl+@"
   if t == "ctrl]": return "ctrl+]"
   # Cmd/Super chords (kitty keyboard protocol `super`, the macOS
@@ -3328,9 +3331,13 @@ proc normalizeKeyToken(token: string): string =
   if t == "down": return "down"
   if t == "left": return "left"
   if t == "right": return "right"
-  # A bare digit is a chord step: `CtrlX>1` is the fallback spelling for
-  # Ctrl+1 on terminals that drop the chord (see `ctrlDigitReported`).
-  if t.len == 1 and t[0] in {'0'..'9'}: return t
+  # A bare printable is a chord step: `CtrlX>1` is the fallback spelling
+  # for Ctrl+1 on terminals that drop the chord, and `CtrlX>x` is the
+  # emacs exchange-point-and-mark, which readline also accepts with Ctrl
+  # held on the second key (`CtrlX>CtrlX`). Both spellings land on the
+  # same step (see `chordStep`).
+  if t.len == 1 and t[0] in {'0'..'9'} or
+      (t.len == 1 and t[0] in {'a'..'z'}): return t
   raise newException(ValueError, token)
 
 proc parseShortcutSpec*(spec: string): seq[KeySpec] =
@@ -3431,7 +3438,6 @@ proc applyShortcuts*(shortcuts: Table[string, string]) =
     CommandProcs["insert"] = cmdInsert
     CommandProcs["delete-word-left"] = cmdDeleteWordLeft
     CommandProcs["delete-to-boundary-left"] = cmdDeleteToBoundaryLeft
-    CommandProcs["clear-screen"] = cmdClearScreen
     CommandProcs["complete"] = cmdComplete
     CommandProcs["reverse-complete"] = cmdReverseComplete
     CommandProcs["edit-in-editor"] = cmdEditInEditor
@@ -3525,9 +3531,6 @@ proc runCommandList(ed: var LineEditor, cmds: seq[string]): bool =
     of "clear":
       if ed.line.text.len > 0:
         cmdClear(ed); ran = true; break
-    of "quit-if-empty":
-      if ed.line.text.len == 0:
-        cmdQuitIfEmpty(ed); ran = true
     else:
       if CommandProcsAll.hasKey(cmd):
         CommandProcsAll[cmd](ed); ran = true
@@ -3553,15 +3556,58 @@ proc runCommandsForKey*(ed: var LineEditor, keyName: string): bool =
 type
   ChordState {.pure.} = enum csNone, csPrefix, csExact
 
-proc chordState(buf: seq[string]): ChordState =
-  ## Classify `buf` against CHORDCMDS: an exact chord, a proper prefix
-  ## of one (keep waiting), or no match (dead end). Exact wins over
-  ## prefix so `A>B` fires even when `A>B>C` also exists.
-  for chord in CHORDCMDS.keys:
-    if buf.len > chord.len: continue
-    if chord[0 ..< buf.len] == buf:
-      if buf.len == chord.len: return csExact
-      result = csPrefix
+func chordStepFold(step: string): string =
+  ## Canonical form of a chord step after the first one: readline chords
+  ## are pressed with or without Ctrl on the second key (`Ctrl-X x` and
+  ## `Ctrl-X C-x` run the same command), so a ctrl+letter step folds to
+  ## the bare letter. Nothing else folds. The first step never folds: a
+  ## chord must still start on the key its spec names, so `x>y` cannot
+  ## start on Ctrl-X.
+  if step.len == 6 and step.startsWith("ctrl+"):
+    return step[5 .. ^1]
+  step
+
+proc chordPrefix(buf, chord: seq[string]; fold: bool): bool =
+  ## Whether `buf` is `chord`'s opening steps. `fold` compares later
+  ## steps through `chordStepFold`, the second chance after a literal
+  ## comparison failed.
+  if buf.len > chord.len: return false
+  for i in 0 ..< buf.len:
+    if i == 0:
+      if buf[0] != chord[0]: return false
+    else:
+      let (a, b) =
+        if fold: (chordStepFold(buf[i]), chordStepFold(chord[i]))
+        else: (buf[i], chord[i])
+      if a != b: return false
+  true
+
+proc matchChord(buf: seq[string]; chords: seq[seq[string]]; fold: bool): int =
+  ## Index into `chords` of the chord `buf` matches exactly, or of the
+  ## first chord it is a proper prefix of; -1 for a dead end. An exact
+  ## match wins over a longer chord's prefix, so `A>B` fires even when
+  ## `A>B>C` also exists.
+  var prefix = -1
+  var i = 0
+  for chord in chords:
+    if chordPrefix(buf, chord, fold):
+      if buf.len == chord.len: return i
+      if prefix < 0: prefix = i
+    inc i
+  prefix
+
+proc chordState(buf: seq[string]; matched: var seq[string]): ChordState =
+  ## Classify `buf` against CHORDCMDS: an exact chord (its steps land in
+  ## `matched`), a proper prefix of one (keep waiting), or no match (dead
+  ## end). Steps are compared literally first, then with Ctrl folded off a
+  ## second-key letter.
+  let chords = toSeq(CHORDCMDS.keys)
+  for fold in [false, true]:
+    let idx = matchChord(buf, chords, fold)
+    if idx < 0: continue
+    matched = chords[idx]
+    return if matched.len == buf.len: csExact else: csPrefix
+  csNone
 
 proc chordStarts(name: string): bool =
   for chord in CHORDCMDS.keys:
@@ -3571,16 +3617,15 @@ proc chordStarts(name: string): bool =
 proc dispatchKeyName*(ed: var LineEditor, name: string): bool =
   ## Chord-aware dispatch door for a named key. A key that starts or
   ## continues a chord is consumed by the chord state machine: its own
-  ## single-key commands are deferred (except cut/copy, which run while
-  ## a selection exists because they are meaningless after a chord
-  ## prefix). A completion that matches no chord is swallowed, like an
-  ## emacs prefix key. Returns true when the key was consumed by a
-  ## chord step or dispatched to commands.
+  ## single-key commands are deferred. A completion that matches no chord
+  ## is swallowed, like an emacs prefix key. Returns true when the key
+  ## was consumed by a chord step or dispatched to commands.
   if ed.chordBuf.len > 0:
     ed.chordBuf.add name
-    case chordState(ed.chordBuf)
+    var matched: seq[string] = @[]
+    case chordState(ed.chordBuf, matched)
     of csExact:
-      let cmds = CHORDCMDS[ed.chordBuf]
+      let cmds = CHORDCMDS[matched]
       ed.chordBuf = @[]
       ed.lastKeyName = ""
       ed.keyCount = 1
@@ -3592,10 +3637,6 @@ proc dispatchKeyName*(ed: var LineEditor, name: string): bool =
       result = true
     return result
   if chordStarts(name):
-    if ed.hasSelection() and name in DISPATCH:
-      let cmds = DISPATCH[name]
-      if "cut" in cmds or "copy" in cmds:
-        return runCommandsForKey(ed, name)
     ed.chordBuf = @[name]
     ed.lastKeyName = ""
     ed.keyCount = 1
@@ -3608,6 +3649,45 @@ var configuredShortcuts*: Table[string, string]
   ## calls initKeyTables() picks it up, so the input thread and wizard
   ## share the same bindings without locks.
 
+func keyDisplayName*(key: string): string =
+  ## Human label for an internal key name: "ctrl+g" -> "Ctrl-G",
+  ## "esc" -> "Esc", "ctrl+@" -> "Ctrl-@", "shift+enter" ->
+  ## "Shift-Enter".
+  if key.len == 0: return ""
+  for part in key.split('+'):
+    if part.len == 0: continue
+    let p =
+      case part
+      of "ctrl": "Ctrl"
+      of "alt": "Alt"
+      of "shift": "Shift"
+      of "cmd", "super": "Cmd"
+      else:
+        if part.len == 1: part.toUpperAscii
+        else: part[0].toUpperAscii & part[1 .. ^1]
+    if result.len > 0: result.add '-'
+    result.add p
+
+proc shortcutSpec*(command: string): string =
+  ## The active key spec for `command`: the user's `[shortcuts]` value
+  ## when the config set one (an empty value is an explicit unbind), the
+  ## built-in default otherwise. Both tables are read-only once the
+  ## input thread starts, so any thread may ask.
+  if configuredShortcuts.hasKey(command): configuredShortcuts[command]
+  else: DefaultShortcuts.getOrDefault(command, "")
+
+proc keyLabel*(command: string): string =
+  ## Display label of the first plain (single-press) key bound to
+  ## `command` in the active table -- "Ctrl-G", "Ctrl-O", "Esc" -- or
+  ## "" when it has none (unbound, or reachable only through a chord).
+  ## The ask card and the retry notice name their keys from here, so a
+  ## user override shows up in the hints instead of the default.
+  let spec = shortcutSpec(command)
+  if spec.strip.len == 0: return ""
+  for ks in parseShortcutSpec(spec):
+    if ks.keys.len == 1 and ks.times == 1:
+      return keyDisplayName(ks.keys[0])
+
 var selfInsertHook*: proc(ed: var LineEditor, c1: int): bool {.closure.}
   ## Installed by threecode/vim when vi editing is active. Called for
   ## each printable byte before the readline self-insert path; returning
@@ -3615,12 +3695,34 @@ var selfInsertHook*: proc(ed: var LineEditor, c1: int): bool {.closure.}
   ## threadvar: the hook itself dispatches on per-thread vi state, and
   ## it is assigned once at startup before input threads exist.
 
+var askPendingHook*: proc(): bool {.closure.}
+  ## Installed by the prompt runtime: true while a sandbox ask is waiting
+  ## for an answer, one card generation at a time. While it is, ESC is
+  ## the card's key (see `runEscCommands`) instead of the line's. A plain
+  ## global for the same reason as `selfInsertHook`: assigned once,
+  ## before the input thread exists.
+
+proc askPending(): bool =
+  ## Whether an answerable ask owns the keys right now.
+  askPendingHook != nil and askPendingHook()
+
+proc denyOnEsc(): bool =
+  ## Whether ESC answers a displayed ask (the `deny` command is bound to
+  ## it). Respects user overrides: moving `deny` off ESC or unbinding it
+  ## leaves ESC its readline meaning.
+  DISPATCH.hasKey("esc") and "deny" in DISPATCH["esc"]
+
 proc runEscCommands(ed: var LineEditor) =
   ## Run ESCMAP commands. Default: ESC clears a non-empty line (adding
   ## the text to history) and cancels only an empty one - unless an
   ## ongoing request holds the prompt (cancelTurnsNow), when it cancels
   ## outright. Double-ESC requires two presses. Unbound ESC still
-  ## cancels (historical).
+  ## cancels (historical). While a sandbox ask card waits, ESC answers
+  ## it (`deny`): one key answers the displayed request, and the draft,
+  ## its cursor and its selection are left exactly as they were.
+  if askPending() and denyOnEsc():
+    discard runCommandList(ed, @["deny"])
+    return
   if runCommandsForKey(ed, "esc"): return
   cmdCancel(ed)
 
@@ -3746,21 +3848,6 @@ proc initKeyTables*() =
     else:
       ed.canceled = true
       raise newException(InputCancelled, "")
-  KEYMAP["ctrl+d"]    = proc(ed: var LineEditor) =
-    if ed.wizardMode:
-      # Ctrl-D is ignored in the provider wizard: it neither clears a
-      # char nor aborts. The user aborts with Ctrl-C or ESC on an empty
-      # line.
-      return
-    # Ctrl-D on an empty line asks to exit (EOFError). With text
-    # present it is a no-op: it never edits and never cancels a turn.
-    if ed.line.text.len == 0:
-      ed.eof = true
-      raise newException(EOFError, "")
-  KEYMAP["ctrl+l"]    = proc(ed: var LineEditor) =
-    ed.write "\x1b[H\x1b[2J"
-    ed.renderRow = 0
-    fullRedraw(ed)
   when defined(posix):
     KEYMAP["ctrl+z"]  = proc(ed: var LineEditor) =
       ed.write "\n\e[?2004l"
@@ -4660,6 +4747,12 @@ proc readLineWith*(ed: var LineEditor, prompt: string,
         # delete the queued text first (any editing keystroke runs the
         # teardown, cancels the queue, and lets them edit or clear the
         # line before interrupting).
+        if c1 == 27 and askPending() and denyOnEsc():
+          # A displayed ask card owns ESC: deny the request and leave the
+          # queued submit and the draft alone.
+          discard runCommandList(ed, @["deny"])
+          paintIfCleared(ed, suffixJustCleared)
+          continue
         if c1 == 3 or (c1 == 27 and not ed.hasPendingEscapeTail()):
           ed.canceled = true
           raise newException(InputCancelled, "")
@@ -4671,16 +4764,18 @@ proc readLineWith*(ed: var LineEditor, prompt: string,
                                 max(2, ed.width))
         suffixJustCleared = true
       if ed.chordBuf.len > 0 and (c1 == 10 or c1 == 13 or c1 in PRINTABLE):
-        # A digit extends a pending prefix: `CtrlX>1` is the universal
-        # spelling of Ctrl+1 (terminals that drop Ctrl+digit still send
-        # Ctrl-X and the digit).
-        if c1 in PRINTABLE and c1 >= ord('0') and c1 <= ord('9'):
+        # Any printable extends a pending prefix: `CtrlX>1` is the
+        # universal spelling of Ctrl+1 (terminals that drop Ctrl+digit
+        # still send Ctrl-X and the digit), and `CtrlX>x` spells the
+        # emacs exchange-point-and-mark. A printable the chord does not
+        # take is a dead end and is swallowed, the way an emacs prefix
+        # key behaves.
+        if c1 in PRINTABLE:
           if dispatchKeyName(ed, $char(c1)):
             paintIfCleared(ed, suffixJustCleared)
             continue
-        # Any other input can never extend a chord (printables, Enter):
-        # abandon the pending prefix and swallow the key, the way an
-        # emacs prefix key behaves.
+        # Enter (and any other byte) can never extend a chord: abandon
+        # the pending prefix and swallow the key.
         ed.chordBuf = @[]
         continue
       if c1 == 8 or c1 == 127:

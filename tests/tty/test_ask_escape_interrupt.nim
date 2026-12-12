@@ -3,11 +3,12 @@ discard """
   ## Under ConPTY conhost swallows raw ESC (see tty_expect.ctrlC); the
   ## interrupt path is covered on Windows by test_quit_signals.
 """
-## Regression: ESC while a sandbox ask is armed must interrupt the turn
-## right away. The ask gate waits for an answer or its countdown; it used
-## to ignore the interrupt flag, so ESC during the card painted
-## "interrupted by user" only after the ask timed out (or the sandboxed
-## command finished), not when the user pressed the key.
+## Regression: the sandbox ask card's classic keys, driven through the
+## real prompt. ESC used to interrupt the whole turn while the card
+## waited; it now answers the displayed request with `deny`, and the
+## explicit whole-turn interrupt stays on Ctrl-C. Ctrl-G allows the
+## requested path, Ctrl-O allows its containing directory, and a draft
+## typed while the card waits survives every one of them.
 import std/[json, os, strutils, times, unittest]
 import tty_expect
 import stub_helpers
@@ -41,7 +42,7 @@ proc toolCall(id, name: string, args: JsonNode): JsonNode =
   %*{"id": id, "type": "function",
      "function": {"name": name, "arguments": $args}}
 
-proc writeDenialResponses(root: string) =
+proc writeDenialResponses(root: string; followUp = "After the answer ok.") =
   # A command whose stderr carries the sandbox's denial wording, so the
   # ask gate fires deterministically without depending on the host's
   # kernel sandbox backend.
@@ -53,8 +54,18 @@ proc writeDenialResponses(root: string) =
      "tool_calls": [toolCall("call_read", "bash", %*{"command": command})],
      "usage": {"promptTokens": 10, "completionTokens": 5,
                "totalTokens": 15, "cachedTokens": 0}},
-    {"role": "assistant", "content": "After interrupt ok.",
-     "contentChunks": ["After interrupt ok."],
+    {"role": "assistant", "content": followUp,
+     "contentChunks": [followUp],
+     "usage": {"promptTokens": 10, "completionTokens": 5,
+               "totalTokens": 15, "cachedTokens": 0}},
+    # One spare per extra turn a queued prompt can start: the scenario
+    # under test answers the card and then submits the draft.
+    {"role": "assistant", "content": "Third answer ok.",
+     "contentChunks": ["Third answer ok."],
+     "usage": {"promptTokens": 10, "completionTokens": 5,
+               "totalTokens": 15, "cachedTokens": 0}},
+    {"role": "assistant", "content": "Fourth answer ok.",
+     "contentChunks": ["Fourth answer ok."],
      "usage": {"promptTokens": 10, "completionTokens": 5,
                "totalTokens": 15, "cachedTokens": 0}},
   ]))
@@ -74,12 +85,6 @@ proc askEnv(root: string): seq[EnvVar] =
 proc policyText(root: string): string =
   readFile(root / "run" / ".sandbox")
 
-proc appleEnv(root: string): seq[EnvVar] =
-  ## TERM_PROGRAM is what Terminal.app exports; the UI reads it to name
-  ## the Ctrl-X digit fallback instead of a chord the terminal drops.
-  result = askEnv(root)
-  result.add (key: "TERM_PROGRAM", val: "Apple_Terminal")
-
 proc typeText(s: TtySession; text: string) =
   for ch in text:
     s.send($ch)
@@ -88,11 +93,42 @@ proc typeText(s: TtySession; text: string) =
 proc scriptedDenial(): string =
   "sh -c \"echo ./vault/out.txt: Permission denied; exit 13\""
 
-suite "ESC during a sandbox ask":
-  test "ESC interrupts the waiting turn before the ask timeout":
+suite "the sandbox ask card's classic keys":
+  test "ESC denies the request, not the turn":
     when defined(windows): skip()
     else:
-      let root = newFixture("esc")
+      let root = newFixture("deny")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      writeDenialResponses(root, followUp = "After the denial ok.")
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = askEnv(root),
+                              keepHistory = false)
+      defer:
+        tty.writeFrameArtifact(root / "deny_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      tty.send "read the vault"
+      tty.send "\n"
+      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      tty.expectInHistory "Esc or :d         deny  ./vault/out.txt", 30_000
+
+      tty.send "\x1b"
+      tty.expectInHistory "denied; not retried", 8_000
+      # A denial is an answer: it persists as an explicit deny rule ...
+      check "deny ./vault/out.txt" in policyText(root)
+      # ... and the turn is not interrupted: it carries on with the
+      # model's next step.
+      tty.expectInHistory "After the denial ok.", 20_000
+      tty.expectNo "interrupted by user"
+      tty.expectAlive()
+      echo "  PASS: ESC denied the displayed request and the turn lived on"
+
+  test "Ctrl-C still interrupts the waiting turn":
+    when defined(windows): skip()
+    else:
+      let root = newFixture("ctrl-c")
       defer: removeDir(root)
       writeConfiguredProvider(root)
       writeDenialResponses(root)
@@ -101,39 +137,85 @@ suite "ESC during a sandbox ask":
                               cwd = root / "run", env = askEnv(root),
                               keepHistory = false)
       defer:
-        tty.writeFrameArtifact(root / "frames.txt")
+        tty.writeFrameArtifact(root / "ctrl_c_frames.txt")
         tty.close()
 
       tty.expect "\u276f"
       tty.send "read the vault"
       tty.send "\n"
-      tty.expectInHistory "Ctrl-1 or :a      allow ./vault/out.txt", 30_000
+      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
 
       let t0 = epochTime()
-      tty.send "\x1b"
+      tty.send "\x03"
       tty.expectInHistory "interrupted by user", 8_000
       let elapsed = epochTime() - t0
       doAssert elapsed < 6.0,
-        "ESC left the ask waiting: took " & formatFloat(elapsed, ffDecimal, 1) &
+        "Ctrl-C left the ask waiting: took " & formatFloat(elapsed, ffDecimal, 1) &
         "s (the ask countdown ran instead)"
-      # A cancel is not an answer: the ask rule must stay as it was, not
-      # flip to an allow or a deny.
+      # An interrupt is not an answer: the ask rule must stay as it was.
       check policyText(root) == policyBefore
       tty.expectAlive()
-      check "interrupted by user" in tty.historyText() or
-            "interrupted by user" in tty.cleanRaw()
-      echo "  PASS: ESC interrupted the ask in ",
-        formatFloat(elapsed, ffDecimal, 2), "s (history shows ",
-        "\"interrupted by user\")"
+      echo "  PASS: Ctrl-C interrupted the ask in ",
+        formatFloat(elapsed, ffDecimal, 2), "s"
 
-  test "Apple Terminal names and answers via the Ctrl-X digit chord":
+  test "Ctrl-G allows the requested path":
+    when defined(windows): skip()
+    else:
+      let root = newFixture("ctrl-g")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      writeDenialResponses(root)
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = askEnv(root),
+                              keepHistory = false)
+      defer:
+        tty.writeFrameArtifact(root / "ctrl_g_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      typeText(tty, ":! " & scriptedDenial())
+      tty.send "\n"
+      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      tty.send "\x07"       # Ctrl-G
+      tty.expectInHistory "+allow ./vault/out.txt", 30_000
+      check "allow ./vault/out.txt" in policyText(root)
+      tty.expectAlive()
+      echo "  PASS: Ctrl-G allowed the requested path"
+
+  test "Ctrl-O allows the containing directory":
+    when defined(windows): skip()
+    else:
+      let root = newFixture("ctrl-o")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      # A directory ask: the card offers the folder row, so Ctrl-O has
+      # somewhere to widen to.
+      writeFile(root / "run" / ".sandbox", "deny /\nallow ./\nask ./vault\n")
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = askEnv(root),
+                              keepHistory = false)
+      defer:
+        tty.writeFrameArtifact(root / "ctrl_o_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      typeText(tty, ":! " & scriptedDenial())
+      tty.send "\n"
+      tty.expectInHistory "Ctrl-O or :f      allow ./vault", 30_000
+      tty.send "\x0f"       # Ctrl-O
+      tty.expectInHistory "+allow ./vault", 30_000
+      check "allow ./vault" in policyText(root)
+      tty.expectAlive()
+      echo "  PASS: Ctrl-O allowed the directory"
+
+  test "Ctrl-X 1 stays the digit alias for Ctrl-G":
     when defined(windows): skip()
     else:
       let root = newFixture("ctrlx")
       defer: removeDir(root)
       writeConfiguredProvider(root)
       let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
-                              cwd = root / "run", env = appleEnv(root),
+                              cwd = root / "run", env = askEnv(root),
                               keepHistory = false)
       defer:
         tty.writeFrameArtifact(root / "ctrlx_frames.txt")
@@ -142,10 +224,9 @@ suite "ESC during a sandbox ask":
       tty.expect "\u276f"
       typeText(tty, ":! " & scriptedDenial())
       tty.send "\n"
-      # The card must not promise a key this terminal cannot deliver.
-      tty.expectInHistory "Ctrl-X 1 or :a      allow ./vault/out.txt", 30_000
-      # Ctrl-X then 1: two ordinary keys Terminal.app delivers, mapped to
-      # the same allow command as Ctrl+1 on a kitty-protocol terminal.
+      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      # Ctrl-X then 1: two ordinary keys every terminal delivers, mapped
+      # to the same allow command as Ctrl-G.
       tty.send "\x18"
       tty.drain(50)
       typeText(tty, "1")
@@ -154,43 +235,14 @@ suite "ESC during a sandbox ask":
       tty.expectAlive()
       echo "  PASS: Ctrl-X 1 answered the ask"
 
-  test "Apple Terminal Ctrl-X 2 grants the directory":
-    when defined(windows): skip()
-    else:
-      let root = newFixture("ctrlx2")
-      defer: removeDir(root)
-      writeConfiguredProvider(root)
-      # A directory ask: the card offers the folder row, so Ctrl-X 2 has
-      # a :f command to reach.
-      writeFile(root / "run" / ".sandbox",
-        "deny /\nallow ./\nask ./vault\n")
-      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
-                              cwd = root / "run", env = appleEnv(root),
-                              keepHistory = false)
-      defer:
-        tty.writeFrameArtifact(root / "ctrlx2_frames.txt")
-        tty.close()
-
-      tty.expect "\u276f"
-      typeText(tty, ":! " & scriptedDenial())
-      tty.send "\n"
-      tty.expectInHistory "Ctrl-X 2 or :f      allow ./vault", 30_000
-      tty.send "\x18"
-      tty.drain(50)
-      typeText(tty, "2")
-      tty.expectInHistory "+allow ./vault", 30_000
-      check "allow ./vault" in policyText(root)
-      tty.expectAlive()
-      echo "  PASS: Ctrl-X 2 granted the directory"
-
-  test "Apple Terminal Ctrl-X 4 denies the path":
+  test "Ctrl-X 4 stays the digit alias for the deny key":
     when defined(windows): skip()
     else:
       let root = newFixture("ctrlx4")
       defer: removeDir(root)
       writeConfiguredProvider(root)
       let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
-                              cwd = root / "run", env = appleEnv(root),
+                              cwd = root / "run", env = askEnv(root),
                               keepHistory = false)
       defer:
         tty.writeFrameArtifact(root / "ctrlx4_frames.txt")
@@ -199,7 +251,7 @@ suite "ESC during a sandbox ask":
       tty.expect "\u276f"
       typeText(tty, ":! " & scriptedDenial())
       tty.send "\n"
-      tty.expectInHistory "Ctrl-X 4 or :d      deny  ./vault/out.txt", 30_000
+      tty.expectInHistory "Esc or :d         deny  ./vault/out.txt", 30_000
       tty.send "\x18"
       tty.drain(50)
       typeText(tty, "4")
@@ -210,3 +262,45 @@ suite "ESC during a sandbox ask":
       check "deny ./vault/out.txt" in policyText(root)
       tty.expectAlive()
       echo "  PASS: Ctrl-X 4 denied the path"
+
+  test "a draft typed under the card survives the answer and submits":
+    when defined(windows): skip()
+    else:
+      let root = newFixture("draft")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      writeDenialResponses(root, followUp = "Second answer ok.")
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = askEnv(root),
+                              keepHistory = false)
+      defer:
+        tty.writeFrameArtifact(root / "draft_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      tty.send "read the vault"
+      tty.send "\n"
+      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      tty.expectInHistory "Esc or :d         deny  ./vault/out.txt", 30_000
+      # While the card waits, the editor stays live: type the first line
+      # of a multiline draft.
+      typeText(tty, "first line")
+      tty.expectInHistory "first line", 10_000
+      tty.send "\x07"       # Ctrl-G: allow the path, card and all
+      tty.expectInHistory "+allow ./vault/out.txt", 30_000
+      # The answer never touches the editor: the draft is still there.
+      tty.expectInHistory "first line", 10_000
+      # Shift+Enter (`CSI 13;2u`), the chord the prompt's kitty mode
+      # expects: a real newline inside the draft, never a submit.
+      tty.send "\x1b[13;2u"
+      tty.drain(50)
+      typeText(tty, "second line")
+      tty.expectInHistory "second line", 10_000
+      tty.send "\n"
+      # The submitted prompt is exactly what the user typed, both lines:
+      # "first line" then "second line".
+      tty.expectInHistory "first line", 20_000
+      tty.expectAlive()
+      check "first line" in tty.screenText()
+      check "second line" in tty.screenText()
+      echo "  PASS: the draft survived the card and submitted intact"

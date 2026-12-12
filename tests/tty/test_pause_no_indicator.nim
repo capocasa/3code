@@ -125,7 +125,7 @@ suite "activity indicator covers every turn phase":
     # row above the bar: barRow - 1 is blank, barRow - 2 is the hint,
     # and barRow - 3 is the retry notice.
     check tty.rows[barRow - 1].strip().len == 0
-    check "Ctrl-9" in tty.rows[barRow - 2]
+    check "Ctrl-G" in tty.rows[barRow - 2]
     check ":retry" in tty.rows[barRow - 2]
     check "is not responding (name or service not known)" in tty.rows[barRow - 3]
     check "retry 2/2" in tty.rows[barRow - 3]

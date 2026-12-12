@@ -6,6 +6,46 @@ const binName = when defined(windows): "3code.exe" else: "3code"
 
 proc binPath(): string = getCurrentDir() / binName
 
+proc spawnEnv(pairs: openArray[(string, string)]): StringTableRef =
+  ## `execCmdEx`/`startProcess` handed an explicit env REPLACES the child's
+  ## environment, and the app's dir lock lives under `getTempDir()`: TMPDIR
+  ## must ride along, or a host whose /tmp is unwritable (a sandboxed run)
+  ## fails to lock before it ever reads the config under test.
+  result = newStringTable(pairs)
+  let t = getEnv("TMPDIR")
+  if t.len > 0: result["TMPDIR"] = t
+
+when defined(posix):
+  when defined(macosx):
+    proc openpty(amaster, aslave: ptr cint, name: cstring, termp,
+        winp: pointer): cint {.importc, header: "<util.h>".}
+  else:
+    proc openpty(amaster, aslave: ptr cint, name: cstring, termp,
+        winp: pointer): cint {.importc, header: "<pty.h>".}
+
+  proc ptyAvailable(): bool =
+    ## The ctty contract needs a pair the recipe can hand the command; a
+    ## host whose devpts refuses one (a sandbox, an exhausted pty table)
+    ## skips that test instead of failing on the environment.
+    var m, s: cint
+    if openpty(addr m, addr s, nil, nil, nil) != 0: return false
+    discard close(m)
+    discard close(s)
+    true
+
+proc pollutingAncestorConfig(start: string): string =
+  ## The first `.3code/config` at or above `start`, "" when clean. A test
+  ## that needs the project config layer to be empty cannot show that on a
+  ## machine whose temp root lives inside a tree that already has one (the
+  ## walk then finds it exactly as designed): it skips naming the culprit.
+  var d = start
+  while true:
+    let p = d / ".3code" / "config"
+    if fileExists(p): return p
+    let (head, tail) = splitPath(d)
+    if tail.len == 0 or head == d: return ""
+    d = head
+
 proc run(args: openArray[string]): tuple[o: string, code: int] =
   # Each arg must be shell-quoted: execCmdEx re-parses the command line
   # through /bin/sh, so a bare join lets metacharacters in an argument
@@ -34,7 +74,7 @@ suite "cli argument validation":
     var tmp = getTempDir() / ("3code-cli-r-pos-" & $getCurrentProcessId() & "deny" &
                               $epochTime().int64)
     createDir(tmp)
-    let env = newStringTable({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp})
+    let env = spawnEnv({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp})
     let (outp, code) = execCmdEx(
       binPath().quoteShell & " --resume=does-not-exist ignored text",
       {poStdErrToStdOut, poUsePath, poDaemon}, env, tmp)
@@ -50,7 +90,7 @@ suite "cli argument validation":
     var tmp = getTempDir() / ("3code-cli-i-" & $getCurrentProcessId() & "deny" &
                               $epochTime().int64)
     createDir(tmp)
-    let env = newStringTable({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp})
+    let env = spawnEnv({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp})
     let (outp, code) = execCmdEx(binPath().quoteShell & " --interactive ignored-text",
                                   {poStdErrToStdOut, poUsePath, poDaemon},
                                   env, tmp)
@@ -360,13 +400,18 @@ suite "cli resume value forms":
     # head: past the first cursor-hide escape the wizard races stdin
     # EOF (prompt row vs `aborted`), a timing difference, not a parsing
     # one.
-    proc head(o: string): string =
-      let i = o.find("\x1b[?25l")
-      if i >= 0: o[0 ..< i] else: o
-    let expect = runIn("-m zai.glm-5.3").o
-    let r = runIn("-mzai.glm-5.3")
-    check r.code == 3
-    check head(r.o) == head(expect)
+    let dirt = pollutingAncestorConfig(tmp)
+    if dirt.len > 0:
+      echo "skip: machine ancestor config " & dirt & " owns the walk"
+      skip()
+    else:
+      proc head(o: string): string =
+        let i = o.find("\x1b[?25l")
+        if i >= 0: o[0 ..< i] else: o
+      let expect = runIn("-m zai.glm-5.3").o
+      let r = runIn("-mzai.glm-5.3")
+      check r.code == 3
+      check head(r.o) == head(expect)
 
 suite "cli --config switch":
   # -c/--config redirects the config file. The observable used here: a
@@ -385,7 +430,7 @@ suite "cli --config switch":
     if dirExists(tmp): removeDir(tmp)
 
   proc runIn(flags: string): tuple[o: string, code: int] =
-    let env = newStringTable({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp})
+    let env = spawnEnv({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp})
     let (outp, code) = execCmdEx(binPath().quoteShell & " " & flags,
                                  {poStdErrToStdOut, poUsePath, poDaemon},
                                  env, tmp)
@@ -408,9 +453,14 @@ suite "cli --config switch":
     # A missing config has always been the first-run state; -c pointing
     # at nothing must keep that meaning (wizard on EOF stdin aborts with
     # a config exit), not turn into a new error.
-    let r = runIn("-c " & (tmp / "nope").quoteShell)
-    check r.code == 3
-    check "no [provider] section" notin r.o
+    let dirt = pollutingAncestorConfig(tmp)
+    if dirt.len > 0:
+      echo "skip: machine ancestor config " & dirt & " owns the walk"
+      skip()
+    else:
+      let r = runIn("-c " & (tmp / "nope").quoteShell)
+      check r.code == 3
+      check "no [provider] section" notin r.o
 
   test "--config without a value errors":
     let r = runIn("--config")
@@ -444,8 +494,8 @@ suite "cli config layer stack":
     if dirExists(tmp): removeDir(tmp)
 
   proc runIn(flags: string): tuple[o: string, code: int] =
-    let env = newStringTable({"XDG_DATA_HOME": tmp,
-                               "XDG_CONFIG_HOME": tmp / "xdg"})
+    let env = spawnEnv({"XDG_DATA_HOME": tmp,
+                         "XDG_CONFIG_HOME": tmp / "xdg"})
     let (outp, code) = execCmdEx(binPath().quoteShell & " " & flags,
                                  {poStdErrToStdOut, poUsePath, poDaemon},
                                  env, tmp)
@@ -540,8 +590,8 @@ suite "cli project-local config discovery":
     expandFilename(tmp / "repo" / ".3code" / "config")
 
   proc runIn(cwd, flags: string): tuple[o: string, code: int] =
-    let env = newStringTable({"XDG_DATA_HOME": tmp,
-                               "XDG_CONFIG_HOME": tmp / "xdg"})
+    let env = spawnEnv({"XDG_DATA_HOME": tmp,
+                         "XDG_CONFIG_HOME": tmp / "xdg"})
     let (outp, code) = execCmdEx(binPath().quoteShell & " " & flags,
                                  {poStdErrToStdOut, poUsePath, poDaemon},
                                  env, cwd)
@@ -832,7 +882,7 @@ suite "sandbox subcommand (built-in sandwall)":
     # nothing changes. /proc/self/stat field 7 is tty_nr, 0 when the
     # session has no controlling terminal.
     when defined(linux):
-      if backendWorks:
+      if backendWorks and ptyAvailable():
         proc ttyNr(policy: string): int =
           let r = run(["sandbox", "--policy", policy, "restrict", "--",
                        "sh", "-c", "awk '{print $7}' /proc/self/stat"])
@@ -979,7 +1029,7 @@ suite "cli provider subcommand":
     if dirExists(tmp): removeDir(tmp)
 
   proc runP(args: openArray[string]): tuple[o: string, code: int] =
-    let env = newStringTable({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp})
+    let env = spawnEnv({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp})
     let cmd = binPath().quoteShell & " " & args.mapIt(it.quoteShell).join(" ")
     let (outp, code) = execCmdEx(cmd, {poStdErrToStdOut, poUsePath, poDaemon},
                                 env, tmp)
