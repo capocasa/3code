@@ -76,8 +76,7 @@ type
     policy*: seq[string]
     noteSeen*: bool       ## the re-execution note reached the model's tool
                          ## result (a bash command a grant re-ran)
-    iconSeen*: bool       ## the same note painted as a scrollback item under
-                         ## the sandbox icon (a rendered row, not raw bytes)
+    iconSeen*: bool       ## the rendered rerun line belongs to the diff receipt
     iconRow*: string      ## that row's text, verbatim as rendered
     iconGlyphW*: int      ## cells the leading glyph advanced (must be 1)
     hintHits*: seq[string] ## gate strings that should never reach the model
@@ -252,14 +251,16 @@ proc waitPromptIdle*(tty: TtySession; timeoutMs = 8_000): bool =
 
 proc noteRowOf*(tty: TtySession; want: string):
     tuple[row: string, glyphW: int] =
-  ## The first recorded frame row that renders `want` EXACTLY, plus the
-  ## cells its leading glyph advanced: the rendered line, not a byte-log
-  ## match, and a row whose text reads right but pushes its tail one cell
-  ## over fails the width arm. Empty when no frame painted the row.
+  ## One blank row separates the rerun line from the last diff row.
+  ## Check the icon width on the first row of the same receipt.
   for frame in tty.frames:
-    for r in 0 ..< frame.rows.len:
-      if frame.rows[r] == want:
-        let cells = frame.visual.cells[r]
+    for r in 2 ..< frame.rows.len:
+      if frame.rows[r] != want or frame.rows[r - 1].strip.len != 0: continue
+      var first = r - 2
+      while first > 0 and frame.rows[first].startsWith("  "):
+        dec first
+      if frame.rows[first].startsWith("▤ +") or frame.rows[first].startsWith("▤ -"):
+        let cells = frame.visual.cells[first]
         return (frame.rows[r], if cells.len > 0: cells[0].width else: 0)
   ("", 0)
 
@@ -369,11 +370,7 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
   elif not reRan and AskRetryNote in log:
     result.problems.add "the re-execution note appeared without a re-run"
   result.noteSeen = AskRetryNote in log
-  # The human side of the same sentence: the scrollback item under the
-  # sandbox icon, painted before the retried command streams. The frame
-  # row must read EXACTLY `▤ Note: ...` - not merely contain the sentence
-  # somewhere - and its glyph must advance one cell.
-  const iconNote = "▤ " & AskRetryNote
+  const iconNote = "  command rerun"
   tty.drain(100)
   let nr = noteRowOf(tty, iconNote)
   result.iconRow = nr.row

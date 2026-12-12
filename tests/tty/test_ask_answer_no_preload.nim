@@ -145,7 +145,7 @@ suite "ask answers never preload":
         # and its resolution line are gone.
         tty.expectInHistory "+allow ./vault/out.txt", 30_000
         # The re-execution is announced once, before the retry streams.
-        tty.expectInHistory "Note: Command was re-executed after user approval",
+        tty.expectInHistory "command rerun",
           30_000
         # The sandboxed rerun spawns via CreateProcessWithLogonW, which
         # Defender/SmartScreen can stall for minutes on a cold runner;

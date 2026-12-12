@@ -582,12 +582,14 @@ proc stubToolCallResult(stub: JsonNode; onLine: proc(line: string) = nil):
   result.code = stub{"code"}.getInt(stub{"exitCode"}.getInt(0))
   result.diff = stub{"diff"}.getStr("")
 
-proc commitSandboxChangeItem(diff: tuple[removed, added: seq[string]]) =
+type SandboxDiff = tuple[removed, added: seq[string]]
+
+proc commitSandboxChangeItem(diff: SandboxDiff; rerun = false) =
   ## The scrollback record of a policy edit a decision made: icon and
   ## diff. Committed below the live viewport the card rides, so it
   ## outlives the fold; the ask's own resolution line re-pushes the
   ## viewport right after, the same order a live-follow line takes.
-  commitTranscriptBytes(sandboxChangeBytes(diff), true)
+  commitTranscriptBytes(sandboxChangeBytes(diff, rerun), true)
 
 var onAskNotification*: proc(shown: string) {.gcsafe.} = nil
   ## Set by the host (threecode.nim owns the desktop-notification backend)
@@ -595,7 +597,7 @@ var onAskNotification*: proc(shown: string) {.gcsafe.} = nil
   ## away from the terminal still sees the question before auto-deny.
 
 const AskRetryNote* = "Note: Command was re-executed after user approval"
-  ## What the model and the scrollback are told when a grant made bash run
+  ## What the model is told when a grant made bash run
   ## the same command a second time.
 
 var bashRetryNote = ""
@@ -605,7 +607,7 @@ var bashRetryNote = ""
 proc askGateDecide(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retryNoun: string; clearCard: proc() = nil):
-    tuple[fired, granted: bool] =
+    tuple[fired, granted: bool, pendingDiff: SandboxDiff] =
   ## The interactive half of the sandbox ask gate: render the key card
   ## (`Ctrl-G` allows the path, `Ctrl-O` its directory, `Esc` denies it;
   ## the written `:a` / `:f` / `:d` spell the same answers), count the
@@ -633,7 +635,7 @@ proc askGateDecide(deniedPath: string; cmd: string;
   ## story, and a fence the human lifted or confirmed on the fly is not the
   ## model's business. (The one exception is a bash command a grant made run
   ## twice: `bashRetryNote` carries that to the caller, which tells the
-  ## model and paints the sandbox-icon note.) The zero-init result
+  ## model.) The zero-init result
   ## (fired=false) is the not-covered verdict callers break on.
   ## `clearCard` drops the question rows the moment the answer lands,
   ## before any resolution line or the change receipt paints: a retry
@@ -768,19 +770,22 @@ proc askGateDecide(deniedPath: string; cmd: string;
     # leaving the question up until the countdown expires.
     dropCard()
     if not isInterrupted(): renderLine("· cancelled; not retried")
-    return (true, false)
+    return (true, false, default(SandboxDiff))
   dropCard()
   # The question is spent: one receipt for what the decision changed, one
   # resolution line for what it refused.
   if changeMade:
     if changeDiff.removed.len > 0 or changeDiff.added.len > 0:
+      # Only the retry owner knows whether an interrupt prevented the rerun.
+      if granted and retryNoun == "command":
+        return (true, true, changeDiff)
       commitSandboxChangeItem(changeDiff)
     elif changeReceipt.len > 0:
       commitTranscriptBytes(formatItem(sandboxNoteItem(changeReceipt)), true)
   if resolution.len == 0 and not changeMade and outcome == awTimeout:
     resolution = "· denied (timeout); not retried"
   if resolution.len > 0: renderLine(BrightWhiteFg & resolution & Reset)
-  (true, granted)
+  (true, granted, default(SandboxDiff))
 
 proc runAskGate*(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
@@ -796,15 +801,15 @@ proc runAskGate*(deniedPath: string; cmd: string;
                              retryNoun, clearCard)
   if not decide.fired: return
   var retried: tuple[output: string, code: int, diff: string]
-  var ran = false
   # An interrupt that landed while the decision was being applied outranks
   # the grant: the user asked to stop, so the command is not re-run and
   # the caller keeps its original (denied) result. The rule the grant
   # wrote stays - it was a deliberate edit.
-  if decide.granted and not isInterrupted():
-    retried = retry()
-    ran = true
-  (decide.fired, decide.granted and ran, retried)
+  let rerun = decide.granted and not isInterrupted()
+  if decide.pendingDiff.removed.len > 0 or decide.pendingDiff.added.len > 0:
+    commitSandboxChangeItem(decide.pendingDiff, rerun)
+  if rerun: retried = retry()
+  (decide.fired, rerun, retried)
 
 proc toolAskGateApplies(act: Action): bool =
   ## Pre-emptive mirror of the bash ask gate for the file tools: the
@@ -1077,13 +1082,8 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         if not gate.fired: break
         if gate.granted: result = gate.result
         else: break
-        # A granted command runs a second time. The model learns why from
-        # its tool result (the turn loop prepends `bashRetryNote`), and the
-        # human reads the same sentence as a sandbox-icon item above the
-        # retried run: one note per command, however many asks it took.
-        if bashRetryNote.len == 0:
-          bashRetryNote = AskRetryNote
-          commitTranscriptBytes(formatItem(sandboxNoteItem(AskRetryNote)), true)
+        # The tool result explains the retry once, even after several grants.
+        bashRetryNote = AskRetryNote
       setCommandStatusActive(false)
       view.setExitCode(result.code)
       renderView()

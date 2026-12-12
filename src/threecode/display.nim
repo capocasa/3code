@@ -486,7 +486,8 @@ proc sandboxAskRow*(row: string): string =
   if row.len == 0: return ""
   MagentaFg & row & Reset
 
-proc sandboxChangeBytes*(diff: tuple[removed, added: seq[string]]): string =
+proc sandboxChangeBytes*(diff: tuple[removed, added: seq[string]];
+                         rerun = false): string =
   ## The scrollback item for any sandbox policy change: the icon alone -
   ## the diff IS the message (the command names the rule it touches; an
   ## edit's span is its own receipt). First diff row rides the icon
@@ -500,6 +501,8 @@ proc sandboxChangeBytes*(diff: tuple[removed, added: seq[string]]): string =
   result = SandboxChangeIcon & " " & rows[0] & "\r\n"
   for l in rows[1 .. ^1]:
     result.add "  " & l & "\r\n"
+  if rerun:
+    result.add "\r\n" & BrightWhiteFg & "  command rerun" & Reset & "\r\n"
 
 proc toolFollowFlushBytes*(lines: openArray[string]): string =
   ## The `:show N` flush: everything the capped viewport was holding,

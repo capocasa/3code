@@ -2,6 +2,10 @@ Changelog
 
 Unreleased
 
+- **Sandbox prompts** show the command in white and the question in
+  magenta, with shortcuts and answers in columns. A grant that reruns
+  the command adds `command rerun` below the policy diff.
+
 - **Immediate retry is on Ctrl-G, and only while a retry is being
   waited for.** The sandbox-ask work had moved `retry` to Ctrl+9 (and
   `Ctrl-X` then `9`) because Ctrl-G is the ask card's `allow` key.

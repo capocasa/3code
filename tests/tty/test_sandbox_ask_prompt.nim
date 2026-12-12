@@ -9,7 +9,7 @@ discard """
   ## place. What the model receives from the gate is nothing but the tool's
   ## own result; the one harness note is the bash re-execution:
   ## `Note: Command was re-executed after user approval`, which rides its
-  ## tool result and paints as a sandbox-icon scrollback item. The stub
+  ## tool result. The diff receipt ends with `command rerun`. The stub
   ## binary normally skips
   ## sandbox init (REPL tests want the pre-sandbox timing);
   ## test.stub_sandbox=1 opts this suite back in so the ask rules are
@@ -27,6 +27,7 @@ discard """
 """
 import std/[json, os, osproc, strutils, times, unittest]
 import tty_expect
+from ask_catalogue import noteRowOf
 import ttty/grid
 import stub_helpers
 
@@ -313,18 +314,6 @@ proc runShellCmd(s: TtySession; cmd: string) =
   s.send "\n"
   s.drain(200)
 
-proc noteRow(tty: TtySession; want: string): tuple[row: string, glyphW: int] =
-  ## The first recorded frame row that renders `want` EXACTLY, plus the
-  ## cells its leading glyph advanced: a row that reads right but pushes
-  ## its tail one cell over would fail the width arm. Empty when no
-  ## recorded frame painted the row.
-  for frame in tty.frames:
-    for r in 0 ..< frame.rows.len:
-      if frame.rows[r] == want:
-        let cells = frame.visual.cells[r]
-        return (frame.rows[r], if cells.len > 0: cells[0].width else: 0)
-  ("", 0)
-
 proc waitForSessionText(tty: TtySession; root, want: string;
     timeoutMs = 10_000): bool =
   ## Wait until the saved session records `want`. Write tool items paint
@@ -402,7 +391,7 @@ suite "sandbox ask prompt":
                                "granted\n", 240_000)
       # The model and the human are told the command ran twice: one
       # sandbox-icon note, painted above the retried run.
-      tty.expectInHistory "Note: Command was re-executed after user approval",
+      tty.expectInHistory "command rerun",
         30_000
       # An allow under a directory ask lands on the ask root itself:
       # the Linux mount mask over the ask DIRECTORY outlives any
@@ -440,7 +429,7 @@ suite "sandbox ask prompt":
         tty.expectInHistory np("+allow ./vault"), 30_000
         # The retry is announced: a bash command a grant re-ran gets one
         # sandbox-icon note before its output.
-        tty.expectInHistory "Note: Command was re-executed after user approval",
+        tty.expectInHistory "command rerun",
           30_000
         tty.expectInHistory "secret", 30_000
         check policyLines(root) ==
@@ -529,7 +518,7 @@ suite "sandbox ask prompt":
     tty.expectInHistory np("▤ allow ./vault/out.txt?"), 30_000
     tty.answerAsk ":sandbox allow"
     tty.expectInHistory np("+allow ./vault"), 30_000
-    tty.expectInHistory "Note: Command was re-executed after user approval",
+    tty.expectInHistory "command rerun",
       30_000
     check policyLines(root) ==
       nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked"])
@@ -553,7 +542,7 @@ suite "sandbox ask prompt":
     # One receipt, and the typed spelling visible as typed.
     tty.expectInHistory "❯ :sandbox readonly ./locked", 30_000
     tty.expectInHistory np("+readonly ./locked"), 30_000
-    tty.expectNeverInHistory "Note: Command was re-executed after user approval"
+    tty.expectNeverInHistory "command rerun"
     check policyLines(root) == nativePolSeq(
       ["deny /", "allow ./", "ask ./vault", "readonly ./locked"])
     tty.expect "\u276f"
@@ -577,7 +566,7 @@ suite "sandbox ask prompt":
     # rewritten into the path it resolved to.
     tty.expectInHistory "❯ :d @^", 30_000
     tty.expectInHistory np("+deny ./vault/out.txt"), 30_000
-    tty.expectNeverInHistory "Note: Command was re-executed after user approval"
+    tty.expectNeverInHistory "command rerun"
     check policyLines(root) == nativePolSeq(
       ["deny /", "allow ./", "ask ./vault", "deny ./locked",
        "deny ./vault/out.txt"])
@@ -673,7 +662,7 @@ suite "sandbox ask prompt":
       check waitForFileContent(tty, root / "run" / "vault" / "out.txt",
                                "granted\n", 240_000)
       # The re-execution is announced once, before the retry streams.
-      tty.expectInHistory "Note: Command was re-executed after user approval",
+      tty.expectInHistory "command rerun",
         30_000
       check policyLines(root) ==
         nativePolSeq(["deny /", "allow ./", "allow ./vault/out.txt", "deny ./locked"])
@@ -855,7 +844,7 @@ suite "sandbox ask prompt":
         tty.answerAsk ":a"
         tty.expectInHistory "+allow ./vault/out.txt", 30_000
         # The re-execution is announced once, before the retry streams.
-        tty.expectInHistory "Note: Command was re-executed after user approval",
+        tty.expectInHistory "command rerun",
           30_000
         # The retried command folds into the turn's end.
         tty.expectIdleCaret(240_000)
@@ -865,11 +854,7 @@ suite "sandbox ask prompt":
         echo "  PASS: scripted :a flips an exact file ask"
 
   test "a re-executed command renders the sandbox note":
-    # The note is a real scrollback item, not a model-side string: this leg
-    # keeps frame history (the rest of the suite does not, for memory) so
-    # the assertion reads a RENDERED row - exactly `▤ Note: Command was
-    # re-executed after user approval`, one row, the glyph advancing one
-    # cell - and it checks the old gate hints are gone from the same run.
+    # The rerun line and the policy diff share one icon in the same frame.
     when defined(windows):
       # The rerun spawns via CreateProcessWithLogonW (see the legs above).
       skip()
@@ -891,8 +876,8 @@ suite "sandbox ask prompt":
       tty.expectIdleCaret(240_000)
       tty.drain(200)
 
-      const want = "▤ Note: Command was re-executed after user approval"
-      var nr = noteRow(tty, want)
+      const want = "  command rerun"
+      var nr = noteRowOf(tty, want)
       # The `:!` run is not a model turn, so the turn-idle event
       # `expectIdleCaret` waits on says nothing about this command: the
       # granted re-run can still be streaming when the caret is back. Poll
@@ -902,7 +887,7 @@ suite "sandbox ask prompt":
       let rowDeadline = epochTime() + 30.0
       while nr.row != want and epochTime() < rowDeadline:
         tty.drain(50)
-        nr = noteRow(tty, want)
+        nr = noteRowOf(tty, want)
       if nr.row != want:
         # Another platform painted something else: print what this run
         # actually rendered, so the failure carries its own evidence.
@@ -911,13 +896,14 @@ suite "sandbox ask prompt":
         var seen: seq[string]
         for frame in tty.frames:
           for r in frame.rows:
-            if "re-executed" in r or "▤" in r:
+            if "rerun" in r or "▤" in r:
               if r notin seen:
                 seen.add r
                 echo "  DIAG row: ", r.repr
       else:
         echo "  note row: ", nr.row.repr, "  (icon cells: ", nr.glyphW, ")"
       check nr.row == want
+      tty.expectNeverInHistory "Note: Command was re-executed after user approval"
       check nr.glyphW == 1
       # The old gate strings never rendered: no marker row, no resolution
       # hint waiting to be scraped back out of the transcript.
@@ -943,7 +929,7 @@ suite "sandbox ask prompt":
         tty.expectInHistory "▤ allow ./vault/out.txt?", 30_000
         tty.answerAsk ":a"
         # The re-execution is announced once, before the retry streams.
-        tty.expectInHistory "Note: Command was re-executed after user approval",
+        tty.expectInHistory "command rerun",
           30_000
         # The retried command folds into the turn's end.
         tty.expectIdleCaret(240_000)

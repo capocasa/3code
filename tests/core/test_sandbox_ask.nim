@@ -1670,6 +1670,20 @@ proc captureStdout(body: proc()): string =
   removeFile(outPath)
 
 suite "sandbox ask viewport":
+  test "rerun sits below the diff with one blank line and one icon":
+    let diff = (removed: @["ask ~"], added: @["allow ~"])
+    let g = newGrid()
+    g.resize(80, 24)
+    g.feed(display.sandboxChangeBytes(diff, rerun = true))
+    var rows: seq[string]
+    for row in g.rows:
+      var text = ""
+      for cell in row: text.add cell.text
+      rows.add text.strip(leading = false)
+    check rows[0..3] == @["▤ -ask ~", "  +allow ~", "", "  command rerun"]
+    check g.cellAt(3, 2).fgColor == colBrightWhite
+    check "command rerun" notin display.sandboxChangeBytes(diff)
+
   test "white command and magenta question with blank separators":
     var e: TerminalEngine
     var ed = initEditor(historyFile = "")
