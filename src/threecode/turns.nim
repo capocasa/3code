@@ -741,7 +741,7 @@ proc askGateDecide(deniedPath: string; cmd: string;
                 if sub.answer == saAllow: target
                 else: sandbox.dirComponent(target)
               granted = sandbox.grantAskAllow(allowTarget,
-                widenMissing = (retryNoun == "command"))
+                widenMissing = retryNoun in ["command", "launch"])
               if not granted:
                 notice("· policy update failed  (still waiting)")
                 return true
@@ -753,7 +753,8 @@ proc askGateDecide(deniedPath: string; cmd: string;
               # and a denial writes no rule. It is the absence of a grant,
               # not a policy edit: the ask rule that raised the card keeps
               # its meaning, so the next attempt asks again.
-              resolution = "· denied; not retried"
+              resolution = if retryNoun == "launch": "· denied; not run"
+                           else: "· denied; not retried"
               false
           of askRule:
             applyRule(sub.cmd)
@@ -916,6 +917,17 @@ var notifiedOptionalPaths: seq[string]
   ## Display paths of optional-read notices already shown; one notice
   ## per path per session, never a prompt.
 
+when defined(windows):
+  proc touchAskTarget(cmd: string): string =
+    # Only a single literal operand. Leave shell expansion, options and
+    # compound commands to the post-execution denial path.
+    let words = cmd.splitWhitespace()
+    if words.len != 2 or words[0] != "touch": return
+    let path = words[1]
+    if path[0] in {'-', '/'} or '\n' in cmd or '\r' in cmd or
+        not path.allCharsInSet(IdentChars + {'-', '.', '/'}): return
+    if sandbox.askCoveredPath(path): return path
+
 proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
                           idx: int; streamedOutputShown: ptr bool;
                           timeoutNote: ptr string = nil):
@@ -1003,6 +1015,31 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         takeLine(line)
       var events: seq[sandbox.DenyEvent]
       var fullOut = ""
+      proc cardLine(line: string) =
+        view.addLine(line)
+        renderView()
+      proc updateCard(line: string) =
+        if view.buf.len > 0: view.buf[^1] = line
+        renderView()
+      proc clearCard() =
+        view.setAlert(false)
+        view.buf = @[]
+        view.total = 0
+        renderView()
+
+      var seenAskPaths: seq[string]
+      when defined(windows):
+        if askGateAvailable() and not turnActive():
+          let target = touchAskTarget(act.body)
+          if target.len > 0:
+            view.setAlert(true)
+            let decision = askGateDecide(target, "", cardLine, updateCard,
+                                         "launch", clearCard)
+            if decision.fired:
+              if not decision.granted or isInterrupted():
+                return ("Command not run.", 1, "")
+              seenAskPaths.add sandbox.askCanonical(target)
+              cardLine("Applying sandbox rule. This may take a while...")
       result = runActionStreaming(act, cache, onLine,
                                   denyEvents = addr events,
                                   unclippedOut = addr fullOut,
@@ -1027,9 +1064,8 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       # back to the model unretried, so the next attempt asks again.
       # Canonical paths already asked for in this run, so a grant that
       # did not lift the fence cannot loop the same question.
-      var seenAskPaths: seq[string]
       for attempt in 0 ..< MaxBashAskRetries:
-        if not sandboxEnabled or not sandbox.active: break
+        if isInterrupted() or not sandboxEnabled or not sandbox.active: break
         let semExit = semanticExitNote(act.body, result.code, fullOut).len > 0
         let verdict = sandbox.detectAskNecessity(act.body, fullOut,
                                                  result.code, events,
@@ -1056,22 +1092,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         view.total = 0
         renderView()
         emitTestFrameEvent()
-        # The answer wipes the card the same way, leaving the banner the
-        # retry re-runs under. The card's rows are gone before the change
-        # receipt paints, so the resolved question never sits on screen
-        # beside the answer.
-        proc clearCard() =
-          view.setAlert(false)
-          view.buf = @[]
-          view.total = 0
-          renderView()
-        let gate = runAskGate(deniedPath, "",
-          proc(line: string) =
-            view.addLine(line)
-            renderView(),
-          proc(line: string) =
-            if view.buf.len > 0: view.buf[^1] = line
-            renderView(),
+        let gate = runAskGate(deniedPath, "", cardLine, updateCard,
           proc(): tuple[output: string, code: int, diff: string] =
             events.setLen(0)
             fullOut.setLen(0)
@@ -1089,6 +1110,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       renderView()
   finally:
     setCommandStatusActive(false)
+    if promptOwnsStdin and not turnActive(): clearInterrupted()
     setToolStdinWatcherEnabled(true)
     # The normal path leaves the viewport in place so the controller's
     # `appendItem` can fold it into one synchronized scrollback commit (no

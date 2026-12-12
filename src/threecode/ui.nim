@@ -3039,6 +3039,9 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
             command = cmdText, idx = session.toolLog.len)
           body.add toolResultBytes(akBash, output, code, session.toolLog.len)
         followFinish(session.toolLog.len)
+        # Idle :! has no turn-end notice to report an interrupt.
+        if code == 130 and InterruptedByUserMsg in output:
+          body.add errLnS(InterruptedByUserMsg)
         if code != 0:
           ok = false
     of ":goal", ":cyber":

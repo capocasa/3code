@@ -2883,7 +2883,6 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     let line = ed.line.text
     let rows = minline.totalRows(line, ed.promptW,
                                  ed.contPromptW, max(2, ed.width))
-    pushInputEvent(InputEvent(kind: ieLine, text: line, echoRows: rows))
     ed.line.position = line.len
     # Park the input thread so keystrokes don't append to the uncleared
     # editor before the controller drains this event.
@@ -2906,6 +2905,8 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     # text captured above: on disk before the request goes out, so a request
     # that fails or times out still leaves it recallable after a restart.
     ed.historyAddEntry(line)
+    # Publish last: the controller can release the park immediately.
+    pushInputEvent(InputEvent(kind: ieLine, text: line, echoRows: rows))
 
 proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
   ## Ctrl+6: `:show` as a key. Mid-turn the command hook runs it inline
@@ -3225,7 +3226,10 @@ proc inputThreadProc() {.thread.} =
       popQueuedEchoTail(edPtr)
     edPtr[].onSubmit = proc(ed: var minline.LineEditor) =
       let modal = inputModalActive.load(moAcquire)
-      let turnActive = inputTurnActive.load(moAcquire)
+      # An idle :! also occupies the controller. Parking on another
+      # submit would prevent the input thread answering its ask card.
+      let turnActive = inputTurnActive.load(moAcquire) or
+                       commandStatusActive.load(moAcquire)
       let hasText = ed.line.text.len > 0
       if (turnActive or askGateArmed()) and hasText and not modal and
           startsWithCommandPrefix(ed.line.text):
@@ -3280,8 +3284,8 @@ proc inputThreadProc() {.thread.} =
         # ongoing session on it. The controller decides whether a turn runs
         # (it needs an ongoing conversation); its empty-line path releases
         # the park when it doesn't, so the thread never wedges.
-        pushInputEvent(InputEvent(kind: ieLine, text: ""))
         inputIdleLinePending.store(true, moRelease)
+        pushInputEvent(InputEvent(kind: ieLine, text: ""))
       ed.renderSuffix = ""
       ed.renderSuffixCursor = false
     # Ctrl-G (`retry` in DefaultShortcuts): the countdown's own key. It
@@ -3647,6 +3651,9 @@ proc inputThreadProc() {.thread.} =
         # cancel: wake the gate now, without an answer, so it stops
         # waiting for a decision nobody is going to give.
         if askGateArmed(): postAskCancel()
+        elif commandStatusActive.load(moAcquire) and not turnActive():
+          requestTurnInterrupt("idle-shell-cancel")
+          continue
         if inputTurnActive.load(moAcquire):
           requestTurnInterrupt("input-thread-cancel")
           # Preserve any text the user typed into the buffered editor so the

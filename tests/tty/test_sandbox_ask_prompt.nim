@@ -366,6 +366,52 @@ proc waitForFileContent(tty: TtySession; path, want: string;
   false
 
 suite "sandbox ask prompt":
+  when defined(windows):
+    test "idle parent touch asks promptly and accepts a typed denial":
+      let root = newFixture("parent_touch")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      writeFile(root / "run" / ".sandbox", nativePolText("ask /\nallow ./\n"))
+      let tty = startAskSession(root, 20_000, keepHistory = true)
+      defer: tty.close()
+      tty.expect "❯"
+      tty.typeText ":! touch ../foo"
+      let start = epochTime()
+      tty.send "\n"
+      # Another Enter while the controller is busy must not park input.
+      tty.send "\r"
+      tty.expectInHistory "▤ allow ", 3000
+      echo "ask latency: ", epochTime() - start
+      check epochTime() - start < 3
+      tty.answerAsk ":d"
+      tty.expectInHistory "Command not run.", 3000
+      check not fileExists(root / "foo")
+      runShellCmd(tty, "touch ../second")
+      tty.expectInHistory "second?", 3000
+      tty.send "\e"
+      tty.expect "Command not run.", 3000
+      check not fileExists(root / "second")
+
+    test "idle command interrupt leaves the next grant usable":
+      if bashSandboxWorks():
+        let root = newFixture("idle_cancel")
+        defer: removeDir(root)
+        writeConfiguredProvider(root)
+        writeFile(root / "run" / ".sandbox", nativePolText("ask /\nallow ./\n"))
+        let tty = startAskSession(root, 20_000, keepHistory = true)
+        defer: tty.close()
+        tty.expect "❯"
+        runShellCmd(tty, "sleep 30")
+        tty.send "\x03"
+        tty.expectInHistory "interrupted by user", 15_000
+        runShellCmd(tty, "touch ../third")
+        tty.expectInHistory "third?", 3000
+        tty.send "\x07"
+        tty.expectInHistory "Applying sandbox rule", 3000
+        check waitForFileContent(tty, root / "third", "", 30_000)
+      else:
+        skip()
+
   test ":a allows the denied file and persists the allow":
     if bashSandboxWorks():
       let root = newFixture("allow")
