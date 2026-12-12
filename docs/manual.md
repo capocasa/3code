@@ -1704,7 +1704,11 @@ trailing separator (`allow ~/vault/notes`, `allow ~/vault/notes/x.md`),
 so approving a folder never quietly opens a tree you did not name. The
 active policy file, so it sticks for the session and beyond. No answer
 within 60 seconds counts as `d`, and the failed call is never retried
-without an explicit grant. When the rule that denied names the granted
+without an explicit grant. That countdown is a silence detector: any
+key press — a movement key, an unrelated chord, plain typing — restarts
+it at the full budget, so the card only expires once you have walked
+away. The budget is `[settings] ask_timeout_ms` (milliseconds, 60000 by
+default). When the rule that denied names the granted
 target - the path for `a` once it widens to an ask root (an allow for a
 file under a directory `ask` has to cover that directory, or the kernel
 mask would keep denying the retry), the folder for `f` - that rule flips

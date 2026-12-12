@@ -2,6 +2,17 @@ Changelog
 
 Unreleased
 
+- **The sandbox ask card only expires on silence.** Any key press - a
+  movement key, an unrelated chord, plain typing - restarts the full
+  budget, and the card repaints its countdown from the top: a question
+  no longer denies out from under a user who is reading it, and an
+  unattended card times out exactly as before. The budget is
+  `[settings] ask_timeout_ms`, in milliseconds (60000 by default).
+  (`src/threecode/fatprompt/runtime.nim`, `src/threecode/prompts.nim`,
+  `docs/manual.md`, `docs/reference.md`, `docs/config.example`,
+  `tests/core/test_ask_timeout_reset.nim`,
+  `tests/tty/test_sandbox_ask_prompt.nim`)
+
 - **`:btw` and `:summarize` now work with the `chatgpt` twin.** Both
   use the same subscription sign-in and streamed Codex responses as
   the main conversation.

@@ -4416,10 +4416,12 @@ input:
                 Esc denies this request (not the turn); the typed :a / :f
                 / :d spell the same answers (a grant persists as a
                 sandbox rule, a denial writes none, and the elapsed
-                countdown denies too). Any other rule command typed at
-                the card (:d @^, :sandbox readonly P, :sandbox edit) is
-                applied on the spot: a change ends the question, a
-                failed or no-op edit leaves it waiting
+                countdown denies too; a key press restarts that
+                countdown, so it only runs out on real silence). Any
+                other rule command typed at the card (:d @^,
+                :sandbox readonly P, :sandbox edit) is applied on the
+                spot: a change ends the question, a failed or no-op
+                edit leaves it waiting
   quick answer  the card's keys answer it in place, draft and all - no
                 command is typed or echoed, and the half-written prompt
                 above stays exactly as it was (rebindable in [shortcuts];
