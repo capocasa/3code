@@ -2412,7 +2412,12 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
       # notice that un-commits when the next attempt starts. Nothing from
       # a retry attempt reaches the .3log; the step that persists is the
       # verdict that ends the loop.
-      let goalEvidence = buildGoalEvidence(messages)
+      var goalEvidence = buildGoalEvidence(messages)
+      if mode.transcript and messages.len > 0 and messages[^1]{"role"}.getStr == "assistant":
+        let report = messages[^1]{"content"}.getStr.strip
+        if report.len > 0:
+          goalEvidence.add "\n\nAgent's final report (unverified, for identifying " &
+            "missing prerequisites only):\n" & utf8ByteCutEnd(report, 2000)
       var check = runGoalCheck(p, mode, modeText, goalEvidence,
                                session.modeSnapshot, session.readCache)
       var verifierRetries = 0
@@ -2501,6 +2506,11 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
           commitHarnessNotice(
             errLnS(mode.name & " satisfied but " & mode.fileName &
               " could not be renamed to " & mode.confirmedName), messages)
+      elif check.verdict.kind == gvkBlocked:
+        # The recorded step retires the transcript goal, including on resume.
+        session.goalNotified = false
+        session.modeSnapshot = ""
+        session.changeCountStart = 0
       elif check.verdict.kind == gvkFeedback:
         var fb = check.verdict.feedback
         if note.len > 0: fb.add "\n\nAlso: " & note

@@ -1201,6 +1201,7 @@ proc goalVerdictWord*(v: GoalVerdictKind): string =
   case v
   of gvkSatisfied: "satisfied"
   of gvkFeedback: "feedback"
+  of gvkBlocked: "blocked"
   of gvkCancelled: "cancelled"
   of gvkNone: "none"
 
@@ -1210,6 +1211,7 @@ proc goalVerdictFromWord*(w: string): GoalVerdictKind =
   case w
   of "satisfied": gvkSatisfied
   of "feedback": gvkFeedback
+  of "blocked": gvkBlocked
   of "cancelled": gvkCancelled
   else: gvkNone
 

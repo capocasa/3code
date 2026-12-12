@@ -194,6 +194,12 @@ suite "verifier decision check":
     for (k, label) in DecisionGapLabels:
       check crit{k}.getStr == label
 
+  test "an external prerequisite can retire a goal but not a file plan":
+    let answer = %*{"satisfied": {"noul": 0}, "gap": {"choice": "blocked"}}
+    check decisionQuestions(true){"gap", "criteria"}.hasKey("blocked")
+    check verdictFromDecision(answer, true).kind == gvkBlocked
+    check verdictFromDecision(answer, false).kind == gvkFeedback
+
   test "verdict threshold: 0.75 confirms, below feeds back":
     let yes = %*{"satisfied": {"type": "noul", "noul": 0.91},
       "gap": {"type": "choice", "choice": "nothing",

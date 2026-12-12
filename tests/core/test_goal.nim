@@ -47,6 +47,17 @@ suite "goal mode":
     check not goalActiveIn(msgs, @[GoalStepRecord(after: 2,
       step: GoalStep(verdict: gvkCancelled))])
 
+  test "a concrete blocker retires the goal without marking it satisfied":
+    let v = parseVerdict("VERDICT: BLOCKED: Please supply the input file")
+    check v.kind != gvkNone
+    check v.kind != gvkSatisfied
+    check v.feedback == "Please supply the input file"
+    check goalVerdictWord(v.kind) == "blocked"
+    let msgs = %*[goalKickoffMessage("convert my input file")]
+    check not goalActiveIn(msgs, @[GoalStepRecord(after: 1,
+      step: GoalStep(verdict: goalVerdictFromWord("blocked")))])
+    check parseVerdict("VERDICT: BLOCKED:").kind == gvkNone
+
   test "steps before the last kickoff retire only the older goal":
     # A re-arm supersedes: the older goal's retirement step anchors
     # before the new kickoff, so the new goal is live.
