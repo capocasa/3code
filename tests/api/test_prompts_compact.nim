@@ -56,6 +56,17 @@ suite "prompts: knownGoodFamily":
   test "OpenRouter Qwen3.8-Flash is known-good":
     check knownGoodFamily("openrouter", "qwen/qwen3.8-flash") == "qwen"
 
+  test "Muse beyond Meta is known-good on its hosts":
+    check knownGoodFamily("openrouter", "meta/muse-spark-1.3") == "muse"
+    check knownGoodFamily("openrouter", "meta/muse-wonder") == "muse"
+    check knownGoodFamily("openrouter", "meta/muse-glimmer-30b") == "muse"
+    check knownGoodFamily("cheaperinference", "muse-spark-1.2") == "muse"
+    check knownGoodFamily("cheaperinference", "muse-ember-1.1") == "muse"
+    check knownGoodFamily("together", "meta-models/Muse-Glimmer-30B") == "muse"
+    check knownGoodFamily("deepinfra", "meta-models/Muse-Glimmer-30B") == "muse"
+    # no cross-provider bleed: together does not serve the Spark line
+    check knownGoodFamily("together", "muse-spark-1.3") == ""
+
   test "DeepSeek dated releases are known-good across providers":
     # fireworks and nvidia dropped their dated v4 deepseek hostings
     # (live 404s); baseten still serves both spellings.
@@ -163,6 +174,16 @@ suite "prompts: defaultReasoningsFor":
     check defaultReasoningsFor("novita", "zai-org/glm-5.3-flash", "glm") == @["low", "high", "max"]
     check defaultReasoningsFor("venice", "z-ai-glm-5-3-flash", "glm") == @["low", "high", "max"]
     check defaultReasoningsFor("mistral", "zai-glm-5-3", "glm") == @["low", "high", "max"]
+
+  test "muse ladder: no off on meta/openrouter, off on the hosted gateways":
+    check defaultReasoningsFor("meta", "muse-spark-1.3", "muse") ==
+      @["minimal", "low", "medium", "high", "xhigh", "max"]
+    check defaultReasoningsFor("openrouter", "meta/muse-spark-1.3", "muse") ==
+      @["minimal", "low", "medium", "high", "xhigh", "max"]
+    check defaultReasoningsFor("cheaperinference", "muse-spark-1.2", "muse") ==
+      @["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    check defaultReasoningsFor("together", "meta-models/Muse-Glimmer-30B", "muse") ==
+      @["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
   test "kimi exposes off/on":
     check defaultReasoningsFor("novita", "moonshotai/kimi-k2.6", "kimi") ==

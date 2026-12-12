@@ -88,8 +88,12 @@ suite "config: inferProvider":
   test "recognizes sk-db- as darkbloom":
     check inferProvider("sk-db-0123456789abcdef") == "darkbloom"
 
-  test "recognizes vck_ as vercel":
-    check inferProvider("vck_xxxxxxxxxxxx") == "vercel"
+  test "a vck_ key no longer claims vercel (the gateway is parked)":
+    # Vercel's AI Gateway 403s every call until the account is
+    # payment-verified, so the provider left the wizard catalog and its
+    # key shape with it: an unclaimed key falls through to the prompt.
+    check inferProvider("vck_xxxxxxxxxxxx") == ""
+    check catalogUrl("vercel") == ""
 
   test "recognizes LLM_ as meta (Model API key shape)":
     check inferProvider("LLM_1607358788850350_nx9abcLJY") == "meta"
@@ -137,7 +141,6 @@ suite "config: echoMasksAsKey":
 
 suite "config: catalog urls":
   test "new providers resolve to their gateway urls":
-    check catalogUrl("vercel") == "https://ai-gateway.vercel.sh/v1"
     check catalogUrl("volccode") ==
       "https://ark.cn-beijing.volces.com/api/coding/v3"
     check catalogUrl("alibabatoken") ==
@@ -158,21 +161,19 @@ suite "config: catalog urls":
 
 suite "config: new known-good providers":
   test "glm rows ride the glm family":
-    check knownGoodFamily("vercel", "zai/glm-5.3") == "glm"
+    check knownGoodFamily("platte", "z-ai/glm-5.3") == "glm"
     check knownGoodFamily("volccode", "glm-5.3-flash") == "glm"
     check knownGoodFamily("engy", "glm-5.3") == "glm"
     check knownGoodTags("cortecs", "deepseek-v4.1-flash-1017") ==
       ("deepseek", "4.1", "flash-1017")
 
   test "wire repair restores author-prefixed ids":
-    check knownGoodWireModel("vercel", "glm-5.3") == "zai/glm-5.3"
-    check knownGoodWireModel("vercel", "deepseek/deepseek-v4.1-flash-1017") ==
-      "deepseek/deepseek-v4.1-flash-1017"
+    check knownGoodWireModel("platte", "glm-5.3") == "z-ai/glm-5.3"
+    check knownGoodWireModel("openrouter", "deepseek/deepseek-v4.1-flash") ==
+      "deepseek/deepseek-v4.1-flash"
     # Config persists normalized ids (prefix dropped, `v` before the
     # version folded away); both must repair back to the wire id.
-    check knownGoodWireModel("vercel", "deepseek-4.1-flash-1017") ==
-      "deepseek/deepseek-v4.1-flash-1017"
-    check knownGoodWireModel("alibabatoken-cn", "deepseek-v4.1-flash-1017") ==
+    check knownGoodWireModel("alibabatoken-cn", "deepseek-4.1-flash-1017") ==
       "deepseek-v4.1-flash-1017"
     check knownGoodWireModel("aihubmix", "coding-glm-5.3-free") ==
       "coding-glm-5.3-free"
@@ -181,8 +182,6 @@ suite "config: new known-good providers":
     # Only with a designator before the date: a bare trailing date
     # normalizes into the version (`glm-5.3.260828`), which the dash-tail
     # repair does not reach.
-    check knownGoodWireModel("vercel", "zai/glm-5.3-flash-260828") ==
-      "zai/glm-5.3-flash"
     check knownGoodWireModel("engy", "glm-5.3-flash-260828") ==
       "glm-5.3-flash"
 
@@ -349,9 +348,21 @@ suite "config: resolveFamily":
     let prof = Profile(name: "meta.muse-spark-9.9", model: "muse-spark-9.9")
     check resolveFamily(prov, prof) == "muse"
 
-  test "muse family defaults only on the meta provider":
-    let prov = ProviderRec(name: "openrouter", models: @["muse-spark-1.3"])
-    let prof = Profile(name: "openrouter.muse-spark-1.3",
+  test "curated openrouter muse rides the muse family":
+    let prov = ProviderRec(name: "openrouter", models: @["meta/muse-spark-1.3"])
+    let prof = Profile(name: "openrouter.meta/muse-spark-1.3",
+                       model: "meta/muse-spark-1.3")
+    check resolveFamily(prov, prof) == "muse"
+
+  test "uncurated muse id defaults to muse on the Muse hosts":
+    for name in ["openrouter", "cheaperinference", "together", "deepinfra"]:
+      let prov = ProviderRec(name: name, models: @["muse-spark-9.9"])
+      let prof = Profile(name: name & ".muse-spark-9.9", model: "muse-spark-9.9")
+      check resolveFamily(prov, prof) == "muse"
+
+  test "muse family does not default on unrelated providers":
+    let prov = ProviderRec(name: "zai", models: @["muse-spark-1.3"])
+    let prof = Profile(name: "zai.muse-spark-1.3",
                        model: "muse-spark-1.3")
     check resolveFamily(prov, prof) == "glm"
 

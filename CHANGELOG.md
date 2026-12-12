@@ -2,6 +2,33 @@ Changelog
 
 Unreleased
 
+- **Muse runs on four more providers, and vercel leaves the catalog.**
+  Meta's Muse line was curated on `meta` alone; it now runs, and is
+  life-checked, on openrouter (`meta/muse-wonder`, `-spark-1.3` / `1.2` /
+  `1.1`, `meta/muse-ember`, plus the open-weight `meta/muse-spark-open`
+  and `meta/muse-glimmer-30b`), cheaperinference (bare ids, Wonder /
+  Spark 1.3 / 1.2, Ember 1.1 / 1.0, Spark Open, Glimmer), together
+  (`meta-models/Muse-Glimmer-30B`, `meta-models/Muse-Spark-Open-816B-A42B`)
+  and deepinfra (`meta-models/Muse-Glimmer-30B`). Every row answered a
+  streamed and a non-streamed tool call with the marker intact, a second
+  tool round, and a 128px solid-color image probe, so all of them carry
+  `vision`. The effort ladder splits by host: `reasoning_effort: "none"`
+  is a 400 on Meta's own API and on OpenRouter, but cheaperinference,
+  together and deepinfra accept it and skip the reasoning pass, so those
+  rows alone offer an off in `:reasoning` and `applyMuseReasoning` sends
+  it only there. An uncurated `muse-...` id on those four hosts now
+  resolves to the muse family instead of the glm default.
+
+- **vercel is parked, and with it its five rows.** The AI Gateway
+  answers every inference call with 403 `customer_verification_required`
+  ("add a credit card") until the account is payment-verified, at any key
+  tier and for every model — the Muse line included — so nothing on it
+  could be probed. The provider leaves `ProviderCatalog`, `vck_` leaves
+  `KeyPrefixCatalog`, and the rows are commented out in place with what
+  they were; `:provider add vercel https://ai-gateway.vercel.sh/v1` still
+  works by hand on a verified account (uncurated, so `--experimental`).
+  The manual's row says the same.
+
 - **The Hy4 preview is gone, and a config that still spells it lands on
   Hy4.** Tencent decommissioned `hy4-preview` at 2026-12-07 00:00
   (Beijing) and now answers the retired id with 402/401006 ("the service

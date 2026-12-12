@@ -3217,11 +3217,19 @@ proc applyKolibriReasoning(p: Profile, body: JsonNode) =
 proc applyMuseReasoning(p: Profile, body: JsonNode) =
   ## Meta's Muse line takes the OpenAI top-level `reasoning_effort` on
   ## Chat Completions: minimal/low/medium/high/xhigh/max. "none" is a
-  ## 400 on every version, so only a ladder value goes on the wire.
-  ## Reasoning is private and never returned, so there is nothing to
-  ## replay (knownGoodThinkBack stays tbNone).
-  if p.reasoning in ["minimal", "low", "medium", "high", "xhigh", "max"]:
+  ## 400 on Meta's own API and on OpenRouter, so those two drop it (a
+  ## stale level sends nothing, as before); the hosted gateways that
+  ## accept and honor it (cheaperinference, together, deepinfra — see
+  ## knownGoodReasonings) send it through. Reasoning is private and
+  ## never returned, so there is nothing to replay (knownGoodThinkBack
+  ## stays tbNone).
+  case p.reasoning
+  of "none":
+    if providerOf(p) in ["cheaperinference", "together", "deepinfra"]:
+      body["reasoning_effort"] = %"none"
+  of "minimal", "low", "medium", "high", "xhigh", "max":
     body["reasoning_effort"] = %p.reasoning
+  else: discard
 
 proc applyLagunaReasoning(p: Profile, body: JsonNode) =
   ## Laguna models (S 2.1, XS 2.1, M.1) toggle reasoning via

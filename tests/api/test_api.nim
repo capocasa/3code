@@ -491,8 +491,6 @@ suite "api request shaping":
                   ("opencodego", "hy4-flash"),
                   ("huggingface", "tencent/Hy4"),
                   ("huggingface", "tencent/Hy4-flash"),
-                  ("vercel", "tencent/hy4"),
-                  ("vercel", "tencent/hy4-flash"),
                   ("commandcode", "tencent/hy4"),
                   ("commandcode", "tencent/hy4-flash"),
                   ("aihubmix", "hy4"),
@@ -557,7 +555,6 @@ suite "api request shaping":
                   ("tencent", "minimax-m4"),
                   ("nanogpt", "minimax/minimax-m4"),
                   ("opencodego", "minimax-m4"),
-                  ("vercel", "minimax/minimax-m4"),
                   ("commandcode", "minimax/minimax-m4"),
                   ("aihubmix", "minimax-m4")]:
       let (prov, model) = combo
@@ -2607,11 +2604,31 @@ suite "api: muse request shape":
       check body{"reasoning_effort"}.getStr == eff
       check "thinking" notin body
       check "chat_template_kwargs" notin body
-    # Muse has no off: a stale "off"/"on" level sends nothing at all.
+    # Muse has no off on Meta's own API: a stale "off"/"on" level sends
+    # nothing at all, and "none" is dropped there rather than risking
+    # the 400 the service answers for it.
     for off in ["off", "on", "none", ""]:
       var body = %*{"stream": true}
       let p = Profile(name: "meta.muse-spark-1.3", family: "muse",
                       model: "muse-spark-1.3", reasoning: off)
+      applyReasoning(p, body)
+      check "reasoning_effort" notin body
+
+  test "the hosted Muse gateways send the off they honor":
+    # cheaperinference, together and deepinfra answer 200 to
+    # reasoning_effort "none" and cut the reasoning pass, so the off
+    # rung their ladders offer reaches the wire (life-checked
+    # 2026-12-12); openrouter still 400s on it.
+    for host in ["cheaperinference", "together", "deepinfra"]:
+      var body = %*{"stream": true}
+      let p = Profile(name: host & ".muse-spark-1.2", family: "muse",
+                      model: "muse-spark-1.2", reasoning: "none")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "none"
+    for host in ["openrouter", "meta"]:
+      var body = %*{"stream": true}
+      let p = Profile(name: host & ".muse-spark-1.2", family: "muse",
+                      model: "muse-spark-1.2", reasoning: "none")
       applyReasoning(p, body)
       check "reasoning_effort" notin body
 

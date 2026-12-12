@@ -565,7 +565,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("cheaperinference", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("tencent", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_024_000, false, true),
     ("opencodego", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
-    ("vercel", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    # ("vercel", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("commandcode", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("aihubmix", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("nanogpt", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
@@ -639,8 +639,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencodego", "hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("huggingface", "tencent/Hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("huggingface", "tencent/Hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
-    ("vercel", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
-    ("vercel", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    # ("vercel", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
+    # ("vercel", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("commandcode", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_024_000, false, true),
     ("commandcode", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_024_000, false, true),
     ("aihubmix", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
@@ -789,8 +789,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencodego", "qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
     ("aihubmix", "qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
     ("aihubmix", "qwen4-35b-a3b", "qwen", "4", "35b-a3b", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
-    ("vercel", "alibaba/qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
-    ("vercel", "alibaba/qwen4-35b-a3b", "qwen", "4", "35b-a3b", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    # ("vercel", "alibaba/qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    # ("vercel", "alibaba/qwen4-35b-a3b", "qwen", "4", "35b-a3b", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("commandcode", "Qwen/Qwen4-Max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
 
     # inkling (Thinking Machines Lab, thinkingmachines/Inkling; 975B MoE,
@@ -1454,17 +1454,19 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # cap (16,384), not the model's.
     ("tesseracted", "Aleph-Alpha/Kolibri-1", "kolibri", "1", "", "high", 1.0, 16384, tbCurrentTurn, false, 262_144, false, false),
 
-    # vercel: the AI Gateway (ai-gateway.vercel.sh/v1). No markup on
-    # provider list prices, and the deepseek routes price below the lab's
-    # own list, so it doubles as the discount entry for the DS flash
-    # line. GLM ids are `zai/...` (not openrouter's `z-ai/...`). Keys are
-    # `vck_...` (KeyPrefixCatalog routes the wizard). A gateway between
-    # the client and the lab, so allowPrivate stays an explicit opt-in.
-    ("vercel", "zai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("vercel", "zai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("vercel", "deepseek/deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
-    ("vercel", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
-    ("vercel", "moonshotai/kimi-k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
+    # vercel (the AI Gateway) is parked, and its five rows with it: every
+    # inference call answers 403 `customer_verification_required` until
+    # the account is payment-verified, at any key tier and for every
+    # model, so the rows could not be life-checked and the provider is
+    # out of the wizard catalog (see ProviderCatalog). The rows below are
+    # what returns once an account can be probed; a hand-added provider
+    # on a verified account runs them as experimental until then.
+    # GLM ids were `zai/...` (not openrouter's `z-ai/...`), keys `vck_...`.
+    # ("vercel", "zai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    # ("vercel", "zai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    # ("vercel", "deepseek/deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
+    # ("vercel", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
+    # ("vercel", "moonshotai/kimi-k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
 
     # volccode: Volcengine (ByteDance) Ark Coding Plan
     # (ark.cn-beijing.volces.com/api/coding/v3), a flat monthly
@@ -1598,6 +1600,59 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("meta", "muse-spark-1.1", "muse", "1", "1", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
     ("meta", "muse-ember-1.1", "muse", "1", "1", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
     ("meta", "muse-ember-1.0", "muse", "1", "0", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+
+    # Muse beyond Meta (life-checked 2026-12-12): the same Muse line
+    # served by third parties on their OpenAI-compatible /v1, probed
+    # per row with streamed + non-streamed tool calls (marker intact,
+    # second tool round answered), a 128px solid-red vision probe
+    # (all rows read red), and the reasoning ladder. Families ride
+    # `muse` (Muse preamble + tools, top-level `reasoning_effort`).
+    # No temperature on the wire (as on the meta rows); no reasoning
+    # text is returned, so thinkBack stays tbNone.
+    #
+    # openrouter (openrouter.ai/api/v1): ids are `meta/...`; Wonder
+    # and Ember ride the unversioned slugs there (`meta/muse-wonder`,
+    # `meta/muse-ember`). `reasoning_effort: "none"` is a 400
+    # ("Reasoning is mandatory for this endpoint"), so no row offers
+    # an off — the same ladder as first-party. Omit-the-field costs
+    # reasoning tokens before the tool call shows, so the curated
+    # maxTokens stays 65536: a 256-token cap starved the tool call.
+    # The Contributor slugs 404 for accounts whose privacy settings
+    # bar training-use endpoints and the `:free`/`-batch` spellings
+    # are routing tiers rather than models, so neither is curated.
+    ("openrouter", "meta/muse-wonder", "muse", "1", "0", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "meta/muse-spark-1.3", "muse", "1", "3", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "meta/muse-spark-1.2", "muse", "1", "2", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "meta/muse-spark-1.1", "muse", "1", "1", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "meta/muse-ember", "muse", "1", "0", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "meta/muse-spark-open", "muse", "", "open", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "meta/muse-glimmer-30b", "muse", "", "glimmer-30b", "high", -1.0, 65536, tbNone, false, 131_072, false, true),
+    #
+    # cheaperinference (api.cheaperinference.com/v1): bare first-party
+    # ids. This gateway accepts `reasoning_effort: "none"` (200, and
+    # the completion shrinks, so it is honored rather than ignored),
+    # which is why its rows are the one place the ladder gains an
+    # off — see the `none` branch in knownGoodReasonings. Priced
+    # below OpenRouter list on the Spark line.
+    ("cheaperinference", "muse-wonder", "muse", "1", "0", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("cheaperinference", "muse-spark-1.3", "muse", "1", "3", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("cheaperinference", "muse-spark-1.2", "muse", "1", "2", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("cheaperinference", "muse-ember-1.1", "muse", "1", "1", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("cheaperinference", "muse-ember", "muse", "1", "0", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("cheaperinference", "muse-spark-open", "muse", "", "open", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("cheaperinference", "muse-glimmer-30b", "muse", "", "glimmer-30b", "high", -1.0, 65536, tbNone, false, 131_072, false, true),
+    #
+    # together (api.together.xyz/v1) + deepinfra
+    # (api.deepinfra.com/v1/openai): the open-weight Muse pair only —
+    # Glimmer 30B (131k) and Spark Open (1M, 816B-A42B on Together).
+    # Together ids are `meta-models/Muse-...` (capitalized); DeepInfra
+    # lists only Glimmer. Both accept effort `none` (200), so their
+    # rows join cheaperinference in offering the off rung. Together
+    # rows carry allowPrivate (no training on API data by default,
+    # like its other curated rows); DeepInfra stays false.
+    ("together", "meta-models/Muse-Glimmer-30B", "muse", "", "glimmer-30b", "high", -1.0, 65536, tbNone, false, 131_072, true, true),
+    ("together", "meta-models/Muse-Spark-Open-816B-A42B", "muse", "", "open", "high", -1.0, 65536, tbNone, false, 1_048_576, true, true),
+    ("deepinfra", "meta-models/Muse-Glimmer-30B", "muse", "", "glimmer-30b", "high", -1.0, 65536, tbNone, false, 131_072, false, true),
   ]
     ## (provider, model, family, version, variant, reasoning, temperature,
     ## maxTokens, thinkBack, contextWindow) tuples.
@@ -4962,10 +5017,15 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
           return @["low", "medium", "high", "xhigh"]
         return @ReasoningLevels
       if fam == "muse":
-        # Muse reasons unconditionally: "none" is a 400 on every version.
-        # Wonder, Spark and Ember share the ladder, and max applies to
-        # every curated row (the Contributor variants, not curated,
-        # drop it).
+        # Muse reasons unconditionally on Meta's own API and on
+        # OpenRouter: "none" is a 400 there. Wonder, Spark and Ember
+        # share the ladder, and max applies to every curated row (the
+        # Contributor variants, not curated, drop it). The hosted
+        # open-weight gateways (cheaperinference, together, deepinfra)
+        # accept `reasoning_effort: "none"` and honor it, so their
+        # rows alone gain the off rung.
+        if combo.provider in ["cheaperinference", "together", "deepinfra"]:
+          return @["none", "minimal", "low", "medium", "high", "xhigh", "max"]
         return @["minimal", "low", "medium", "high", "xhigh", "max"]
       return @ReasoningLevels
   @[]
