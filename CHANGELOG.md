@@ -2,6 +2,10 @@ Changelog
 
 Unreleased
 
+- **`:btw` and `:summarize` now work with the `chatgpt` twin.** Both
+  use the same subscription sign-in and streamed Codex responses as
+  the main conversation.
+
 - **Sandbox prompts** show the command in white and the question in
   magenta, with shortcuts and answers in columns. A grant that reruns
   the command adds `command rerun` below the policy diff.
