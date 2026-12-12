@@ -370,4 +370,6 @@ suite "readline mode: the card's keys":
     check minline.keyLabel("deny") == "Esc"
     check minline.keyLabel("allow") == "Ctrl-G"
     check minline.keyLabel("allow-dir") == "Ctrl-O"
-    check minline.keyLabel("retry") == "Ctrl-G"
+    # Ctrl-G belongs to the ask alone (3CODE.md hard rule): retry's
+    # plain key is Ctrl+9, never Ctrl-G.
+    check minline.keyLabel("retry") == "Ctrl-9"

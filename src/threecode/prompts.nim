@@ -4433,9 +4433,11 @@ input:
   ctrl+6        :show as a key: the latest tool call, full output inline
                 while it runs (kitty-protocol terminals and the Windows
                 console; elsewhere Ctrl-X then 6, and :show remains)
-  ctrl+g        retry immediately while a retry countdown shows: cuts the
-                backoff and resets its timer (ctrl+9 and ctrl+x then 9
-                are the same key; :retry still works)
+  ctrl+9        retry immediately while a retry countdown shows: cuts the
+                backoff and resets its timer (ctrl+x then 9 on terminals
+                without ctrl+digit; :retry still works). ctrl+g is only
+                the sandbox ask's allow key - with no ask waiting it
+                does nothing
   alt+p / n     history search completed at enter
   alt+< / >     jump to the oldest entry / back to your draft
   tab           complete :commands, provider names, model names (ctrl+i too)

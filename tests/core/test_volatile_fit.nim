@@ -172,6 +172,53 @@ suite "volatile block fits the terminal":
       check newestRows == 1
       check grid.rowText(grid.rows.len - 1).strip.startsWith("❯")
 
+    test "the sandbox ask card paints magenta, and back":
+      # 3CODE.md hard rule: the permission request (banner) and its
+      # key-combo lines are magenta while the card is up, never the
+      # off-white/grey tool tones; clearing the card restores them.
+      defaultEngine = TerminalEngine()
+      var ed = newEditor()
+      var grid = newGrid()
+      grid.width = TermW
+      grid.height = TermH
+      grid.scrollback = 500
+      let frame = tokenBarFrame("○1%  ↑12  ↻3.1k  ↓40  1s")
+      let askRows = @["▤ cat ~/vault/notes/x.md", "",
+        "  Ctrl-G or :a      allow ~/vault/notes/x.md",
+        "  Ctrl-O or :f      allow ~/vault/notes",
+        "  Esc or :d         deny  ~/vault/notes/x.md", "",
+        "  auto-deny in 60s"]
+      proc askTick(alert: bool) =
+        grid.width = TermW
+        let bytes = captureStdout(proc() =
+          renderToolViewport(askRows, frame, true, addr ed, TermW,
+                             bannerRows = 1, alert = alert))
+        grid.feed(bytes)
+      proc rowFg(needle: string): Color =
+        for r in 0 ..< grid.rows.len:
+          let row = grid.rowText(r)
+          let at = row.find(needle)
+          if at >= 0:
+            return grid.rows[r][at].fgColor
+        colDefault
+      askTick(true)
+      check rowFg("cat ~/vault") == colMagenta
+      check rowFg("Ctrl-G or :a") == colMagenta
+      check rowFg("Ctrl-O or :f") == colMagenta
+      check rowFg("Esc or :d") == colMagenta
+      check rowFg("auto-deny") == colMagenta
+      # A repaint with the card still up keeps the tone (no stale row,
+      # no duplicated row), and clearing it restores the tool tones.
+      askTick(true)
+      check rowFg("Ctrl-G or :a") == colMagenta
+      askTick(false)
+      check rowFg("cat ~/vault") == col256
+      check rowFg("Ctrl-G or :a") == col256
+      var banners = 0
+      for r in 0 ..< grid.rows.len:
+        if "cat ~/vault" in grid.rowText(r): inc banners
+      check banners == 1
+
     test "a width resize re-emits the committed tail exactly once":
       defaultEngine = TerminalEngine()
       var ed = newEditor()

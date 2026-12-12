@@ -534,7 +534,7 @@ The daily keys:
 | Up / Down | history |
 | Ctrl+Arrow | move by word |
 | Ctrl+R / Ctrl+S | search history as you type |
-| Ctrl+G | retry now while the retry countdown shows: cuts the backoff short (`retry`; Ctrl+9 / Ctrl-X 9 are the same key) |
+| Ctrl+9 or Ctrl-X 9 | retry now while the retry countdown shows: cuts the backoff short (`retry`) |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command) |
 | Ctrl+6 or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`) |
 | Alt+E or Ctrl+X e | edit the whole draft in $VISUAL/$EDITOR and return with it, unsent |
@@ -676,13 +676,12 @@ The commands: `cancel`, `clear`, `quit-if-empty`, `home`, `end`, `left`,
 `allow`, `allow-dir`, `deny`, `show-last`, `vi-mode`.
 
 `retry` is the retry-backoff key: while the countdown is on screen it
-cuts the wait short and retries at once. It defaults to Ctrl+G — every
-terminal delivers it, so the card's hint reads the same everywhere —
-with Ctrl+9 and `Ctrl-X` then `9` bound to the same command (kitty
-protocol terminals and the Windows console report Ctrl+digit; the
-chord works everywhere). A press with no countdown on screen does
-nothing: an expired wait can never cut a later one short, and the
-half-typed draft is never touched. `expand-shell`
+cuts the wait short and retries at once. It binds Ctrl+9 and `Ctrl-X`
+then `9` (kitty protocol terminals and the Windows console report
+Ctrl+digit; the chord works everywhere). Ctrl+G is deliberately not
+a retry key: it belongs to the sandbox ask alone (see below). A press
+with no countdown on screen does nothing: an expired wait can never
+cut a later one short, and the half-typed draft is never touched. `expand-shell`
 does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool
 streams it toggles the live viewport between its capped 8-line tail and
 an expanded tail a bit less than the terminal height; with a follow
@@ -696,14 +695,26 @@ The sandbox ask card's answers have keys too, one key per card:
 `allow` (Ctrl+G) grants the requested path, `allow-dir` (Ctrl+O) grants
 the folder around it, and `deny` (Esc) turns just that request down —
 the turn itself keeps running, and Ctrl+C remains the whole-turn
-interrupt. Ctrl+1/Ctrl+2/Ctrl+4 and `Ctrl-X` then the digit stay bound
-to the same commands where the terminal reports Ctrl+digit, and the
-written `:a` / `:f` / `:d` always work. The keys answer only while the
-card is up, and a press answers at most the card it was pressed on: an
-expired card or a replaced one cannot be granted by a stale keystroke.
+interrupt. The card itself — the request line and its key rows —
+paints magenta, so a waiting permission request reads at a glance.
+Ctrl+G and Ctrl+O do nothing at all when no card is up, and while a
+card is up a press never submits the typed command: it posts the same
+decision the command would post, without filling the prompt or
+touching the draft. Ctrl+1/Ctrl+2/Ctrl+4 and `Ctrl-X` then the digit
+stay bound to the same answers where the terminal reports Ctrl+digit,
+and the written `:a` / `:f` / `:d` always work. The keys answer only
+while the card is up, and a press answers at most the card it was
+pressed on: an expired card or a replaced one cannot be granted by a
+stale keystroke.
 The card names the key you actually have, so a `[shortcuts]` override
-shows up in its rows. In vi mode Esc belongs to vi (Normal mode), so
-the card names the next key and `:d` instead.
+shows up in its rows. Each answer rebinds on its own — `allow`,
+`allow-dir` and `deny` are ordinary shortcut commands, so e.g.
+`allow = "CmdG"` moves the grant to Cmd-G alone (Ctrl+G then does
+nothing for it), and an empty value unbinds one action entirely,
+leaving its written `:a` / `:f` / `:d` on the card. Rebinding never
+changes what a press does — only which key posts the decision, and
+only while the card waits. In vi mode Esc belongs to vi (Normal
+mode), so the card names the next key and `:d` instead.
 
 Keys joined by `>` form a chord: pressed in sequence, they run the
 command once. The default `edit-in-editor` binding is exactly that:
@@ -907,11 +918,11 @@ conversation (a system-only session has nothing to continue); at idle
 without one it does nothing. Typed while a turn runs, it never
 touches a request in flight — but a live backoff cuts short: the
 wait ends, the curve restarts from zero, and the next attempt fires
-immediately (the notice row's `:retry or Ctrl-G to retry now` hint names
+immediately (the notice row's `:retry or Ctrl+9 to retry now` hint names
 the key). At idle the submit lines up behind the turn and fires when the
 turn yields. The key itself is the countdown's own: with no countdown on
-screen Ctrl+G does nothing, so an expired wait never cuts a later one
-short.
+screen the retry key does nothing, so an expired wait never cuts a later
+one short.
 
 Even with patient retry off, 3code gives transient failures about a minute
 before returning to the interactive prompt. The setting is stored as
@@ -1629,7 +1640,7 @@ closed but grants one key away instead of failing silent and forever. An
 `ask` rule denies exactly like `deny`, but when a sandboxed bash command
 fails on an ask-protected path,
 or a `read`/`write`/`patch`/`apply_patch` call targets one, 3code puts one
-question on screen:
+question on screen — in magenta, request line and key rows both:
 
     ▤ cat ~/vault/notes/x.md
 

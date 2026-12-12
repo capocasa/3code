@@ -438,14 +438,14 @@ proc askGateArmed*(): bool =
   ## answer keys gate on it too, one card generation at a time.
   askGatePending.load(moAcquire)
 
-func askKeyStandsDown*(primary, countdownShown: bool): bool =
-  ## Whether an ask answer key must stand down. A retry countdown and a
-  ## permission card can be on screen at once, and Ctrl-G means both
-  ## "allow" and "retry now": the allow key yields rather than letting one
-  ## press silently become a grant the user did not mean, and the written
-  ## commands (`:a`/`:f`/`:d`) answer the card. Pure so the rule is
-  ## testable without a live gate.
-  primary and countdownShown
+func askKeyActs*(armed: bool): bool =
+  ## HARD RULE (3CODE.md): the sandbox ask answer keys (Ctrl-G, Ctrl-O
+  ## and their digit/chord aliases) act only while an ask is ongoing.
+  ## With no ask waiting the press is a no-op: it must never submit the
+  ## same-named system command (`:allow`/`:allow-dir`/`:deny`) into the
+  ## prompt, queue or command hook. Pure so the rule is testable
+  ## without a live gate.
+  armed
 
 proc askGateGeneration*(): int =
   ## The generation stamped on the ask that owns the keyboard right now.
@@ -597,6 +597,7 @@ proc getFrameModel*(): FrameModel {.gcsafe.} =
           freshString(frameModelShared.viewport.lines[i])
       result.viewport.committed = frameModelShared.viewport.committed
       result.viewport.icon = freshString(frameModelShared.viewport.icon)
+      result.viewport.alert = frameModelShared.viewport.alert
     finally:
       release frameModelLock
 
@@ -695,15 +696,17 @@ proc clearAnimViewport*() {.gcsafe.} =
 
 proc pushAnimViewport*(banner: string; lines: openArray[string];
                        exitCode: int; idx, maxLines: int;
-                       flowedDelta = 0; icon = "") {.gcsafe.} =
+                       flowedDelta = 0; icon = ""; alert = false) {.gcsafe.} =
   ## `setAnimViewport` with live-follow bookkeeping: `committed` counts
   ## buffer lines already flowed to scrollback, so a later flush (or
   ## re-follow) never re-commits them. The turn thread passes
   ## `flowedDelta` for each line it committed; a new call (idx change)
   ## resets the count. `icon` overrides the command-row symbol for this
-  ## snapshot (the ask card's `?`); empty keeps the rotating $ ticker.
-  ## All committed-mutations happen under this lock,
-  ## serialized with `startFollowRunning`'s flush grab.
+  ## snapshot (the ask card's sandbox symbol); empty keeps the rotating
+  ## $ ticker. `alert` marks the sandbox ask card: the engine paints
+  ## the banner and the key-combo lines magenta while it is up
+  ## (3CODE.md hard rule). All committed-mutations happen under this
+  ## lock, serialized with `startFollowRunning`'s flush grab.
   {.cast(gcsafe).}:
     acquire frameModelLock
     var committed = frameModelShared.viewport.committed + flowedDelta
@@ -714,7 +717,7 @@ proc pushAnimViewport*(banner: string; lines: openArray[string];
     frameModelShared.viewport = ViewportSnapshot(
       active: true, banner: freshString(banner), lines: @lines,
       exitCode: exitCode, idx: idx, maxLines: maxLines,
-      committed: committed, icon: icon)
+      committed: committed, icon: icon, alert: alert)
     release frameModelLock
 
 proc currentFrameFromModel*(): FooterFrame {.gcsafe.} =
@@ -1336,7 +1339,8 @@ proc startFollowRunning*(): tuple[idx: int, ok: bool, note: string] {.gcsafe.} =
       frameModelShared.viewport = ViewportSnapshot(
         active: true, banner: banner,
         lines: kept, exitCode: snap.exitCode, idx: snap.idx,
-        maxLines: snap.maxLines, committed: commitMark)
+        maxLines: snap.maxLines, committed: commitMark, icon: snap.icon,
+        alert: snap.alert)
       followIdx.store(idx, moRelease)
       followTouchedIdx.store(idx, moRelease)
     release frameModelLock
@@ -1609,7 +1613,7 @@ proc guiLoop(unused: string) {.thread.} =
           let rows = viewportRowsAt(view, termW)
           termengine.renderToolViewport(rows, frame,
                                         inputThreadRunning, inputEditor,
-                                        termW, bannerRows)
+                                        termW, bannerRows, snap.alert)
         else:
           # Snapshot inactive (follow cleared it, fold consumed it): the
           # request still gets its ack, or `requestViewportPaint` waits
@@ -3180,31 +3184,32 @@ proc inputThreadProc() {.thread.} =
         inputIdleLinePending.store(true, moRelease)
       ed.renderSuffix = ""
       ed.renderSuffixCursor = false
-    # Ctrl-G while a retry countdown is on screen (`retry` in
-    # DefaultShortcuts): cut the backoff short and retry at once. Only a
-    # visible countdown answers, so an expired one can never arm a retry
-    # that cuts the NEXT backoff short, and a press while a sandbox ask
-    # card is also up stands down - the card's Ctrl-G allow decides that
-    # one. The digit aliases (Ctrl-9, CtrlX>9) keep the older meaning:
-    # the `:retry` empty submit (idle: a fresh request on the state as
-    # it stands; mid-turn: queued, draft untouched, and a live backoff
-    # still cuts short). Nothing in the editor is touched by the
-    # countdown path; the submit path stashes an idle draft into
-    # prefillText exactly like idle Ctrl-C, so it rides out the reset.
-    # A modal wizard owns the keys, so the press is inert there.
+    # Ctrl+9 / CtrlX>9 (`retry` in DefaultShortcuts): cut the backoff
+    # short and retry at once, or submit the `:retry` empty request.
+    # Ctrl-G is deliberately not bound here: it belongs to the sandbox
+    # ask (`allow`), and only an ongoing ask may claim it (3CODE.md
+    # hard rule). While an ask card is up this key is inert so it can
+    # never answer a retry countdown behind the card. Nothing in the
+    # editor is touched by the countdown path; the submit path stashes
+    # an idle draft into prefillText exactly like idle Ctrl-C, so it
+    # rides out the reset. A modal wizard owns the keys, so the press
+    # is inert there.
     let retryKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
       {.cast(gcsafe).}:
         if inputModalActive.load(moAcquire): return
-        if ed.lastKeyName == "ctrl+g":
-          if not inputTurnActive.load(moAcquire): return
-          if askGateArmed(): return
-          if not retryCountdownShown(): return
-          requestRetryNow()
-        else:
-          if askGateArmed(): return
-          if inputTurnActive.load(moAcquire):
+        if askGateArmed(): return
+        if inputTurnActive.load(moAcquire):
+          # Mid-turn: cut a live backoff short if one is showing;
+          # otherwise this is the `:retry` empty submit, queued for
+          # the post-turn drain (draft untouched). The countdown gate
+          # matters: an unbounded `requestRetryNow` here armed the
+          # NEXT backoff to cut short on a stale press.
+          if retryCountdownShown():
             requestRetryNow()
-          elif ed.line.text.len > 0:
+          else:
+            queueEmptySubmit()
+        else:
+          if ed.line.text.len > 0:
             ed.prefillText = ed.line.text
             ed.clearLine()
           queueEmptySubmit()
@@ -3227,45 +3232,41 @@ proc inputThreadProc() {.thread.} =
     # Ctrl-G allows the requested path, Ctrl-O its directory, Esc denies
     # the request (`allow`, `allow-dir`, `deny` in DefaultShortcuts;
     # Ctrl-1/2/4 and the CtrlX>N chords stay bound as digit aliases, all
-    # rebindable via [shortcuts]). While a card waits, a press counts
-    # only for that card: it is stamped with the gate's generation before
-    # the armed check, so a decision meant for a card that is gone can
-    # never grant on the next one. The press posts the decision straight
-    # to the waiting gate - the sandbox event is the answer, so no
-    # command is typed, queued, or echoed; the waiting turn applies the
-    # rule and paints the receipt. The editor is not touched at all: the
-    # draft, its cursor and its selection stay exactly where they were.
-    # With no card waiting, a side (non-primary) key is its bare command
-    # submitted exactly as if typed (the last asked path is what it
-    # names); the primary keys (Ctrl-G allow, Esc deny) stay inert idle,
-    # so no stray classic key becomes an accidental grant or denial.
-    let askAnswerKey = proc(ans: char; cmd: string; primary = false): minline.KeyCallback =
+    # rebindable via [shortcuts]).
+    # HARD RULE (3CODE.md): these keys act only while an ask is ongoing
+    # (`askKeyActs`). While a card waits, a press counts only for that
+    # card: it is stamped with the gate's generation before the armed
+    # check, so a decision meant for a card that is gone can never grant
+    # on the next one. The press runs the same code the typed system
+    # command (":a"/":allow", ":f"/":allow-dir", ":d"/":deny") would
+    # run - `postAskAnswer` to the waiting gate, generation-checked -
+    # but it must NEVER execute the system command itself: no
+    # ieCommand, no activeCommandHook, no typed/queued/echoed command,
+    # no prompt fill. The waiting turn applies the rule and paints the
+    # receipt; the sandbox event is the visible answer. The editor is
+    # not touched at all: the draft, its cursor and its selection stay
+    # exactly where they were. With no ask ongoing the press does
+    # nothing at all - every bound key (Ctrl-G, Ctrl-O, Esc-adjacent
+    # digit aliases) included.
+    let askAnswerKey = proc(ans: char): minline.KeyCallback =
       result = proc(ed: var minline.LineEditor) =
         {.cast(gcsafe).}:
           if inputModalActive.load(moAcquire): return
           let gen = askGateGeneration()
-          if askGateArmed():
-            # A retry countdown on screen too: Ctrl-G must not silently
-            # become a grant, so the allow key stands down and the
-            # written commands (:a / :f / :d) answer the card.
-            if askKeyStandsDown(primary, retryCountdownShown()): return
-            if isAskAnswerLine(ed.line.text):
-              # The buffer held the answer itself: that text WAS the
-              # answer the user meant to send, so it leaves with the
-              # press - no history entry, no prefill stash, and the
-              # draft sidecar is cleared so a debounced save cannot
-              # preload it later. Any other draft stays where it is.
-              ed.clearLine()
-              draftArmed = false
-              clearDraftSidecar()
-            postAskAnswer(ans, gen)
-          elif not primary:
-            pushInputEvent(InputEvent(kind: ieCommand, text: cmd))
-            if inputTurnActive.load(moAcquire) and activeCommandHook != nil:
-              activeCommandHook(cmd)
-    minline.CommandProcs["allow"] = askAnswerKey('a', ":allow", primary = true)
-    minline.CommandProcs["allow-dir"] = askAnswerKey('A', ":allow-dir")
-    minline.CommandProcs["deny"] = askAnswerKey('d', ":deny", primary = true)
+          if not askKeyActs(askGateArmed()): return
+          if isAskAnswerLine(ed.line.text):
+            # The buffer held the answer itself: that text WAS the
+            # answer the user meant to send, so it leaves with the
+            # press - no history entry, no prefill stash, and the
+            # draft sidecar is cleared so a debounced save cannot
+            # preload it later. Any other draft stays where it is.
+            ed.clearLine()
+            draftArmed = false
+            clearDraftSidecar()
+          postAskAnswer(ans, gen)
+    minline.CommandProcs["allow"] = askAnswerKey('a')
+    minline.CommandProcs["allow-dir"] = askAnswerKey('A')
+    minline.CommandProcs["deny"] = askAnswerKey('d')
     # The editor's Esc handling asks whether a sandbox ask owns the keys
     # right now (`minline.runEscCommands`): a forwarder to this module's
     # gate, so the answer keys and Esc share one definition of "an ask is

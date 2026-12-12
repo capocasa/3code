@@ -54,6 +54,7 @@ type
     committedRowWidths: seq[int]
     toolViewportRows: seq[string]
     toolViewportBannerRows: int  # leading rows that are banner (white), not output (grey)
+    toolViewportAlert: bool  # sandbox ask card up: banner + lines magenta
     toolViewportHasGap: bool  # separator row above the viewport, matching committed scrollback spacing
     ## Volatile in-progress assistant content above the footer during live
     ## streaming. Like the tool viewport it is erased and rewritten each
@@ -384,7 +385,7 @@ proc viewportSig(e: TerminalEngine): string =
   ## row and banner split, so a skip decision knows the erase would be a
   ## no-op.
   $e.toolViewportHasGap & "\x1f" & $e.toolViewportBannerRows & "\x1f" &
-    join(e.toolViewportRows, "\x1e")
+    $e.toolViewportAlert & "\x1f" & join(e.toolViewportRows, "\x1e")
 
 proc editorSig(ed: var minline.LineEditor): string =
   ## Everything the embedded editor repaint depends on: buffer, cursor,
@@ -437,7 +438,8 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
                           newLiveRows, newViewportRows: seq[string];
                           newLiveGap, newViewportGap: bool;
                           newViewportBannerRows: int;
-                          prevPaintedFooterRows = -1) =
+                          prevPaintedFooterRows = -1;
+                          newViewportAlert = false) =
   ## Shared repaint of the whole volatile block (live-content rows, tool
   ## viewport, footer bar+ticker, editor): walk up the currently-painted
   ## block, then rewrite only the rows whose painted content changed. The
@@ -563,6 +565,7 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
     e.lastPaintSig = ""
     e.paintedFooterRows = 0
     e.toolViewportRows = @[]
+    e.toolViewportAlert = false
     e.toolViewportHasGap = false
     e.liveContentRows = @[]
     e.liveContentHasGap = false
@@ -579,6 +582,9 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   prevRows.add e.liveContentRows
   if e.toolViewportRows.len > 0 and e.toolViewportHasGap:
     prevRows.add ""
+  # Previous viewport band in `prevRows` (for the alert tone flip).
+  let prevVpBandStart = prevRows.len
+  let prevViewportRowCount = e.toolViewportRows.len
   prevRows.add e.toolViewportRows
   prevRows.add e.paintedPinnedRows
   prevRows.add e.lastVolatileRows
@@ -629,8 +635,17 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
     cur.add vrText(row)
   if viewportRows.len > 0 and viewportGap:
     cur.add vrText("")
-  for row in viewportRows:
-    cur.add vrText(row)
+  for vi, row in viewportRows:
+    # Tone each viewport row at paint-composition time (the same
+    # tones `writeToolViewportRows` applies standalone): banner rows
+    # off-white, output grey, and every row magenta while the ask
+    # card is up. `e.toolViewportRows` keeps plain text, so wrapping
+    # here makes the diff row loop see (and repaint) tone flips.
+    let tone =
+      if newViewportAlert: MagentaFg
+      elif vi < bannerRows: OffWhiteFg
+      else: GreyFg
+    cur.add vrText(if row.len > 0: tone & row & Reset else: row)
   # The pinned queue rides at the block's bottom, above the footer: new
   # live/viewport rows stack above it, so streaming growth never buries
   # the waiting prompts.
@@ -845,8 +860,22 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
       if diffValid and (prevPhysEdRows == 0 or j < prevEdTop) and
           j >= 0 and j < min(prevRows.len, prevH):
         p = prevRows[j]
-    if p == Missing or resized or text != p:
-      buf.add diffRowBytes(text, if p == Missing: "" else: p, width)
+    # A tone flip (alert on/off) with identical text must repaint:
+    # the model rows stay plain, so compare the painted form. `cur`
+    # already carries the magenta wrap for the new side; `p` stays
+    # plain, so wrap the previous side symmetrically.
+    let prevPainted =
+      if p != Missing and p.len > 0 and i >= prevVpBandStart and
+          i < prevVpBandStart + prevViewportRowCount:
+        let tone =
+          if e.toolViewportAlert: MagentaFg
+          elif i - prevVpBandStart < e.toolViewportBannerRows: OffWhiteFg
+          else: GreyFg
+        tone & p & Reset
+      else: p
+    if p == Missing or resized or text != prevPainted:
+      buf.add diffRowBytes(text, if p == Missing: "" else: prevPainted,
+                           width)
     if i < blockH - 1:
       # A pending wrap from a full row below (a viewport bar padded to
       # the width, or a row that filled its last cell) would wrap this
@@ -907,6 +936,7 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   e.toolViewportRows = viewportRows
   e.toolViewportHasGap = viewportGap
   e.toolViewportBannerRows = bannerRows
+  e.toolViewportAlert = newViewportAlert
   e.paintedPinnedRows = pinnedRows
 
 
@@ -914,13 +944,17 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
 # output. Color them at the write boundary so the semantic rows held in
 # `toolViewportRows` stay plain — the unit tests assert the raw text.
 # OffWhiteFg = nonbright white for the command; GreyFg = light grey for
-# the output. Both honor the mode-aware `[colors]` config.
+# the output. Both honor the mode-aware `[colors]` config. While the
+# sandbox ask card is up (`toolViewportAlert`) every row — banner and
+# key-combo lines alike — is magenta instead (3CODE.md hard rule).
 proc writeToolViewportRows(e: TerminalEngine) =
   if e.toolViewportRows.len == 0: return
   if e.toolViewportHasGap:
     stdout.write "\r\n"
   for i, row in e.toolViewportRows:
-    if i < e.toolViewportBannerRows:
+    if e.toolViewportAlert:
+      stdout.write MagentaFg
+    elif i < e.toolViewportBannerRows:
       stdout.write OffWhiteFg
     else:
       stdout.write GreyFg
@@ -1005,7 +1039,7 @@ proc diffEditorFrame*(e: var TerminalEngine; ed: var minline.LineEditor;
     e.paintVolatileRegion(termW, vrows, addr ed, rows,
       e.liveContentRows, e.toolViewportRows,
       e.liveContentHasGap, e.toolViewportHasGap,
-      e.toolViewportBannerRows)
+      e.toolViewportBannerRows, newViewportAlert = e.toolViewportAlert)
     e.noteFooterPaintedKeepRows(rows)
     e.lastPaintSig = sig
     stdout.write termio.SyncEnd()
@@ -1114,7 +1148,8 @@ proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool
         e.liveContentRows, e.toolViewportRows,
         e.liveContentHasGap, e.toolViewportHasGap,
         e.toolViewportBannerRows,
-        prevPaintedFooterRows = prevFooterRows)
+        prevPaintedFooterRows = prevFooterRows,
+        newViewportAlert = e.toolViewportAlert)
       if frame.kind == ffClear:
         e.noteNoFooter()
       else:
@@ -1134,12 +1169,13 @@ proc renderFooter*(frame: FooterFrame; inputRunning: bool;
 proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
                          frame: FooterFrame; inputRunning: bool;
                          editor: ptr minline.LineEditor;
-                         termW = 0; bannerRows = 1) {.gcsafe.} =
+                         termW = 0; bannerRows = 1; alert = false) {.gcsafe.} =
   ## Replace the volatile bash viewport and repaint footer/editor in one
   ## synchronized frame. The viewport is live chrome: it is not transcript
   ## scrollback, and the controller commits final output separately.
   ## `bannerRows` is the count of leading rows that are banner (white),
-  ## not output (grey).
+  ## not output (grey). `alert` is the sandbox ask card: every row
+  ## (banner and key-combo lines) paints magenta instead.
   {.cast(gcsafe).}:
     termio.withTerminalWriteLock:
       let width = if termW > 0: termW else:
@@ -1154,7 +1190,7 @@ proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
         # width change here made the next full repaint fall short and
         # left stale banner fragments stacking in scrollback.
         let sig = "V\x1f" & join(rows, "\x1e") &
-          "\x1f" & $bannerRows & "\x1f" & bytes & "\x1f\x1f" &
+          "\x1f" & $bannerRows & "\x1f" & $alert & "\x1f" & bytes & "\x1f\x1f" &
           e.pinnedEchoSig() & "\x1f" & $width
         if sig == e.lastPaintSig:
           return
@@ -1162,6 +1198,7 @@ proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
         e.toolViewportHasGap = true
         e.toolViewportRows = @rows
         e.toolViewportBannerRows = bannerRows
+        e.toolViewportAlert = alert
         e.writeToolViewportRows()
         if bytes.len > 0:
           stdout.write bytes
@@ -1172,7 +1209,7 @@ proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
         return
       refreshEditorWidth(editor[])
       let sig = "V\x1f" & join(rows, "\x1e") &
-        "\x1f" & $bannerRows & "\x1f" & bytes & "\x1f" &
+        "\x1f" & $bannerRows & "\x1f" & $alert & "\x1f" & bytes & "\x1f" &
         editorSig(editor[]) & "\x1f" & e.pinnedEchoSig() & "\x1f" & $width
       if sig == e.lastPaintSig:
         return
@@ -1186,7 +1223,8 @@ proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
       e.paintVolatileRegion(width, vrows, editor, footerRowsAboveEditor,
         e.liveContentRows, @rows,
         e.liveContentHasGap, newGap, bannerRows,
-        prevPaintedFooterRows = prevFooterRows)
+        prevPaintedFooterRows = prevFooterRows,
+        newViewportAlert = alert)
       if frame.kind == ffClear:
         e.noteNoFooter()
       else:
@@ -1198,11 +1236,11 @@ proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
 
 proc renderToolViewport*(rows: openArray[string]; frame: FooterFrame;
                          inputRunning: bool; editor: ptr minline.LineEditor;
-                         termW = 0; bannerRows = 1) {.gcsafe.} =
+                         termW = 0; bannerRows = 1; alert = false) {.gcsafe.} =
   if not engineOutputEnabled: return
   {.cast(gcsafe).}:
     defaultEngine.renderToolViewport(rows, frame, inputRunning, editor, termW,
-                                     bannerRows)
+                                     bannerRows, alert)
 
 proc clearToolViewport*(e: var TerminalEngine; frame: FooterFrame;
                         inputRunning: bool; editor: ptr minline.LineEditor;
@@ -1268,7 +1306,8 @@ proc renderLiveContent*(e: var TerminalEngine; rows: openArray[string];
         @rows, e.toolViewportRows,
         true, e.toolViewportHasGap,
         e.toolViewportBannerRows,
-        prevPaintedFooterRows = prevFooterRows)
+        prevPaintedFooterRows = prevFooterRows,
+        newViewportAlert = e.toolViewportAlert)
       if frame.kind == ffClear:
         e.noteNoFooter()
       else:
@@ -1350,7 +1389,8 @@ proc repaintLiveContent*(e: var TerminalEngine; frame: FooterFrame;
         e.liveContentRows, e.toolViewportRows,
         e.liveContentHasGap, e.toolViewportHasGap,
         e.toolViewportBannerRows,
-        prevPaintedFooterRows = prevFooterRows)
+        prevPaintedFooterRows = prevFooterRows,
+        newViewportAlert = e.toolViewportAlert)
       if frame.kind == ffClear:
         e.noteNoFooter()
       else:
@@ -1550,6 +1590,7 @@ proc commitTranscriptItem(e: var TerminalEngine; transcript: string;
     edPtr[].echoRows = 0
     edPtr[].prevRowSpans = @[]
   e.toolViewportRows = @[]
+  e.toolViewportAlert = false
   # The erase just consumed the volatile live-content rows (the streaming
   # partial this commit writes to scrollback). Clear them inside the same
   # write-lock critical section, not in the controller's later
