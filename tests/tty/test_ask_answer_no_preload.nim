@@ -178,3 +178,28 @@ suite "ask answers never preload":
         defer: tty2.close()
         tty2.expect "\u276f"
         check waitPromptRowEmpty(tty2)
+
+  test "a typed bare :sandbox allow is an answer too, never a draft":
+    # The bare `:sandbox allow` spelling is the same answer as `:a`, so a
+    # key press must drop that buffer just the same: one parser decides
+    # what an answer is, and a newly accepted alias cannot answer the card
+    # yet ride the draft into the next prompt.
+    when defined(windows):
+      skip()
+    else:
+      let root = newFixture("sbkey")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      let tty = startSession(root)
+      defer: tty.close()
+
+      tty.expect "\u276f"
+      runShellCmd(tty, scriptedDenial())
+      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      tty.typeText ":sandbox allow"
+      tty.send "\x1b[49;5u"
+      tty.expectInHistory "+allow ./vault/out.txt", 30_000
+      tty.expectIdleCaret(240_000)
+      check waitPromptRowEmpty(tty)
+      tty.close()
+      check noDraftHolds(root, ":sandbox allow")

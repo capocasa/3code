@@ -54,7 +54,7 @@ type
     committedRowWidths: seq[int]
     toolViewportRows: seq[string]
     toolViewportBannerRows: int  # leading rows that are banner (white), not output (grey)
-    toolViewportAlert: bool  # sandbox ask card up: banner + lines magenta
+    toolViewportAlert: bool  # sandbox ask card up: banner + lines bright white
     toolViewportHasGap: bool  # separator row above the viewport, matching committed scrollback spacing
     ## Volatile in-progress assistant content above the footer during live
     ## streaming. Like the tool viewport it is erased and rewritten each
@@ -638,11 +638,11 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   for vi, row in viewportRows:
     # Tone each viewport row at paint-composition time (the same
     # tones `writeToolViewportRows` applies standalone): banner rows
-    # off-white, output grey, and every row magenta while the ask
+    # off-white, output grey, and every row bright white while the ask
     # card is up. `e.toolViewportRows` keeps plain text, so wrapping
     # here makes the diff row loop see (and repaint) tone flips.
     let tone =
-      if newViewportAlert: MagentaFg
+      if newViewportAlert: BrightWhiteFg
       elif vi < bannerRows: OffWhiteFg
       else: GreyFg
     cur.add vrText(if row.len > 0: tone & row & Reset else: row)
@@ -862,13 +862,13 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
         p = prevRows[j]
     # A tone flip (alert on/off) with identical text must repaint:
     # the model rows stay plain, so compare the painted form. `cur`
-    # already carries the magenta wrap for the new side; `p` stays
+    # already carries the bright-white wrap for the new side; `p` stays
     # plain, so wrap the previous side symmetrically.
     let prevPainted =
       if p != Missing and p.len > 0 and i >= prevVpBandStart and
           i < prevVpBandStart + prevViewportRowCount:
         let tone =
-          if e.toolViewportAlert: MagentaFg
+          if e.toolViewportAlert: BrightWhiteFg
           elif i - prevVpBandStart < e.toolViewportBannerRows: OffWhiteFg
           else: GreyFg
         tone & p & Reset
@@ -946,14 +946,14 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
 # OffWhiteFg = nonbright white for the command; GreyFg = light grey for
 # the output. Both honor the mode-aware `[colors]` config. While the
 # sandbox ask card is up (`toolViewportAlert`) every row — banner and
-# key-combo lines alike — is magenta instead (3CODE.md hard rule).
+# key-combo lines alike — is bright white instead.
 proc writeToolViewportRows(e: TerminalEngine) =
   if e.toolViewportRows.len == 0: return
   if e.toolViewportHasGap:
     stdout.write "\r\n"
   for i, row in e.toolViewportRows:
     if e.toolViewportAlert:
-      stdout.write MagentaFg
+      stdout.write BrightWhiteFg
     elif i < e.toolViewportBannerRows:
       stdout.write OffWhiteFg
     else:
@@ -1175,7 +1175,7 @@ proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
   ## scrollback, and the controller commits final output separately.
   ## `bannerRows` is the count of leading rows that are banner (white),
   ## not output (grey). `alert` is the sandbox ask card: every row
-  ## (banner and key-combo lines) paints magenta instead.
+  ## (banner and key-combo lines) paints bright white instead.
   {.cast(gcsafe).}:
     termio.withTerminalWriteLock:
       let width = if termW > 0: termW else:

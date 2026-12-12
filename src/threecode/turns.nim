@@ -20,6 +20,7 @@ from minline import keyLabel
 import snap
 import snapthread
 import sandbox
+import sandboxcmd
 import tabtitle
 import goal
 import engine as termengine
@@ -581,12 +582,12 @@ proc stubToolCallResult(stub: JsonNode; onLine: proc(line: string) = nil):
   result.code = stub{"code"}.getInt(stub{"exitCode"}.getInt(0))
   result.diff = stub{"diff"}.getStr("")
 
-proc commitSandboxChangeItem(verb, path: string) =
-  ## The scrollback record of a policy edit an ask answer made: icon
-  ## and diff. Committed below the live viewport the card rides, so
-  ## it outlives the fold; the ask's own resolution line re-pushes the
+proc commitSandboxChangeItem(diff: tuple[removed, added: seq[string]]) =
+  ## The scrollback record of a policy edit a decision made: icon and
+  ## diff. Committed below the live viewport the card rides, so it
+  ## outlives the fold; the ask's own resolution line re-pushes the
   ## viewport right after, the same order a live-follow line takes.
-  commitTranscriptBytes(sandboxChangeBytes(sandbox.lastRuleDiff), true)
+  commitTranscriptBytes(sandboxChangeBytes(diff), true)
 
 var onAskNotification*: proc(shown: string) {.gcsafe.} = nil
   ## Set by the host (threecode.nim owns the desktop-notification backend)
@@ -608,20 +609,29 @@ proc askGateDecide(deniedPath: string; cmd: string;
   ## The interactive half of the sandbox ask gate: render the key card
   ## (`Ctrl-G` allows the path, `Ctrl-O` its directory, `Esc` denies it;
   ## the written `:a` / `:f` / `:d` spell the same answers), count the
-  ## deadline down on the countdown row, and wait for the answer - a
-  ## submitted answer or a key press posted straight to the gate, or the
-  ## timeout, which denies too. Allow persists an allow rule via
-  ## sandbox.grantAskAllow, flipping an ask rule that names the target
-  ## exactly in place. Deny (explicit or timeout) changes no rule at
-  ## all: a denial is the absence of a grant, so the ask rule that
-  ## raised the card keeps its meaning and the command simply is not
-  ## retried. No retry runs here:
-  ## callers that have something to rerun use runAskGate, callers that
-  ## ask pre-emptively (apply_patch) run their single action after all
-  ## asks are decided. The gate says nothing to the model: a grant's
-  ## retried result and a denial's own error are the whole story, and a
-  ## fence the human lifted or confirmed on the fly is not the model's
-  ## business. (The one exception is a bash command a grant made run
+  ## deadline down on the countdown row, and wait for the decision. A
+  ## bare answer arrives as a submission (a key press, or the command the
+  ## input hook parsed) and this - the waiting owner - is the one that
+  ## applies it: allow persists a grant via sandbox.grantAskAllow,
+  ## flipping an ask rule that names the target exactly in place; deny
+  ## (explicit or the timeout) changes no rule at all, so the ask rule
+  ## keeps its meaning and the command is simply not retried.
+  ##
+  ## A policy operation typed at the card (`:sandbox readonly P`, `:d @^`,
+  ## `:sandbox edit`, ...) is applied here too, through the same executor
+  ## the idle prompt uses. Any real rule change ends the question - even
+  ## for an unrelated target - and a change that adds an allow makes this
+  ## card a grant, so the caller retries the original operation once under
+  ## the new policy. A failed or no-op edit leaves the question open and
+  ## the countdown resumes where it stood: the card is only ever consumed
+  ## by a terminal decision.
+  ##
+  ## No retry runs here: callers that have something to rerun use
+  ## runAskGate, callers that ask pre-emptively (apply_patch) run their
+  ## single action after all asks are decided. The gate says nothing to the
+  ## model: a grant's retried result and a denial's own error are the whole
+  ## story, and a fence the human lifted or confirmed on the fly is not the
+  ## model's business. (The one exception is a bash command a grant made run
   ## twice: `bashRetryNote` carries that to the caller, which tells the
   ## model and paints the sandbox-icon note.) The zero-init result
   ## (fired=false) is the not-covered verdict callers break on.
@@ -634,21 +644,24 @@ proc askGateDecide(deniedPath: string; cmd: string;
   if rootPath.len == 0: return
   let target = sandbox.askCanonical(deniedPath)
   let shown = sandbox.askPathDisplay(deniedPath)
-  # `@d` from here on: the shorthands answer the path this card names.
+  # `@^` from here on: the operations typed at this card name the path
+  # this ask displays, never a wider directory the grant may widen to.
   sandbox.noteAskRequested(deniedPath)
-  # Arm before painting: the answer is a submitted command now, but the
-  # arm must still precede the card - a `:a` typed the moment the
-  # question shows must post to THIS ask, never queue behind the turn.
+  # Arm before painting: the decision is a submission now, but the arm
+  # must still precede the card - a `:a` typed the moment the question
+  # shows must post to THIS ask, never queue behind the turn.
   # Unavailable gate: paint as before, the wait degrades to an immediate
   # timeout, and no rule is written (a headless session never asked a
   # user anything, so it must not rewrite the policy either).
   let armed = armAskGate()
   if cmd.len > 0:
-    renderLine(display.SandboxChangeIcon & " " & cmd)
+    renderLine(display.sandboxAskRow(display.SandboxChangeIcon & " " & cmd))
     renderLine("")
   let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
-    "auto-deny in " & $remainS & "s"
+    # The card is bright white throughout (the assistant-text tier), so
+    # the question reads as ordinary agent output rather than an alarm.
+    display.sandboxAskRow("auto-deny in " & $remainS & "s")
   # The card leads with the classic keys, each answering exactly the
   # request on screen: Ctrl-G allows the path, Ctrl-O its containing
   # directory, Esc denies the request (not the turn). The labels come
@@ -662,55 +675,112 @@ proc askGateDecide(deniedPath: string; cmd: string;
   proc choice(label, cmd: string): string =
     if label.len > 0: label & " or " & cmd else: cmd
   renderLine("")
-  renderLine(alignLeft(choice(allowKey, ":a"), 18) & "allow " & shown)
+  renderLine(display.sandboxAskRow(
+    alignLeft(choice(allowKey, ":a"), 18) & "allow " & shown))
   if dirShown != shown:
-    renderLine(alignLeft(choice(dirKey, ":f"), 18) & "allow " & dirShown)
-  renderLine(alignLeft(choice(denyKey, ":d"), 18) & "deny  " & shown)
+    renderLine(display.sandboxAskRow(
+      alignLeft(choice(dirKey, ":f"), 18) & "allow " & dirShown))
+  renderLine(display.sandboxAskRow(
+    alignLeft(choice(denyKey, ":d"), 18) & "deny  " & shown))
   renderLine("")
-  renderLine(askLine(askTimeoutMs() div 1000))
+  let budgetMs = askTimeoutMs()
+  renderLine(askLine(budgetMs div 1000))
   if armed and onAskNotification != nil:
     onAskNotification(shown)
-  let key =
+  var granted = false
+  var cardCleared = false
+  # The card's own resolution line, painted after the card drops (a line
+  # rendered while the card is up would leave with it).
+  var resolution = ""
+  var changeMade = false
+  var changeDiff: tuple[removed, added: seq[string]]
+  var changeReceipt = ""
+  var shownS = budgetMs div 1000
+  proc dropCard() =
+    if clearCard != nil and not cardCleared: clearCard()
+    cardCleared = true
+  proc notice(line: string) =
+    # A keep-open report: rendered above a fresh countdown row, so the
+    # next tick keeps repainting the last row instead of eating the note.
+    renderLine(display.sandboxAskRow(line))
+    renderLine(askLine(shownS))
+  proc applyRule(c: SandboxCmd): bool =
+    # Returns whether the question stays open.
+    let res = sandbox.applySandboxCmd(c, shown)
+    if not res.ok:
+      # An error or an invalid argument changed nothing on disk: the
+      # question is still unanswered.
+      notice("· " & res.error & "  (still waiting)")
+      return true
+    if not res.changed:
+      notice("· no policy change  (still waiting)")
+      return true
+    # A real rule change ends the ask, whatever its target: the policy
+    # the original operation was denied under is no longer the one in
+    # force.
+    changeMade = true
+    changeDiff = res.diff
+    changeReceipt = res.receipt
+    granted = res.addedAllow
+    false
+  let outcome =
     if armed:
-      waitAskKey(onSecond = proc(remainS: int) = updateLine(askLine(remainS)))
+      waitAsk(budgetMs,
+        proc(remainS: int) =
+          shownS = remainS
+          updateLine(askLine(remainS)),
+        proc(sub: AskSubmit): bool =
+          result = case sub.kind
+          of askAnswer:
+            if sub.answer in {saAllow, saAllowDir}:
+              # 'A' (:allow-dir) widens the grant to the path's directory:
+              # an existing directory stays itself, a file's basename is
+              # shaved.
+              let allowTarget =
+                if sub.answer == saAllow: target
+                else: sandbox.dirComponent(target)
+              granted = sandbox.grantAskAllow(allowTarget,
+                widenMissing = (retryNoun == "command"))
+              if not granted:
+                notice("· policy update failed  (still waiting)")
+                return true
+              changeMade = true
+              changeDiff = sandbox.lastRuleDiff
+              false
+            else:
+              # Deny: an explicit `:d` and the timeout both decline once,
+              # and a denial writes no rule. It is the absence of a grant,
+              # not a policy edit: the ask rule that raised the card keeps
+              # its meaning, so the next attempt asks again.
+              resolution = "· denied; not retried"
+              false
+          of askRule:
+            applyRule(sub.cmd)
+          of askNone:
+            true)
     else:
-      '\0'
-  # Answered (or timed out): the question is spent. Drop it here so the
-  # repaint below shows the decision, never the card it resolved.
-  if clearCard != nil: clearCard()
-  if key == 'c':
+      # A headless session never asked a user anything: the wait is a
+      # timeout, so the denial is painted the same way.
+      awTimeout
+  if outcome == awCancelled:
     # Ctrl-C interrupted the turn (or cancelled an idle `:!` ask) while
-    # the card waited. That is not an answer: change no rule and
-    # return at once so the turn loop paints its own interrupt notice
-    # instead of leaving the question up until the countdown expires.
+    # the card waited. That is not an answer: change no rule and return at
+    # once so the turn loop paints its own interrupt notice instead of
+    # leaving the question up until the countdown expires.
+    dropCard()
     if not isInterrupted(): renderLine("· cancelled; not retried")
     return (true, false)
-  var granted = false
-  if key in {'a', 'A'}:
-    # 'A' (:allow-dir) widens the grant to the path's directory: an
-    # existing directory stays itself, a file's basename is shaved.
-    let allowTarget =
-      if key == 'a': target else: sandbox.dirComponent(target)
-    let wrote = sandbox.grantAskAllow(allowTarget,
-      widenMissing = (retryNoun == "command"))
-    if wrote:
-      granted = true
-      # The grant may widen to the ask root; the receipt names the rule
-      # actually written. The receipt is the whole visible confirmation -
-      # the retry paints straight under the command's own banner, so no
-      # resolution line is owed - and the model reads the retried call's
-      # output, never a note about the fence that was lifted for it.
-      commitSandboxChangeItem("allow", sandbox.lastGrantDisplayPath())
-    else:
-      renderLine("· policy update failed; not retried")
-  else:
-    # Deny: the explicit `:d` and the timeout both deny, and a denial
-    # writes no rule. It is the absence of a grant, not a policy edit: the
-    # ask rule that raised the card keeps its meaning, so the denial
-    # stands here - and the next attempt asks again. The command is not
-    # retried, and nothing changes on disk.
-    renderLine("· denied" & (if key == '\0': " (timeout)" else: "") &
-      "; not retried")
+  dropCard()
+  # The question is spent: one receipt for what the decision changed, one
+  # resolution line for what it refused.
+  if changeMade:
+    if changeDiff.removed.len > 0 or changeDiff.added.len > 0:
+      commitSandboxChangeItem(changeDiff)
+    elif changeReceipt.len > 0:
+      commitTranscriptBytes(formatItem(sandboxNoteItem(changeReceipt)), true)
+  if resolution.len == 0 and not changeMade and outcome == awTimeout:
+    resolution = "· denied (timeout); not retried"
+  if resolution.len > 0: renderLine(display.sandboxAskRow(resolution))
   (true, granted)
 
 proc runAskGate*(deniedPath: string; cmd: string;
@@ -727,8 +797,15 @@ proc runAskGate*(deniedPath: string; cmd: string;
                              retryNoun, clearCard)
   if not decide.fired: return
   var retried: tuple[output: string, code: int, diff: string]
-  if decide.granted: retried = retry()
-  (decide.fired, decide.granted, retried)
+  var ran = false
+  # An interrupt that landed while the decision was being applied outranks
+  # the grant: the user asked to stop, so the command is not re-run and
+  # the caller keeps its original (denied) result. The rule the grant
+  # wrote stays - it was a deliberate edit.
+  if decide.granted and not isInterrupted():
+    retried = retry()
+    ran = true
+  (decide.fired, decide.granted and ran, retried)
 
 proc toolAskGateApplies(act: Action): bool =
   ## Pre-emptive mirror of the bash ask gate for the file tools: the
@@ -945,9 +1022,9 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       # On allow the denied path lands in the active policy file as
       # `allow` and the command is retried; a retry may hit the next
       # ask path, so the loop runs until a grant stops changing
-      # anything (bounded, each path once). On deny or a timeout an
-      # explicit deny rule is persisted and the denial stands, the
-      # result going back to the model unretried.
+      # anything (bounded, each path once). A deny (explicit or the
+      # timeout) writes no rule: the denial stands and the result goes
+      # back to the model unretried, so the next attempt asks again.
       # Canonical paths already asked for in this run, so a grant that
       # did not lift the fence cannot loop the same question.
       var seenAskPaths: seq[string]

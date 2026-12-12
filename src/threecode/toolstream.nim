@@ -23,7 +23,7 @@ type
     banner*: string
     exitCode*: int
     symbol*: string
-    alert*: bool   # sandbox ask card up: magenta banner + lines
+    alert*: bool   # sandbox ask card up: bright-white banner + lines
     buf*: seq[string]
 
 proc initStreamingView*(maxLines = StreamMaxLines, idx = 0;
@@ -42,8 +42,8 @@ proc setSymbol*(v: var StreamingView; symbol: string) =
 
 proc setAlert*(v: var StreamingView; alert: bool) =
   ## Mark (or clear) the sandbox ask card: while set, the engine
-  ## paints the banner and every buffer line magenta instead of the
-  ## off-white/grey tool tones (3CODE.md hard rule).
+  ## paints the banner and every buffer line bright white instead of the
+  ## off-white/grey tool tones.
   v.alert = alert
 
 proc setExitCode*(v: var StreamingView; code: int) =

@@ -508,11 +508,20 @@ Review @src/parser.nim and add tests for malformed input.
 ```
 
 `@path` reads a file. The bare-punctuation tokens splice recent session
-history in place of the token: `@.` the model's last output, `@>` your
+state in place of the token: `@.` the model's last output, `@>` your
 previous prompt, `@!` the last run command, `@$` its output, `@?` the
-last `:btw` question and answer. They exist for what would not reach the
-model otherwise (`:!` output never does), and `@>` is the cheap way to
-iterate on the same instruction.
+last `:btw` question and answer, `@^` the path a sandbox ask named. They
+exist for what would not reach the model otherwise (`:!` output never
+does), and `@>` is the cheap way to iterate on the same instruction. A
+splice inserts text and never reads a file or expands what it inserted.
+`@?` with no answer yet splices nothing at all; `@^` with no ask yet
+splices `[no sandbox ask yet]`, so the sentence still names the miss.
+
+`@^` is how you talk about the path a permission card asked about
+without retyping it - the card's own path while it waits, and the most
+recent one afterwards:
+
+    Why did you need @^ ?
 
 A mention may carry sentence punctuation or a `:12` line reference
 (`@notes.md,`, `@src/parser.nim:12`) — it rides outside the name, and a
@@ -721,6 +730,28 @@ leaving its written `:a` / `:f` / `:d` on the card. Rebinding never
 changes what a press does — only which key posts the decision, and
 only while the card waits. In vi mode Esc belongs to vi (Normal
 mode), so the card names the next key and `:d` instead.
+
+The card is bright white throughout, the same tier as the model's own
+output: a permission request is a question, not a warning. It is also
+not modal. Any rule command typed while it waits is a decision about the
+policy the original call was denied under, so the waiting turn applies
+it on the spot:
+
+| typed at the card | effect |
+| --- | --- |
+| `:a` / `:f` / `:d` | the card's three answers (bare `:sandbox allow\|deny` too) |
+| `:a P`, `:f P`, `:d P` | the ordinary rule write, under the ordinary rule semantics |
+| `:d @^`, `:sandbox deny @^` | a persistent deny of the path the card names (`@d` is the old spelling) |
+| `:sandbox readonly P`, `ask P`, `clear P` | the policy change, applied now |
+| `:sandbox edit` | `$VISUAL`/`$EDITOR` opens on the policy file with the countdown paused |
+
+A failed or no-op edit (an error, an invalid argument, an editor
+cancellation, a rule already exactly as typed) changes nothing and
+leaves the question waiting where it stood. A real change ends it,
+whatever the target: if the new policy adds an allow, the denied
+operation runs once more under it, and if it does not, the denial
+stands and nothing is retried. Removing a deny is not adding an allow,
+so it ends the question without a retry.
 
 Keys joined by `>` form a chord: pressed in sequence, they run the
 command once. The default `edit-in-editor` binding is exactly that:

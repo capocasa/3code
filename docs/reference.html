@@ -34,10 +34,7 @@
 <ul class="page-toc-list">
 <li><a href="#introduction">Introduction</a></li>
 <li><a href="#command-line-switches">Command line switches</a></li>
-<li><a href="#interactive-commands">Interactive commands</a><ul>
-<li><a href="#key-bindings">Key bindings</a></li>
-</ul>
-</li>
+<li><a href="#interactive-commands">Interactive commands</a></li>
 <li><a href="#config-file">Config file</a><ul>
 <li><a href="#the-layer-stack">The layer stack</a></li>
 <li><a href="#writes">Writes</a></li>
@@ -115,9 +112,6 @@
 <tr><td><tt class="docutils literal"><span class="pre">:notify on/off</span></tt></td><td>toggle the desktop notification that fires when a turn ends (mid-turn the switch flips at once, the config is saved when the turn rests)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:tab-title</span></tt></td><td>show tab-title mode</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:tab-title on/off</span></tt></td><td>toggle the brand + spinner glyph in the terminal tab (same mid-turn rule as <tt class="docutils literal"><span class="pre">:notify</span></tt>)</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:allow [P]</span></tt> / <tt class="docutils literal"><span class="pre">:deny [P]</span></tt></td><td>spelled-out forms of <tt class="docutils literal"><span class="pre">:a</span></tt>/<tt class="docutils literal"><span class="pre">:d</span></tt>: allow/deny P (bare: <tt class="docutils literal"><span class="pre">@d</span></tt>, the path the waiting ask named)</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:f [P]</span></tt></td><td>allow P's directory (basename shaved when P names a file); the bare form answers the waiting ask with the directory grant</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:allow-dir [P]</span></tt></td><td>the spelled-out form of <tt class="docutils literal"><span class="pre">:f</span></tt></td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:retry</span></tt></td><td>send the current state as a request, like Enter on an empty prompt</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:retry list</span></tt></td><td>show patient-retry mode</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:retry on/off</span></tt></td><td>toggle patient retry of 429/5xx/network errors</td></tr>
@@ -141,14 +135,16 @@
 <tr><td><tt class="docutils literal"><span class="pre">:sandbox allow T</span></tt></td><td>add a writable/connectable rule</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:sandbox readonly P</span></tt></td><td>add a read-only rule</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">:sandbox deny T</span></tt></td><td>add a deny rule</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:sandbox ask P</span></tt></td><td>deny P, but offer a one-key approval (<tt class="docutils literal"><span class="pre">f</span></tt> file / <tt class="docutils literal"><span class="pre">d</span></tt> dir / <tt class="docutils literal"><span class="pre">n</span></tt> no) when a sandboxed command or a <tt class="docutils literal"><span class="pre">read</span></tt>/<tt class="docutils literal"><span class="pre">write</span></tt>/<tt class="docutils literal"><span class="pre">patch</span></tt>/<tt class="docutils literal"><span class="pre">apply_patch</span></tt> call is blocked on P</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:sandbox edit</span></tt></td><td>open the policy file in <tt class="docutils literal"><span class="pre">$VISUAL</span></tt>/<tt class="docutils literal"><span class="pre">$EDITOR</span></tt>, reload on quit</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:plugins</span></tt></td><td>list loaded plugin libraries, hooks, call counts, registered tools</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:plugin debug on/off</span></tt></td><td>trace every plugin call to <tt class="docutils literal"><span class="pre">[settings] debug_log</span></tt> (or stderr)</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:! CMD</span></tt></td><td>run a shell command yourself, output streamed live to scrollback only</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">:quit</span></tt> / <tt class="docutils literal"><span class="pre">:q</span></tt> / <tt class="docutils literal"><span class="pre">:exit</span></tt></td><td>leave</td></tr>
-</table>
-<h3 id="key-bindings">Key bindings</h3><p>Default keys at the prompt. <tt class="docutils literal"><span class="pre">:help</span></tt> prints the ones in effect; <a class="reference external" href="manual.html#rebinding-keys">rebinding keys</a> covers how to change them.</p>
+<tr><td><tt class="docutils literal"><span class="pre">:sandbox ask P</span></tt></td><td>deny P, but offer a one-key approval when a sandboxed command or a <tt class="docutils literal"><span class="pre">read</span></tt>/<tt class="docutils literal"><span class="pre">write</span></tt>/<tt class="docutils literal"><span class="pre">patch</span></tt>/<tt class="docutils literal"><span class="pre">apply_patch</span></tt> call is blocked on P</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:sandbox edit</span></tt></td><td>open the policy file in <tt class="docutils literal"><span class="pre">$VISUAL</span></tt>/<tt class="docutils literal"><span class="pre">$EDITOR</span></tt>, reload on quit; typed at a waiting ask, a rule change ends the question (an added allow retries it)</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:a</span></tt> / <tt class="docutils literal"><span class="pre">:allow</span></tt> / <tt class="docutils literal"><span class="pre">:sandbox allow</span></tt></td><td>answer the waiting ask: allow the asked path</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:f</span></tt> / <tt class="docutils literal"><span class="pre">:allow-dir</span></tt></td><td>answer it: allow the asked path's directory</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:d</span></tt> / <tt class="docutils literal"><span class="pre">:deny</span></tt> / <tt class="docutils literal"><span class="pre">:sandbox deny</span></tt></td><td>answer it: decline once, write no rule</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:a P</span></tt> / <tt class="docutils literal"><span class="pre">:allow P</span></tt></td><td>write <tt class="docutils literal"><span class="pre">allow P</span></tt> - an ordinary rule write, ask waiting or not</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:d P</span></tt> / <tt class="docutils literal"><span class="pre">:deny P</span></tt></td><td>write <tt class="docutils literal"><span class="pre">deny P</span></tt>: persistent, and not an answer</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">:f P</span></tt></td><td>write <tt class="docutils literal"><span class="pre">allow P's directory</span></tt> (basename shaved when P names a file)</td></tr>
+</table><p>Bare answers and rule writes are the same commands with and without an argument: <tt class="docutils literal"><span class="pre">:a</span></tt>, <tt class="docutils literal"><span class="pre">:allow</span></tt> and <tt class="docutils literal"><span class="pre">:sandbox allow</span></tt> are aliases of one operation, and an argument turns the answer into the rule write it stands for. <tt class="docutils literal"><span class="pre">@^</span></tt> in an argument is the path the ask named (the card's own path while it waits, else the most recent one), so <tt class="docutils literal"><span class="pre">:d @^</span></tt> is a persistent deny of that path while bare <tt class="docutils literal"><span class="pre">:d</span></tt> is a one-time decline; <tt class="docutils literal"><span class="pre">@d</span></tt> is the old spelling of the same token. A rule command typed at a waiting card is applied on the spot under those rules: a real change ends the question (and, if it added an allow, retries the denied operation), a failed or no-op edit leaves the card waiting.<p><tt class="docutils literal"><span class="pre">:plugins</span></tt> | list loaded plugin libraries, hooks, call counts, registered tools |<br/><tt class="docutils literal"><span class="pre">:plugin debug on/off</span></tt> | trace every plugin call to <tt class="docutils literal"><span class="pre">[settings] debug_log</span></tt> (or stderr) |<br/><tt class="docutils literal"><span class="pre">:! CMD</span></tt> | run a shell command yourself, output streamed live to scrollback only |<br/><tt class="docutils literal"><span class="pre">:quit</span></tt> / <tt class="docutils literal"><span class="pre">:q</span></tt> / <tt class="docutils literal"><span class="pre">:exit</span></tt> | leave |<br/></p> ### Key bindings</p>
+<p>Default keys at the prompt. <tt class="docutils literal"><span class="pre">:help</span></tt> prints the ones in effect; <a class="reference external" href="manual.html#rebinding-keys">rebinding keys</a> covers how to change them.</p>
 <table border="1" class="docutils"><tr><th>key</th><th>action</th></tr>
 <tr><td>Enter</td><td>submit; on an empty prompt, continue the ongoing session (a turn runs with nothing appended)</td></tr>
 <tr><td>Shift+Enter or Alt+Enter</td><td>insert a newline</td></tr>
@@ -169,24 +165,27 @@
 <tr><td>Alt+R</td><td>revert to the recalled entry as recorded (empty draft at the prompt)</td></tr>
 <tr><td>Alt+T</td><td>transpose the words around the cursor</td></tr>
 <tr><td>Alt+U / Alt+L / Alt+C</td><td>upcase / downcase / capitalize the next word</td></tr>
-<tr><td>Ctrl+Q</td><td>insert the next key literally (a real tab, an escape byte)</td></tr>
+<tr><td>Ctrl+Q or Ctrl+V</td><td>insert the next key literally (a real tab, an escape byte)</td></tr>
 <tr><td>Ctrl+]</td><td>jump to the next occurrence of the next typed character</td></tr>
-<tr><td>Ctrl+@ or Alt+Space</td><td>set the mark (binds <tt class="docutils literal"><span class="pre">exchange-point-and-mark</span></tt> to swap back)</td></tr>
+<tr><td>Ctrl+@ or Ctrl+Space or Alt+Space</td><td>set the mark</td></tr>
+<tr><td>Ctrl+X x</td><td>exchange point and mark (a second press swaps back)</td></tr>
+<tr><td>Ctrl+H</td><td>delete backward, like Backspace</td></tr>
+<tr><td>Ctrl+I</td><td>complete, like Tab</td></tr>
 <tr><td>Ctrl+R / Ctrl+S</td><td>incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts</td></tr>
-<tr><td>Ctrl+9</td><td>send the current state as a request, like Enter on an empty prompt; the <tt class="docutils literal"><span class="pre">retry</span></tt> shortcut, distinct on kitty-protocol terminals and the Windows console (legacy terminals type the digit)</td></tr>
-<tr><td>Ctrl+8</td><td>expand/collapse the running shell viewport to a bit less than the terminal height; the <tt class="docutils literal"><span class="pre">expand-shell</span></tt> shortcut (Ctrl+5 is bound to it too; kitty-protocol terminals and the Windows console, inert when nothing streams)</td></tr>
-<tr><td>Ctrl+6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: the latest tool call's full output inline; the <tt class="docutils literal"><span class="pre">show-last</span></tt> shortcut (kitty-protocol terminals and the Windows console)</td></tr>
-<tr><td>Ctrl+1</td><td>answer the waiting sandbox ask's allow-the-path row directly (kitty-protocol terminals and the Windows console; inert elsewhere) - the decision is posted to the gate, nothing is typed or echoed</td></tr>
-<tr><td>Ctrl+2</td><td>answer it with the directory grant (<tt class="docutils literal"><span class="pre">:f</span></tt>) (same reachability)</td></tr>
-<tr><td>Ctrl+4</td><td>answer it with <tt class="docutils literal"><span class="pre">:deny</span></tt> (same reachability)</td></tr>
+<tr><td>Ctrl+G</td><td>retry now while the retry countdown is on screen: cuts the backoff short and restarts its curve; the <tt class="docutils literal"><span class="pre">retry</span></tt> shortcut, with Ctrl+9 / Ctrl-X 9 bound to the same command</td></tr>
+<tr><td>Ctrl+8 or Ctrl-X 8</td><td>expand/collapse the running shell viewport to a bit less than the terminal height; the <tt class="docutils literal"><span class="pre">expand-shell</span></tt> shortcut (Ctrl+5 / Ctrl-X 5 too; inert when nothing streams)</td></tr>
+<tr><td>Ctrl+6 or Ctrl-X 6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: the latest tool call's full output inline; the <tt class="docutils literal"><span class="pre">show-last</span></tt> shortcut</td></tr>
+<tr><td>Ctrl+G</td><td>answer a waiting sandbox ask with the allow-the-path row (<tt class="docutils literal"><span class="pre">:a</span></tt>); with a retry countdown also on screen the allow key stands down, so one key never answers two prompts</td></tr>
+<tr><td>Ctrl+O</td><td>answer it with the directory grant (<tt class="docutils literal"><span class="pre">:f</span></tt>)</td></tr>
+<tr><td>Esc</td><td>answer it with a denial (<tt class="docutils literal"><span class="pre">:d</span></tt>); the turn keeps running and Ctrl+C stays the interrupt</td></tr>
+<tr><td>Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4</td><td>the same three answers as digit aliases (kitty-protocol terminals and the Windows console report Ctrl+digit)</td></tr>
 <tr><td>Alt+P / Alt+N</td><td>history search completed at Enter</td></tr>
 <tr><td>Alt+&lt; / Alt+&gt;</td><td>jump to the oldest entry / back to the draft</td></tr>
-<tr><td>Ctrl+L</td><td>clear the screen</td></tr>
-<tr><td>Alt+E</td><td>edit the input buffer in $VISUAL/$EDITOR</td></tr>
-<tr><td>Ctrl+X Ctrl+E</td><td>same (emacs edit-and-execute-command)</td></tr>
-<tr><td>Ctrl+C</td><td>cancel the running request; at the idle prompt clear the current input, or cancel when it is empty</td></tr>
-<tr><td>Esc</td><td>same as Ctrl+C</td></tr>
-<tr><td>Ctrl+D</td><td>exit</td></tr>
+<tr><td>Alt+E</td><td>edit the whole draft in $VISUAL/$EDITOR, returned unsent</td></tr>
+<tr><td>Ctrl+X e</td><td>same (emacs edit-and-execute-command; Ctrl+X Ctrl+E too)</td></tr>
+<tr><td>Ctrl+C</td><td>interrupt the running request; at the idle prompt clear the current input, or cancel when it is empty</td></tr>
+<tr><td>Esc</td><td>clear the current input, or cancel when it is empty (a waiting sandbox ask takes Esc as its denial)</td></tr>
+<tr><td>Ctrl+D</td><td>exit on an empty prompt; with text, delete the character under the cursor (at the end of a nonempty draft, nothing)</td></tr>
 </table>
 <h2 id="config-file">Config file</h2>
 <h3 id="the-layer-stack">The layer stack</h3><p>3code reads config as a stack of layers, lowest first; a key set by a later layer wins. Three kinds of layer:</p>
@@ -320,7 +319,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-09 13:15:52 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-12 14:55:45 UTC</small>
       </div>
     </div>
   </div>

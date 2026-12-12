@@ -168,7 +168,8 @@ proc syscmdResumeNote() =
   let ev = pollInputEvent()
   doAssert ev.kind == ieCommand and ev.echoed
   doAssert pollInputEvent().kind == ieNone
-  # What sandboxVerbBody does after appending the rule.
+  # What the sandbox executor does after appending the rule: the note
+  # rides the conversation as a user message.
   r.messages.add %*{"role": "user", "agentSent": true,
                     "content": "sandbox allow /tmp/x"}
   let interrupted = false

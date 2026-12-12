@@ -19,6 +19,7 @@
 
 import std/[unittest, deques, critbits, tables]
 import threecode/minline
+import threecode/sandboxcmd
 import threecode/fatprompt/runtime
 import ttty
 import minline_testutils as mtu
@@ -435,7 +436,7 @@ suite "windows console Ctrl+digit records answer the sandbox ask gate":
     initKeyTables()
     let allowKey: KeyCallback = proc(ed: var LineEditor) =
       {.cast(gcsafe).}:
-        postAskAnswer('a')
+        postAskAnswer(saAllow)
     CommandProcs["allow"] = allowKey
     var ed = initEditor()
     let d = mtu.newDriver()
@@ -449,7 +450,7 @@ suite "windows console Ctrl+digit records answer the sandbox ask gate":
     initKeyTables()
     let denyKey: KeyCallback = proc(ed: var LineEditor) =
       {.cast(gcsafe).}:
-        postAskAnswer('d')
+        postAskAnswer(saDeny)
     CommandProcs["deny"] = denyKey
     var ed = initEditor()
     let d = mtu.newDriver()

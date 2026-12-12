@@ -143,7 +143,7 @@ type
     maxLines*: int
     committed*: int   # lines already flowed to scrollback by live follow
     icon*: string     # command-row override; empty = the rotating $ ticker
-    alert*: bool      # sandbox ask card up: paint banner + lines magenta
+    alert*: bool      # sandbox ask card up: paint banner + lines bright white
 
   FrameModel* = object
     ## Single source of truth for what the GUI animation thread paints.

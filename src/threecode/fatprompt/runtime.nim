@@ -23,7 +23,7 @@ when defined(windows):
       importc: "SetConsoleCtrlHandler".}
   proc c_isatty(fd: cint): cint {.header: "<io.h>", importc: "_isatty".}
 import ../runtime
-import ../types, ../util, ../compact, ../display, ../minline,
+import ../types, ../util, ../sandboxcmd, ../compact, ../display, ../minline,
   ../signals, ../terminal as termui, ../session
 import ../tabtitle
 import ../engine as termengine
@@ -300,30 +300,47 @@ var inputThreadRunning* = false
 # When a sandboxed bash command is denied on an `ask` rule, the
 # controller (main thread) arms this gate and paints the question into
 # the tool viewport (runBashWithViewport). Typing is never diverted:
-# the editor stays live, and the answer arrives as a submitted command
-# (`:a` / `:f` / `:d`, the card's typed spellings) or as the card's own
-# answer keys (Ctrl-G allow the path, Ctrl-O allow its directory, Esc
-# deny), which post the decision here directly - no command is typed or
-# echoed, and the editor's draft is left exactly as it was. The command
-# hook recognizes a typed answer while the gate is armed and posts the
-# decision; the wait then returns and the controller grants (and
-# retries) or denies. Silence until the timeout (default 60s, override
-# with the [settings] ask_timeout_ms config key) counts as deny, with
-# the deadline ticking down on the card the whole while.
+# the editor stays live, and an answer arrives as a submitted command
+# (`:a` / `:f` / `:d`, the card's typed spellings, or any other sandbox
+# rule command) or as the card's own answer keys (Ctrl-G allow the path,
+# Ctrl-O allow its directory, Esc deny), which post the decision here
+# directly - no command is typed or echoed, and the editor's draft is
+# left exactly as it was. The command hook parses a submitted line once
+# (sandboxcmd) while the gate is armed and posts the parsed operation;
+# the WAITING OWNER applies it - the input thread never writes policy -
+# so the card, the rule write, the receipt and the retry all come from
+# one place. Silence until the timeout (default 60s, override with the
+# [settings] ask_timeout_ms config key) counts as deny, with the
+# deadline ticking down on the card the whole while.
 #
-# Every arm carries a generation. A key press stamps its decision with
-# the generation it saw, and the wait accepts only a decision stamped
-# with its own: an expired countdown or a card replaced under the
-# user's fingers can never turn a stale press into a grant on the next
-# request. A press answers only while the gate is armed, and the gate's
-# one arm is the card's own: nothing is armed by a card that is gone.
+# Every arm carries a generation. A press or a typed line stamps its
+# submission with the generation it saw, and the wait accepts only a
+# submission stamped with its own: an expired countdown or a card
+# replaced under the user's fingers can never turn a stale decision into
+# a grant on the next request. Nothing is armed by a card that is gone.
+type
+  AskSubmitKind* = enum
+    askNone     ## nothing posted
+    askAnswer   ## a bare decision (the card's keys, `:a` / `:f` / `:d`)
+    askRule     ## a policy operation to apply while the question stands
+  AskSubmit* = object
+    kind*: AskSubmitKind
+    gen*: int
+    answer*: SandboxAnswer
+    cmd*: SandboxCmd
+    ## One submission, carrying the parsed operation rather than a
+    ## decision char: `:sandbox readonly P` typed at the card is the same
+    ## operation an idle prompt would run, and the waiting owner applies
+    ## it under the policy rules it is responsible for.
+
 var
   askGatePending: Atomic[bool]
   askGateArmGen: Atomic[int]
-  askGateAnswer: Atomic[int]
-  askGateAnswerGen: Atomic[int]
-  askGateAnswered: Atomic[bool]
+  askGateSubmitted: Atomic[bool]
   askGateCancelled: Atomic[bool]
+  askSubmitLock: Lock
+  askSubmitSlot: AskSubmit
+initLock(askSubmitLock)
 
 const DefaultAskTimeoutMs = 60_000
 
@@ -347,18 +364,23 @@ proc askGateAvailable*(): bool =
     false
 
 proc armAskGate*(): bool =
-  ## Arm the ask gate: stdin bytes now divert to `askGateConsume` and none
-  ## reach the editor. Split from the blocking wait so a caller can arm
-  ## BEFORE rendering its question: under the paced tty harness the card
-  ## lines become visible several ack rounds before the blocking wait
-  ## starts, and a key sent as soon as the question shows must divert,
-  ## never leak into the editor draft. False when the gate is unavailable
+  ## Arm the ask gate: an answer now arrives as a submission from the
+  ## command hook or an answer key, and none of it reaches the editor
+  ## draft. Split from the blocking wait so a caller can arm BEFORE
+  ## rendering its question: under the paced tty harness the card lines
+  ## become visible several ack rounds before the blocking wait starts,
+  ## and a `:a` typed the moment the question shows must post to THIS
+  ## ask, never queue behind the turn. False when the gate is unavailable
   ## (headless); the caller still renders its question and treats the
   ## wait as a timeout, like the unavailable path always did.
   if not askGateAvailable(): return false
-  askGateAnswered.store(false, moRelease)
-  askGateAnswer.store(0, moRelaxed)
-  askGateAnswerGen.store(0, moRelaxed)
+  # A leftover from a card that is gone: cleared before the new arm, so a
+  # submission can never outlive the question it was meant for.
+  askGateSubmitted.store(false, moRelease)
+  {.cast(gcsafe).}:
+    acquire(askSubmitLock)
+    askSubmitSlot = AskSubmit(kind: askNone)
+    release(askSubmitLock)
   askGateCancelled.store(false, moRelease)
   discard askGateArmGen.fetchAdd(1, moRelease)
   askGatePending.store(true, moRelease)
@@ -373,44 +395,125 @@ func acceptsAnswer*(answered: bool; answerGen, waitGen: int;
   ## was never about.
   answered and answerGen == waitGen and not cancelled
 
-proc waitAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
-  ## Block for the answer of an armed gate. Returns 'a' (allow) or 'd'
-  ## (deny); 'c' when the user cancelled the turn or the ask while the
-  ## card waited; '\0' when the wait timed out - which also denies at
-  ## the call site. An interrupt must end the wait at once: the input
-  ## thread raises it from Ctrl-C, and a gate that kept sleeping
-  ## left "interrupted by user" unpainted until the countdown expired.
-  ## `onSecond` fires whenever the whole seconds left on the deadline
-  ## change (starting with the full budget), so the card can repaint
-  ## its countdown. ESC is the card's deny key while it waits, so the
-  ## explicit whole-turn interrupt that reaches here is Ctrl-C.
+proc postAskSubmit*(sub: AskSubmit) =
+  ## Input-thread side: hand one parsed operation to the waiting owner.
+  ## The slot is a lock-protected single entry: an answer for a card the
+  ## user already answered, or for a card that expired, is dropped
+  ## rather than left to satisfy the next question (the generation on
+  ## the submission is checked by the wait that consumes it).
+  if sub.kind == askNone: return
+  {.cast(gcsafe).}:
+    acquire(askSubmitLock)
+    askSubmitSlot = sub
+    release(askSubmitLock)
+  askGateSubmitted.store(true, moRelease)
+
+proc postAskAnswer*(answer: SandboxAnswer; gen = -1) =
+  ## Input-thread side: deliver a key decision to the waiting controller.
+  ## The generation is stamped BEFORE the armed check by the caller, so a
+  ## press meant for a card that is gone can never answer the next one.
+  postAskSubmit(AskSubmit(kind: askAnswer, answer: answer,
+    gen: if gen >= 0: gen else: askGateArmGen.load(moAcquire)))
+
+proc postAskRule*(cmd: SandboxCmd; gen = -1) =
+  ## Input-thread side: deliver a policy operation typed at the card. The
+  ## waiting owner applies it (never the input callback): only it knows
+  ## which ask the answer belongs to and how the turn continues.
+  postAskSubmit(AskSubmit(kind: askRule, cmd: cmd,
+    gen: if gen >= 0: gen else: askGateArmGen.load(moAcquire)))
+
+proc takeAskSubmit*(): AskSubmit =
+  ## Consume the posted submission, if any. Atomic at the protocol level:
+  ## one consumer (the waiting owner) clears the flag before copying, so
+  ## a late duplicate can never be applied twice.
+  result = AskSubmit(kind: askNone)
+  if not askGateSubmitted.exchange(false, moAcquire): return
+  {.cast(gcsafe).}:
+    acquire(askSubmitLock)
+    result = askSubmitSlot
+    askSubmitSlot = AskSubmit(kind: askNone)
+    release(askSubmitLock)
+
+type
+  AskWaitOutcome* = enum
+    awTimeout    ## the countdown ran out (or never started, headless):
+                 ## the caller denies
+    awCancelled  ## Ctrl-C: the caller changes no rule and returns
+    awHandled    ## the submission handler decided the question
+
+proc waitAsk*(timeoutMs = -1;
+              onSecond: proc(remainS: int) = nil;
+              onSubmission: proc(sub: AskSubmit): bool = nil): AskWaitOutcome =
+  ## Block for the answer of an armed gate, delivering every submission to
+  ## `onSubmission` as it arrives. The handler returns true to keep the
+  ## question open (a failed or no-op policy edit) - in which case the
+  ## countdown resumes with exactly the time that was left when the
+  ## submission landed, so an operation that took a while (an external
+  ## editor) costs the user none of their deadline - and false when the
+  ## question is decided or ended. `onSecond` fires whenever the whole
+  ## seconds left on the deadline change (starting with the full budget),
+  ## so the card can repaint its countdown. An interrupt ends the wait at
+  ## once: the input thread raises it from Ctrl-C, and a gate that kept
+  ## sleeping left "interrupted by user" unpainted until the countdown
+  ## expired.
   let cap = if timeoutMs > 0: timeoutMs else: askTimeoutMs()
-  let deadline = epochTime() + cap.float / 1000.0
-  let myGen = askGateArmGen.load(moAcquire)
+  let myGen = if askGatePending.load(moAcquire): askGateArmGen.load(moAcquire)
+              else: 0
+  var deadline = epochTime() + cap.float / 1000.0
   var shownS = -1
+  var outcome = awTimeout
   while true:
     let now = epochTime()
-    if askGateAnswered.load(moAcquire) and
-        askGateAnswerGen.load(moRelaxed) == myGen: break
-    if askGateCancelled.load(moAcquire) or isInterrupted(): break
-    if not inputThreadRunning: break
-    if now >= deadline: break
+    var sub = takeAskSubmit()
+    if sub.kind != askNone:
+      if sub.gen == myGen:
+        let leftMs = max(0, int((deadline - now) * 1000.0))
+        let keep = if onSubmission != nil: onSubmission(sub) else: false
+        if not keep:
+          outcome = awHandled
+          break
+        # Paused while the handler worked: the user loses none of the
+        # deadline to an operation they asked for mid-question.
+        deadline = epochTime() + leftMs.float / 1000.0
+        shownS = -1
+    elif askGateCancelled.load(moAcquire) or isInterrupted():
+      outcome = awCancelled
+      break
+    elif not inputThreadRunning:
+      break
+    elif now >= deadline:
+      break
     let remainS = max(0, int((deadline - now) * 1000.0 + 999.0) div 1000)
     if remainS != shownS:
       shownS = remainS
       if onSecond != nil: onSecond(remainS)
     sleep(20)
   askGatePending.store(false, moRelease)
-  # An explicit answer wins over a stale interrupt flag; a cancel with no
-  # answer reports itself so the caller changes no sandbox rule. An
-  # answer stamped with another request's generation is not ours: that
-  # press landed on a card already gone.
-  if acceptsAnswer(askGateAnswered.load(moAcquire),
-                   askGateAnswerGen.load(moRelaxed), myGen,
-                   askGateCancelled.load(moAcquire)):
-    return char(askGateAnswer.load(moRelaxed))
-  if askGateCancelled.load(moAcquire) or isInterrupted(): return 'c'
-  '\0'
+  # An explicit decision wins over a stale interrupt flag; a cancel with
+  # no decision reports itself so the caller changes no sandbox rule.
+  if outcome == awTimeout and askGateCancelled.load(moAcquire):
+    outcome = awCancelled
+  outcome
+
+proc waitAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
+  ## The plain answer API: block for the answer of an armed gate and
+  ## return 'a' (allow), 'A' (allow the directory) or 'd' (deny); 'c'
+  ## when the user cancelled the turn or the ask; '\0' when the wait
+  ## timed out - which also denies at the call site. A policy operation
+  ## posted at the card has no char to report here; the caller that
+  ## offers those uses `waitAsk` instead.
+  var chosen = '\0'
+  let outcome = waitAsk(timeoutMs, onSecond,
+    proc(sub: AskSubmit): bool =
+      if sub.kind != askAnswer: return false
+      chosen =
+        case sub.answer
+        of saAllow: 'a'
+        of saAllowDir: 'A'
+        of saDeny: 'd'
+      false)
+  if outcome == awCancelled: return 'c'
+  chosen
 
 proc requestAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
   ## Arm the ask gate and block for its answer. Returns 'a' or 'd';
@@ -420,22 +523,21 @@ proc requestAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
 
 proc isAskAnswerLine*(text: string): bool =
   ## Whether the buffer text is itself a bare ask-gate answer (`:a`,
-  ## `:f`, `:d`, their long spellings, the `:sandbox allow|deny @d`
+  ## `:f`, `:d`, their long spellings, the `:sandbox allow|deny`
   ## forms). Such a line was just sent as the decision, so it must
   ## never come back as a prefill or land in the draft sidecar - a
   ## stashed copy would preload it into the next prompt in this session
-  ## and into a new session's startup.
-  let c = colonForm(text)
-  case c
-  of ":a", ":allow", ":f", ":allow-dir", ":d", ":deny",
-     ":sandbox allow @d", ":sandbox deny @d": true
-  else: false
+  ## and into a new session's startup. One parser decides what an answer
+  ## is (`sandboxcmd`), so a newly accepted alias cannot answer the card
+  ## yet ride the draft.
+  isAskAnswer(text)
 
 proc askGateArmed*(): bool =
   ## Whether an ask is waiting for an answer right now. The command
-  ## hook consults this to run a typed `:a`/`:f`/`:d` inline (posting
-  ## the decision) instead of queueing it behind the blocked turn. The
-  ## answer keys gate on it too, one card generation at a time.
+  ## hook consults this to hand a typed answer or policy operation to the
+  ## waiting owner (posting the parsed operation) instead of queueing it
+  ## behind the blocked turn. The answer keys gate on it too, one card
+  ## generation at a time.
   askGatePending.load(moAcquire)
 
 func askKeyActs*(armed: bool): bool =
@@ -447,23 +549,21 @@ func askKeyActs*(armed: bool): bool =
   ## without a live gate.
   armed
 
+func askKeyStandsDown*(primary, countdownShown: bool): bool =
+  ## Whether an ask answer key must stand down. A retry countdown and a
+  ## permission card can be on screen at once, and Ctrl-G means both
+  ## "allow" and "retry now": the allow key yields rather than letting one
+  ## press silently become a grant the user did not mean, and the written
+  ## commands (`:a`/`:f`/`:d`) answer the card. Pure so the rule is
+  ## testable without a live gate.
+  primary and countdownShown
+
 proc askGateGeneration*(): int =
   ## The generation stamped on the ask that owns the keyboard right now.
   ## A key press reads it before checking that a card is displayed and
   ## hands it back with its answer, so a decision taken for one card can
   ## never satisfy another.
   askGateArmGen.load(moAcquire)
-
-proc postAskAnswer*(answer: char; gen = -1) =
-  ## Input-thread side: deliver a submitted ask answer to the waiting
-  ## controller. 'a' allows, 'A' allows the directory component, 'd'
-  ## denies; anything else is ignored so a bogus recognition can never
-  ## answer a real ask.
-  if answer notin {'a', 'A', 'd'}: return
-  askGateAnswerGen.store(
-    if gen >= 0: gen else: askGateArmGen.load(moAcquire), moRelaxed)
-  askGateAnswer.store(answer.ord, moRelaxed)
-  askGateAnswered.store(true, moRelease)
 
 proc postAskCancel*() =
   ## Input-thread side: Ctrl-C while the card waits. Wake the gate
@@ -704,8 +804,7 @@ proc pushAnimViewport*(banner: string; lines: openArray[string];
   ## resets the count. `icon` overrides the command-row symbol for this
   ## snapshot (the ask card's sandbox symbol); empty keeps the rotating
   ## $ ticker. `alert` marks the sandbox ask card: the engine paints
-  ## the banner and the key-combo lines magenta while it is up
-  ## (3CODE.md hard rule). All committed-mutations happen under this
+  ## the banner and the key-combo lines bright white while it is up. All committed-mutations happen under this
   ## lock, serialized with `startFollowRunning`'s flush grab.
   {.cast(gcsafe).}:
     acquire frameModelLock
@@ -3247,13 +3346,18 @@ proc inputThreadProc() {.thread.} =
     # not touched at all: the draft, its cursor and its selection stay
     # exactly where they were. With no ask ongoing the press does
     # nothing at all - every bound key (Ctrl-G, Ctrl-O, Esc-adjacent
-    # digit aliases) included.
-    let askAnswerKey = proc(ans: char): minline.KeyCallback =
+    # digit aliases) included. One exception: while a retry countdown
+    # also shows, the primary allow key stands down (`askKeyStandsDown`)
+    # so Ctrl-G cannot silently become a grant; the written commands
+    # answer the card.
+    let askAnswerKey = proc(ans: SandboxAnswer;
+                            primary = false): minline.KeyCallback =
       result = proc(ed: var minline.LineEditor) =
         {.cast(gcsafe).}:
           if inputModalActive.load(moAcquire): return
           let gen = askGateGeneration()
           if not askKeyActs(askGateArmed()): return
+          if askKeyStandsDown(primary, retryCountdownShown()): return
           if isAskAnswerLine(ed.line.text):
             # The buffer held the answer itself: that text WAS the
             # answer the user meant to send, so it leaves with the
@@ -3264,9 +3368,9 @@ proc inputThreadProc() {.thread.} =
             draftArmed = false
             clearDraftSidecar()
           postAskAnswer(ans, gen)
-    minline.CommandProcs["allow"] = askAnswerKey('a')
-    minline.CommandProcs["allow-dir"] = askAnswerKey('A')
-    minline.CommandProcs["deny"] = askAnswerKey('d')
+    minline.CommandProcs["allow"] = askAnswerKey(saAllow, primary = true)
+    minline.CommandProcs["allow-dir"] = askAnswerKey(saAllowDir)
+    minline.CommandProcs["deny"] = askAnswerKey(saDeny, primary = true)
     # The editor's Esc handling asks whether a sandbox ask owns the keys
     # right now (`minline.runEscCommands`): a forwarder to this module's
     # gate, so the answer keys and Esc share one definition of "an ask is

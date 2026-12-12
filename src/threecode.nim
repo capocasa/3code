@@ -1076,16 +1076,26 @@ proc main() =
   setActiveCommandHook(proc(cmd: string) {.gcsafe.} =
     {.cast(gcsafe).}:
       if fatprompt.askGateArmed():
-        let ans = askAnswerOf(cmd)
-        if ans != '\0':
-          # The waiting turn applies the rule, paints the sandbox item and
-          # retries; here only the decision is posted, plus the typed line's
-          # echo so the answer is visible in scrollback.
+        # One parse decides what this line is while a card waits: a bare
+        # answer or a policy operation goes to the waiting owner, which
+        # applies it (the input thread never writes policy). Anything else
+        # keeps its ordinary deferral. The generation is read before the
+        # parse, so a card that is replaced mid-submit cannot have this
+        # line applied to the next question.
+        let gen = fatprompt.askGateGeneration()
+        let sc = parseSandboxCmd(cmd)
+        if sc.kind in {sckAnswer, sckRule}:
+          # The typed line is echoed once, exactly as typed, so the
+          # decision is visible in scrollback; the waiting turn applies the
+          # rule, paints the receipt and retries.
           let echoBytes = formatItem(userPromptItem(cmd))
           termengine.noteNonMessageTail(echoBytes, inputMessages[].len)
           commitTranscriptBytes(echoBytes, restoreEditor = true,
                                 reserveFooter = true, clearEditor = true)
-          fatprompt.postAskAnswer(ans)
+          if sc.kind == sckAnswer:
+            fatprompt.postAskAnswer(sc.answer, gen)
+          else:
+            fatprompt.postAskRule(sc, gen)
           dropQueuedCommand(cmd)
           return
       let kind = classifyCommand(cmd)

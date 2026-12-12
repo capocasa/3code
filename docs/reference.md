@@ -90,9 +90,6 @@ policy and its ask answers, or the turn's own conduct (`:streaming`,
 | `:notify on/off` | toggle the desktop notification that fires when a turn ends (mid-turn the switch flips at once, the config is saved when the turn rests) |
 | `:tab-title` | show tab-title mode |
 | `:tab-title on/off` | toggle the brand + spinner glyph in the terminal tab (same mid-turn rule as `:notify`) |
-| `:allow [P]` / `:deny [P]` | spelled-out forms of `:a`/`:d`: allow/deny P (bare: `@d`, the path the waiting ask named) |
-| `:f [P]` | allow P's directory (basename shaved when P names a file); the bare form answers the waiting ask with the directory grant |
-| `:allow-dir [P]` | the spelled-out form of `:f` |
 | `:retry` | send the current state as a request, like Enter on an empty prompt |
 | `:retry list` | show patient-retry mode |
 | `:retry on/off` | toggle patient retry of 429/5xx/network errors |
@@ -116,8 +113,25 @@ policy and its ask answers, or the turn's own conduct (`:streaming`,
 | `:sandbox allow T` | add a writable/connectable rule |
 | `:sandbox readonly P` | add a read-only rule |
 | `:sandbox deny T` | add a deny rule |
-| `:sandbox ask P` | deny P, but offer a one-key approval (`f` file / `d` dir / `n` no) when a sandboxed command or a `read`/`write`/`patch`/`apply_patch` call is blocked on P |
-| `:sandbox edit` | open the policy file in `$VISUAL`/`$EDITOR`, reload on quit |
+| `:sandbox ask P` | deny P, but offer a one-key approval when a sandboxed command or a `read`/`write`/`patch`/`apply_patch` call is blocked on P |
+| `:sandbox edit` | open the policy file in `$VISUAL`/`$EDITOR`, reload on quit; typed at a waiting ask, a rule change ends the question (an added allow retries it) |
+| `:a` / `:allow` / `:sandbox allow` | answer the waiting ask: allow the asked path |
+| `:f` / `:allow-dir` | answer it: allow the asked path's directory |
+| `:d` / `:deny` / `:sandbox deny` | answer it: decline once, write no rule |
+| `:a P` / `:allow P` | write `allow P` - an ordinary rule write, ask waiting or not |
+| `:d P` / `:deny P` | write `deny P`: persistent, and not an answer |
+| `:f P` | write `allow P's directory` (basename shaved when P names a file) |
+
+Bare answers and rule writes are the same commands with and without an
+argument: `:a`, `:allow` and `:sandbox allow` are aliases of one
+operation, and an argument turns the answer into the rule write it
+stands for. `@^` in an argument is the path the ask named (the card's own
+path while it waits, else the most recent one), so `:d @^` is a
+persistent deny of that path while bare `:d` is a one-time decline; `@d`
+is the old spelling of the same token. A rule command typed at a waiting
+card is applied on the spot under those rules: a real change ends the
+question (and, if it added an allow, retries the denied operation), a
+failed or no-op edit leaves the card waiting.
 | `:plugins` | list loaded plugin libraries, hooks, call counts, registered tools |
 | `:plugin debug on/off` | trace every plugin call to `[settings] debug_log` (or stderr) |
 | `:! CMD` | run a shell command yourself, output streamed live to scrollback only |
