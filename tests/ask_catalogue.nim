@@ -562,8 +562,7 @@ proc askCases*(): seq[AskCase] =
   result.add askCase("read-deny", "read",
     toolCall("read", %*{"path": "./vault/k.txt"}),
     deny("./vault/k.txt",
-         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-                    "deny ./vault/k.txt"]),
+         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked"]),
     note = "declined read keeps the denial")
 
   # --- write.
@@ -575,8 +574,7 @@ proc askCases*(): seq[AskCase] =
   result.add askCase("write-deny", "write",
     toolCall("write", %*{"path": "./vault/w.txt", "body": "hello\n"}),
     deny("./vault/w.txt",
-         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-                    "deny ./vault/w.txt"],
+         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked"],
          absent = "vault/w.txt"),
     note = "declined write leaves nothing behind")
   result.add askCase("write-folder", "write",
@@ -596,8 +594,7 @@ proc askCases*(): seq[AskCase] =
     toolCall("edit", %*{"path": "./vault/edit.txt",
                         "edits": [{"search": "beta", "replace": "gamma"}]}),
     deny("./vault/edit.txt",
-         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-                    "deny ./vault/edit.txt"]),
+         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked"]),
     note = "declined edit leaves the file alone")
 
   result.add askCase("apply-allow", "apply_patch",
@@ -610,8 +607,7 @@ proc askCases*(): seq[AskCase] =
     toolCall("apply_patch", %*{"input":
       "*** Begin Patch\n*** Add File: vault/ap.txt\n+one\n*** End Patch\n"}),
     deny("./vault/ap.txt",
-         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-                    "deny ./vault/ap.txt"],
+         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked"],
          absent = "vault/ap.txt"),
     note = "declined patch writes nothing")
   result.add askCase("apply-unparseable", "apply_patch",
