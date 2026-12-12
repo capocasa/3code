@@ -2536,6 +2536,14 @@ Load on demand when a skill fits the task; don't preload the catalog. If the tas
 {{credit}}
 """
 
+# DeepSeek is the one family that hunts for files it cannot place: `find /`
+# and `find ~` for a module whose location it could have inferred, a nim
+# stdlib module, a dep already named in nimble.paths. That walk costs
+# minutes and fights the sandbox for nothing, so section 6 bounds every
+# search to a directory the model can name. Other families don't do it,
+# which is why the rule lives here and not in a shared body.
+# ---------------------------------------------------------------------------
+
 const DeepSeekPreamble = """You are the DeepSeek edition of 3code, the economical coding agent.
 
 Start with the path or symbol the user named and its nearest relevant test.
