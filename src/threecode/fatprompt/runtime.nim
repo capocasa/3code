@@ -3195,7 +3195,7 @@ proc inputThreadProc() {.thread.} =
     let retryKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
       {.cast(gcsafe).}:
         if inputModalActive.load(moAcquire): return
-        if ed.lastKeyName == "CtrlG":
+        if ed.lastKeyName == "ctrl+g":
           if not inputTurnActive.load(moAcquire): return
           if askGateArmed(): return
           if not retryCountdownShown(): return
