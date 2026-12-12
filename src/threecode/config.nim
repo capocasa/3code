@@ -624,7 +624,7 @@ const
   PluginKeys = ["disable", "tools", "debug", "lib", "sync_ms", "tool_ms"]
   TestKeys = ["frame_fd", "frame_ack_fd", "ticker_fd", "ticker_ack_fd",
               "api_continue_fd", "gui_live", "stub_responses",
-              "http_stub_responses", "stub_sandbox",
+              "http_stub_responses", "stub_sandbox", "hold_sandbox_setup",
               "stub_verify_delay_ms", "screenshot_src", "geometry_audit",
               "config_write_trace", "btw_trace", "term_rows"]
   ThinkBackValues = ["none", "turn", "all"]

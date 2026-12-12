@@ -16,6 +16,8 @@ import runtime
 import types, util, prompts, session, compact, config, actions, api, plugins,
   display, fatprompt, streamexec, toolstream, transcript, images, screen
 from shell import bashMutationPath
+when defined(windows):
+  from shell import literalWriteTarget
 from minline import keyLabel
 import snap
 import snapthread
@@ -917,17 +919,6 @@ var notifiedOptionalPaths: seq[string]
   ## Display paths of optional-read notices already shown; one notice
   ## per path per session, never a prompt.
 
-when defined(windows):
-  proc touchAskTarget(cmd: string): string =
-    # Only a single literal operand. Leave shell expansion, options and
-    # compound commands to the post-execution denial path.
-    let words = cmd.splitWhitespace()
-    if words.len != 2 or words[0] != "touch": return
-    let path = words[1]
-    if path[0] in {'-', '/'} or '\n' in cmd or '\r' in cmd or
-        not path.allCharsInSet(IdentChars + {'-', '.', '/'}): return
-    if sandbox.askCoveredPath(path): return path
-
 proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
                           idx: int; streamedOutputShown: ptr bool;
                           timeoutNote: ptr string = nil):
@@ -1028,10 +1019,17 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         renderView()
 
       var seenAskPaths: seq[string]
+      proc showSetup(active: bool) =
+        if active:
+          cardLine(if seenAskPaths.len == 0: "Preparing sandbox..."
+                   else: "Applying sandbox rule. This may take a while...")
+        else:
+          clearCard()
       when defined(windows):
-        if askGateAvailable() and not turnActive():
-          let target = touchAskTarget(act.body)
-          if target.len > 0:
+        if sandboxEnabled and sandbox.active and askGateAvailable() and not turnActive():
+          discard sandbox.reloadIfChanged(getCurrentDir())
+          let target = literalWriteTarget(act.body)
+          if target.len > 0 and sandbox.askCoveredPath(target):
             view.setAlert(true)
             let decision = askGateDecide(target, "", cardLine, updateCard,
                                          "launch", clearCard)
@@ -1039,11 +1037,10 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
               if not decision.granted or isInterrupted():
                 return ("Command not run.", 1, "")
               seenAskPaths.add sandbox.askCanonical(target)
-              cardLine("Applying sandbox rule. This may take a while...")
       result = runActionStreaming(act, cache, onLine,
                                   denyEvents = addr events,
                                   unclippedOut = addr fullOut,
-                                  timeoutNote = timeoutNote)
+                                  timeoutNote = timeoutNote, onSetup = showSetup)
       # Sandbox ask gate: a command denied by the sandbox on an
       # `ask`-covered path (not a hard deny) can be redeemed by the
       # user, one path at a time. The verdict comes from the structured

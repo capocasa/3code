@@ -60,6 +60,18 @@ suite "shell: splitStatements":
     check shellTokens("cd /d C:\\Users", cmdExe = true) ==
       @["cd", "/d", "C:\\Users"]
 
+suite "shell: literal write preflight":
+  test "unambiguous relative destinations":
+    for cmd in ["touch ../out", "mkdir ../out", "cp src ../out", "mv src ../out",
+                "echo hi > ../out", "printf hi >>../out", "echo hi>../out"]:
+      check literalWriteTarget(cmd) == "../out"
+  test "options, expansions and compound commands require runtime evidence":
+    for cmd in ["touch -c ../out", "touch a b", "touch $file", "touch *.txt",
+                "cp -t ../out src", "echo 'a > b'", "echo hi >a >b",
+                "echo hi >&2", "cat <a >b", "false && touch ../out",
+                "cd ..; touch out", "touch\nout", "touch /tmp/out", "echo # >foo"]:
+      check literalWriteTarget(cmd) == ""
+
 suite "shell: bashMutationPath":
   test "detects output redirect":
     check bashMutationPath("echo hi > /tmp/out.txt") == "/tmp/out.txt"

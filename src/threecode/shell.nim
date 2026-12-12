@@ -127,11 +127,35 @@ proc bashMutationInStmt*(raw: openArray[string]): string =
     for t in toks[1..^1]:
       if not t.startsWith("-"): last = t
     if last.len > 0: return last
-  of "rm", "touch":
+  of "rm", "touch", "mkdir":
     for t in toks[1..^1]:
       if not t.startsWith("-"): return t
   else: discard
   ""
+
+proc literalWriteTarget*(cmd: string): string =
+  ## Preflight needs a definite target, not the cache's best guess.
+  ## Leave quoting, expansion, pipelines and multi-statement input to bash.
+  const literal = IdentChars + {'-', '.', '/'}
+  if not cmd.allCharsInSet(literal + {' ', '\t', '>'}): return
+  let redirect = cmd.find('>')
+  if redirect >= 0:
+    let dest = redirect + (if cmd.continuesWith(">>", redirect): 2 else: 1)
+    let path = cmd[dest .. ^1].strip
+    if path.len == 0 or path[0] == '/' or not path.allCharsInSet(literal): return
+    return bashMutationInStmt([">", path])
+  let words = cmd.splitWhitespace()
+  if words.len == 0: return
+  # Only simple, option-free forms with a single destination.
+  case words[0]
+  of "touch", "mkdir", "tee":
+    if words.len != 2: return
+  of "cp", "mv":
+    if words.len != 3: return
+  else: return
+  for word in words:
+    if word[0] == '-': return
+  if words[^1][0] != '/': return bashMutationInStmt(words)
 
 proc bashMutationPath*(cmd: string): string =
   ## Best-effort: return the first file path that this bash command would

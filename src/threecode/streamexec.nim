@@ -1138,7 +1138,8 @@ when defined(macosx):
 proc runStreamingBash*(act: Action, cache: ReadCache,
                        onLine: proc(line: string) = nil,
                        denyEvents: ptr seq[sandbox.DenyEvent] = nil,
-                       unclippedOut: ptr string = nil):
+                       unclippedOut: ptr string = nil,
+                       onSetup: proc(active: bool) = nil):
     tuple[rawOut: string, code: int, cap: int] =
   # When the OS sandbox backend is unavailable, bash runs unconfined
   # here; that is announced once at startup (see main), not refused.
@@ -1457,8 +1458,8 @@ export DEBIAN_FRONTEND=noninteractive
           var inProcCode = 127
           var cancelledIn = false
           var timedOutIn = false
-          toolSandwallRun = true
           startToolCancelWatcher(0)
+          toolSandwallRun = true
           startToolTimeoutWatcher(cap)
           # A cancel that landed during this run's setup (before
           # toolSandwallRun was set) is latched in toolCancelPending;
@@ -1472,9 +1473,28 @@ export DEBIAN_FRONTEND=noninteractive
             toolCancelHit.store(true, moRelaxed)
             interruptActiveRun()
           try:
-            inProcCode = int(runSandboxed(writable, [b, "-c", childCmd],
-                                          read = readonly,
-                                          denied = resolved.denied))
+            if onSetup != nil: onSetup(true)
+            try:
+              when defined(providerStub):
+                # Hold the first setup until the ConPTY driver cancels it.
+                if runtime.on("hold_sandbox_setup"):
+                  runtime.put("hold_sandbox_setup", "0")
+                  let deadline = epochTime() + 5
+                  while not toolCancelHit.load(moAcquire) and epochTime() < deadline:
+                    sleep(10)
+              if not toolCancelHit.load(moAcquire):
+                restrict(writable, read = readonly, denied = resolved.denied)
+              else:
+                discard sandwallWall.endCapture()
+                return (InterruptedByUserMsg, 130, cap)
+            finally:
+              if onSetup != nil: onSetup(false)
+            # Sandwall unwinds its relay and temporary deny rules only
+            # through spawnSandboxedAndWait. On setup cancellation run
+            # an empty shell instead of handing it the user's command.
+            if toolCancelHit.load(moAcquire):
+              childCmd = "exit 130"
+            inProcCode = int(spawnSandboxedAndWait([b, "-c", childCmd]))
           except CatchableError as e:
             discard sandwallWall.endCapture()
             return ("3code sandbox: " & e.msg, 127, cap)

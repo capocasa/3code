@@ -403,7 +403,8 @@ proc runActionStreaming*(act: Action, cache: ReadCache = nil,
     onLine: proc(line: string) = nil, vision = false, visionDir = "",
     denyEvents: ptr seq[sandbox.DenyEvent] = nil,
     unclippedOut: ptr string = nil,
-    timeoutNote: ptr string = nil): tuple[output: string, code: int, diff: string]
+    timeoutNote: ptr string = nil,
+    onSetup: proc(active: bool) = nil): tuple[output: string, code: int, diff: string]
 
 proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
     visionDir = ""): tuple[output: string, code: int, diff: string] =
@@ -788,7 +789,8 @@ proc runActionStreaming*(act: Action, cache: ReadCache = nil,
     onLine: proc(line: string) = nil, vision = false, visionDir = "",
     denyEvents: ptr seq[sandbox.DenyEvent] = nil,
     unclippedOut: ptr string = nil,
-    timeoutNote: ptr string = nil): tuple[output: string, code: int, diff: string] =
+    timeoutNote: ptr string = nil,
+    onSetup: proc(active: bool) = nil): tuple[output: string, code: int, diff: string] =
   ## Like `runAction` but streams bash stdout line-by-line via `onLine`.
   ## Non-bash actions delegate to `runAction` (no streaming needed).
   ## `denyEvents` receives the structured sandbox denials of the run
@@ -814,7 +816,7 @@ proc runActionStreaming*(act: Action, cache: ReadCache = nil,
   let beforeExists = mutPath != "" and mutPath != "." and
                        fileExists(resolvePath(mutPath))
   let (rawOut, code, cap) = runStreamingBash(act, cache, onLine,
-                                            denyEvents, unclippedOut)
+                                            denyEvents, unclippedOut, onSetup)
   # Cache early-return paths: runStreamingBash returns the error body
   # directly with code != 0 (or 0 for unchanged-read). Detect and
   # short-circuit.

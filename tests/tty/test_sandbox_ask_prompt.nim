@@ -386,11 +386,11 @@ suite "sandbox ask prompt":
       tty.answerAsk ":d"
       tty.expectInHistory "Command not run.", 3000
       check not fileExists(root / "foo")
-      runShellCmd(tty, "touch ../second")
+      runShellCmd(tty, "mkdir ../second")
       tty.expectInHistory "second?", 3000
       tty.send "\e"
       tty.expect "Command not run.", 3000
-      check not fileExists(root / "second")
+      check not dirExists(root / "second")
 
     test "idle command interrupt leaves the next grant usable":
       if bashSandboxWorks():
@@ -398,17 +398,23 @@ suite "sandbox ask prompt":
         defer: removeDir(root)
         writeConfiguredProvider(root)
         writeFile(root / "run" / ".sandbox", nativePolText("ask /\nallow ./\n"))
-        let tty = startAskSession(root, 20_000, keepHistory = true)
+        var env = askEnv(root, 20_000)
+        env.add (key: "test.hold_sandbox_setup", val: "1")
+        let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+          cwd = root / "run", env = env, keepHistory = true)
         defer: tty.close()
         tty.expect "❯"
-        runShellCmd(tty, "sleep 30")
+        tty.typeText ":! touch started; sleep 30"
+        tty.send "\n"
+        tty.expect "Preparing sandbox", 3000
         tty.send "\x03"
         tty.expectInHistory "interrupted by user", 15_000
-        runShellCmd(tty, "touch ../third")
+        check not fileExists(root / "run" / "started")
+        runShellCmd(tty, "echo approved > ../third")
         tty.expectInHistory "third?", 3000
         tty.send "\x07"
         tty.expectInHistory "Applying sandbox rule", 3000
-        check waitForFileContent(tty, root / "third", "", 30_000)
+        check waitForFileContent(tty, root / "third", "approved\n", 30_000)
       else:
         skip()
 
