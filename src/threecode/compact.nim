@@ -240,6 +240,13 @@ type
     responses*: bool       ## parse shape: output[] (Responses) vs choices[]
     nativeGemini*: bool   ## Gemini-native wire: x-goog-api-key, native body
                           ## and a GenerateContentResponse to translate
+    streamSse*: bool       ## the endpoint answers only as an event stream
+                           ## (the `chatgpt` Codex backend 400s a
+                           ## `stream: false` body): the answer is the sum
+                           ## of its `output_text` deltas
+    extraHeaders*: seq[(string, string)]
+                           ## provider headers the wire needs that are not
+                           ## the key (`chatgpt-account-id` & friends)
   MetaReply* = tuple[answer: string, usage: Usage]
   MetaAttempt* = object
     ## One wire attempt of a meta-request, failures itemized so a caller
@@ -290,8 +297,24 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
   ## anything but byte-identical fields would re-bill the whole history
   ## as fresh input; with them, an aside costs the trailing question
   ## alone. `systemPrompt` is unused in this mode.
-  if p.name == "" or p.url == "" or p.model == "": return
-  if p.key == "": return
+  if p.name == "" or p.model == "": return
+  # Subscription twins (`chatgpt`, `claudecode`) store no api key: their
+  # bearer is minted (and refreshed) by the same hook the main turn uses.
+  # A dead grant raises there; the aside reports it instead of building a
+  # request that could only 401.
+  var key = p.key
+  if key == "":
+    try:
+      key = bearerFor(p)
+    except CatchableError as e:
+      stderr.writeLine "3code: meta-call: " & e.msg
+      return
+  if key == "": return
+  # `requestUrl` pins the subscription twins to their OAuth host (the
+  # ChatGPT token is not valid against api.openai.com); every other
+  # provider keeps its configured base.
+  let baseUrl = requestUrl(p)
+  if baseUrl == "": return
   var payload = newJArray()
   if keepCachePrefix:
     # The aside's context IS the conversation's wire copy — same
@@ -365,7 +388,40 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
                   proModeWire(p.model)
                 else: ""
   var nativeGemini = false
-  if useResponses:
+  if useResponses and chatgptProfile(p):
+    # The ChatGPT Codex backend (subscription OAuth) serves exactly one
+    # request shape — what `buildResponsesBody` pins for the main turn:
+    # SSE-only (`stream: false` is a 400, so the aside must consume the
+    # event stream too), no server-side storage, no `max_output_tokens`,
+    # and a top-level `instructions` string, because the backend rejects
+    # a system/developer input item as a substitute. Same transforms as
+    # the main call, so the aside's prefix stays cache-identical.
+    let input = responsesInput(payload)
+    var instructions = ""
+    var kept = newJArray()
+    for item in input:
+      if instructions == "" and item.kind == JObject and
+         item{"role"}.getStr in ["system", "developer"]:
+        instructions = item{"content"}.getStr("")
+      else:
+        kept.add item
+    body = %*{
+      "model": p.model,
+      "instructions":
+        (if instructions == "": "You are a helpful assistant."
+         else: instructions),
+      "input": kept,
+      "store": false,
+      "stream": true
+    }
+    if keepCachePrefix:
+      asideWireCacheAffinity(p, body, responsesTools(activeTools(p)))
+    # Same reasoning-effort shape responsesBody sends on the main path.
+    if p.reasoning.len > 0:
+      body["reasoning"] = %*{"effort": %p.reasoning}
+    result.endpoint = baseUrl & "/responses"
+    result.streamSse = true
+  elif useResponses:
     # Responses API (first-party openai): same role/content messages in
     # `input` (system is accepted), `max_output_tokens` budget, summary
     # text extracted from output[] in `runMetaRequest`.
@@ -380,7 +436,7 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
     # Same reasoning-effort shape responsesBody sends on the main path.
     if p.reasoning.len > 0:
       body["reasoning"] = %*{"effort": %p.reasoning}
-    result.endpoint = p.url & "/responses"
+    result.endpoint = baseUrl & "/responses"
   else:
     body = %*{
       "model": p.model,
@@ -411,20 +467,70 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
       result.endpoint = geminiApiBase(p) & "/models/" & p.model &
                         ":generateContent"
     else:
-      result.endpoint = p.url & "/chat/completions"
+      result.endpoint = baseUrl & "/chat/completions"
   result.responses = useResponses and not nativeGemini
   result.nativeGemini = nativeGemini
   if nativeGemini:
     result.body = geminiBody(body)
   else:
     result.body = $body
-  if result.authKey == "": result.authKey = p.key
+  if result.authKey == "": result.authKey = key
+  # Provider headers that are not the bearer (`chatgpt`'s Codex backend
+  # wants `chatgpt-account-id` and friends on every request), plus the
+  # Codex-backend cache-affinity `session_id` the main transport sends.
+  if extraHeadersHook != nil:
+    for kv in extraHeadersHook(p):
+      result.extraHeaders.add kv
+  if chatgptProfile(p) and conversationId != "":
+    result.extraHeaders.add ("session_id", conversationId)
   # Same Zen/Go contract as the main transport: the summarizer is a
   # mid-conversation call, so it rides the conversation's session id
   # (runTurns published it); without one it mints a per-call id.
   if providerOf(p) in ["opencode", "opencodego"]:
     result.sessionHeader =
       if conversationId != "": conversationId else: oneShotSessionId()
+
+proc consumeResponsesSse*(body: string; label: string): MetaAttempt =
+  ## Parses the SSE body of a Responses-stream request into the reply the
+  ## JSON paths produce. The ChatGPT Codex backend answers only as an event
+  ## stream (`stream: false` is a 400) and its `response.completed` event
+  ## carries an empty `output[]` — the prose exists only as
+  ## `response.output_text.delta` frames, so they are summed here. Usage
+  ## rides the completed response, and a stream error reports like the JSON
+  ## `error` path so the caller's retry policy sees the same shape.
+  var content = ""
+  var event = ""
+  var sawDone = false
+  result.status = 200
+  for rawLine in body.splitLines():
+    var line = rawLine
+    if line.len > 0 and line[^1] == '\r': line.setLen(line.len - 1)
+    if line.startsWith("event:"):
+      event = line["event:".len .. ^1].strip
+      continue
+    if line.len == 0 or line.startsWith(":"): continue
+    if not line.startsWith("data:"): continue
+    let payload = sseFieldValue(line)
+    if payload == "[DONE]": continue
+    let j = try: parseJson(payload)
+            except CatchableError: continue
+    let ev = if event.len > 0: event else: j{"type"}.getStr("")
+    event = ""
+    case ev
+    of "response.output_text.delta":
+      content &= j{"delta"}.getStr("")
+    of "response.completed", "response.incomplete":
+      sawDone = true
+      let u = j{"response"}{"usage"}
+      if u != nil and u.kind == JObject: result.reply.usage = responsesUsage(u)
+    of "response.failed", "error":
+      return MetaAttempt(status: 200, errBody: payload,
+                         err: extractErrorMsg(payload))
+    else: discard  # created / in_progress / output_item.* / reasoning.*
+  result.reply.answer = content
+  if not sawDone and content.len == 0:
+    result.err = "stream: no completion event"
+    stderr.writeLine "3code: " & label & ": " & result.err
 
 proc metaRequestAttempt*(req: ptr MetaRequest; label: string): MetaAttempt
 
@@ -464,6 +570,9 @@ proc metaRequestAttempt*(req: ptr MetaRequest; label: string): MetaAttempt =
     else:
       client.headers["Authorization"] = "Bearer " & req.authKey
     client.headers["Content-Type"] = "application/json"
+    if req.streamSse: client.headers["Accept"] = "text/event-stream"
+    for kv in req.extraHeaders:
+      client.headers[kv[0]] = kv[1]
     if req.sessionHeader.len > 0:
       client.headers["x-opencode-session"] = req.sessionHeader
     let resp = guardedHttp(client.request(req.endpoint, httpMethod = HttpPost,
@@ -479,6 +588,14 @@ proc metaRequestAttempt*(req: ptr MetaRequest; label: string): MetaAttempt =
     stderr.writeLine "3code: " & label & ": api " & $status
     return MetaAttempt(status: status, errBody: respBody,
                        retryAfter: retryAfter, err: "api " & $status)
+  if req.streamSse and not respBody.strip.startsWith("{"):
+    # The endpoint streams every reply: the prose exists only as SSE
+    # deltas (`response.completed` arrives with an empty output[]). A JSON
+    # body on this path is the provider's error object (or a fallback
+    # completion) and falls through to the parser below.
+    result = consumeResponsesSse(respBody, label)
+    result.retryAfter = retryAfter
+    return
   var j = try: parseJson(respBody)
            except CatchableError as e:
              stderr.writeLine "3code: " & label & ": " & e.msg
