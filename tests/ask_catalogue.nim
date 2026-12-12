@@ -216,7 +216,7 @@ proc cardAllowRow*(history, raw: string): string =
   ## a card that only ever painted (asked and answered between two
   ## history commits) is still in the raw byte log.
   for line in (history & "\n" & raw).splitLines:
-    if "Ctrl-G or :a" in line:
+    if "▤ allow " in line:
       return line.strip
 
 proc waitFor*(tty: TtySession; root: string; needle: string;
@@ -235,7 +235,7 @@ proc waitFor*(tty: TtySession; root: string; needle: string;
   false
 
 proc waitCard*(tty: TtySession; root: string; timeoutMs = CardWaitMs): bool =
-  waitFor(tty, root, "Ctrl-G or :a", timeoutMs, sessions = false)
+  waitFor(tty, root, "▤ allow ", timeoutMs, sessions = false)
 
 proc waitPromptIdle*(tty: TtySession; timeoutMs = 8_000): bool =
   ## A quiet prompt row: the turn ended. Used to settle no-ask cases
@@ -317,7 +317,7 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     result.cardSeen = waitCard(tty, root)
     if result.cardSeen:
       result.cardLine = cardAllowRow(tty.historyText(), tty.cleanRaw())
-      result.bannerSeen = "▤ " in tty.historyText()
+      result.bannerSeen = "$ " in tty.historyText()
     else:
       result.problems.add "card never appeared (wanted " & wantCard & ")"
   else:
@@ -326,8 +326,8 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     # late card would still be caught.
     discard waitFor(tty, root, "done", CardWaitMs)
     tty.drain(150)
-    result.cardSeen = "Ctrl-G or :a" in tty.historyText() or
-                      "Ctrl-G or :a" in tty.cleanRaw()
+    result.cardSeen = "▤ allow " in tty.historyText() or
+                      "▤ allow " in tty.cleanRaw()
     if result.cardSeen:
       result.cardLine = cardAllowRow(tty.historyText(), tty.cleanRaw())
       result.problems.add "asked when it should not have: " & result.cardLine
@@ -356,7 +356,7 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
   # error, a grant as the retried call's result.
   let log = sessionLogText(root)
   const gateHints = ["[sandbox ask", "policy update failed",
-    "; not retried", "Ctrl-G or :a", "auto-deny in"]
+    "; not retried", "▤ allow ", "no in "]
   for hint in gateHints:
     if hint in log:
       result.hintHits.add hint

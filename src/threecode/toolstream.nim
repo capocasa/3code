@@ -23,7 +23,7 @@ type
     banner*: string
     exitCode*: int
     symbol*: string
-    alert*: bool   # sandbox ask card up: bright-white banner + lines
+    alert*: bool   # sandbox ask card up
     buf*: seq[string]
 
 proc initStreamingView*(maxLines = StreamMaxLines, idx = 0;
@@ -41,9 +41,7 @@ proc setSymbol*(v: var StreamingView; symbol: string) =
   v.symbol = symbol
 
 proc setAlert*(v: var StreamingView; alert: bool) =
-  ## Mark (or clear) the sandbox ask card: while set, the engine
-  ## paints the banner and every buffer line bright white instead of the
-  ## off-white/grey tool tones.
+  ## The ask card supplies its own indentation below the command.
   v.alert = alert
 
 proc setExitCode*(v: var StreamingView; code: int) =
@@ -78,9 +76,14 @@ proc viewportRowsAt*(v: StreamingView; termW: int): seq[string] =
   for row in bannerWrapRows(v.commandIcon & " ", v.banner, termW,
                            bannerMaxRows()):
     result.add row
+  if v.alert: result.add ""
   for line in v.visibleOutputLines():
-    for row in wrappedRowsAt(line, termW):
-      result.add row
+    if v.alert:
+      for row in charWrapAnsi(line, max(1, termW - 1)):
+        result.add row
+    else:
+      for row in wrappedRowsAt(line, termW):
+        result.add row
 
 proc viewportRows*(v: StreamingView): seq[string] =
   viewportRowsAt(v, try: termui.terminalWidth() except CatchableError: 80)

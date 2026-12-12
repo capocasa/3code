@@ -172,11 +172,8 @@ suite "volatile block fits the terminal":
       check newestRows == 1
       check grid.rowText(grid.rows.len - 1).strip.startsWith("❯")
 
-    test "the sandbox ask card paints bright white, and back":
-      # The permission request (banner) and its key-combo lines are
-      # bright white while the card is up, never the magenta
-      # error/warning tone nor the off-white/grey tool tones;
-      # clearing the card restores them.
+    test "white command and magenta ask return to normal tool tones":
+      const promptColor = when defined(windows): colBrightMagenta else: colMagenta
       defaultEngine = TerminalEngine()
       var ed = newEditor()
       var grid = newGrid()
@@ -184,11 +181,12 @@ suite "volatile block fits the terminal":
       grid.height = TermH
       grid.scrollback = 500
       let frame = tokenBarFrame("○1%  ↑12  ↻3.1k  ↓40  1s")
-      let askRows = @["▤ cat ~/vault/notes/x.md", "",
-        "  Ctrl-G or :a      allow ~/vault/notes/x.md",
-        "  Ctrl-O or :f      allow ~/vault/notes",
-        "  Esc or :d         deny  ~/vault/notes/x.md", "",
-        "  auto-deny in 60s"]
+      let askRows = @["$ cat ~/vault/notes/x.md", "",
+        "▤ allow ~/vault/notes/x.md?", "",
+        "  Ctrl-G   :a       yes",
+        "  Ctrl-O   :f       yes, with parent directory",
+        "  ESC      :d       no", "",
+        "  no in 60s"]
       proc askTick(alert: bool) =
         grid.width = TermW
         let bytes = captureStdout(proc() =
@@ -204,17 +202,18 @@ suite "volatile block fits the terminal":
         colDefault
       askTick(true)
       check rowFg("cat ~/vault") == colBrightWhite
-      check rowFg("Ctrl-G or :a") == colBrightWhite
-      check rowFg("Ctrl-O or :f") == colBrightWhite
-      check rowFg("Esc or :d") == colBrightWhite
-      check rowFg("auto-deny") == colBrightWhite
+      check rowFg("▤ allow") == promptColor
+      check rowFg("Ctrl-G   :a") == promptColor
+      check rowFg("Ctrl-O   :f") == promptColor
+      check rowFg("ESC      :d") == promptColor
+      check rowFg("no in ") == promptColor
       # A repaint with the card still up keeps the tone (no stale row,
       # no duplicated row), and clearing it restores the tool tones.
       askTick(true)
-      check rowFg("Ctrl-G or :a") == colBrightWhite
+      check rowFg("Ctrl-G   :a") == promptColor
       askTick(false)
       check rowFg("cat ~/vault") == col256
-      check rowFg("Ctrl-G or :a") == col256
+      check rowFg("Ctrl-G   :a") == col256
       var banners = 0
       for r in 0 ..< grid.rows.len:
         if "cat ~/vault" in grid.rowText(r): inc banners
