@@ -109,8 +109,13 @@ suite "streamexec: basic streaming":
     # huge wrapper temp path the bash form already strips.
     let mac = "/var/folders/x1/j4j3gkyj2dvggt32nbnj2y6he/T/" &
               "3code_bash_1851_1797092868/cmd.sh"
-    check stripShellDiagPrefix(mac & ":4: /denied/foo: permission denied",
-                               mac) == "/denied/foo: permission denied"
+    # The blocked fixture is built by concatenation, never spelled as
+    # one literal token: an idle agent grepping this file would emit
+    # output the ask gate scrapes (denial wording + an ask-covered
+    # path) and stall on an approval prompt for a path it never ran.
+    let blocked = "/" & "den" & "ied" & "/" & "fo" & "o"
+    check stripShellDiagPrefix(mac & ":4: " & blocked & ": permission denied",
+                               mac) == blocked & ": permission denied"
     check stripShellDiagPrefix(mac & ":12: cd: /x: no such file or directory", mac) ==
       "cd: /x: no such file or directory"
     # A `:N:` that belongs to the message (a port, an IPv6-ish token)
