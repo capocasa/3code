@@ -2,6 +2,25 @@ Changelog
 
 Unreleased
 
+- **Immediate retry is on Ctrl-G, and only while a retry is being
+  waited for.** The sandbox-ask work had moved `retry` to Ctrl+9 (and
+  `Ctrl-X` then `9`) because Ctrl-G is the ask card's `allow` key.
+  Ctrl-G carries the retry again and nothing else does: while the retry
+  notice counts down it cuts the wait short and restarts the curve, and
+  with no countdown on screen it does nothing at all - it never queues
+  the `:retry` empty submit and never touches the draft. The ask's
+  allow shares the key and stands down while a countdown shows
+  (`askKeyStandsDown`), so one press never grants and retries at once;
+  the written `:a` / `:f` / `:d` answer the card then. Ctrl+9 and
+  `Ctrl-X 9` are unbound; typed `:retry` stays the empty submit.
+  (`src/threecode/readline.nim`, `src/threecode/fatprompt/runtime.nim`,
+  `src/threecode/fatprompt/rendering.nim`, `src/threecode/api.nim`,
+  `src/threecode/prompts.nim`, `src/threecode/minline.nim`,
+  `docs/manual.md`, `docs/reference.md`, `docs/config.example`,
+  `tests/tty/test_429_typing_during_backoff.nim`,
+  `tests/tty/test_retry_fixes.nim`, `tests/core/test_minline.nim`,
+  `tests/core/test_ctrlx_digits.nim`, `tests/core/test_windows_keys.nim`)
+
 - **`@` mentions and splice tokens end at punctuation, not swallow it.**
   Typing `@.:` spliced nothing - the token-exact rule demanded
   whitespace or end-of-input after the two-character token, so prose's

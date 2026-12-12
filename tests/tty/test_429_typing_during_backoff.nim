@@ -49,7 +49,7 @@ proc stubEnv(root, responsesPath: string): seq[EnvVar] =
   ]
 
 suite "retry countdown keys":
-  test "Ctrl-X 9 cuts a live backoff short":
+  test "Ctrl-G cuts a live backoff short":
     let root = newFixture("retry_key")
     writeConfiguredProvider(root)
     # A 429 with a long Retry-After: only a key can end that wait early.
@@ -60,10 +60,9 @@ suite "retry countdown keys":
        "content": "recovered", "contentChunks": ["recovered"],
        "usage": {"promptTokens": 5, "completionTokens": 1,
                   "totalTokens": 6, "cachedTokens": 0}},
-      # The `:retry` empty submit below consumes a row of its own, and
-      # the follow-up turn ("again") needs one too: an exhausted stub
-      # script is a fatal provider error, and the app would exit
-      # instead of showing it still takes prompts.
+      # The follow-up turn ("again") needs a row of its own: an
+      # exhausted stub script is a fatal provider error, and the app
+      # would exit instead of showing it still takes prompts.
       {"role": "assistant",
        "content": "second reply", "contentChunks": ["second reply"],
        "usage": {"promptTokens": 5, "completionTokens": 1,
@@ -90,32 +89,27 @@ suite "retry countdown keys":
     # the ticker handshake (expectNoticeRow). Scrollback never carries the
     # countdown by design: it is a live notice row, not log noise.
     tty.expectNoticeRow("retry 2/", 15_000)
-    tty.expectNoticeRow("Ctrl-9", 5_000)
+    tty.expectNoticeRow("Ctrl-G", 5_000)
     let t0 = epochTime()
-    # Ctrl-X then 9: the chord every terminal delivers (Ctrl-G belongs
-    # to the sandbox ask alone and must not cut a backoff short).
-    tty.send "\x18"
-    tty.drain(50)
-    tty.send "9"
+    # Ctrl-G: the countdown's own key, delivered by every terminal as
+    # a plain BEL byte.
+    tty.send "\x07"
     tty.expectInHistory "recovered", 12_000
     let elapsed = epochTime() - t0
     doAssert elapsed < 8.0,
-      "Ctrl-X 9 did not cut the 20s backoff short: took " &
+      "Ctrl-G did not cut the 20s backoff short: took " &
       formatFloat(elapsed, ffDecimal, 1) & "s"
-    # One press, one retry: with the countdown gone a later press
-    # queues the `:retry` empty submit (never a second cut), and the
-    # session keeps taking prompts. Wait for that submit's turn
-    # ("second reply") before typing, or the follow-up races it.
-    tty.send "\x18"
-    tty.drain(50)
-    tty.send "9"
-    tty.expectInHistory "second reply", 12_000
-    tty.drain(200)
+    # One press, one retry: with the countdown gone Ctrl-G does nothing
+    # at all (it never queues the `:retry` empty submit), so the stub's
+    # next row stays for the follow-up turn.
+    tty.send "\x07"
+    tty.drain(600)
+    tty.expectNeverInHistory "second reply"
     tty.send "again"
     tty.send "\n"
-    tty.expectInHistory "again", 10_000
+    tty.expectInHistory "second reply", 10_000
     tty.expectAlive()
-    echo "  PASS: Ctrl-X 9 retried in ", formatFloat(elapsed, ffDecimal, 2), "s"
+    echo "  PASS: Ctrl-G retried in ", formatFloat(elapsed, ffDecimal, 2), "s"
 
 suite "429 backoff with buffered typing":
   test "ESC during 429 backoff cancels the retrying request, draft survives":

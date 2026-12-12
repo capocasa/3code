@@ -762,14 +762,16 @@ suite "ask keys act only while an ask is ongoing":
     # Ctrl-G/Ctrl-O (and their aliases) do something only while a
     # sandbox ask waits; idle they are no-ops and must never submit
     # the same-named system command into the prompt. Ctrl-G is also
-    # no longer the retry key, so the two never collide.
+    # the retry key while a countdown shows, but the allow meaning
+    # still waits for its own card (`askKeyStandsDown` yields).
     check askKeyActs(true)
     check not askKeyActs(false)
 
   test "the primary allow key stands down while a retry countdown shows":
-    # Ctrl-G mean both "allow" here and "retry now" on the notice row:
-    # while a countdown is on screen the primary key yields instead of
-    # silently granting, and the written commands answer the card.
+    # Ctrl-G is both "allow" here and "retry now" on the notice row:
+    # while a countdown is on screen the primary key yields to the
+    # retry instead of silently granting, and the written commands
+    # answer the card.
     check askKeyStandsDown(true, true)
     check not askKeyStandsDown(true, false)
     check not askKeyStandsDown(false, true)

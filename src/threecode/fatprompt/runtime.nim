@@ -551,11 +551,11 @@ func askKeyActs*(armed: bool): bool =
 
 func askKeyStandsDown*(primary, countdownShown: bool): bool =
   ## Whether an ask answer key must stand down. A retry countdown and a
-  ## permission card can be on screen at once, and Ctrl-G means both
-  ## "allow" and "retry now": the allow key yields rather than letting one
-  ## press silently become a grant the user did not mean, and the written
-  ## commands (`:a`/`:f`/`:d`) answer the card. Pure so the rule is
-  ## testable without a live gate.
+  ## permission card can be on screen at once, and Ctrl-G is both the
+  ## ask's "allow" and the countdown's "retry now": the allow key
+  ## yields to the retry rather than letting one press silently become a
+  ## grant the user did not mean, and the written commands (`:a`/`:f`/`:d`)
+  ## answer the card. Pure so the rule is testable without a live gate.
   primary and countdownShown
 
 proc askGateGeneration*(): int =
@@ -3283,35 +3283,19 @@ proc inputThreadProc() {.thread.} =
         inputIdleLinePending.store(true, moRelease)
       ed.renderSuffix = ""
       ed.renderSuffixCursor = false
-    # Ctrl+9 / CtrlX>9 (`retry` in DefaultShortcuts): cut the backoff
-    # short and retry at once, or submit the `:retry` empty request.
-    # Ctrl-G is deliberately not bound here: it belongs to the sandbox
-    # ask (`allow`), and only an ongoing ask may claim it (3CODE.md
-    # hard rule). While an ask card is up this key is inert so it can
-    # never answer a retry countdown behind the card. Nothing in the
-    # editor is touched by the countdown path; the submit path stashes
-    # an idle draft into prefillText exactly like idle Ctrl-C, so it
-    # rides out the reset. A modal wizard owns the keys, so the press
-    # is inert there.
+    # Ctrl-G (`retry` in DefaultShortcuts): the countdown's own key. It
+    # cuts the backoff short and retries at once, and acts only while a
+    # retry countdown is on screen: with no wait showing the press is a
+    # no-op (an expired countdown can never cut a later backoff short,
+    # and it never queues the `:retry` empty submit). The sandbox ask's
+    # `allow` shares Ctrl-G; while a countdown shows that answer stands
+    # down (`askKeyStandsDown`), so one press is never both a grant and a
+    # retry. A modal wizard owns the keys, so the press is inert there.
     let retryKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
       {.cast(gcsafe).}:
         if inputModalActive.load(moAcquire): return
-        if askGateArmed(): return
-        if inputTurnActive.load(moAcquire):
-          # Mid-turn: cut a live backoff short if one is showing;
-          # otherwise this is the `:retry` empty submit, queued for
-          # the post-turn drain (draft untouched). The countdown gate
-          # matters: an unbounded `requestRetryNow` here armed the
-          # NEXT backoff to cut short on a stale press.
-          if retryCountdownShown():
-            requestRetryNow()
-          else:
-            queueEmptySubmit()
-        else:
-          if ed.line.text.len > 0:
-            ed.prefillText = ed.line.text
-            ed.clearLine()
-          queueEmptySubmit()
+        if not retryCountdownShown(): return
+        requestRetryNow()
     minline.CommandProcs["retry"] = retryKey
     # Ctrl+8 (`expand-shell` in DefaultShortcuts, Ctrl5 bound too,
     # [shortcuts]): expand/collapse the ongoing live shell viewport.
@@ -3451,9 +3435,9 @@ proc inputThreadProc() {.thread.} =
         # be in VT input mode: under ENABLE_VIRTUAL_TERMINAL_INPUT conhost
         # re-encodes every key into a VT byte sequence and a chord with no
         # legacy encoding has nothing to encode into, so it is dropped
-        # outright - Ctrl+1/2/4 (the sandbox ask answers), Ctrl+9 and
-        # Ctrl+Space never reached the app, and Ctrl+3 folded to a bare ESC
-        # that cancelled the prompt. The record read keeps the virtual key
+        # outright - Ctrl+1/2/4 (the sandbox ask answers) and Ctrl+Space
+        # never reached the app, and Ctrl+3 folded to a bare ESC that
+        # cancelled the prompt. The record read keeps the virtual key
         # and the control-key state, which is what the translator needs.
         discard setConsoleMode(h, minline.consoleRawInputMode(mode))
       # Route Ctrl-C / Ctrl-Break (real console) straight to the turn-

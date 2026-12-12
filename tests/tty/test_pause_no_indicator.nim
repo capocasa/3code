@@ -121,11 +121,11 @@ suite "activity indicator covers every turn phase":
     let barRow = tty.rowContaining("\u29d7")
     doAssert barRow > 0, "hourglass not on a bar row: " & waitTxt
     check "\u25cb0%" in tty.rows[barRow]
-    # The notice plus its Ctrl-9 retry hint sit boxed by a blank spacer
+    # The notice plus its Ctrl-G retry hint sit boxed by a blank spacer
     # row above the bar: barRow - 1 is blank, barRow - 2 is the hint,
     # and barRow - 3 is the retry notice.
     check tty.rows[barRow - 1].strip().len == 0
-    check "Ctrl-9" in tty.rows[barRow - 2]
+    check "Ctrl-G" in tty.rows[barRow - 2]
     check ":retry" in tty.rows[barRow - 2]
     check "is not responding (name or service not known)" in tty.rows[barRow - 3]
     check "retry 2/2" in tty.rows[barRow - 3]

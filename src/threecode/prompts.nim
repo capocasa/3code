@@ -4297,9 +4297,7 @@ commands:
   :verifier X         run goal checks on X (a listed verifier or a provider model)
   :verifier on|off    toggle the verifier without losing the selection
   :retry              send the current state as a request, exactly like
-                      Enter on an empty prompt (also ctrl+9, or Ctrl-X
-                      then 9, on terminals that report the chord and
-                      everywhere via the fallback)
+                      Enter on an empty prompt
   :retry list         show patient-retry mode (on = ~36h hold for outages/limits)
   :retry on|off       toggle patient retry of 429/5xx/network errors
   :private            show private mode (off by default; on = allow-private only)
@@ -4444,11 +4442,11 @@ input:
   ctrl+6        :show as a key: the latest tool call, full output inline
                 while it runs (kitty-protocol terminals and the Windows
                 console; elsewhere Ctrl-X then 6, and :show remains)
-  ctrl+9        retry immediately while a retry countdown shows: cuts the
-                backoff and resets its timer (ctrl+x then 9 on terminals
-                without ctrl+digit; :retry still works). ctrl+g is only
-                the sandbox ask's allow key - with no ask waiting it
-                does nothing
+  ctrl+g        retry immediately while a retry countdown shows: cuts the
+                backoff and resets its timer (:retry still works). With
+                no countdown on screen it does nothing at all - the
+                sandbox ask's allow key shares it, and only a visible
+                wait turns it into a retry
   alt+p / n     history search completed at enter
   alt+< / >     jump to the oldest entry / back to your draft
   tab           complete :commands, provider names, model names (ctrl+i too)

@@ -549,7 +549,7 @@ The daily keys:
 | Up / Down | history |
 | Ctrl+Arrow | move by word |
 | Ctrl+R / Ctrl+S | search history as you type |
-| Ctrl+9 or Ctrl-X 9 | retry now while the retry countdown shows: cuts the backoff short (`retry`) |
+| Ctrl+G | retry now while the retry countdown shows: cuts the backoff short (`retry`); with no countdown Ctrl+G is the ask's allow key |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command) |
 | Ctrl+6 or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`) |
 | Alt+E or Ctrl+X e | edit the whole draft in $VISUAL/$EDITOR and return with it, unsent |
@@ -691,12 +691,13 @@ The commands: `cancel`, `clear`, `quit-if-empty`, `home`, `end`, `left`,
 `allow`, `allow-dir`, `deny`, `show-last`, `vi-mode`.
 
 `retry` is the retry-backoff key: while the countdown is on screen it
-cuts the wait short and retries at once. It binds Ctrl+9 and `Ctrl-X`
-then `9` (kitty protocol terminals and the Windows console report
-Ctrl+digit; the chord works everywhere). Ctrl+G is deliberately not
-a retry key: it belongs to the sandbox ask alone (see below). A press
-with no countdown on screen does nothing: an expired wait can never
-cut a later one short, and the half-typed draft is never touched. `expand-shell`
+cuts the wait short and retries at once. It binds Ctrl+G and nothing
+else: the key acts only while a countdown is visible, so with no wait
+on screen the press does nothing at all - an expired wait can never
+cut a later one short, the half-typed draft is never touched, and no
+`:retry` request is queued. Ctrl+G is also the sandbox ask's allow key
+(see below); while a countdown shows the allow side stands down, so
+one press never answers both. `expand-shell`
 does the same on Ctrl+8 (Ctrl+5 is bound to it too): while a bash tool
 streams it toggles the live viewport between its capped 8-line tail and
 an expanded tail a bit less than the terminal height; with a follow
@@ -712,7 +713,9 @@ the folder around it, and `deny` (Esc) turns just that request down —
 the turn itself keeps running, and Ctrl+C remains the whole-turn
 interrupt. The card itself — the request line and its key rows —
 paints magenta, so a waiting permission request reads at a glance.
-Ctrl+G and Ctrl+O do nothing at all when no card is up, and while a
+Ctrl+G and Ctrl+O do nothing for the card when none is up (the
+retry countdown is the one exception: a visible countdown turns
+Ctrl+G into its retry key), and while a
 card is up a press never submits the typed command: it posts the same
 decision the command would post, without filling the prompt or
 touching the draft. Ctrl+1/Ctrl+2/Ctrl+4 and `Ctrl-X` then the digit
@@ -955,11 +958,11 @@ conversation (a system-only session has nothing to continue); at idle
 without one it does nothing. Typed while a turn runs, it never
 touches a request in flight — but a live backoff cuts short: the
 wait ends, the curve restarts from zero, and the next attempt fires
-immediately (the notice row's `:retry or Ctrl+9 to retry now` hint names
+immediately (the notice row's `:retry or Ctrl-G to retry now` hint names
 the key). At idle the submit lines up behind the turn and fires when the
-turn yields. The key itself is the countdown's own: with no countdown on
-screen the retry key does nothing, so an expired wait never cuts a later
-one short.
+turn yields. Ctrl+G is the countdown's own key: with no countdown on
+screen it does nothing, so an expired wait never cuts a later one
+short, and the key never queues a `:retry` request.
 
 Even with patient retry off, 3code gives transient failures about a minute
 before returning to the interactive prompt. The setting is stored as

@@ -370,6 +370,11 @@ suite "readline mode: the card's keys":
     check minline.keyLabel("deny") == "Esc"
     check minline.keyLabel("allow") == "Ctrl-G"
     check minline.keyLabel("allow-dir") == "Ctrl-O"
-    # Ctrl-G belongs to the ask alone (3CODE.md hard rule): retry's
-    # plain key is Ctrl+9, never Ctrl-G.
-    check minline.keyLabel("retry") == "Ctrl-9"
+    # Ctrl-G is the countdown's retry key and, with no countdown on
+    # screen, the sandbox ask's allow key: one keymap entry, two gated
+    # meanings (the ask yields while the countdown shows).
+    check minline.keyLabel("retry") == "Ctrl-G"
+    check "retry" in minline.DISPATCH["ctrl+g"]
+    check "allow" in minline.DISPATCH["ctrl+g"]
+    # The retired digit spellings are unbound: ctrl+9 reaches nothing.
+    check not minline.DISPATCH.hasKey("ctrl+9")

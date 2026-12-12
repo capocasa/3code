@@ -365,14 +365,16 @@ suite "windows console Ctrl+digit records drive the editor":
     discard d2.run(ed2, prompt = "> ")
     check fired == @["allow-dir", "deny"]
 
-  test "Ctrl+9 record reaches the retry binding":
+  test "Ctrl+9 record reaches no retry binding (retry is Ctrl-G)":
+    # `retry` moved to Ctrl-G: the console record still translates the
+    # chord to a kitty sequence, but nothing is bound to it here.
     recordAnswer(@["retry"])
     var ed = initEditor()
     let d = mtu.newDriver()
     d.push digitRecord('9')
     d.push mtu.Enter
     discard d.run(ed, prompt = "> ")
-    check fired == @["retry"]
+    check fired.len == 0
 
   test "Ctrl+3 record does not cancel the typed line":
     var ed = initEditor()

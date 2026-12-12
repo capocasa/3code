@@ -1886,25 +1886,20 @@ suite "minline editor: kitty keyboard protocol":
     d.push Enter
     check d.run(ed, prompt = "> ") == "abY"
 
-  test "CSI u ctrl+9 is the retry key by default":
-    # CSI 57;5 u. DefaultShortcuts binds "retry" to Ctrl9; with no
-    # retry handler installed (minline alone never installs one) the
-    # fallback rule applies and the press is inert (ctrl+9 has no
-    # ctrl+letter meaning to fall back to).
+  test "CSI u ctrl+9 does not reach retry (Ctrl-G does)":
+    # CSI 57;5 u. DefaultShortcuts binds "retry" to Ctrl-G now; the
+    # digit reports are consumed by the editor as ordinary (unbound)
+    # keys, so even an installed handler never fires on ctrl+9.
     var ed = initEditor()
     let d = newDriver()
     ed.history.entries.addLast "older entry"
     d.push @[27, 91, 53, 55, 59, 53, 117]
     d.pushString "older"
     d.push Enter
-    # No handler: the retry command is a no-op and the typed text is
-    # the whole line (the old Ctrl+Shift+R spelling used to fall back
-    # to isearch; Ctrl+9 has no such fallback).
     check d.run(ed, prompt = "> ") == "older"
-    # Same press with a handler installed runs the handler instead.
-    var fired = false
+    var fired = 0
     let retryKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
-      fired = true
+      inc fired
     minline.CommandProcs["retry"] = retryKey
     minline.CommandProcsAll["retry"] = retryKey
     var ed2 = initEditor()
@@ -1912,7 +1907,15 @@ suite "minline editor: kitty keyboard protocol":
     d2.push @[27, 91, 53, 55, 59, 53, 117]
     d2.push Enter
     discard d2.run(ed2, prompt = "> ")
-    check fired
+    check fired == 0
+    # Ctrl-G (BEL, 0x07) is the retry key by default: the same handler
+    # runs there.
+    var ed3 = initEditor()
+    let d3 = newDriver()
+    d3.push @[7]
+    d3.push Enter
+    discard d3.run(ed3, prompt = "> ")
+    check fired == 1
     minline.CommandProcs.del("retry")
     minline.CommandProcsAll.del("retry")
 
@@ -2052,14 +2055,14 @@ suite "minline editor: selection":
     minline.CommandProcs.del("allow")
     minline.CommandProcsAll.del("allow")
 
-  test "xterm modifyOtherKeys ctrl+digit keys bind (ctrl+1/2/4/8/9)":
+  test "xterm modifyOtherKeys ctrl+digit keys bind (ctrl+1/2/4/8)":
     # Older iTerm2, xterm, tmux (`extended-keys`), and VS Code report
     # Ctrl+digit as `CSI 27 ; 5 ; <ascii> ~` instead of kitty CSI u.
     var fired: seq[string]
     proc makeCb(tag: string): minline.KeyCallback =
       result = proc(ed: var minline.LineEditor) =
         fired.add tag
-    for name in ["allow", "allow-dir", "deny", "expand-shell", "retry"]:
+    for name in ["allow", "allow-dir", "deny", "expand-shell"]:
       let cb = makeCb(name)
       minline.CommandProcs[name] = cb
       minline.CommandProcsAll[name] = cb
@@ -2069,12 +2072,11 @@ suite "minline editor: selection":
     d.push @[27, 91, 50, 55, 59, 53, 59, 53, 48, 126]  # CSI 27;5;50 ~ (ctrl+2)
     d.push @[27, 91, 50, 55, 59, 53, 59, 53, 50, 126]  # CSI 27;5;52 ~ (ctrl+4)
     d.push @[27, 91, 50, 55, 59, 53, 59, 53, 54, 126]  # CSI 27;5;56 ~ (ctrl+8)
-    d.push @[27, 91, 50, 55, 59, 53, 59, 53, 55, 126]  # CSI 27;5;57 ~ (ctrl+9)
     d.pushString "x"
     d.push Enter
     check d.run(ed, prompt = "> ") == "x"
-    check fired == @["allow", "allow-dir", "deny", "expand-shell", "retry"]
-    for name in ["allow", "allow-dir", "deny", "expand-shell", "retry"]:
+    check fired == @["allow", "allow-dir", "deny", "expand-shell"]
+    for name in ["allow", "allow-dir", "deny", "expand-shell"]:
       minline.CommandProcs.del(name)
       minline.CommandProcsAll.del(name)
 
@@ -3304,7 +3306,7 @@ suite "minline editor: the ask card owns its answer keys":
     d.pushString "ab"
     d.push @[27, 91, 49, 48, 51, 59, 57, 117]  # Cmd-G (CSI 103;9 u): allow, rebound
     d.pushString "c"
-    d.push @[7]             # Ctrl-G: no longer bound to allow
+    d.push @[7]             # Ctrl-G: allow moved to Cmd-G (no retry handler here)
     d.push Enter
     check d.run(ed, prompt = "> ") == "abc"
     check fired == @["allow"]

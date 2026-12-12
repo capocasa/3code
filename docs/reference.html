@@ -172,11 +172,10 @@
 <tr><td>Ctrl+H</td><td>delete backward, like Backspace</td></tr>
 <tr><td>Ctrl+I</td><td>complete, like Tab</td></tr>
 <tr><td>Ctrl+R / Ctrl+S</td><td>incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts</td></tr>
-<tr><td>Ctrl+G</td><td>retry now while the retry countdown is on screen: cuts the backoff short and restarts its curve; the <tt class="docutils literal"><span class="pre">retry</span></tt> shortcut, with Ctrl+9 / Ctrl-X 9 bound to the same command</td></tr>
 <tr><td>Ctrl+8 or Ctrl-X 8</td><td>expand/collapse the running shell viewport to a bit less than the terminal height; the <tt class="docutils literal"><span class="pre">expand-shell</span></tt> shortcut (Ctrl+5 / Ctrl-X 5 too; inert when nothing streams)</td></tr>
 <tr><td>Ctrl+6 or Ctrl-X 6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: the latest tool call's full output inline; the <tt class="docutils literal"><span class="pre">show-last</span></tt> shortcut</td></tr>
-<tr><td>Ctrl+G</td><td>answer a waiting sandbox ask with the allow-the-path row (<tt class="docutils literal"><span class="pre">:a</span></tt>); with a retry countdown also on screen the allow key stands down, so one key never answers two prompts</td></tr>
-<tr><td>Ctrl+O</td><td>answer it with the directory grant (<tt class="docutils literal"><span class="pre">:f</span></tt>)</td></tr>
+<tr><td>Ctrl+G</td><td>the countdown's retry key: cuts the backoff short and restarts its curve while a retry countdown is on screen, and does nothing with no countdown on screen; also the sandbox ask's allow-the-path answer (<tt class="docutils literal"><span class="pre">:a</span></tt>) while a card waits, never submitting the typed command</td></tr>
+<tr><td>Ctrl+O</td><td>answer it with the directory grant (<tt class="docutils literal"><span class="pre">:f</span></tt>); inert with no ask waiting</td></tr>
 <tr><td>Esc</td><td>answer it with a denial (<tt class="docutils literal"><span class="pre">:d</span></tt>); the turn keeps running and Ctrl+C stays the interrupt</td></tr>
 <tr><td>Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4</td><td>the same three answers as digit aliases (kitty-protocol terminals and the Windows console report Ctrl+digit)</td></tr>
 <tr><td>Alt+P / Alt+N</td><td>history search completed at Enter</td></tr>
@@ -285,7 +284,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <tr><td><tt class="docutils literal"><span class="pre">private-bar</span></tt></td><td><tt class="docutils literal"><span class="pre">\x1b[35m</span></tt></td><td>same</td><td>the bar while <a class="reference external" href="manual.html#private-mode">private mode</a> is on</td></tr>
 </table><p>Values are quoted ANSI escape sequences; parsecfg interprets backslash escapes, so <tt class="docutils literal"><span class="pre">&quot;\x1b[36m&quot;</span></tt> becomes a real ESC byte. A plain key sets both tones; a <tt class="docutils literal"><span class="pre">-light</span></tt> suffixed key (<tt class="docutils literal"><span class="pre">bright-white-light</span></tt>) sets the light tone only and wins there.</p>
 
-<h3 id="shortcuts">shortcuts</h3><p><tt class="docutils literal"><span class="pre">[shortcuts]</span></tt> handles key rebinding for every editor command; see <a class="reference external" href="manual.html#rebinding-keys">rebinding keys</a> in the manual for the key-name grammar and the full command list. Values merge onto the defaults; an empty value unbinds a command.</p>
+<h3 id="shortcuts">shortcuts</h3><p><tt class="docutils literal"><span class="pre">[shortcuts]</span></tt> handles key rebinding for every editor command; see <a class="reference external" href="manual.html#rebinding-keys">rebinding keys</a> in the manual for the key-name grammar and the full command list. Values merge onto the defaults; an empty value unbinds a command. The sandbox ask answers are commands here too, one per action — <tt class="docutils literal"><span class="pre">allow</span></tt> (default <tt class="docutils literal"><span class="pre">CtrlG Ctrl1 CtrlX&gt;1</span></tt>), <tt class="docutils literal"><span class="pre">allow-dir</span></tt> (default <tt class="docutils literal"><span class="pre">CtrlO Ctrl2 CtrlX&gt;2</span></tt>) and <tt class="docutils literal"><span class="pre">deny</span></tt> (default <tt class="docutils literal"><span class="pre">Esc Ctrl4 CtrlX&gt;4</span></tt>) — so each rebinds or unbinds independently; an unbound action's card row shows only its written <tt class="docutils literal"><span class="pre">:a</span></tt> / <tt class="docutils literal"><span class="pre">:f</span></tt> / <tt class="docutils literal"><span class="pre">:d</span></tt>.</p>
 
 <h3 id="plugins">plugins</h3><p>The <tt class="docutils literal"><span class="pre">[plugins]</span></tt> section controls the native plugin tier (hooks and tools in dynamically loaded libraries); the keys are covered in detail in <a class="reference external" href="plugins.html">plugins</a>.</p>
 <table border="1" class="docutils"><tr><th>key</th><th>effect</th></tr>
@@ -319,7 +318,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-12 14:55:45 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-12 17:27:02 UTC</small>
       </div>
     </div>
   </div>
