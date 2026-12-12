@@ -945,11 +945,13 @@ proc osc8Link*(url, text: string): string =
 
 func omittedRowText*(hidden: int; idx: int): string =
   ## The elision row of a truncated bash fold, live viewport and
-  ## transcript alike: how many lines the middle lost and the ways to get
-  ## them back (`:show`, or the `show-last` key; `:s` is :show's alias).
-  ## No tool index (`:!` pass) means none of them apply, so no hint is
-  ## offered then.
-  let show = if idx > 0: " · :show or Ctrl-6 to expand" else: ""
+  ## transcript alike: how many lines the middle lost and the two
+  ## keyboard ways to get them back (`:show N`, or Ctrl-O and Ctrl-6,
+  ## both `show-last`; `:s` is :show's alias). No tool index (`:!` pass)
+  ## means none of them apply, so no hint is offered then.
+  let show =
+    if idx > 0: " · :show " & $idx & " to list or Ctrl-O to expand"
+    else: ""
   "... " & $hidden & " line" & (if hidden == 1: "" else: "s") &
     " omitted" & show
 

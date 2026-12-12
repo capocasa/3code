@@ -3341,12 +3341,16 @@ proc inputThreadProc() {.thread.} =
         if inputModalActive.load(moAcquire): return
         toggleLiveShellExpand()
     minline.CommandProcs["expand-shell"] = expandShellKey
-    # Ctrl+6 (`show-last` in DefaultShortcuts, rebindable via
+    # Ctrl+6 and Ctrl-O (`show-last` in DefaultShortcuts, rebindable via
     # [shortcuts]): `:show` as a key, the latest tool call expanded inline.
-    # Inert while a modal wizard owns the keys.
+    # The sandbox ask's `allow-dir` shares Ctrl-O, so while a card waits
+    # that answer keeps the press and this key stands down - the mirror of
+    # Ctrl-G, where the countdown keeps it and `allow` stands down. Inert
+    # while a modal wizard owns the keys.
     minline.CommandProcs["show-last"] = proc(ed: var minline.LineEditor) =
       {.cast(gcsafe).}:
         if inputModalActive.load(moAcquire): return
+        if askGateArmed(): return
         showLastKey(ed)
     # Ctrl-G allows the requested path, Ctrl-O its directory, Esc denies
     # the request (`allow`, `allow-dir`, `deny` in DefaultShortcuts;

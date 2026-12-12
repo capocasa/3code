@@ -362,27 +362,20 @@ proc wrappedSubtleBytes(body: string; widthPad = 3;
     for chunk in wrapAnsi(shown, bodyW):
       result.add GreyFg & "  " & chunk & Reset & "\r\n"
 
-proc hiddenHintBytes(hidden: int; idx: int; body: string; note: string;
-                     lead = "… "; ext = "log"): string =
-  ## The "… N lines <note> · T7.log ↗" row of a read, diff or bash fold
-  ## — as short as the hint gets while still naming where the full text
-  ## went. The untruncated output is dumped to a temp file and the whole
-  ## visible text becomes an OSC 8 `file://` hyperlink over it, so a click
-  ## expands what the scrollback elided (a click opens it in the
-  ## terminal's `file:` handler, $VISUAL where configured). The visible
-  ## file name keeps the row honest where OSC 8 is unsupported. Without a
-  ## usable dump the plain `:show` hint stands.
+proc hiddenHintBytes(hidden: int; idx: int; note: string;
+                     lead = "… "): string =
+  ## The "… N lines <note> · :show 7 to list or Ctrl-O to expand" row of
+  ## a read, diff or bash fold: how much the middle lost and the two
+  ## keyboard ways to get it back. `:show N` prints the whole capture as
+  ## a fresh scrollback block, Ctrl-O (`show-last`) does the same for the
+  ## latest call without leaving the prompt. No tool index (the `:!`
+  ## pass before a call exists) means neither applies, so the row stops at
+  ## the count.
   let vis = lead & $hidden & " line" & (if hidden == 1: "" else: "s") & note
-  let url = dumpToolOutput(idx, body, ext)
-  let text =
-    if url.len > 0:
-      vis & " · " & &"T{idx}.{ext}" & " ↗"
-    elif idx > 0:
-      vis & " · :show " & $idx & " to expand"
-    else:
-      vis
-  result = GreyFg & "  " &
-    (if url.len > 0: osc8Link(url, text) else: text) & Reset & "\r\n"
+  let hint =
+    if idx > 0: " · :show " & $idx & " to list or Ctrl-O to expand"
+    else: ""
+  result = GreyFg & "  " & vis & hint & Reset & "\r\n"
 
 proc cmdBannerBody*(command: string; idx: int): string =
   ## The `$` banner body for a bash command: the first `banner_lines`
@@ -439,7 +432,7 @@ proc compactHeadTailBytes(res: string; idx: int;
       let rowBytes = subtleRowBytes(lines[i], links, linked)
       if i < header + head: result.add rowBytes
       elif i >= footer - tail: tailRows.add rowBytes
-    result.add hiddenHintBytes(hidden, idx, res, " hidden")
+    result.add hiddenHintBytes(hidden, idx, " hidden")
     result.add tailRows
   if footer < lines.len:
     result.add wrappedSubtleBytes(lines[footer])
@@ -546,8 +539,7 @@ proc diffBytes(diff: string; idx = 0; skipFirst = false): string =
     return
   for i in 0 ..< DiffHead:
     result.addDiffPainted(painted[i], links)
-  result.add hiddenHintBytes(painted.len - DiffHead - DiffTail, idx, whole,
-    " hidden", ext = "diff")
+  result.add hiddenHintBytes(painted.len - DiffHead - DiffTail, idx, " hidden")
   for i in painted.len - DiffTail ..< painted.len:
     result.addDiffPainted(painted[i], links)
 
@@ -956,7 +948,7 @@ proc toolResultBytes*(kind: ActionKind; res: string; code: int; idx: int;
     else:
       let tailLen = max(0, StreamMaxLines - 1)
       let hidden = lines.len - tailLen
-      result.add hiddenHintBytes(hidden, idx, res, " omitted", lead = "... ")
+      result.add hiddenHintBytes(hidden, idx, " omitted", lead = "... ")
       for i in lines.len - tailLen ..< lines.len:
         result.add wrappedSubtleBytes(lines[i])
   elif kind == akRead and isImageReceipt(res):

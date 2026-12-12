@@ -123,15 +123,20 @@ const ReadlineShortcuts* = {
     # app installs the handler.
     "expand-shell": "Ctrl5 Ctrl8 CtrlX>5 CtrlX>8",
     # `:show` as a key: the latest tool call expanded inline (followed
-    # live while it still runs). Same Ctrl+digit story as the ask
-    # answers; the app installs the handler.
-    "show-last": "Ctrl6 CtrlX>6",
+    # live while it still runs). Ctrl-O is the elision row's spelling of
+    # it (every terminal delivers that byte); while a sandbox ask card
+    # waits, the card's `allow-dir` owns Ctrl-O and this key stands down,
+    # exactly as Ctrl-G splits retry and allow. Same Ctrl+digit story as
+    # the ask answers; the app installs the handler.
+    "show-last": "Ctrl6 CtrlO CtrlX>6",
     # Sandbox ask answers, armed only while an ask asks: the card's
     # answers as keys, gated on a card being on screen (the handlers
     # gate on the ask gate + the card's generation). Ctrl-G allows the
     # requested path, Ctrl-O the containing directory, Esc denies the
-    # request (not the turn). Ctrl+digit and the CtrlX>N chord stay as
-    # the digit aliases; the typed :allow/:deny/:f remain everywhere.
+    # request (not the turn). While a card waits Ctrl-O answers it and
+    # `show-last` stands down, so the byte is never both. Ctrl+digit and
+    # the CtrlX>N chord stay as the digit aliases; the typed
+    # :allow/:deny/:f remain everywhere.
     # HARD RULE (3CODE.md): these keys only ever post the decision to
     # the waiting gate. They must never submit the same-named system
     # command (no ieCommand, no activeCommandHook, no prompt fill or

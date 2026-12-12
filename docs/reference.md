@@ -171,9 +171,9 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Ctrl+I | complete, like Tab |
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height; the `expand-shell` shortcut (Ctrl+5 / Ctrl-X 5 too; inert when nothing streams) |
-| Ctrl+6 or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline; the `show-last` shortcut |
+| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline; the `show-last` shortcut (Ctrl+O is the elision row's spelling; while an ask card waits it answers the card instead) |
 | Ctrl+G | the countdown's retry key: cuts the backoff short and restarts its curve while a retry countdown is on screen, and does nothing with no countdown on screen; also the sandbox ask's allow-the-path answer (`:a`) while a card waits, never submitting the typed command |
-| Ctrl+O | answer it with the directory grant (`:f`); inert with no ask waiting |
+| Ctrl+O | answer it with the directory grant (`:f`); inert with no ask waiting (the byte is `show-last` otherwise) |
 | Esc | answer it with a denial (`:d`); the turn keeps running and Ctrl+C stays the interrupt |
 | Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4 | the same three answers as digit aliases (kitty-protocol terminals and the Windows console report Ctrl+digit) |
 | Alt+P / Alt+N | history search completed at Enter |
