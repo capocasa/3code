@@ -275,6 +275,7 @@ type
     gvkSatisfied
     gvkFeedback
     gvkCancelled ## the user ended the mode (`:goal!`); never a model verdict
+    gvkBlocked   ## a prerequisite outside the agent's control is missing
   GoalVerdict* = object
     kind*: GoalVerdictKind
     feedback*: string  ## the text after "VERDICT: FEEDBACK:"
