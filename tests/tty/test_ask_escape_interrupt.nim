@@ -112,8 +112,8 @@ suite "the sandbox ask card's classic keys":
       tty.expect "\u276f"
       tty.send "read the vault"
       tty.send "\n"
-      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
-      tty.expectInHistory "Esc or :d         deny  ./vault/out.txt", 30_000
+      tty.expectInHistory "▤ allow ./vault/out.txt?", 30_000
+      tty.expectInHistory "ESC      :d       no", 30_000
 
       tty.send "\x1b"
       tty.expectInHistory "denied; not retried", 8_000
@@ -146,7 +146,7 @@ suite "the sandbox ask card's classic keys":
       tty.expect "\u276f"
       tty.send "read the vault"
       tty.send "\n"
-      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      tty.expectInHistory "▤ allow ./vault/out.txt?", 30_000
 
       let t0 = epochTime()
       tty.send "\x03"
@@ -178,7 +178,7 @@ suite "the sandbox ask card's classic keys":
       tty.expect "\u276f"
       typeText(tty, ":! " & scriptedDenial())
       tty.send "\n"
-      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      tty.expectInHistory "▤ allow ./vault/out.txt?", 30_000
       tty.send "\x07"       # Ctrl-G
       tty.expectInHistory "+allow ./vault/out.txt", 30_000
       check "allow ./vault/out.txt" in policyText(root)
@@ -204,7 +204,7 @@ suite "the sandbox ask card's classic keys":
       tty.expect "\u276f"
       typeText(tty, ":! " & scriptedDenial())
       tty.send "\n"
-      tty.expectInHistory "Ctrl-O or :f      allow ./vault", 30_000
+      tty.expectInHistory "Ctrl-O   :f       yes, with parent directory", 30_000
       tty.send "\x0f"       # Ctrl-O
       tty.expectInHistory "+allow ./vault", 30_000
       check "allow ./vault" in policyText(root)
@@ -227,7 +227,7 @@ suite "the sandbox ask card's classic keys":
       tty.expect "\u276f"
       typeText(tty, ":! " & scriptedDenial())
       tty.send "\n"
-      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      tty.expectInHistory "▤ allow ./vault/out.txt?", 30_000
       # Ctrl-X then 1: two ordinary keys every terminal delivers, mapped
       # to the same allow command as Ctrl-G.
       tty.send "\x18"
@@ -254,7 +254,7 @@ suite "the sandbox ask card's classic keys":
       tty.expect "\u276f"
       typeText(tty, ":! " & scriptedDenial())
       tty.send "\n"
-      tty.expectInHistory "Esc or :d         deny  ./vault/out.txt", 30_000
+      tty.expectInHistory "ESC      :d       no", 30_000
       tty.send "\x18"
       tty.drain(50)
       typeText(tty, "4")
@@ -284,8 +284,8 @@ suite "the sandbox ask card's classic keys":
       tty.expect "\u276f"
       tty.send "read the vault"
       tty.send "\n"
-      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
-      tty.expectInHistory "Esc or :d         deny  ./vault/out.txt", 30_000
+      tty.expectInHistory "▤ allow ./vault/out.txt?", 30_000
+      tty.expectInHistory "ESC      :d       no", 30_000
       # While the card waits, the editor stays live: type the first line
       # of a multiline draft.
       typeText(tty, "first line")
@@ -347,9 +347,7 @@ suite "the sandbox ask card's classic keys":
       tty.expectAlive()
       echo "  PASS: idle Ctrl-G/Ctrl-O did nothing (no command, no fill)"
 
-  test "the ask card paints bright white, key rows included":
-    # Hard rule (3CODE.md): the permission request and its key-combo
-    # message are bright white, not magenta.
+  test "white command above a magenta permission prompt":
     when defined(windows): skip()
     else:
       let root = newFixture("brightcard")
@@ -366,7 +364,7 @@ suite "the sandbox ask card's classic keys":
       tty.expect "\u276f"
       typeText(tty, ":! " & scriptedDenial())
       tty.send "\n"
-      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      tty.expectInHistory "▤ allow ./vault/out.txt?", 30_000
       # The card is volatile viewport chrome: in test-frame mode the
       # gui thread paints it only on the ticker handshake, so pump
       # frames (like the retry-notice waits) until a recorded frame
@@ -384,13 +382,13 @@ suite "the sandbox ask card's classic keys":
         tty.drain(100, recordFrame = true)
         for fi in 0 ..< tty.frames.len:
           for r in 0 ..< tty.frames[fi].rows.len:
-            if "auto-deny" in tty.frames[fi].rows[r]:
+            if "no in " in tty.frames[fi].rows[r]:
               cardFrame = fi
               break
           if cardFrame >= 0: break
       doAssert cardFrame >= 0,
         "ask card never appeared in a recorded frame\n" &
-        tty.dumpFramesAround("auto-deny")
+        tty.dumpFramesAround("no in ")
       proc fgAt(needle: string): Color =
         # Color of the first cell of the card row (the row's leading
         # cell carries the row tone; the needle starts mid-row).
@@ -399,13 +397,16 @@ suite "the sandbox ask card's classic keys":
               tty.frames[cardFrame].visual.cells[r].len > 0:
             return tty.frames[cardFrame].visual.cells[r][0].fgColor
         colDefault
-      check fgAt("Ctrl-G or :a") == colBrightWhite
-      check fgAt("Esc or :d") == colBrightWhite
-      check fgAt("auto-deny") == colBrightWhite
+      check fgAt("$ " & scriptedDenial()) == colBrightWhite
+      check fgAt("▤ allow ./vault/out.txt?") == colMagenta
+      check fgAt("Ctrl-G   :a       yes") == colMagenta
+      check fgAt("Ctrl-O   :f       yes, with parent directory") == colMagenta
+      check fgAt("ESC      :d       no") == colMagenta
+      check fgAt("no in ") == colMagenta
       tty.send "\x07"       # answer it so the session ends clean
       tty.expectInHistory "+allow ./vault/out.txt", 30_000
       tty.expectAlive()
-      echo "  PASS: the ask card (request + key rows) is bright white"
+      echo "  PASS: white command, magenta ask"
 
   test "ask keys rebind per action in [shortcuts]":
     # allow/allow-dir/deny are configurable per action: with allow
@@ -446,14 +447,15 @@ models = "stub-model"
       tty.send "\n"
       # The card names the rebound key; no plain key for allow-dir
       # means its row falls back to the written :f alone.
-      tty.expectInHistory "Cmd-G or :a       allow ./vault/out.txt", 30_000
-      tty.expectNo "Ctrl-O or :f"
+      tty.expectInHistory "Cmd-G    :a       yes", 30_000
+      tty.expectInHistory "           :f       yes, with parent directory", 5_000
+      tty.expectNo "Ctrl-O   :f"
       # The old defaults are inert while it waits: the card survives.
       tty.send "\x07"       # Ctrl-G: no longer allow
       tty.send "\x0f"       # Ctrl-O: allow-dir unbound
       tty.drain(300)
       check "allow ./vault/out.txt" notin policyText(root)
-      tty.expectInHistory "Cmd-G or :a       allow ./vault/out.txt", 5_000
+      tty.expectInHistory "Cmd-G    :a       yes", 5_000
       # Cmd-G posts the decision itself: grant written, no command
       # typed into the prompt (no :allow echo in scrollback).
       tty.send "\x1b[103;9u"  # Cmd-G (CSI 103;9 u)

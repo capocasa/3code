@@ -482,15 +482,9 @@ const SandboxChangeIcon* = util.SandboxChangeIcon
   ## Re-exported from util so sandbox-state strings share one glyph.
 
 proc sandboxAskRow*(row: string): string =
-  ## One row of the sandbox ask card. Bright white - the assistant-text
-  ## tier - so the permission request reads as ordinary agent output:
-  ## magenta is the error/warning tier (and the private-mode bar), and a
-  ## question that asks what a command may touch is not an alarm. The
-  ## color is written with the row because the live viewport paints its
-  ## rows verbatim, so an uncolored row would inherit whatever SGR state
-  ## the previous write left behind.
+  ## The interactive question, distinct from the white command above it.
   if row.len == 0: return ""
-  BrightWhiteFg & row & Reset
+  MagentaFg & row & Reset
 
 proc sandboxChangeBytes*(diff: tuple[removed, added: seq[string]]): string =
   ## The scrollback item for any sandbox policy change: the icon alone -

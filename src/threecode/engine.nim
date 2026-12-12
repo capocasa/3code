@@ -54,7 +54,7 @@ type
     committedRowWidths: seq[int]
     toolViewportRows: seq[string]
     toolViewportBannerRows: int  # leading rows that are banner (white), not output (grey)
-    toolViewportAlert: bool  # sandbox ask card up: banner + lines bright white
+    toolViewportAlert: bool  # sandbox ask card up: white banner, magenta prompt
     toolViewportHasGap: bool  # separator row above the viewport, matching committed scrollback spacing
     ## Volatile in-progress assistant content above the footer during live
     ## streaming. Like the tool viewport it is erased and rewritten each
@@ -431,6 +431,12 @@ proc diffRowBytes(text, prevText: string; width: int): string =
   else:
     result = "\r" & text & "\x1b[K"
 
+proc viewportTone(banner, alert: bool): string =
+  if alert:
+    if banner: BrightWhiteFg else: MagentaFg
+  else:
+    if banner: OffWhiteFg else: GreyFg
+
 proc paintVolatileRegion*(e: var TerminalEngine; width: int;
                           sections: openArray[VolatileRow];
                           edPtr: ptr minline.LineEditor;
@@ -636,15 +642,8 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   if viewportRows.len > 0 and viewportGap:
     cur.add vrText("")
   for vi, row in viewportRows:
-    # Tone each viewport row at paint-composition time (the same
-    # tones `writeToolViewportRows` applies standalone): banner rows
-    # off-white, output grey, and every row bright white while the ask
-    # card is up. `e.toolViewportRows` keeps plain text, so wrapping
-    # here makes the diff row loop see (and repaint) tone flips.
-    let tone =
-      if newViewportAlert: BrightWhiteFg
-      elif vi < bannerRows: OffWhiteFg
-      else: GreyFg
+    # Include the tone in the diff so a color change alone repaints.
+    let tone = viewportTone(vi < bannerRows, newViewportAlert)
     cur.add vrText(if row.len > 0: tone & row & Reset else: row)
   # The pinned queue rides at the block's bottom, above the footer: new
   # live/viewport rows stack above it, so streaming growth never buries
@@ -862,15 +861,13 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
         p = prevRows[j]
     # A tone flip (alert on/off) with identical text must repaint:
     # the model rows stay plain, so compare the painted form. `cur`
-    # already carries the bright-white wrap for the new side; `p` stays
+    # already carries the tone for the new side; `p` stays
     # plain, so wrap the previous side symmetrically.
     let prevPainted =
       if p != Missing and p.len > 0 and i >= prevVpBandStart and
           i < prevVpBandStart + prevViewportRowCount:
-        let tone =
-          if e.toolViewportAlert: BrightWhiteFg
-          elif i - prevVpBandStart < e.toolViewportBannerRows: OffWhiteFg
-          else: GreyFg
+        let tone = viewportTone(i - prevVpBandStart < e.toolViewportBannerRows,
+                                e.toolViewportAlert)
         tone & p & Reset
       else: p
     if p == Missing or resized or text != prevPainted:
@@ -943,21 +940,12 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
 # Row 0 is the tool banner (command line); the rest is streaming bash
 # output. Color them at the write boundary so the semantic rows held in
 # `toolViewportRows` stay plain — the unit tests assert the raw text.
-# OffWhiteFg = nonbright white for the command; GreyFg = light grey for
-# the output. Both honor the mode-aware `[colors]` config. While the
-# sandbox ask card is up (`toolViewportAlert`) every row — banner and
-# key-combo lines alike — is bright white instead.
 proc writeToolViewportRows(e: TerminalEngine) =
   if e.toolViewportRows.len == 0: return
   if e.toolViewportHasGap:
     stdout.write "\r\n"
   for i, row in e.toolViewportRows:
-    if e.toolViewportAlert:
-      stdout.write BrightWhiteFg
-    elif i < e.toolViewportBannerRows:
-      stdout.write OffWhiteFg
-    else:
-      stdout.write GreyFg
+    stdout.write viewportTone(i < e.toolViewportBannerRows, e.toolViewportAlert)
     stdout.write row
     stdout.write Reset
     stdout.write "\r\n"
@@ -1174,8 +1162,8 @@ proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
   ## synchronized frame. The viewport is live chrome: it is not transcript
   ## scrollback, and the controller commits final output separately.
   ## `bannerRows` is the count of leading rows that are banner (white),
-  ## not output (grey). `alert` is the sandbox ask card: every row
-  ## (banner and key-combo lines) paints bright white instead.
+  ## not output (grey). `alert` gives the sandbox ask card a bright white
+  ## banner and a magenta prompt.
   {.cast(gcsafe).}:
     termio.withTerminalWriteLock:
       let width = if termW > 0: termW else:

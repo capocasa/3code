@@ -10,7 +10,7 @@ discard """
   # teardown, like test_sandbox_traversal.
 """
 import std/[unittest, os, strutils, json, sequtils]
-import threecode/sandbox
+import threecode/[sandbox, toolstream]
 import threecode/util
 import threecode/dirsettings
 import threecode/[ui, minline, session, types, display, turns, engine]
@@ -668,16 +668,11 @@ suite "the asked-path variable":
       r = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox deny @d"))
       check r.message == "sandbox deny ./vault"
 
-suite "the ask card reads as ordinary agent output":
-  test "card rows are bright white, never magenta":
-    # A permission request is a question, not an alarm: the card uses the
-    # assistant-text tier, and magenta stays the error/warning tone (and
-    # the private-mode bar). The color rides the row because the live
-    # viewport paints its rows verbatim.
-    let row = display.sandboxAskRow("Ctrl-G or :a      allow ./vault")
-    check row == util.BrightWhiteFg & "Ctrl-G or :a      allow ./vault" &
+suite "sandbox question colors":
+  test "prompt rows carry their own magenta tone":
+    let row = display.sandboxAskRow("  Ctrl-G   :a       yes")
+    check row == util.MagentaFg & "  Ctrl-G   :a       yes" &
       util.Reset
-    check util.MagentaFg notin row
     check display.sandboxAskRow("") == ""
 
 suite "a bare answer with no card up reports, never writes":
@@ -1626,11 +1621,11 @@ when defined(windows):
         check sandbox.askCanonical(vAmp.path) == "C:\\Users\\admin"
 
 suite "the ask gate without a terminal":
-  test "a timeout denies, writes no rule, and the card is bright white":
+  test "a timeout denies, writes no rule, and the question is magenta":
     # Headless, the gate never arms: the wait degrades to an immediate
     # timeout, which denies and writes nothing (a session that never
     # asked a user must not rewrite the policy either). The rows it
-    # painted are the card, in the assistant-text tone.
+    # painted include the permission question.
     let (base, proj) = newFixture("gate_timeout")
     defer: removeDir(base)
     withPolicy(proj):
@@ -1651,10 +1646,9 @@ suite "the ask gate without a terminal":
       check readFile(proj / ".sandbox") == before
       var sawAllowRow = false
       for row in rows:
-        if "allow ./vault/k.txt" in row:
+        if "▤ allow " & relVault & relSep & "k.txt?" in row:
           sawAllowRow = true
-          check row.startsWith(util.BrightWhiteFg)
-          check util.MagentaFg notin row
+          check row.startsWith(util.MagentaFg)
       check sawAllowRow
       check rows.anyIt("denied" in it and "not retried" in it)
 
@@ -1675,39 +1669,48 @@ proc captureStdout(body: proc()): string =
   result = readFile(outPath)
   removeFile(outPath)
 
-suite "the ask card paints bright white on the wire":
-  test "the engine's row bytes land as bright white cells, never magenta":
-    # The live viewport paints its rows verbatim - the editor paint path
-    # adds no color of its own - so each card row must carry its own SGR
-    # or it inherits whatever the previous write left behind (the magenta
-    # this used to show). This drives the real paint path and replays its
-    # bytes into ttty's grid, the same terminal model the tty suite
-    # asserts colors on, so the check is on painted bytes.
+suite "sandbox ask viewport":
+  test "white command and magenta question with blank separators":
     var e: TerminalEngine
     var ed = initEditor(historyFile = "")
     ed.width = 80
-    let card = @[
-      display.sandboxAskRow("Ctrl-G or :a      allow ./vault/out.txt"),
-      display.sandboxAskRow("Ctrl-O or :f      allow ./vault"),
-      display.sandboxAskRow("Esc or :d         deny  ./vault/out.txt"),
-      display.sandboxAskRow("auto-deny in 20s"),
-    ]
+    let (base, proj) = newFixture("card_layout")
+    defer: removeDir(base)
+    var view = initStreamingView(banner = "ls vault")
+    view.setAlert(true)
+    var card: seq[string]
+    withPolicy(proj):
+      discard turns.runAskGate(proj / "vault" / "k.txt", "",
+        proc(line: string) = view.addLine(line),
+        proc(line: string) = view.buf[^1] = line,
+        proc(): tuple[output: string, code: int, diff: string] =
+          ("retried", 0, ""),
+        "tool", clearCard = proc() = card = view.viewportRowsAt(80))
     let bytes = captureStdout(proc() =
-      e.renderToolViewport(card, noFooterFrame(), inputRunning = true,
-        editor = addr ed, termW = 80, bannerRows = 0))
+      e.renderToolViewport(card, noFooterFrame(),
+        inputRunning = true, editor = addr ed, termW = 80,
+        bannerRows = view.bannerRowCountAt(80), alert = view.alert))
     var g = newGrid()
     g.resize(80, 24)
     g.feed(bytes)
-    var checked = 0
+    var rows: seq[string]
     for r in 0 ..< g.rows.len:
       var text = ""
       for c in g.rows[r]:
         text.add c.text
-      if "Ctrl-G or :a" notin text and "auto-deny in" notin text: continue
-      inc checked
-      # Column 0 is where the row text starts: bright white, the
-      # assistant-text tier.
-      check g.cellAt(r, 0).fgColor == colBrightWhite
-      for c in 0 ..< g.rows[r].len:
-        check g.cellAt(r, c).fgColor != colMagenta
-    check checked == 2
+      if rows.len == 0 and text.strip.len == 0: continue
+      if rows.len == 9: break
+      rows.add text.strip(leading = false)
+      if text.strip.len == 0: continue
+      const promptColor = when defined(windows): colBrightMagenta else: colMagenta
+      let expected = if rows.len == 1: colBrightWhite else: promptColor
+      for cell in g.rows[r]:
+        if cell.text.strip.len > 0: check cell.fgColor == expected
+    check rows.len >= 9
+    if rows.len >= 9:
+      check rows[0..7] == @["$ ls vault", "",
+        "▤ allow " & relVault & relSep & "k.txt?", "",
+        "  Ctrl-G   :a       yes",
+        "  Ctrl-O   :f       yes, with parent directory",
+        "  ESC      :d       no", ""]
+      check rows[8].startsWith("  no in ")

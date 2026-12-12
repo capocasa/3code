@@ -655,13 +655,12 @@ proc askGateDecide(deniedPath: string; cmd: string;
   # user anything, so it must not rewrite the policy either).
   let armed = armAskGate()
   if cmd.len > 0:
-    renderLine(display.sandboxAskRow(display.SandboxChangeIcon & " " & cmd))
+    renderLine(BrightWhiteFg & "$ " & cmd & Reset)
     renderLine("")
+  renderLine(display.sandboxAskRow(display.SandboxChangeIcon & " allow " & shown & "?"))
   let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
-    # The card is bright white throughout (the assistant-text tier), so
-    # the question reads as ordinary agent output rather than an alarm.
-    display.sandboxAskRow("auto-deny in " & $remainS & "s")
+    display.sandboxAskRow("  no in " & $remainS & "s")
   # The card leads with the classic keys, each answering exactly the
   # request on screen: Ctrl-G allows the path, Ctrl-O its containing
   # directory, Esc denies the request (not the turn). The labels come
@@ -672,16 +671,16 @@ proc askGateDecide(deniedPath: string; cmd: string;
   let allowKey = keyLabel("allow")
   let dirKey = keyLabel("allow-dir")
   let denyKey = keyLabel("deny")
-  proc choice(label, cmd: string): string =
-    if label.len > 0: label & " or " & cmd else: cmd
-  renderLine("")
-  renderLine(display.sandboxAskRow(
-    alignLeft(choice(allowKey, ":a"), 18) & "allow " & shown))
-  if dirShown != shown:
+  let keyWidth = max([6, allowKey.len, dirKey.len, denyKey.len]) + 3
+  proc choice(label, cmd, answer: string) =
+    let key = if label == "Esc": "ESC" else: label
     renderLine(display.sandboxAskRow(
-      alignLeft(choice(dirKey, ":f"), 18) & "allow " & dirShown))
-  renderLine(display.sandboxAskRow(
-    alignLeft(choice(denyKey, ":d"), 18) & "deny  " & shown))
+      "  " & alignLeft(key, keyWidth) & alignLeft(cmd, 9) & answer))
+  renderLine("")
+  choice(allowKey, ":a", "yes")
+  if dirShown != shown:
+    choice(dirKey, ":f", "yes, with parent directory")
+  choice(denyKey, ":d", "no")
   renderLine("")
   let budgetMs = askTimeoutMs()
   renderLine(askLine(budgetMs div 1000))
@@ -780,7 +779,7 @@ proc askGateDecide(deniedPath: string; cmd: string;
       commitTranscriptBytes(formatItem(sandboxNoteItem(changeReceipt)), true)
   if resolution.len == 0 and not changeMade and outcome == awTimeout:
     resolution = "· denied (timeout); not retried"
-  if resolution.len > 0: renderLine(display.sandboxAskRow(resolution))
+  if resolution.len > 0: renderLine(BrightWhiteFg & resolution & Reset)
   (true, granted)
 
 proc runAskGate*(deniedPath: string; cmd: string;
@@ -844,14 +843,14 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
   ## asks once per DISTINCT ask rule root before any op executes, so
   ## nothing partial hits the disk and a declined root fails only its own
   ## ops in the per-op denial below. The question rides the same live tool
-  ## viewport bash uses (tool banner under the sandbox icon, ask lines,
+  ## viewport bash uses (tool banner, ask lines,
   ## the countdown ticking on the last one), so the editor stays live for
   ## the `:a`/`:d` answer; the fold at the tool-item commit replaces the
   ## card, and the sandbox item the answer commits is the durable record.
   # A nonzero idx keeps the snapshot out of the live-follow banner-only
   # paint (followIdx is 0 at rest), which would drop the ask card's rows.
   var view = initStreamingView(StreamMaxLines, idx, bannerFor(act))
-  view.setSymbol(display.SandboxChangeIcon)
+  view.setSymbol(toolIcon(act.kind))
   view.setAlert(true)
 
   proc renderView() =
@@ -869,11 +868,8 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
     renderView()
 
   # An answered question drops its rows at once (the banner stays), so a
-  # second root's card - asked right after - is unmistakable. The sandbox
-  # icon goes with the answered question: the banner the action runs under
-  # carries the tool's own icon again.
+  # second root's card - asked right after - is unmistakable.
   proc clearCard() =
-    view.setSymbol(toolIcon(act.kind))
     view.setAlert(false)
     view.buf = @[]
     view.total = 0
@@ -897,7 +893,6 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
         roots.add r
         displayPaths.add op.path
     for deniedPath in displayPaths:
-      view.setSymbol(display.SandboxChangeIcon)
       view.setAlert(true)
       discard askGateDecide(deniedPath, "", renderLine, updateLine,
         "tool", clearCard)
@@ -947,7 +942,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
     # count when the caller just committed lines to scrollback itself.
     pushAnimViewport(view.banner, view.buf, view.exitCode, view.idx,
                      view.maxLines, flowedDelta,
-                     if view.symbol == "$": "" else: view.symbol,
+                     if view.alert: "$" else: "",
                      alert = view.alert)
     requestViewportPaint()
 
@@ -1050,11 +1045,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         let canon = sandbox.askCanonical(deniedPath)
         if canon.len == 0 or canon in seenAskPaths: break
         seenAskPaths.add canon
-        # The ask card replaces the failed run's picture: the `?`
-        # headline is this viewport's command banner and the streamed
-        # denial lines drop, so the question block is all the user
-        # sees while it waits.
-        view.setSymbol(display.SandboxChangeIcon)
+        # Keep the command banner and replace the denial with the prompt.
         view.setAlert(true)
         view.buf = @[]
         view.total = 0
@@ -1063,12 +1054,8 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         # The answer wipes the card the same way, leaving the banner the
         # retry re-runs under. The card's rows are gone before the change
         # receipt paints, so the resolved question never sits on screen
-        # beside the answer. The sandbox icon belongs to the question
-        # alone: the banner returns to the command's own `$` ticker
-        # before the retry streams, so the retried call reads as the bash
-        # item it is.
+        # beside the answer.
         proc clearCard() =
-          view.setSymbol("$")
           view.setAlert(false)
           view.buf = @[]
           view.total = 0

@@ -29,7 +29,7 @@ import ../tabtitle
 import ../engine as termengine
 import rendering
 from ../toolstream import StreamMaxLines, initStreamingView, addLine,
-  viewportRowsAt, bannerRowCountAt
+  viewportRowsAt, bannerRowCountAt, setAlert
 from ../api import ApiStreamHooks, requestTurnInterrupt, requestQuietShutdown,
   setApiStreamHooks, setInterrupted, isInterrupted, QuietTooLongMs,
   clearNetworkQuiet, installInterruptHook, requestRetryNow
@@ -1689,7 +1689,7 @@ proc guiLoop(unused: string) {.thread.} =
           # In test mode the index never advances so every captured frame
           # shows `$`, matching the golden fixtures. Skip once exitCode > 0:
           # `commandIcon` bakes the terminal `Ø` then. A snapshot icon
-          # override (the ask card's `?`) outranks the ticker.
+          # override outranks the ticker.
           if snap.icon.len > 0:
             view.symbol = snap.icon
           elif commandStatusActive.load(moRelaxed) and snap.exitCode <= 0:
@@ -1708,6 +1708,7 @@ proc guiLoop(unused: string) {.thread.} =
               effectiveViewportMaxLines(snap.maxLines), snap.idx, snap.banner)
             view.exitCode = snap.exitCode
             view.symbol = symbol
+          view.setAlert(snap.alert)
           let bannerRows = bannerRowCountAt(view, termW)
           let rows = viewportRowsAt(view, termW)
           termengine.renderToolViewport(rows, frame,
