@@ -3181,21 +3181,33 @@ proc inputThreadProc() {.thread.} =
       ed.renderSuffix = ""
       ed.renderSuffixCursor = false
     # Ctrl-G while a retry countdown is on screen (`retry` in
-    # DefaultShortcuts; Ctrl-9 and the CtrlX>9 chord stay bound as the
-    # digit aliases, all rebindable via [shortcuts]): cut the backoff
-    # short and retry at once. Only a visible countdown answers, so an
-    # expired one can never arm a retry that cuts the NEXT backoff short,
-    # and a press while a sandbox ask card is also up stands down - the
-    # card's Ctrl-G allow decides that one. Nothing in the editor is
-    # touched: the draft, its cursor and its selection stay put. A modal
-    # wizard owns the keys, so the press is inert there.
+    # DefaultShortcuts): cut the backoff short and retry at once. Only a
+    # visible countdown answers, so an expired one can never arm a retry
+    # that cuts the NEXT backoff short, and a press while a sandbox ask
+    # card is also up stands down - the card's Ctrl-G allow decides that
+    # one. The digit aliases (Ctrl-9, CtrlX>9) keep the older meaning:
+    # the `:retry` empty submit (idle: a fresh request on the state as
+    # it stands; mid-turn: queued, draft untouched, and a live backoff
+    # still cuts short). Nothing in the editor is touched by the
+    # countdown path; the submit path stashes an idle draft into
+    # prefillText exactly like idle Ctrl-C, so it rides out the reset.
+    # A modal wizard owns the keys, so the press is inert there.
     let retryKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
       {.cast(gcsafe).}:
         if inputModalActive.load(moAcquire): return
-        if not inputTurnActive.load(moAcquire): return
-        if askGateArmed(): return
-        if not retryCountdownShown(): return
-        requestRetryNow()
+        if ed.lastKeyName == "CtrlG":
+          if not inputTurnActive.load(moAcquire): return
+          if askGateArmed(): return
+          if not retryCountdownShown(): return
+          requestRetryNow()
+        else:
+          if askGateArmed(): return
+          if inputTurnActive.load(moAcquire):
+            requestRetryNow()
+          elif ed.line.text.len > 0:
+            ed.prefillText = ed.line.text
+            ed.clearLine()
+          queueEmptySubmit()
     minline.CommandProcs["retry"] = retryKey
     # Ctrl+8 (`expand-shell` in DefaultShortcuts, Ctrl5 bound too,
     # [shortcuts]): expand/collapse the ongoing live shell viewport.

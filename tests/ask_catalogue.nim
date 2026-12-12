@@ -455,8 +455,7 @@ proc askCases*(): seq[AskCase] =
   result.add askCase("bash-windows", "bash",
     bashCall(scripted(v & ": Access is denied.", 5)),
     deny(v,
-         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-                    "deny ./vault/out.txt"]),
+         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked"]),
     note = "cmd.exe wording, answered with a deny")
   result.add askCase("bash-wrapper-prefix", "bash",
     bashCall(scripted("/tmp/x/cmd.sh: line 4: " & v & ": Permission denied", 1)),
@@ -492,15 +491,13 @@ proc askCases*(): seq[AskCase] =
   result.add askCase("bash-deny", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
     deny(v,
-         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-                    "deny ./vault/out.txt"]),
+         policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked"]),
     note = ":d persists an explicit deny")
   result.add askCase("bash-timeout", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
     AskExpect(card: v, answer: "", timeoutMs: 3_000,
-              policy: @["deny /", "allow ./", "ask ./vault", "deny ./locked",
-                        "deny ./vault/out.txt"]),
-    note = "silence denies and writes the rule")
+              policy: @["deny /", "allow ./", "ask ./vault", "deny ./locked"]),
+    note = "silence denies and writes no rule")
   result.add askCase("bash-draft-answer", "bash",
     bashCall(scripted("touch: cannot touch '" & v & "': Permission denied", 1)),
     allow(v, draft = "half a thought\x15",

@@ -116,8 +116,10 @@ suite "the sandbox ask card's classic keys":
 
       tty.send "\x1b"
       tty.expectInHistory "denied; not retried", 8_000
-      # A denial is an answer: it persists as an explicit deny rule ...
-      check "deny ./vault/out.txt" in policyText(root)
+      # A denial is the absence of a grant: it writes no rule, so the
+      # ask rule keeps its meaning and the next attempt asks again.
+      check "deny ./vault/out.txt" notin policyText(root)
+      check "ask ./vault" in policyText(root)
       # ... and the turn is not interrupted: it carries on with the
       # model's next step.
       tty.expectInHistory "After the denial ok.", 20_000
@@ -259,7 +261,8 @@ suite "the sandbox ask card's classic keys":
       # gate's resolution line, which only paints after the key is
       # processed, before reading the policy.
       tty.expectInHistory "denied; not retried", 30_000
-      check "deny ./vault/out.txt" in policyText(root)
+      check "deny ./vault/out.txt" notin policyText(root)
+      check "ask ./vault" in policyText(root)
       tty.expectAlive()
       echo "  PASS: Ctrl-X 4 denied the path"
 

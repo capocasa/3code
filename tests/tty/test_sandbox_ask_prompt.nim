@@ -476,7 +476,7 @@ suite "sandbox ask prompt":
     else:
       skip()
 
-  test ":d denies and persists the denial":
+  test ":d denies and writes no rule":
     if bashSandboxWorks():
       let root = newFixture("deny")
       defer: removeDir(root)
@@ -493,8 +493,7 @@ suite "sandbox ask prompt":
       tty.drain(500)
       check not fileExists(root / "run" / "vault" / "out.txt")
       check policyLines(root) ==
-        nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
-          "deny ./vault/out.txt"])
+        nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
       tty.expect "\u276f"
       echo "  PASS: :d denies"
 
@@ -537,7 +536,7 @@ suite "sandbox ask prompt":
     else:
       skip()
 
-  test "timeout denies and persists the denial":
+  test "timeout denies and writes no rule":
     if bashSandboxWorks():
       let root = newFixture("timeout")
       defer: removeDir(root)
@@ -552,11 +551,10 @@ suite "sandbox ask prompt":
       tty.expectInHistory "denied (timeout); not retried", 10_000
       tty.drain(300)
       check not fileExists(root / "run" / "vault" / "out.txt")
-      # No answer is an answer: the timeout persists the same explicit
-      # deny rule a typed :d would have.
+      # No answer is an answer, but a denial writes no rule: the ask
+      # rule keeps its meaning, exactly like a typed :d.
       check policyLines(root) ==
-        nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
-          "deny ./vault/out.txt"])
+        nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
       tty.expect "\u276f"
       echo "  PASS: timeout denies"
 
@@ -588,8 +586,7 @@ suite "sandbox ask prompt":
     tty.answerAsk ":d"
     tty.expectInHistory "denied; not retried", 30_000
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "deny ./vault/out.txt"])
+      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
     tty.expect "\u276f"
     echo "  PASS: scripted denial shows the card"
 
@@ -618,8 +615,7 @@ suite "sandbox ask prompt":
       tty.send "\x1b[27;5;52~"
     tty.expectInHistory "denied; not retried", 30_000
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "deny ./vault/out.txt"])
+      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
     tty.expect "\u276f"
     echo "  PASS: modifyOtherKeys Ctrl-4 denies the ask"
 
@@ -642,8 +638,7 @@ suite "sandbox ask prompt":
     tty.answerAsk ":d"
     tty.expectInHistory "denied; not retried", 30_000
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "deny ./vault/out.txt"])
+      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
     tty.expect "\u276f"
     echo "  PASS: piped zero-exit denial shows the card"
 
@@ -665,8 +660,7 @@ suite "sandbox ask prompt":
     tty.answerAsk ":d"
     tty.expectInHistory "denied; not retried", 30_000
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "deny ./vault/out.txt"])
+      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
     tty.expect "\u276f"
     echo "  PASS: scripted Windows-shape denial shows the card"
 
@@ -926,8 +920,7 @@ suite "sandbox ask prompt":
     tty.drain(300)
     check not fileExists(root / "run" / "vault" / "out.txt")
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "deny ./vault/out.txt"])
+      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
     tty.expect "\u276f"
     echo "  PASS: write tool :d declines"
 
@@ -976,8 +969,7 @@ suite "sandbox ask prompt":
     tty.drain(300)
     check "[sandbox ask" notin sessionText(root)
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked",
-        "deny ./vault/ap_a.txt"])
+      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
     tty.expect "\u276f"
     echo "  PASS: apply_patch :d denies only the ask root"
 
@@ -1008,7 +1000,7 @@ suite "sandbox ask prompt":
     check "[sandbox ask" notin sessionText(root)
     check policyLines(root) ==
       nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked",
-        "ask ./vault2", "deny ./vault2/ap2.txt"])
+        "ask ./vault2"])
     tty.expect "\u276f"
     echo "  PASS: apply_patch two roots ask sequentially"
 
