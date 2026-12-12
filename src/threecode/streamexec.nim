@@ -259,16 +259,41 @@ var shellDiagPrefix {.threadvar.}: string
   ## bash command, see `stripShellDiagPrefix`.
 
 proc stripShellDiagPrefix*(line, prefix: string): string =
-  ## Drop the shell's own lead-in on diagnostics about the wrapper script:
-  ## `<wrapper>: line N: `. Bash prefixes them with that script's temp path
-  ## (`C:/Users/x/AppData/Local/Temp/3code_bash_123/cmd.sh: line 4: cd: /x:
-  ## No such file or directory`), which reads like a project file and buries
-  ## the message. `command_not_found_handle` covers only the not-found
+  ## Drop the shell's own lead-in on diagnostics about the wrapper script.
+  ## Bash spells it `<wrapper>: line N: ` (`C:/.../Temp/3code_bash_123/
+  ## cmd.sh: line 4: cd: /x: No such file or directory`); zsh, the macOS
+  ## `$SHELL`, spells it `<wrapper>:N: ` for a plain command and
+  ## `<wrapper>:<func>:N: ` when the failing call sits in a builtin
+  ## (`cmd.sh:cd:3: no such file or directory: /x`). The wrapper is a temp
+  ## file, so either form reads like a project file and buries the
+  ## message. `command_not_found_handle` covers only bash's not-found
   ## message, so the rest is stripped here; the message text and the exit
-  ## status stay exactly as the shell reported them.
-  if prefix.len == 0 or not line.startsWith(prefix & ": line "):
+  ## status stay exactly as the shell reported them (zsh also orders its
+  ## words differently, `foo: permission denied` vs bash's
+  ## `/x: Permission denied`, and that stays as reported).
+  if prefix.len == 0 or not line.startsWith(prefix):
     return line
-  var i = prefix.len + ": line ".len
+  var i = prefix.len
+  # `<wrapper>: line N: ` (bash) or `<wrapper>:[func:]N: ` (zsh).
+  if line[i ..< min(line.len, i + 6)] == ": line":
+    i += 6
+  elif i < line.len and line[i] == ':':
+    inc i
+    # zsh's optional function/builtin name: a word ending in ':' before
+    # the digits. Only taken when what follows the word is `<digits>: `,
+    # so a plain `<wrapper>:4: …` (digits right away) skips it.
+    var j = i
+    while j < line.len and line[j] notin {':', ' ', '\t'}: inc j
+    if j > i and j < line.len and line[j] == ':':
+      var k = j + 1
+      let firstDigit = k
+      while k < line.len and line[k] in {'0'..'9'}: inc k
+      if k > firstDigit and k + 1 < line.len and line[k] == ':' and
+          line[k + 1] == ' ':
+        i = j + 1
+  else:
+    return line
+  while i < line.len and line[i] == ' ': inc i
   let firstDigit = i
   while i < line.len and line[i] in {'0'..'9'}: inc i
   if i == firstDigit or i + 2 > line.len or line[i] != ':' or

@@ -104,6 +104,26 @@ suite "streamexec: basic streaming":
                                win) == "/tmp/other.sh: line 4: boom"
     check stripShellDiagPrefix(win & ": line x: boom", win) ==
       win & ": line x: boom"
+    # zsh (the macOS shell) spells the same lead-in `<wrapper>:N: ` with
+    # no "line" word, so a permission-denied exec surfaced with the
+    # huge wrapper temp path the bash form already strips.
+    let mac = "/var/folders/x1/j4j3gkyj2dvggt32nbnj2y6he/T/" &
+              "3code_bash_1851_1797092868/cmd.sh"
+    check stripShellDiagPrefix(mac & ":4: /denied/foo: permission denied",
+                               mac) == "/denied/foo: permission denied"
+    check stripShellDiagPrefix(mac & ":12: cd: /x: no such file or directory", mac) ==
+      "cd: /x: no such file or directory"
+    # A `:N:` that belongs to the message (a port, an IPv6-ish token)
+    # is not the wrapper, and a zsh lead-in without the space stays.
+    check stripShellDiagPrefix("see " & mac & ":4: boom", mac) ==
+      "see " & mac & ":4: boom"
+    check stripShellDiagPrefix(mac & ":x: boom", mac) == mac & ":x: boom"
+    # zsh builtin form `<wrapper>:<builtin>:N: ` (verified on the macOS
+    # VM): the builtin name goes too, message word order untouched.
+    check stripShellDiagPrefix(mac & ":cd:3: no such file or directory: /x", mac) ==
+      "no such file or directory: /x"
+    check stripShellDiagPrefix(mac & ":2: command not found: nosuchcmd_xyz", mac) ==
+      "command not found: nosuchcmd_xyz"
 
   test "cancelActiveTool stops streamed bash process tree promptly":
     let started = epochTime()
