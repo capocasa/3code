@@ -741,12 +741,21 @@ else:
     toolTimeoutThread: Thread[void]
     toolTimeoutCap: Atomic[int]
 
+  var toolCancelPending: Atomic[bool]
+    ## A cancel that landed before the run armed its kill lever (the
+    ## sandboxed path spends ~1s stamping ACLs before spawn; the plain
+    ## path arms right after startProcess). cancelActiveTool drops it
+    ## when neither lever exists yet; startToolCancelWatcher replays
+    ## it once armed, so a cancel during setup still stops the run.
+
   proc cancelActiveTool*() {.gcsafe.} =
     # Both levers: the startProcess job (plain path) and the sandwall
     # job (in-process CPLW path). toolSandwallRun routes the kill; a
     # terminated sandwall job wakes a caller blocked in waitForExit.
     if toolJobHandle == 0 and not toolSandwallRun:
+      toolCancelPending.store(true, moRelaxed)
       return
+    toolCancelPending.store(false, moRelaxed)
     toolCancelHit.store(true, moRelaxed)
     if toolSandwallRun:
       interruptActiveRun()
@@ -760,10 +769,23 @@ else:
   proc startToolCancelWatcher(pid: int) =
     # Arm the job for the freshly spawned tool process. The process handle
     # can be dropped once assigned: the job holds its own reference.
+    # A cancel that landed during this run's setup (before either lever
+    # existed) is replayed here: on the sandboxed path the lever is
+    # sandwall's active job, which exists only after spawnSandboxed
+    # assigns it, so the replay must wait for the run itself - the
+    # sandboxed caller re-checks after runSandboxed returns via
+    # stopToolCancelWatcher, and the plain path replays below once its
+    # job is armed. The plain-path replay is the load-bearing one for
+    # a cancel between startProcess and this watcher.
     toolCancelHit.store(false, moRelaxed)
     if toolJobHandle != 0:
       discard closeHandle(toolJobHandle)
       toolJobHandle = 0
+    # pid=0 is the sandboxed path: no startProcess job to arm, and the
+    # pending latch belongs to the caller (see the sandboxed replay in
+    # runStreamingBash). Returning here without touching it keeps the
+    # latch alive until sandwall's job exists.
+    if pid == 0: return
     let hProc = openProcess(PROCESS_TERMINATE or PROCESS_SET_QUOTA, 0,
                             pid.int32)
     if hProc == 0: return
@@ -773,9 +795,13 @@ else:
     else:
       if job != 0: discard closeHandle(job)
     discard closeHandle(hProc)
+    if toolCancelPending.exchange(false, moAcquire) and toolJobHandle != 0:
+      toolCancelHit.store(true, moRelaxed)
+      discard terminateJobObject(toolJobHandle, 1'i32)
 
   proc stopToolCancelWatcher(): bool =
-    result = toolCancelHit.load(moRelaxed)
+    result = toolCancelHit.load(moRelaxed) or
+             toolCancelPending.exchange(false, moAcquire)
     if toolJobHandle != 0:
       # A cancel that raced the watcher arming (or a cancel-in-flight)
       # must not leave a live child for waitForExit to block on: kill
@@ -1409,6 +1435,17 @@ export DEBIAN_FRONTEND=noninteractive
           toolSandwallRun = true
           startToolCancelWatcher(0)
           startToolTimeoutWatcher(cap)
+          # A cancel that landed during this run's setup (before
+          # toolSandwallRun was set) is latched in toolCancelPending;
+          # replay it now that the sandwall lever is armed. The replay
+          # must be consumed here, not in startToolCancelWatcher: that
+          # proc's plain-path branch exchanges it unconditionally, and
+          # on this path pid=0 arms no job, so the exchange would eat
+          # the latch before sandwall's job exists. Guard the discard
+          # so the exchange below is the sole consumer on this path.
+          if toolCancelPending.exchange(false, moAcquire):
+            toolCancelHit.store(true, moRelaxed)
+            interruptActiveRun()
           try:
             inProcCode = int(runSandboxed(writable, [b, "-c", childCmd],
                                           read = readonly,
