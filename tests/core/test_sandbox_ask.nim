@@ -9,11 +9,11 @@ discard """
   # each test chdirs into its fixture project and restores cwd on
   # teardown, like test_sandbox_traversal.
 """
-import std/[unittest, os, strutils, json]
+import std/[unittest, os, strutils, json, sequtils]
 import threecode/sandbox
 import threecode/util
 import threecode/dirsettings
-import threecode/[ui, minline, session, types, display]
+import threecode/[ui, minline, session, types, display, turns]
 import threecode/fatprompt/runtime
 
 const
@@ -1612,3 +1612,36 @@ when defined(windows):
           "dir: Users\\admin: Access is denied.\n", 1, @[])
         check vAmp.kind == avAsk
         check sandbox.askCanonical(vAmp.path) == "C:\\Users\\admin"
+
+suite "the ask gate without a terminal":
+  test "a timeout denies, writes no rule, and the card is bright white":
+    # Headless, the gate never arms: the wait degrades to an immediate
+    # timeout, which denies and writes nothing (a session that never
+    # asked a user must not rewrite the policy either). The rows it
+    # painted are the card, in the assistant-text tone.
+    let (base, proj) = newFixture("gate_timeout")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let before = readFile(proj / ".sandbox")
+      var rows: seq[string]
+      let gate = turns.runAskGate(proj / "vault" / "k.txt", "",
+        proc(line: string) = rows.add(line),
+        proc(line: string) =
+          if rows.len > 0:
+            rows[^1] = line
+        ,
+        proc(): tuple[output: string, code: int, diff: string] =
+          ("retried", 0, ""),
+        "tool")
+      check gate.fired
+      check not gate.granted
+      check gate.result.output == ""      # the retry never ran
+      check readFile(proj / ".sandbox") == before
+      var sawAllowRow = false
+      for row in rows:
+        if "allow ./vault/k.txt" in row:
+          sawAllowRow = true
+          check row.startsWith(util.BrightWhiteFg)
+          check util.MagentaFg notin row
+      check sawAllowRow
+      check rows.anyIt("denied" in it and "not retried" in it)

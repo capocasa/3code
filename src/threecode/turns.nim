@@ -759,7 +759,9 @@ proc askGateDecide(deniedPath: string; cmd: string;
           of askNone:
             true)
     else:
-      awUnavailable
+      # A headless session never asked a user anything: the wait is a
+      # timeout, so the denial is painted the same way.
+      awTimeout
   if outcome == awCancelled:
     # Ctrl-C interrupted the turn (or cancelled an idle `:!` ask) while
     # the card waited. That is not an answer: change no rule and return at
@@ -795,8 +797,15 @@ proc runAskGate*(deniedPath: string; cmd: string;
                              retryNoun, clearCard)
   if not decide.fired: return
   var retried: tuple[output: string, code: int, diff: string]
-  if decide.granted: retried = retry()
-  (decide.fired, decide.granted, retried)
+  var ran = false
+  # An interrupt that landed while the decision was being applied outranks
+  # the grant: the user asked to stop, so the command is not re-run and
+  # the caller keeps its original (denied) result. The rule the grant
+  # wrote stays - it was a deliberate edit.
+  if decide.granted and not isInterrupted():
+    retried = retry()
+    ran = true
+  (decide.fired, decide.granted and ran, retried)
 
 proc toolAskGateApplies(act: Action): bool =
   ## Pre-emptive mirror of the bash ask gate for the file tools: the

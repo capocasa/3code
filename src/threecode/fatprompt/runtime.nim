@@ -436,10 +436,10 @@ proc takeAskSubmit*(): AskSubmit =
 
 type
   AskWaitOutcome* = enum
-    awTimeout    ## the countdown ran out: the caller denies
+    awTimeout    ## the countdown ran out (or never started, headless):
+                 ## the caller denies
     awCancelled  ## Ctrl-C: the caller changes no rule and returns
     awHandled    ## the submission handler decided the question
-    awUnavailable ## a headless session never asked a user anything
 
 proc waitAsk*(timeoutMs = -1;
               onSecond: proc(remainS: int) = nil;
