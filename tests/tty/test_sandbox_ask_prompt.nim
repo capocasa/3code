@@ -27,6 +27,7 @@ discard """
 """
 import std/[json, os, osproc, strutils, times, unittest]
 import tty_expect
+import ttty/grid
 import stub_helpers
 
 func np(s: string): string =
@@ -549,7 +550,8 @@ suite "sandbox ask prompt":
     runShellCmd(tty, scriptedDenial())
     tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":sandbox readonly ./locked"
-    # One receipt, spelled as typed, and no re-execution note.
+    # One receipt, and the typed spelling visible as typed.
+    tty.expectInHistory "❯ :sandbox readonly ./locked", 30_000
     tty.expectInHistory np("+readonly ./locked"), 30_000
     tty.expectNeverInHistory "Note: Command was re-executed after user approval"
     check policyLines(root) == nativePolSeq(
@@ -571,6 +573,9 @@ suite "sandbox ask prompt":
     runShellCmd(tty, scriptedDenial())
     tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
     tty.answerAsk ":d @^"
+    # The typed line is echoed once, exactly as typed: the token is not
+    # rewritten into the path it resolved to.
+    tty.expectInHistory "❯ :d @^", 30_000
     tty.expectInHistory np("+deny ./vault/out.txt"), 30_000
     tty.expectNeverInHistory "Note: Command was re-executed after user approval"
     check policyLines(root) == nativePolSeq(
@@ -720,6 +725,20 @@ suite "sandbox ask prompt":
     tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
     tty.expectInHistory np("Ctrl-O or :f      allow ./vault"), 30_000
     tty.expectInHistory np("Esc or :d         deny  ./vault/out.txt"), 30_000
+    # The card is bright white, the assistant-text tier: a permission
+    # request reads as ordinary agent output, never as the magenta
+    # error/warning tone.
+    block cardColor:
+      var checked = false
+      for frame in tty.frames:
+        for r in 0 ..< frame.rows.len:
+          if np("Ctrl-G or :a      allow ./vault/out.txt") in frame.rows[r] and
+              r < frame.visual.cells.len and frame.visual.cells[r].len > 0:
+            check frame.visual.cells[r][0].fgColor == colBrightWhite
+            checked = true
+            break
+        if checked: break
+      check checked
     # The deadline counts down on the card's own line: the next whole
     # second replaces 20s with 19s.
     tty.expectInHistory "auto-deny in 19s", 30_000

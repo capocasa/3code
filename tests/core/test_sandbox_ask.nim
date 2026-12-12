@@ -13,7 +13,7 @@ import std/[unittest, os, strutils, json]
 import threecode/sandbox
 import threecode/util
 import threecode/dirsettings
-import threecode/[ui, minline, session, types]
+import threecode/[ui, minline, session, types, display]
 import threecode/fatprompt/runtime
 
 const
@@ -665,6 +665,18 @@ suite "the asked-path variable":
       # `@d` is the same variable under its legacy spelling.
       r = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox deny @d"))
       check r.message == "sandbox deny ./vault"
+
+suite "the ask card reads as ordinary agent output":
+  test "card rows are bright white, never magenta":
+    # A permission request is a question, not an alarm: the card uses the
+    # assistant-text tier, and magenta stays the error/warning tone (and
+    # the private-mode bar). The color rides the row because the live
+    # viewport paints its rows verbatim.
+    let row = display.sandboxAskRow("Ctrl-G or :a      allow ./vault")
+    check row == util.BrightWhiteFg & "Ctrl-G or :a      allow ./vault" &
+      util.Reset
+    check util.MagentaFg notin row
+    check display.sandboxAskRow("") == ""
 
 suite "a bare answer with no card up reports, never writes":
   test "the idle prompt changes no policy":
