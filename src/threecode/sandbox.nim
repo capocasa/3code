@@ -2401,7 +2401,12 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
     let status = editPolicy(sf)
     if status.startsWith("error:"):
       # Keep the editor's own wording, prefix included: it is what the
-      # prompt printed before the executor existed.
+      # prompt printed before the executor existed. A failing editor may
+      # still have written the file, so reload: the active policy and the
+      # disk never disagree, whatever the caller reports.
+      current = loadPolicy(getCurrentDir())
+      when defined(posix):
+        syncWallProxyPolicy(getCurrentDir())
       return SandboxApply(error: status)
     let after = ruleKeys(sf)
     result.ok = true
