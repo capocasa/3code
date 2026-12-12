@@ -4,7 +4,7 @@
 ## token-exact, no re-expansion.
 
 discard """
-  action: compile
+  action: run
 """
 
 import std/[base64, json, os, strutils, unittest]
@@ -193,6 +193,56 @@ suite "prompt reference tokens: @. @> @! @$ @? splice":
       require m.kind == JString
       check m.getStr == "read @notes.md please again"
       check "=== notes.md ===" notin m.getStr
+
+  test "splice tokens end at punctuation, which stays in place":
+    withTempCwd:
+      let m = buildUserMessage(convo, "@.: check the gap", vision = false,
+                               imgDir = "", lastLLM = "the reply")
+      require m.kind == JString
+      check m.getStr == "the reply: check the gap"
+      let d = buildUserMessage(convo, "see @., @!; @$? @> done",
+                               vision = false, imgDir = "", lastLLM = "out",
+                               lastCmd = "nim c", lastBashOut = "built",
+                               lastPrompt = "go")
+      require d.kind == JString
+      check d.getStr == "see out, nim c; built? go done"
+
+  test "file mentions: sentence punctuation and line refs stay outside":
+    withTempCwd:
+      createDir("src")
+      writeFile("src/parser.nim", "proc p = discard")
+      let m = buildUserMessage(convo,
+        "@.: review @src/parser.nim:12, then @notes.md.", vision = false,
+        imgDir = "", lastLLM = "the reply")
+      require m.kind == JString
+      let text = m.getStr
+      check text.startsWith "the reply: review @src/parser.nim:12, then @notes.md."
+      check "=== src/parser.nim ===\nproc p = discard" in text
+      check "=== notes.md ===\nhello notes" in text
+
+  test "file mention: a real file ending in punctuation wins":
+    withTempCwd:
+      writeFile("weird.md.", "literal dot file")
+      let m = buildUserMessage(convo, "look at @weird.md.", vision = false,
+                               imgDir = "")
+      require m.kind == JString
+      check "=== weird.md. ===\nliteral dot file" in m.getStr
+
+  test "file mention: an unresolvable token stays untouched":
+    withTempCwd:
+      let m = buildUserMessage(convo, "look at @nosuch.md, here",
+                               vision = false, imgDir = "")
+      require m.kind == JString
+      check m.getStr == "look at @nosuch.md, here"
+      check "===" notin m.getStr
+
+  test "CRLF prompts: a mention and a token end at the line break":
+    withTempCwd:
+      let m = buildUserMessage(convo, "read @notes.md,\r\n@.: go\r\n",
+                               vision = false, imgDir = "", lastLLM = "out")
+      require m.kind == JString
+      check m.getStr.startsWith "read @notes.md,\r\nout: go\r\n"
+      check "=== notes.md ===\nhello notes" in m.getStr
 
   test "lastAssistantText: newest answer, markers stripped":
     let msgs = %*[

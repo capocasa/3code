@@ -2,6 +2,21 @@ Changelog
 
 Unreleased
 
+- **`@` mentions and splice tokens end at punctuation, not swallow it.**
+  Typing `@.:` spliced nothing - the token-exact rule demanded
+  whitespace or end-of-input after the two-character token, so prose's
+  colon, comma or period left `@.` literal and the model never saw the
+  last reply. The five splice tokens (`@.` `@>` `@!` `@$` `@?`) now end
+  at whitespace or punctuation and keep that punctuation in place. File
+  mentions got the twin fix: `@notes.md,`, `@src/parser.nim:12` and
+  `@ui-mockup.png.` inline the file instead of resolving the
+  punctuation as part of the name (a file that really ends in
+  punctuation still wins, and an unresolvable token is left untouched).
+  `tests/core/test_attach.nim` was `action: compile`, so none of its
+  assertions ever ran; it runs now, with regression cases for both
+  families. (`src/threecode/ui.nim`, `src/threecode/prompts.nim`,
+  `docs/manual.md`, `tests/core/test_attach.nim`)
+
 - **Muse runs on four more providers, and vercel leaves the catalog.**
   Meta's Muse line was curated on `meta` alone; it now runs, and is
   life-checked, on openrouter (`meta/muse-wonder`, `-spark-1.3` / `1.2` /

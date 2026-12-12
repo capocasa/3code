@@ -514,6 +514,12 @@ last `:btw` question and answer. They exist for what would not reach the
 model otherwise (`:!` output never does), and `@>` is the cheap way to
 iterate on the same instruction.
 
+A mention may carry sentence punctuation or a `:12` line reference
+(`@notes.md,`, `@src/parser.nim:12`) — it rides outside the name, and a
+file that really ends in punctuation still wins. A splice token likewise
+ends at punctuation, so `@.:` splices the model's last output and keeps
+the colon.
+
 To run a shell command yourself without sending anything to the model,
 prefix it with `:!`:
 
