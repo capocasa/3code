@@ -2281,32 +2281,77 @@ proc lastBtwInclude*(question, answer: string): string =
   if question.len == 0 or answer.strip.len == 0: return ""
   question & "\n" & capInclude(answer)
 
+const
+  SpliceTokenEnds = {' ', '\t', '\r', '\n', ',', ';', ':', '.', '!', '?',
+                     ')', ']', '}', '\'', '"', '`'}
+    ## What may follow a `@.`-style splice token: whitespace or the
+    ## sentence punctuation prose leaves stuck to it (`@.:` is the
+    ## model output followed by a colon, not a file mention).
+  MentionTrailingPunct = {'.', ',', ';', ':', '!', '?', ')', ']', '}', '>',
+                          '\'', '"', '`', '*'}
+    ## Sentence punctuation a `@mention` may drag along: `@notes.md,` in
+    ## prose names notes.md.
+
+func mentionCandidates(raw: string): seq[string] =
+  ## The paths a `@mention` may name: the token as typed, then with the
+  ## trailing sentence punctuation stripped one character at a time, and
+  ## each of those with a `:12` / `:12:5` line reference removed. Order
+  ## matters: a file that really ends in punctuation is found by the
+  ## untrimmed candidate first.
+  result.add raw
+  var p = raw
+  while p.len > 0 and p[^1] in MentionTrailingPunct:
+    p.setLen(p.len - 1)
+    if p.len > 0 and p notin result: result.add p
+  let trimmed = result
+  for cand in trimmed:
+    var b = cand
+    while true:
+      var cut = b.len
+      while cut > 0 and b[cut-1] in {'0'..'9'}: dec cut
+      if cut == b.len or cut == 0 or b[cut-1] != ':': break
+      b = b[0 ..< cut-1]
+      if b.len == 0: break
+      if b notin result: result.add b
+
+proc resolveMention(raw: string): tuple[name, path: string] =
+  ## The mention text a file block names and its on-disk path, or ""/""
+  ## when no candidate resolves.
+  for cand in mentionCandidates(raw):
+    let path = resolvePath(cand)
+    if fileExists(path): return (cand, path)
+  ("", "")
+
 proc inlineAtFiles*(msg: string, vision: bool, imgDir: string,
     imgs: var seq[ImageInfo]; lastLLM = "", lastPrompt = "",
     lastCmd = "", lastBashOut = "", lastBtw = ""): string =
   ## Find @path tokens (whitespace-delimited, must follow whitespace or start
   ## of input). For each that resolves to an existing regular file under cwd,
   ## append `\n\n=== {path} ===\n<content>` (capped) after the message text.
-  ## Leave the @token visible so the model sees the user's intent. Image files
-  ## never inline as text: on a vision profile they encode into `imgDir` and
-  ## land in `imgs` for the caller to attach as content blocks; otherwise they
-  ## drop with a hint naming a vision model.
+  ## Leave the @token visible so the model sees the user's intent. Trailing
+  ## sentence punctuation and `:12`-style line references ride outside the
+  ## name (`@notes.md,` names notes.md); a file that really ends in
+  ## punctuation still wins over the trimmed form. Image files never inline
+  ## as text: on a vision profile they encode into `imgDir` and land in
+  ## `imgs` for the caller to attach as content blocks; otherwise they drop
+  ## with a hint naming a vision model.
   ##
   ## `@.` `@>` `@!` `@$` `@?` are splice tokens: the two-character token
   ## itself is replaced in place by the referenced text (last model output,
   ## previous prompt, last command, its output, last `:btw` question and
   ## answer), every occurrence, token-exact only (`@.gitignore` stays a
-  ## file mention). One pass over `msg`, so spliced text is never
-  ## re-expanded.
+  ## file mention) and bounded by whitespace or punctuation so `@.:`
+  ## splices the output and keeps the colon. One pass over `msg`, so
+  ## spliced text is never re-expanded.
   result = ""
   var blocks: seq[string]
   var seen: seq[string]
   var i = 0
   while i < msg.len:
-    let prevOk = i == 0 or msg[i-1] in {' ', '\t', '\n'}
+    let prevOk = i == 0 or msg[i-1] in {' ', '\t', '\r', '\n'}
     if prevOk and msg[i] == '@' and i + 1 < msg.len and
         msg[i+1] in {'.', '>', '!', '$', '?'} and
-        (i + 2 == msg.len or msg[i+2] in {' ', '\t', '\n'}):
+        (i + 2 == msg.len or msg[i+2] in SpliceTokenEnds):
       result.add case msg[i+1]
         of '.':
           if lastLLM.len > 0: lastLLM
@@ -2325,25 +2370,25 @@ proc inlineAtFiles*(msg: string, vision: bool, imgDir: string,
           else: "[no :btw answer yet]"
       inc i, 2
       continue
-    if prevOk and msg[i] == '@' and i + 1 < msg.len and msg[i+1] notin {' ', '\t', '\n', '@'}:
+    if prevOk and msg[i] == '@' and i + 1 < msg.len and msg[i+1] notin {' ', '\t', '\r', '\n', '@'}:
       var j = i + 1
-      while j < msg.len and msg[j] notin {' ', '\t', '\n'}:
+      while j < msg.len and msg[j] notin {' ', '\t', '\r', '\n'}:
         inc j
       let raw = msg[i+1 ..< j]
       result.add msg[i ..< j]
-      let path = resolvePath(raw)
-      if path notin seen and fileExists(path):
+      let (name, path) = resolveMention(raw)
+      if path.len > 0 and path notin seen:
         seen.add path
         if isImagePath(path):
           if vision:
             let (info, err) =
               encodeForVision(path, imgDir, nextImageIndex(imgDir))
             if err.len > 0:
-              blocks.add "\n\n=== " & raw & " ===\n[" & err & "]"
+              blocks.add "\n\n=== " & name & " ===\n[" & err & "]"
             else:
               imgs.add info
           else:
-            blocks.add "\n\n[image ignored: " & raw &
+            blocks.add "\n\n[image ignored: " & name &
               " — this model cannot see images; a vision model " &
               "(glm-5.4 on zai) can inspect it]"
         else:
@@ -2351,12 +2396,12 @@ proc inlineAtFiles*(msg: string, vision: bool, imgDir: string,
           let content =
             try:
               let s = readFile(path)
-              if isBinaryContent(s): "[binary file: " & raw & " — skipped]"
+              if isBinaryContent(s): "[binary file: " & name & " — skipped]"
               elif s.len > Cap: utf8ByteCut(s, Cap) & "\n... [truncated; file is " & $s.len & " bytes]"
               else: s
             except CatchableError as e:
               "[error reading file: " & e.msg & "]"
-          blocks.add "\n\n=== " & raw & " ===\n" & content
+          blocks.add "\n\n=== " & name & " ===\n" & content
       i = j
       continue
     result.add msg[i]

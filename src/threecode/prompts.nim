@@ -4450,12 +4450,15 @@ input:
   ctrl+y        paste the last cut/copied text
   ctrl+d        end-of-file on an empty draft, else delete the char under
                 the cursor (backspace is ctrl+h too)
-  @path         inline file contents (e.g. @src/foo.nim)
+  @path         inline file contents (e.g. @src/foo.nim; trailing
+                punctuation and :12 line refs stay outside the name)
   @.            splice the model's last output in place
   @>            splice your previous prompt in place
   @!            splice the last run command in place
   @$            splice the last command output in place
   @?            splice the last :btw question and answer in place
+                (a splice token ends at whitespace or punctuation:
+                @.: splices the output and keeps the colon)
 """
 
 func matchesKnownGoodModel*(comboModel, model: string): bool =
