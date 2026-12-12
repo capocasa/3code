@@ -52,13 +52,14 @@ proc stubEnv(root: string): seq[EnvVar] =
     (key: "HOME", val: root),
   ]
 
-proc startTty(root: string): TtySession =
+proc startTty(root: string; cols = 120; experimental = true): TtySession =
   let stub = ensureStubBinary()
   newTtySession(stub,
-                args = ["-x", "-i"],
+                args = (if experimental: @["-x", "-i"] else: @["-i"]),
                 cwd = root / "run",
                 env = stubEnv(root),
-                keepHistory = false)
+                keepHistory = false,
+                cols = cols)
 
 proc countRowsContaining(screen, needle: string): int =
   for row in screen.splitLines():
@@ -109,3 +110,47 @@ suite "provider wizard wrapped prompt":
     tty.expectExit(0, timeoutMs = 5000)
 
     echo "  PASS: wide wizard prompt does not duplicate while typing"
+
+  test "first-run wizard typing does not duplicate the models line":
+    # A first run has no config, so the bootstrap wizard owns the terminal
+    # before any render tick has told the editor how wide it is. The curated
+    # roster's `models [...]` prompt wraps, and the editor measured those
+    # wraps at its 80-col default: at a narrower terminal it walked up too
+    # few rows and stacked a fresh copy of the prompt under the live one on
+    # every keystroke.
+    let root = newFixture("wizard_first_run_dup")
+    # No config file under xdg/3code: the binary falls through to the
+    # bootstrap provider wizard. 60 cols is narrower than the 80-col
+    # default the editor used to assume, which is what tripped the walk-up.
+    let tty = startTty(root, cols = 60, experimental = false)
+    defer:
+      tty.writeFrameArtifact(root / "frames.txt")
+      tty.close()
+
+    tty.expect "api key"
+    tty.send "darkbloom\r"
+    tty.drain(400)
+    tty.expect "api key              :"
+    tty.send "sk-test-key\r"
+    tty.expect "models ["
+    tty.drain(400)
+
+    for ch in "xyz":
+      tty.send $ch
+      tty.drain(200)
+      # One live entry line after every single keystroke.
+      check tty.screenText().countRowsContaining("models [") == 1
+    tty.drain(300)
+    check "xyz" in tty.screenText().replace("\r", "")
+
+    # Accept the prefilled roster (backspace the junk first) and prove the
+    # wizard still completes and the app comes up.
+    tty.send "\x7f\x7f\x7f"
+    tty.drain(200)
+    tty.send "\r"
+    tty.expect "saved to"
+    tty.expect "❯"
+    tty.send ":q\r"
+    tty.expectExit(0, timeoutMs = 5000)
+
+    echo "  PASS: first-run wizard keeps one models line while typing"

@@ -3410,12 +3410,20 @@ proc inputThreadProc() {.thread.} =
         # (api keys, urls, model names). Wizard submissions themselves
         # already skip `historyAdd` via `noHistory`.
         edPtr[].historyResetNav()
+        # The width proc keeps the editor's wrap row count honest: the
+        # painter that normally refreshes `ed.width` returns early while a
+        # modal owns the editor, and a first-run wizard runs before any
+        # render tick exists. A wizard prompt wider than the row
+        # (`models [...]`) then measured its wraps at the editor's 80-col
+        # default, so each keystroke walked up too few rows and stacked a
+        # stale copy of the prompt below the live one.
         try:
           let text = minline.readLineWith(edPtr[],
                                           req.prompt,
                                           getCh, wizardWriteProc,
                                           hidechars = req.hidechars,
                                           noHistory = req.noHistory,
+                                          getWidth = currentTermW,
                                           hasPendingInput = hasPendingInput)
           resp = WizardReadResponse(kind: wrSubmitted, text: text)
         except minline.WizardSwitched:
@@ -3493,6 +3501,7 @@ proc inputThreadProc() {.thread.} =
         let text = minline.readLineWith(edPtr[],
                                         EditorPromptBytes,
                                         getCh, writeProc,
+                                        getWidth = currentTermW,
                                         hasPendingInput = hasPendingInput)
         # onSubmit already pushed the event and called activeCommandHook.
         # This path fires only when deferSubmit is false (idle Enter),
