@@ -1683,6 +1683,13 @@ suite "sandbox ask viewport":
     check rows[0..3] == @["▤ -ask ~", "  +allow ~", "", "  command rerun"]
     check g.cellAt(3, 2).fgColor == colBrightWhite
     check "command rerun" notin display.sandboxChangeBytes(diff)
+    const warning = "Applying sandbox rule"
+    when defined(windows):
+      check rows.join("\n").count(warning) == 1
+      check "may take a while" in rows[4]
+    else:
+      check warning notin rows.join("\n")
+    check warning notin display.sandboxChangeBytes(diff)
 
   test "white command and magenta question with blank separators":
     var e: TerminalEngine

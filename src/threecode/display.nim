@@ -503,6 +503,8 @@ proc sandboxChangeBytes*(diff: tuple[removed, added: seq[string]];
     result.add "  " & l & "\r\n"
   if rerun:
     result.add "\r\n" & BrightWhiteFg & "  command rerun" & Reset & "\r\n"
+    when defined(windows):
+      result.add "  Applying sandbox rule. This may take a while...\r\n"
 
 proc toolFollowFlushBytes*(lines: openArray[string]): string =
   ## The `:show N` flush: everything the capped viewport was holding,
