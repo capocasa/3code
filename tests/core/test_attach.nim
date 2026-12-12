@@ -10,7 +10,7 @@ discard """
 import std/[base64, json, os, strutils, unittest]
 import threecode/images
 import threecode/types
-import threecode/ui
+import threecode/[ui, sandbox]
 
 template withTempCwd(body: untyped) =
   block:
@@ -145,14 +145,47 @@ suite "prompt reference tokens: @. @> @! @$ @? splice":
       check m.getStr ==
         "expand on why nim?\nbecause it compiles fast"
 
-  test "no prior value: bracket notes in place of the tokens":
+  test "no prior value: bracket notes for the value tokens, nothing for @?":
+    # `@.` `@>` `@!` `@$` name a value the user expects to be there, so
+    # the miss is spelled out. `@?` is a variable: unset, it splices the
+    # empty string, and the sentence around it keeps its own spacing.
     withTempCwd:
       let m = buildUserMessage(convo, "@. @> @! @$ @?", vision = false,
                                imgDir = "")
       require m.kind == JString
       check m.getStr ==
         "[no model output yet] [no prompt yet] [no command yet: run :! <command>] " &
-        "[no command output yet: run :! <command>] [no :btw answer yet]"
+        "[no command output yet: run :! <command>] "
+      for empty in ["@?", "before @? after"]:
+        let e = buildUserMessage(convo, empty, vision = false, imgDir = "")
+        check e.getStr == (if empty == "@?": "" else: "before  after")
+
+  test "@^ splices the sandbox ask's path as text, never its contents":
+    # Ordered on purpose: the no-ask case must run before anything sets
+    # the session's ask path.
+    withTempCwd:
+      let missing = buildUserMessage(convo, "why @^ ?", vision = false,
+                                     imgDir = "")
+      check missing.getStr == "why [no sandbox ask yet] ?"
+      # A real ask: the path is spliced once per occurrence, the file it
+      # names is NOT read, and a suffix keeps the token a plain file
+      # mention (never a variable with junk glued on).
+      sandbox.noteAskRequested(getCurrentDir() / "notes.md")
+      let m = buildUserMessage(convo, "why @^ and again @^ ?", vision = false,
+                               imgDir = "")
+      # The display form is the policy-file form (`./notes.md`).
+      check m.getStr == "why ./notes.md and again ./notes.md ?"
+      check "hello notes" notin m.getStr
+      let suffixed = buildUserMessage(convo, "@^x", vision = false,
+                                      imgDir = "")
+      check suffixed.getStr == "@^x"
+      # A spliced path containing an @token is never re-expanded: one
+      # pass over the input, so the text lands as written.
+      writeFile("we@notes.md", "x")
+      sandbox.noteAskRequested(getCurrentDir() / "we@notes.md")
+      let nested = buildUserMessage(convo, "@^", vision = false, imgDir = "")
+      check nested.getStr == "./we@notes.md"
+      check "hello notes" notin nested.getStr
 
   test "token-exact: @.gitignore and @!rc stay file mentions":
     withTempCwd:

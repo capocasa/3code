@@ -11,44 +11,12 @@
 
 import std/[algorithm, atomics, json, locks, options, os, sequtils, strformat, strutils, tables, terminal, times]
 import types, util, prompts, session, config, api, compact, display, minline,
-  fatprompt, streamexec, sandbox, actions, tabtitle, engine as termengine,
+  fatprompt, streamexec, sandbox, sandboxcmd, actions, tabtitle, engine as termengine,
   auth_xai, auth_anthropic, auth_openai, oauth, turns, plugins,
   images, goal, screen, dirsettings, btwthread, terminal as termui,
   transcript
 
-# `:computer` stays out of the list in undocumented builds so tab
-# completion, prefix resolution and typo suggestions do not advertise
-# it; typed in full it still dispatches.
-when computerUseBuild:
-  const ComputerCommandNames = @[":computer"]
-else:
-  const ComputerCommandNames: seq[string] = @[]
-when cyberneticBuild:
-  const CyberCommandNames = @[":cyber"]
-else:
-  const CyberCommandNames: seq[string] = @[]
-const CommandNames* = @[":help", ":tokens", ":clear", ":goal"] & CyberCommandNames &
-                      @[":model",
-                      ":provider", ":reasoning", ":streaming", ":notify", ":tab-title", ":prompt",
-                      ":verifier",
-                      ":show", ":s", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
-                      ":version", ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir",
-                      ":deny", ":retry", ":private",
-                      ":quit", ":exit"] & ComputerCommandNames
-
-proc canonicalCommandName*(name: string): tuple[canon, ambig: string] =
-  ## Vim-style name resolution: an exact match wins, otherwise the input
-  ## must be a prefix of exactly one known command (`:g` -> `:goal`, `:v`
-  ## -> `:version`). Unmatched input is returned unchanged (`ambig` lists
-  ## the candidates when more than one command matches).
-  if name.startsWith(":!") or name in CommandNames:
-    return (name, "")
-  var hits: seq[string]
-  for cand in CommandNames:
-    if cand.startsWith(name): hits.add cand
-  if hits.len == 1: return (hits[0], "")
-  if hits.len > 1: return (name, hits.join(" "))
-  (name, "")
+export sandboxcmd
 
 
 type WizardReadLineHook* = proc(prompt: string, hidden,
@@ -178,18 +146,18 @@ proc classifyCommand*(cmd: string): CommandKind =
   of ":reasoning":
     if parts.len == 0 or (parts.len == 1 and parts[0] == "list"): ckSafeImmediate
     else: ckMutating
-  of ":sandbox", ":sb":
-    # `:sandbox` and `:sandbox show` are safe; the allow/deny/readonly
-    # verbs append to the sandbox file and reload, so they mutate.
-    if parts.len == 0 or (parts.len == 1 and parts[0] == "show"): ckSafeImmediate
+  of ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir", ":deny":
+    # One parse decides: a bare answer writes nothing (with no card up it
+    # only reports that nothing waits, so it is safe mid-turn), a policy
+    # operation appends to the sandbox file and reloads, and `:sandbox
+    # show` only reads. `on`/`off` write the directory settings.
+    let sc = parseSandboxCmd(c)
+    case sc.kind
+    of sckRule: ckMutating
+    of sckAnswer: ckSafeImmediate
+    of sckStatus:
+      if sc.verb == svShow: ckSafeImmediate else: ckMutating
     else: ckMutating
-  of ":a", ":f", ":d", ":allow", ":allow-dir", ":deny":
-    # Ask-answer shorthands for `:sandbox allow|deny @d`: policy writes
-    # plus a model message, so they queue behind a turn like the verbs
-    # they expand to - except while an ask is armed, where the command
-    # hook runs them as the answer itself (they only post the decision;
-    # the waiting turn applies the rule).
-    ckMutating
   of ":rename":
     # Bare `:rename` shows the current name; any text (or `off`) writes the
     # session file, so it queues behind a running turn like other writes.
@@ -447,9 +415,12 @@ proc completionFor*(line: string): seq[string] =
       return
   if words[0] in [":sandbox", ":sb"] and words.len == 2:
     result.add "show"
+    result.add "on"
+    result.add "off"
     result.add "allow"
     result.add "readonly"
     result.add "deny"
+    result.add "ask"
     result.add "edit"
     result.add "clear"
     return
@@ -2277,7 +2248,8 @@ proc lastBashOutput*(toolLog: seq[ToolRecord]): string =
 
 proc lastBtwInclude*(question, answer: string): string =
   ## The `@?` splice text: the question, a newline, the answer. "" until
-  ## an answer has landed.
+  ## an answer has landed - and `@?` then splices nothing at all, like a
+  ## variable that is not set yet.
   if question.len == 0 or answer.strip.len == 0: return ""
   question & "\n" & capInclude(answer)
 
@@ -2292,12 +2264,13 @@ proc inlineAtFiles*(msg: string, vision: bool, imgDir: string,
   ## land in `imgs` for the caller to attach as content blocks; otherwise they
   ## drop with a hint naming a vision model.
   ##
-  ## `@.` `@>` `@!` `@$` `@?` are splice tokens: the two-character token
-  ## itself is replaced in place by the referenced text (last model output,
-  ## previous prompt, last command, its output, last `:btw` question and
-  ## answer), every occurrence, token-exact only (`@.gitignore` stays a
-  ## file mention). One pass over `msg`, so spliced text is never
-  ## re-expanded.
+  ## `@.` `@>` `@!` `@$` `@?` `@^` are splice tokens: the two-character
+  ## token itself is replaced in place by the referenced text (last model
+  ## output, previous prompt, last command, its output, last `:btw`
+  ## question and answer, the sandbox ask's path), every occurrence,
+  ## token-exact only (`@.gitignore` stays a file mention). One pass over
+  ## `msg`, so spliced text is never re-expanded: `@^` inserts the path
+  ## as plain text and never reads the file it names.
   result = ""
   var blocks: seq[string]
   var seen: seq[string]
@@ -2305,7 +2278,7 @@ proc inlineAtFiles*(msg: string, vision: bool, imgDir: string,
   while i < msg.len:
     let prevOk = i == 0 or msg[i-1] in {' ', '\t', '\n'}
     if prevOk and msg[i] == '@' and i + 1 < msg.len and
-        msg[i+1] in {'.', '>', '!', '$', '?'} and
+        msg[i+1] in {'.', '>', '!', '$', '?', '^'} and
         (i + 2 == msg.len or msg[i+2] in {' ', '\t', '\n'}):
       result.add case msg[i+1]
         of '.':
@@ -2320,9 +2293,16 @@ proc inlineAtFiles*(msg: string, vision: bool, imgDir: string,
         of '$':
           if lastBashOut.len > 0: lastBashOut
           else: "[no command output yet: run :! <command>]"
+        of '?':
+          # No answer yet is no text: the token disappears instead of
+          # leaving a placeholder sentence in the prompt.
+          lastBtw
         else:
-          if lastBtw.len > 0: lastBtw
-          else: "[no :btw answer yet]"
+          # `@^`: the sandbox ask's path, as the card displays it - plain
+          # text once, never the file's contents, and never re-parsed.
+          let askPath = sandbox.lastAskDisplayPath()
+          if askPath.len > 0: askPath
+          else: "[no sandbox ask yet]"
       inc i, 2
       continue
     if prevOk and msg[i] == '@' and i + 1 < msg.len and msg[i+1] notin {' ', '\t', '\n', '@'}:
@@ -2385,7 +2365,8 @@ proc buildUserMessage*(messages: JsonNode, raw: string; cwd = safeCwd();
   ## working dir instead of the process's. @image tokens on a vision
   ## profile return a content array (text block first, image blocks after)
   ## instead of a plain string. The `last*` params feed the `@.` `@>` `@!`
-  ## `@$` `@?` splice tokens; empty ones splice the no-value notes.
+  ## `@$` `@?` `@^` splice tokens; the value ones splice a no-value note
+  ## when empty, the two variables (`@?`, `@^`) splice nothing.
   var imgs: seq[ImageInfo]
   lastImageAttachments.setLen 0
   let body = inlineAtFiles(raw, vision, imgDir, imgs, lastLLM, lastPrompt,
@@ -2865,80 +2846,26 @@ proc modeVerbResult*(m: ModeDesc; parts: seq[string]; arg: string;
       result.armed = true
       if m.transcript: result.armText = arg
 
-proc askAnswerOf*(cmd: string): char =
-  ## The ask-gate answer a submitted command carries: the bare shortcuts
-  ## (`:a` allow, `:f` allow-dir, `:d` deny), whose argument is `@d` by
-  ## definition, and the explicit `:sandbox allow|deny @d` spellings.
-  ## '\0' for anything else: `:a <path>` answers with a path the waiting
-  ## ask did not name, so it defers like the ordinary mutating command it
-  ## is and runs after the turn.
-  let c = colonForm(cmd).strip
-  if c.len == 0 or c[0] != ':': return '\0'
-  let sp = c.find(Whitespace)
-  var name = if sp < 0: c else: c[0 ..< sp]
-  let arg = if sp < 0: "" else: c[sp+1 .. ^1].strip
-  let forced = not name.startsWith(":!") and name.endsWith("!")
-  if forced: name = name[0 ..< ^1]
-  let (canon, ambig) = canonicalCommandName(name)
-  if ambig.len > 0: return '\0'
-  case canon
-  of ":a", ":allow":
-    if arg.len == 0: 'a' else: '\0'
-  of ":f", ":allow-dir":
-    # 'A': allow the directory component; the waiting gate widens the
-    # grant to the parent dir (basename shaved when the ask names a file).
-    if arg.len == 0: 'A' else: '\0'
-  of ":d", ":deny":
-    if arg.len == 0: 'd' else: '\0'
-  of ":sandbox", ":sb":
-    let toks = arg.splitWhitespace()
-    if toks == @["allow", "@d"]: 'a'
-    elif toks == @["deny", "@d"]: 'd'
-    else: '\0'
-  else:
-    '\0'
-
-proc sandboxClearBody(argPath: string;
-    messages: var JsonNode): tuple[ok: bool, body: string] =
-  ## Apply `:sandbox clear <argPath>`: remove every rule line matching
-  ## the target exactly, whatever its verb. The scrollback item is the
-  ## diff (the removed rows); the command is printed to the model too,
-  ## without the colon, as a user message.
-  let sf = sandbox.sandboxPathInCwd()
-  if not sandbox.removeRule(sf, argPath):
-    return (false, cmdErrorS("no sandbox rule for " & argPath &
-      " in " & sf))
-  messages.add %*{"role": "user", "agentSent": true,
-    "content": "sandbox clear " & argPath}
-  (true, sandboxChangeBytes(sandbox.lastRuleDiff))
-
-proc sandboxVerbBody(verb, argPath: string;
-    messages: var JsonNode): tuple[ok: bool, body: string] =
-  ## Apply `:sandbox <verb> <argPath>` (allow/readonly/deny/ask) and
-  ## build its answer: on success the scrollback item - icon and the
-  ## edit's diff (the item IS the receipt). The command is printed to
-  ## the model too, without the colon, as a user message: the next
-  ## turn sees the policy change. A literal `@d` expands to the last
-  ## path an ask requested.
-  var path = argPath
-  if path.strip() == "@d":
-    let disp = sandbox.lastAskDisplayPath()
-    if disp.len == 0:
-      return (false, cmdErrorS("no sandbox ask yet: @d is the last " &
-        "path an ask requested"))
-    path = disp
-  let access =
-    case verb
-    of "allow": akWritable
-    of "readonly": akReadOnly
-    of "ask": akAsk
-    else: akDeny
-  let sf = sandbox.sandboxPathInCwd()
-  if not sandbox.appendRule(sf, path, access):
-    return (false, cmdErrorS("could not write sandbox file at " & sf))
-  messages.add %*{"role": "user", "agentSent": true,
-    "content": "sandbox " & verb & " " & path}
-  (true, sandboxChangeBytes(sandbox.lastRuleDiff))
+proc sandboxRuleBody*(sc: SandboxCmd; messages: var JsonNode;
+    ok: var bool): string =
+  ## Apply one parsed policy operation from the idle prompt and build its
+  ## answer: the scrollback item is the edit itself (icon plus diff), and
+  ## the operation is printed to the model - without the colon - as a user
+  ## message, so the next turn sees the policy it stands on. The executor
+  ## is the same one the waiting ask uses; only the emission is the
+  ## caller's.
+  let res = sandbox.applySandboxCmd(sc, sandbox.lastAskDisplayPath())
+  if not res.ok:
+    ok = false
+    return cmdErrorS(res.error)
+  if res.message.len > 0:
+    messages.add %*{"role": "user", "agentSent": true,
+      "content": res.message}
+  if res.diff.removed.len > 0 or res.diff.added.len > 0:
+    return sandboxChangeBytes(res.diff)
+  if res.receipt.len > 0:
+    return cmdResponseS(res.receipt)
+  cmdResponseS("sandbox unchanged")
 
 proc handleCommand*(cmd: string, messages: var JsonNode, session: var Session,
                    prof: var Profile, editor: var minline.LineEditor): bool =
@@ -3188,81 +3115,42 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           resp "plugin trace is " & (if pluginTraceOn: "on" else: "off")
       else:
         resp "usage: :plugin [list|debug on|off]  (also :plugins)"
-    of ":sandbox", ":sb":
-      # Bare `:sandbox` is `:sandbox show`: the enabled state leads,
-      # then the rules when the session enforces; allow/readonly/deny
-      # append a line and reload. The path arg is written verbatim so
-      # relative paths stay portable in the file.
-      let verb = if parts.len == 0: "show" else: parts[0]
-      case verb
-      of "show":
-        # `active` means this session enforces, `sandboxEnabled` is the
-        # persisted setting, and a mid-session `:sandbox on` arms live.
-        # Both on but the session unarmed only happens on a provider-stub
-        # boot (the harness skips launch arming); name it instead of a
-        # bare "not active" that reads like the setting did not take.
-        var shown = sandboxStatusLine()
-        if sandboxEnabled and sandbox.active:
-          shown.add "\n\n" & sandbox.renderSandbox(sandbox.current)
-        resp shown
-      of "on", "off":
-        body.add cmdSandboxSettingSelect(verb)
-      of "edit":
-        # The only :sandbox verb whose receipt carries the diff rows:
-        # allow/readonly/deny/ask name their single rule in the phrase,
-        # but the editor may touch any number of rules.
-        let sf = sandbox.sandboxPathInCwd()
-        let msg = sandbox.editPolicy(sf)
-        if msg.startsWith("error:"):
-          ok = false
-          respErr msg
+    of ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir", ":deny":
+      # One grammar, one executor: the aliases (`:a` = `:sandbox allow`,
+      # `:d` = `:sandbox deny`, `:f` = `:sandbox allow` for the target's
+      # directory) parse into the same operation, and status (`show`,
+      # `on`, `off`) stays separate from rule edits.
+      let sc = parseSandboxCmd(c)
+      case sc.kind
+      of sckStatus:
+        case sc.verb
+        of svOn, svOff:
+          body.add cmdSandboxSettingSelect($sc.verb)
         else:
-          resp sandboxChangeBytes(sandbox.lastRuleDiff)
-      of "allow", "readonly", "deny", "ask":
-        if parts.len < 2:
-          ok = false
-          respErr ":sandbox " & verb & " needs a path"
-        else:
-          let argPath = parts[1 .. ^1].join(" ")
-          let r = sandboxVerbBody(verb, argPath, messages)
-          ok = r.ok
-          body.add r.body
-      of "clear":
-        if parts.len < 2:
-          ok = false
-          respErr ":sandbox clear needs a path"
-        else:
-          let argPath = parts[1 .. ^1].join(" ")
-          let r = sandboxClearBody(argPath, messages)
-          ok = r.ok
-          body.add r.body
-      else:
+          # `active` means this session enforces, `sandboxEnabled` is the
+          # persisted setting, and a mid-session `:sandbox on` arms live.
+          # Both on but the session unarmed only happens on a provider-stub
+          # boot (the harness skips launch arming); name it instead of a
+          # bare "not active" that reads like the setting did not take.
+          var shown = sandboxStatusLine()
+          if sandboxEnabled and sandbox.active:
+            shown.add "\n\n" & sandbox.renderSandbox(sandbox.current)
+          resp shown
+      of sckAnswer:
+        # A bare answer is a decision for a waiting ask, never a rule
+        # write: with no card up there is nothing to decide, and the
+        # prompt says so instead of quietly editing the policy.
         ok = false
-        respErr "unknown :sandbox verb: " & verb &
+        respErr("no sandbox ask is waiting  (bare " & sc.canon &
+          " answers the ask card; give a path to write a rule)")
+      of sckRule:
+        body.add sandboxRuleBody(sc, messages, ok)
+      of sckInvalid:
+        ok = false
+        respErr "unknown :sandbox verb: " & sc.verbName &
           "  (show, on, off, allow, readonly, deny, ask, clear, edit)"
-    of ":a", ":f", ":d", ":allow", ":allow-dir", ":deny":
-      # `:a`/`:allow` is `:sandbox allow @d`, `:f`/`:allow-dir` allows
-      # the path's directory (basename shaved when the path names a
-      # file), and `:d`/`:deny` is `:sandbox deny @d` - the last path
-      # an ask requested; an explicit path stands in for @d.
-      let access =
-        if name in [":a", ":allow", ":f", ":allow-dir"]: "allow"
-        else: "deny"
-      if name in [":f", ":allow-dir"]:
-        let raw = if arg.len > 0: arg else: sandbox.lastAskDisplayPath()
-        if raw.len == 0:
-          ok = false
-          respErr "no sandbox ask yet: @d is the last path an ask requested"
-        else:
-          let r = sandboxVerbBody(access, sandbox.dirComponent(raw), messages)
-          ok = r.ok
-          body.add r.body
-      else:
-        let r = sandboxVerbBody(
-          access,
-          if arg.len > 0: arg else: "@d", messages)
-        ok = r.ok
-        body.add r.body
+      of sckNone:
+        discard
     of ":show", ":s":
       block followOrDump:
         let running = runningToolViewportIdx()

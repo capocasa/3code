@@ -4362,22 +4362,29 @@ commands:
                       Ctrl-X then 1) or :a allows the path and retries,
                       Ctrl-2 (Ctrl-X 2) or :f allows its directory,
                       Ctrl-4 (Ctrl-X 4) or :d (or the countdown) denies
-                      it; any answer persists as a rule
+                      it; a grant persists as a rule, a denial writes none
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
-  :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on quit
-  :a [P]              allow P (bare: @d, the path the waiting ask named)
-                      - shorthand for :sandbox allow; answers that ask
-  :allow [P]          the spelled-out form of :a
-  :f [P]              allow P's directory (basename shaved when P names
-                      a file); bare form answers the waiting ask with
-                      the directory grant
-  :allow-dir [P]      the spelled-out form of :f
-  :d [P]              deny P / @d likewise - the deny twin of :a
-  :deny [P]           the spelled-out form of :d
+  :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on
+                      quit; typed at a waiting ask, a change to the rules
+                      ends the question (an added allow retries it)
+  :a / :allow         answer the waiting ask: allow the asked path
+                      (bare `:sandbox allow` is that same answer)
+  :a P                write `allow P` - an ordinary rule write, whether
+                      or not an ask waits
+  :f / :allow-dir     answer it: allow the asked path's directory
+  :f P                write `allow P's directory` (basename shaved when
+                      P names a file)
+  :d / :deny          answer it: decline this once, and write no rule
+                      (the next attempt asks again)
+  :d P                write `deny P` without answering anything - the
+                      rule is persistent
   (T is a path or a host; P a path. Project paths write as ./foo,
   home paths as ~/foo; a bare word is a host. Policy words: allow,
-  readonly, deny, ask; see .sandbox)
+  readonly, deny, ask; see .sandbox. `@^` is the path the ask named -
+  the card's own path while it waits, else the most recent one; `@d` is
+  the old spelling of the same token. Any rule command typed while a
+  card waits applies to the new policy and ends the question.)
   :! CMD              run CMD directly through the sandboxed shell
                       (output shown, not sent to the model)
   :plugins            list plugin libraries, hooks, and registered tools
@@ -4396,12 +4403,16 @@ input:
                 :commands send in order at the turn's end, and backspace
                 on an empty prompt pulls the last queued line back into
                 the editor
-  ask answer    a sandbox ask shows the sandbox icon card
-                with a live countdown: Ctrl-G allows the requested path
-                and retries it, Ctrl-O allows the folder around it,
+  ask answer    a sandbox ask shows the sandbox icon card in bright
+                white with a live countdown: Ctrl-G allows the requested
+                path and retries it, Ctrl-O allows the folder around it,
                 Esc denies this request (not the turn); the typed :a / :f
-                / :d spell the same answers (every answer persists as a
-                sandbox rule, and the elapsed countdown denies too)
+                / :d spell the same answers (a grant persists as a
+                sandbox rule, a denial writes none, and the elapsed
+                countdown denies too). Any other rule command typed at
+                the card (:d @^, :sandbox readonly P, :sandbox edit) is
+                applied on the spot: a change ends the question, a
+                failed or no-op edit leaves it waiting
   quick answer  the card's keys answer it in place, draft and all - no
                 command is typed or echoed, and the half-written prompt
                 above stays exactly as it was (rebindable in [shortcuts];
@@ -4454,6 +4465,7 @@ input:
   @!            splice the last run command in place
   @$            splice the last command output in place
   @?            splice the last :btw question and answer in place
+  @^            splice the sandbox ask's path in place
 """
 
 func matchesKnownGoodModel*(comboModel, model: string): bool =

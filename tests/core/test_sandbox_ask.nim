@@ -9,11 +9,11 @@ discard """
   # each test chdirs into its fixture project and restores cwd on
   # teardown, like test_sandbox_traversal.
 """
-import std/[unittest, os, strutils]
+import std/[unittest, os, strutils, json]
 import threecode/sandbox
 import threecode/util
 import threecode/dirsettings
-import threecode/ui
+import threecode/[ui, minline, session, types]
 import threecode/fatprompt/runtime
 
 const
@@ -433,26 +433,302 @@ suite "subpath allow widening":
       check sandbox.checkRawPath(proj / "vault" / "k.txt",
         needsWrite = true).allowed
 
-suite "spelled ask-answer commands":
-  test "askAnswerOf accepts :allow, :allow-dir, :deny and keeps deferrals":
-    # The gate answers only bare forms; any explicit path defers like
-    # the ordinary mutating command it defers to.
-    check askAnswerOf(":allow") == 'a'
-    check askAnswerOf(":a") == 'a'
-    check askAnswerOf(":allow-dir") == 'A'
-    check askAnswerOf(":f") == 'A'
-    check askAnswerOf(":deny") == 'd'
-    check askAnswerOf(":d") == 'd'
-    check askAnswerOf(":sandbox allow @d") == 'a'
-    check askAnswerOf(":sandbox deny @d") == 'd'
-    check askAnswerOf(":rd") == '\0'
-    check askAnswerOf(":ra") == '\0'
-    check askAnswerOf(":rf") == '\0'
-    check askAnswerOf(":sandbox readonly @d") == '\0'
-    check askAnswerOf(":allow ./x") == '\0'
-    check askAnswerOf(":allow-dir ./x") == '\0'
-    check askAnswerOf(":deny ./x") == '\0'
-    check askAnswerOf(":sandbox allow ./x") == '\0'
+suite "one parse for sandbox commands":
+  test "the bare spellings all parse as the same decision":
+    # An alias is the same operation spelled differently: `:a`,
+    # `:allow` and `:sandbox allow` must be indistinguishable before
+    # anything is applied, or one of them drifts (the bug this parse
+    # exists to prevent).
+    for cmd in [":a", ":allow", ":sandbox allow", ":sb allow", " :a ",
+                ":a!"]:
+      let sc = parseSandboxCmd(cmd)
+      check sc.kind == sckAnswer
+      check sc.answer == saAllow
+      check isAskAnswer(cmd)
+    for cmd in [":f", ":allow-dir"]:
+      let sc = parseSandboxCmd(cmd)
+      check sc.kind == sckAnswer
+      check sc.answer == saAllowDir
+    for cmd in [":d", ":deny", ":sandbox deny", ":sb deny"]:
+      let sc = parseSandboxCmd(cmd)
+      check sc.kind == sckAnswer
+      check sc.answer == saDeny
+
+  test "an explicit argument is the ordinary rule operation":
+    for cmd in [":a ./x", ":allow ./x", ":sandbox allow ./x",
+                ":sb allow ./x"]:
+      let sc = parseSandboxCmd(cmd)
+      check sc.kind == sckRule
+      check sc.verb == svAllow
+      check sc.arg == "./x"
+      check not isAskAnswer(cmd)
+    for cmd in [":d ./x", ":deny ./x", ":sandbox deny ./x"]:
+      let sc = parseSandboxCmd(cmd)
+      check sc.kind == sckRule
+      check sc.verb == svDeny
+      check sc.arg == "./x"
+    # `@d` is the same variable under its legacy spelling, and an
+    # explicit argument like any other: it writes a rule.
+    check parseSandboxCmd(":d @d").kind == sckRule
+    check parseSandboxCmd(":sandbox allow @d").kind == sckRule
+    check not isAskAnswer(":sandbox allow @d")
+    # `@^` stays a token until the executor resolves it against the ask.
+    check parseSandboxCmd(":d @^").arg == "@^"
+    # `:f` keeps its directory conversion, and the path tail keeps its
+    # spaces.
+    let f = parseSandboxCmd(":f ./vault/k.txt")
+    check f.kind == sckRule and f.verb == svAllow and f.dir
+    check f.arg == "./vault/k.txt"
+    check parseSandboxCmd(":sandbox allow my dir/f.txt").arg == "my dir/f.txt"
+
+  test "status, edit and the invalid verb stay out of the rule path":
+    check parseSandboxCmd(":sandbox readonly ./x").verb == svReadonly
+    check parseSandboxCmd(":sandbox readonly ./x").kind == sckRule
+    check parseSandboxCmd(":sandbox ask ./x").verb == svAsk
+    check parseSandboxCmd(":sandbox clear ./x").verb == svClear
+    check parseSandboxCmd(":sandbox edit").verb == svEdit
+    check parseSandboxCmd(":sandbox edit").kind == sckRule
+    check parseSandboxCmd(":sandbox").kind == sckStatus
+    check parseSandboxCmd(":sandbox").verb == svShow
+    check parseSandboxCmd(":sandbox show").kind == sckStatus
+    check parseSandboxCmd(":sandbox on").verb == svOn
+    check parseSandboxCmd(":sandbox off").verb == svOff
+    check parseSandboxCmd(":sandbox nonsense").kind == sckInvalid
+    check parseSandboxCmd(":sandbox nonsense").verbName == "nonsense"
+    # Not sandbox commands at all: the ordinary deferral must survive.
+    check parseSandboxCmd(":model").kind == sckNone
+    check parseSandboxCmd(":s").kind == sckNone
+    check parseSandboxCmd(":rd").kind == sckNone
+    check parseSandboxCmd("hello").kind == sckNone
+    check parseSandboxCmd("").kind == sckNone
+
+suite "sandbox rule executor":
+  test "allow, deny, readonly and ask write one rule each":
+    let (base, proj) = newFixture("execverbs")
+    defer: removeDir(base)
+    withPolicy(proj):
+      var r = sandbox.applySandboxCmd(parseSandboxCmd(":allow ./vault/k.txt"))
+      check r.ok and r.changed and r.addedAllow
+      check r.message == "sandbox allow ./vault/k.txt"
+      r = sandbox.applySandboxCmd(
+        parseSandboxCmd(":sandbox readonly ./locked"))
+      check r.ok and r.changed and not r.addedAllow
+      check r.message == "sandbox readonly ./locked"
+      r = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox ask ./vault2"))
+      check r.ok and r.changed and not r.addedAllow
+      r = sandbox.applySandboxCmd(
+        parseSandboxCmd(":sandbox deny ./locked/x.txt"))
+      check r.ok and r.changed and not r.addedAllow
+      let text = readFile(proj / ".sandbox")
+      check ("allow ./vault/k.txt") in text
+      check ("readonly ./locked") in text
+      check ("ask ./vault2") in text
+      check ("deny ./locked/x.txt") in text
+
+  test "an equivalent rule is no change at all":
+    let (base, proj) = newFixture("execsame")
+    defer: removeDir(base)
+    withPolicy(proj):
+      check sandbox.applySandboxCmd(parseSandboxCmd(":allow ./vault/k.txt")).changed
+      let r = sandbox.applySandboxCmd(parseSandboxCmd(":allow ./vault/k.txt"))
+      check r.ok and not r.changed and not r.addedAllow
+      # An upsert of the same target only rewrites the same line.
+      check readFile(proj / ".sandbox").count("allow ./vault/k.txt") == 1
+
+  test "clear removes the rule, and a missing rule is an error":
+    let (base, proj) = newFixture("execclear")
+    defer: removeDir(base)
+    withPolicy(proj):
+      var r = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox clear ./locked"))
+      check r.ok and r.changed and not r.addedAllow
+      check "deny ./locked" notin readFile(proj / ".sandbox")
+      r = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox clear ./locked"))
+      check not r.ok
+      check "no sandbox rule for ./locked" in r.error
+
+  test "removing a deny alone is not adding an allow":
+    let (base, proj) = newFixture("execrmdeny")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let r = sandbox.applySandboxCmd(parseSandboxCmd(":deny ./vault/k.txt"))
+      check r.ok and r.changed and not r.addedAllow
+      let c = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox clear ./locked"))
+      check c.ok and c.changed and not c.addedAllow
+
+  test "a mixed edit with an added allow counts as adding an allow":
+    # Two rules change in one write: the added allow is what the ask
+    # gate retries for, even though the edit also removed something.
+    let (base, proj) = newFixture("execmixed")
+    defer: removeDir(base)
+    let f = proj / ".sandbox"
+    writeFile(f, "deny /\nallow ./\nask ./vault\ndeny ./locked\n")
+    withPolicy(proj):
+      let before = sandbox.ruleKeys(sandbox.sandboxPathInCwd())
+      discard sandbox.removeRule(sandbox.sandboxPathInCwd(), "./locked")
+      check sandbox.appendRule(sandbox.sandboxPathInCwd(), "./vault/k.txt",
+        akWritable)
+      let after = sandbox.ruleKeys(sandbox.sandboxPathInCwd())
+      check before != after
+      check sandbox.lastRuleDiff.added.len > 0
+      # The decision is the parsed snapshot, not the display span: the
+      # span can include untouched lines between two changes.
+      check sandbox.addedAllowRule(before, after)
+      let dropOnly = sandbox.ruleKeys(sandbox.sandboxPathInCwd())
+      discard sandbox.removeRule(sandbox.sandboxPathInCwd(), "./vault/k.txt")
+      check not sandbox.addedAllowRule(dropOnly,
+        sandbox.ruleKeys(sandbox.sandboxPathInCwd()))
+
+  test "comments and whitespace are not rule changes":
+    let (base, proj) = newFixture("execcomment")
+    defer: removeDir(base)
+    let f = proj / ".sandbox"
+    writeFile(f, "deny /\nallow ./\nask ./vault\n")
+    withPolicy(proj):
+      let before = sandbox.ruleKeys(f)
+      writeFile(f, "# a note about the vault\n\ndeny /\n   allow ./   \n" &
+        "ask ./vault\n")
+      check sandbox.ruleKeys(f) == before
+      # Multiplicity is part of the identity: a second identical rule is
+      # one more rule, not a no-op.
+      writeFile(f, "deny /\nallow ./\nask ./vault\nallow ./\n")
+      check sandbox.ruleKeys(f).len == before.len + 1
+
+  test "a missing argument is an error, and writes nothing":
+    let (base, proj) = newFixture("execmissing")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let before = readFile(proj / ".sandbox")
+      for cmd in [":sandbox readonly", ":sandbox ask", ":sandbox clear"]:
+        let sc = parseSandboxCmd(cmd)
+        check sc.kind == sckRule
+        let r = sandbox.applySandboxCmd(sc)
+        check not r.ok
+        check r.error == "missing path"
+      check readFile(proj / ".sandbox") == before
+
+  test "a path with spaces stays one target":
+    let (base, proj) = newFixture("execspaces")
+    defer: removeDir(base)
+    writeFile(proj / "sp ace.txt", "x")
+    withPolicy(proj):
+      let r = sandbox.applySandboxCmd(
+        parseSandboxCmd(":sandbox readonly ./sp ace.txt"))
+      check r.ok and r.changed
+      check ("readonly ./sp ace.txt") in readFile(proj / ".sandbox")
+
+suite "the asked-path variable":
+  test "no ask yet is an error before anything is written":
+    # `@^` names the ask the user is answering. With no ask in the
+    # session there is no target, and that is an error - it must not
+    # write a rule whose target is the token itself.
+    let (base, proj) = newFixture("var_none")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let before = readFile(proj / ".sandbox")
+      for cmd in [":allow @^", ":deny @^", ":sandbox readonly @^",
+                  ":sandbox ask @^", ":sandbox clear @^", ":f @^",
+                  ":d @d"]:
+        let r = sandbox.applySandboxCmd(parseSandboxCmd(cmd))
+        check not r.ok
+        check "no sandbox ask yet" in r.error
+      check readFile(proj / ".sandbox") == before
+
+  test "the token follows the active ask, then the most recent one":
+    let (base, proj) = newFixture("var_ask")
+    defer: removeDir(base)
+    withPolicy(proj):
+      sandbox.noteAskRequested(proj / "vault" / "k.txt")
+      check sandbox.lastAskDisplayPath() == "./vault/k.txt"
+      var r = sandbox.applySandboxCmd(parseSandboxCmd(":allow @^"))
+      check r.ok and r.changed and r.addedAllow
+      check r.message == "sandbox allow ./vault/k.txt"
+      check ("allow ./vault/k.txt") in readFile(proj / ".sandbox")
+      # `:f @^` resolves the path first and only then takes its directory.
+      sandbox.noteAskRequested(proj / "locked")
+      r = sandbox.applySandboxCmd(parseSandboxCmd(":f @^"))
+      check r.ok
+      check r.message == "sandbox allow ./locked"
+      # A second ask with another target moves the session's cursor.
+      sandbox.noteAskRequested(proj / "vault" / "k.txt")
+      sandbox.noteAskRequested(proj / "locked" / "f.txt")
+      check sandbox.lastAskDisplayPath() == "./locked/f.txt"
+      r = sandbox.applySandboxCmd(parseSandboxCmd(":d @^"))
+      check r.ok and r.changed and not r.addedAllow
+      check r.message == "sandbox deny ./locked/f.txt"
+      check ("deny ./locked/f.txt") in readFile(proj / ".sandbox")
+      # A waiting ask binds the token to the path ITS card displays, so
+      # a newer ask elsewhere cannot redirect the decision.
+      sandbox.noteAskRequested(proj / "vault")
+      r = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox allow @^"),
+        "./locked/f.txt")
+      check r.message == "sandbox allow ./locked/f.txt"
+      # `@d` is the same variable under its legacy spelling.
+      r = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox deny @d"))
+      check r.message == "sandbox deny ./vault"
+
+suite "a bare answer with no card up reports, never writes":
+  test "the idle prompt changes no policy":
+    # A bare answer is a decision for a waiting ask. With nothing
+    # waiting there is nothing to decide: the command says so and the
+    # policy file stays byte-identical.
+    let (base, proj) = newFixture("bare_idle")
+    defer: removeDir(base)
+    let before = readFile(proj / ".sandbox")
+    var messages = %*[]
+    var session = Session()
+    var prof = Profile()
+    var editor: minline.LineEditor
+    let prevCwd = getCurrentDir()
+    let wasActive = sandbox.active
+    try:
+      setCurrentDir(proj)
+      sandbox.active = true
+      for cmd in [":a", ":f", ":d", ":sandbox allow", ":sandbox deny"]:
+        let r = handleCommandResult(cmd, messages, session, prof, editor)
+        check not r.ok
+        check "no sandbox ask is waiting" in r.body
+      check readFile(proj / ".sandbox") == before
+      check messages.len == 0
+    finally:
+      sandbox.active = wasActive
+      setCurrentDir(prevCwd)
+
+suite "the display diff is a display span, never the decision":
+  when defined(posix):
+    test "an untouched allow between two changes rides the span":
+      # The scrollback receipt is a minimal single-edit span: two
+      # changes around an untouched line include that line, so the span
+      # can name an allow this edit never added. The ask gate must never
+      # read it - it compares parsed snapshots instead.
+      let (base, proj) = newFixture("span")
+      defer:
+        removeDir(base)
+        putEnv("VISUAL", "")
+      let edited = base / "edited-policy"
+      let f = proj / ".sandbox"
+      putEnv("VISUAL", "cp " & quoteShell(edited))
+      withPolicy(proj):
+        writeFile(f, "allow ./\nallow ./vault\ndeny ./locked\n" &
+          "deny ./extra\n")
+        let before = sandbox.ruleKeys(f)
+        writeFile(edited, "readonly ./\nallow ./vault\ndeny ./locked\n" &
+          "readonly ./extra\n")
+        check sandbox.editPolicy(f) == "sandbox updated: edited " & f
+        # The span spans both ends, so the untouched `allow ./vault`
+        # between them is part of the added rows.
+        check sandbox.lastRuleDiff.removed.len == 4
+        check "allow ./vault" in sandbox.lastRuleDiff.added
+        # The snapshot diff says what really happened: both ends of the
+        # file changed access, but no allow rule was added, so this edit
+        # is no grant.
+        check sandbox.ruleKeys(f) != before
+        check not sandbox.addedAllowRule(before, sandbox.ruleKeys(f))
+        # One allow more than before IS a grant, span or no span.
+        let before2 = sandbox.ruleKeys(f)
+        writeFile(edited, "readonly ./\nallow ./vault\ndeny ./locked\n" &
+          "readonly ./extra\nallow ./new\n")
+        check sandbox.editPolicy(f).startsWith("sandbox updated:")
+        check sandbox.addedAllowRule(before2, sandbox.ruleKeys(f))
 
 suite "ask decisions belong to the card they answered":
   test "a decision stamped with another card's generation is not an answer":
@@ -484,10 +760,13 @@ suite "ask answers never ride the draft":
     # prompt in this session and, via the draft sidecar, a new
     # session's startup - after the decision was already sent.
     for cmd in [":a", ":allow", ":f", ":allow-dir", ":d", ":deny",
-                " :a ", ":sandbox allow @d", ":sandbox deny @d"]:
+                " :a ", ":sandbox allow", ":sandbox deny", ":sb allow"]:
       check isAskAnswerLine(cmd)
+    # An explicit argument is a rule write, `@d` included: it must ride
+    # the draft like any other command, never be dropped as an answer.
     for notAns in ["", "hello", ":a ./x", ":ra", ":rf", ":rd",
                    ":sandbox readonly @d", ":sandbox allow ./x",
+                   ":sandbox allow @d", ":sandbox deny @d",
                    ":model", "explain :a"]:
       check not isAskAnswerLine(notAns)
 

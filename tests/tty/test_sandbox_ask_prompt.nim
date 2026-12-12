@@ -79,7 +79,8 @@ family = "glm"
 models = "stub-model"
 """)
 
-proc askEnv(root: string; askTimeoutMs: int; responses = ""): seq[EnvVar] =
+proc askEnv(root: string; askTimeoutMs: int; responses = "";
+           visual = ""): seq[EnvVar] =
   createDir(root / "tmp")
   result = @[
     (key: "TERM", val: "xterm-256color"),
@@ -93,6 +94,10 @@ proc askEnv(root: string; askTimeoutMs: int; responses = ""): seq[EnvVar] =
   ]
   if responses.len > 0:
     result.add (key: "test.stub_responses", val: responses)
+  if visual.len > 0:
+    # `:sandbox edit` runs $VISUAL on the policy file; a fixture script
+    # makes the editor's effect deterministic.
+    result.add (key: "VISUAL", val: visual)
 
 proc writeTurnResponses(root: string; path, body: string) =
   ## A one-write model turn: the first stub response issues the write
@@ -119,8 +124,9 @@ proc writeApplyPatchResponses(root: string; body: string) =
   ]))
 
 proc startAskSession(root: string; askTimeoutMs: int;
-                      tmpDir = ""; responses = ""): TtySession =
-  var env = askEnv(root, askTimeoutMs, responses)
+                      tmpDir = ""; responses = "";
+                      visual = ""): TtySession =
+  var env = askEnv(root, askTimeoutMs, responses, visual)
   if tmpDir.len > 0:
     for i in 0 ..< env.len:
       if env[i].key == "TMPDIR": env[i].val = tmpDir
@@ -142,6 +148,16 @@ proc answerAsk(s: TtySession; ans: string) =
   s.typeText ans
   s.send "\n"
   s.drain(30)
+
+proc cardStaysOff(s: TtySession; timeoutMs = 2_000): bool =
+  ## Whether the ask card never reaches the live screen in the window:
+  ## a run that hard-denies must not paint a question at all.
+  let deadline = epochTime() + timeoutMs.float / 1000.0
+  while epochTime() < deadline:
+    s.drain(20)
+    if "Ctrl-G or :a" in s.screenText(): return false
+    sleep(20)
+  true
 
 proc waitScreenGone(s: TtySession; text: string; timeoutMs = 2_000): bool =
   ## Whether `text` left the live screen within the window. Scrollback
@@ -496,6 +512,132 @@ suite "sandbox ask prompt":
         nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
       tty.expect "\u276f"
       echo "  PASS: :d denies"
+
+  test "bare :sandbox allow answers the card exactly like :a":
+    # The words are aliases of one operation, at the card and at the
+    # idle prompt: the bare `:sandbox allow` spelling must grant and
+    # retry the same way `:a` does, on the same widened target.
+    let root = newFixture("sbalias")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 20_000)
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    runShellCmd(tty, scriptedDenial())
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
+    tty.answerAsk ":sandbox allow"
+    tty.expectInHistory np("+allow ./vault"), 30_000
+    tty.expectInHistory "Note: Command was re-executed after user approval",
+      30_000
+    check policyLines(root) ==
+      nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked"])
+    tty.expect "\u276f"
+    echo "  PASS: bare :sandbox allow answers like :a"
+
+  test "a rule command typed at the card ends the ask and retries nothing":
+    # `:sandbox readonly P` is a policy decision, not a grant: the
+    # waiting owner applies it, the real change ends the question, and
+    # the denied command is not re-run.
+    let root = newFixture("ruleop")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 20_000)
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    runShellCmd(tty, scriptedDenial())
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
+    tty.answerAsk ":sandbox readonly ./locked"
+    # One receipt, spelled as typed, and no re-execution note.
+    tty.expectInHistory np("+readonly ./locked"), 30_000
+    tty.expectNeverInHistory "Note: Command was re-executed after user approval"
+    check policyLines(root) == nativePolSeq(
+      ["deny /", "allow ./", "ask ./vault", "readonly ./locked"])
+    tty.expect "\u276f"
+    echo "  PASS: a rule command typed at the card ends the ask"
+
+  test ":d @^ at the card persists the deny, and the next attempt never asks":
+    # A bare `:d` declines once; an explicit `@^` target is a rule write.
+    # The deny lands on the path the card displays, survives the answer,
+    # and the next attempt is a hard denial with no question.
+    let root = newFixture("denyvar")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 20_000)
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    runShellCmd(tty, scriptedDenial())
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
+    tty.answerAsk ":d @^"
+    tty.expectInHistory np("+deny ./vault/out.txt"), 30_000
+    tty.expectNeverInHistory "Note: Command was re-executed after user approval"
+    check policyLines(root) == nativePolSeq(
+      ["deny /", "allow ./", "ask ./vault", "deny ./locked",
+       "deny ./vault/out.txt"])
+    tty.expect "\u276f"
+    # Second attempt: the rule denies it outright now, so no question
+    # paints at all.
+    runShellCmd(tty, scriptedDenial())
+    check cardStaysOff(tty)
+    tty.expect "\u276f"
+    echo "  PASS: :d @^ persists the deny"
+
+  test "a no-op edit leaves the card waiting and the countdown running":
+    # `:sandbox edit` with an editor that changes nothing is not a rule
+    # change: the question stays open with its deadline, and the next
+    # answer still decides it.
+    let root = newFixture("noopedit")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 20_000, visual = "true")
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    runShellCmd(tty, scriptedDenial())
+    tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
+    tty.answerAsk ":sandbox edit"
+    tty.expectInHistory "no policy change", 30_000
+    check policyLines(root) ==
+      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
+    # Still pending: the bare answer decides it now.
+    tty.answerAsk ":a"
+    tty.expectInHistory np("+allow ./vault"), 30_000
+    tty.expect "\u276f"
+    echo "  PASS: a no-op edit leaves the card waiting"
+
+  test ":sandbox edit at the card: an added allow ends the ask and retries":
+    if bashSandboxWorks():
+      let root = newFixture("editled")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      # The "editor" is a copy of a policy with one allow added.
+      let edited = root / "edited-policy"
+      writeFile(edited, nativePolText(
+        "deny /\nallow ./\nask ./vault\ndeny ./locked\nallow ./vault\n"))
+      var visual = "cp " & quoteShell(edited)
+      when defined(windows):
+        visual = "copy /y " & quoteShell(edited)
+      let tty = startAskSession(root, 20_000, visual = visual)
+      defer: tty.close()
+
+      tty.expect "\u276f"
+      runShellCmd(tty, "echo granted > vault/out.txt")
+      tty.expectInHistory np("Ctrl-G or :a      allow ./vault/out.txt"), 30_000
+      # The editor owns the terminal for a moment; the countdown pauses
+      # while it does, so an edit on a slow host never eats the deadline.
+      tty.answerAsk ":sandbox edit"
+      tty.expectInHistory np("+allow ./vault"), 60_000
+      # The added allow is a grant: the denied command runs once more.
+      check waitForFileContent(tty, root / "run" / "vault" / "out.txt",
+                               "granted\n", 240_000)
+      check policyLines(root) == nativePolSeq(
+        ["deny /", "allow ./", "ask ./vault", "deny ./locked", "allow ./vault"])
+      tty.expect "\u276f"
+      echo "  PASS: :sandbox edit at the card retries after an added allow"
+    else:
+      skip()
 
   test ":a flips an exact file ask rule in place and the retry lands":
     # The ask rule names the denied file itself: allow is the rule

@@ -57,6 +57,7 @@ import config
 import defaults
 import types
 import util
+import sandboxcmd
 import dirsettings
 import config
 import terminal
@@ -1285,10 +1286,11 @@ proc askCanonical*(rawPath: string): string =
 var
   lastAskDisplay: string
   lastAskTarget: string
-  ## `@d`, the last path an ask requested: the display form names it in
-  ## the `:a`/`:d` expansion, the canonical form is what a grant writes.
-  ## Set when the ask card renders; it survives the ask (a timed-out
-  ## deny can be redeemed at the idle prompt later).
+  ## The last path an ask requested. The display form is what `@^` (`@d`
+  ## under its old spelling) splices into a prompt and what a bare answer
+  ## names; the canonical form is what a grant writes. Set when the ask
+  ## card renders, and it survives the ask, so the idle prompt can still
+  ## talk about the path a timed-out question was about.
   lastGrantDisplay: string
   ## The display path the last ask grant actually wrote (a widened
   ## grant names the ask root, not the answer's literal target).
@@ -2318,3 +2320,126 @@ proc editPolicy*(sandboxFile: string): string =
   noteRuleChange(before, policyLinesOf(sandboxFile))
   "sandbox updated: edited " & sandboxFile
 
+
+# ------------------------------------------------------- rule executor
+#
+# `:a ./x`, `:sandbox allow ./x` and `:f @^` all end in the same place:
+# resolve the target, write or clear the rule, reload, and report what
+# actually changed. The REPL dispatcher and the waiting ask both call
+# this, so an ask-time edit and an idle one cannot drift apart.
+
+type
+  SandboxApply* = object
+    ok*: bool
+    error*: string       ## user-facing error; `ok` is false when set
+    message*: string     ## the model-facing note ("sandbox allow ./x")
+    receipt*: string     ## a status line when the operation has no diff
+    diff*: tuple[removed, added: seq[string]]
+    changed*: bool       ## the reloaded policy differs from the snapshot
+    addedAllow*: bool    ## the change added at least one allow rule
+
+proc ruleKeys*(f: string): seq[string] =
+  ## The policy's rules as ordered identities: verb plus the canonical
+  ## target key, one entry per line. Comments, blank lines and whitespace
+  ## drop out, so an edit that only touches those is not a change; two
+  ## spellings of one rule collapse to one identity, while a second
+  ## identical `allow ./x` counts as one more rule (multiplicity).
+  let dir = getCurrentDir()
+  for raw in policyLinesOf(f):
+    let line = raw.strip
+    if line.len == 0 or line[0] == '#': continue
+    let sp = line.find(Whitespace)
+    let verb = if sp < 0: line else: line[0 ..< sp]
+    if verb notin ["allow", "deny", "readonly", "ask"]: continue
+    let target = if sp < 0: "" else: line[sp+1 .. ^1].strip
+    result.add verb & "\x00" & targetKey(target, dir)
+
+proc addedAllowRule*(before, after: seq[string]): bool =
+  ## Whether `after` holds more `allow` rules than `before`, matched by
+  ## identity and multiplicity: an allow added next to other edits counts,
+  ## removing a deny alone does not.
+  const AllowPrefix = "allow\x00"
+  for i in 0 ..< after.len:
+    if not after[i].startsWith(AllowPrefix): continue
+    var had = 0
+    for b in before:
+      if b == after[i]: inc had
+    var now = 0
+    for j in 0 .. i:
+      if after[j] == after[i]: inc now
+    if now > had: return true
+  false
+
+proc resolveSandboxArg*(arg: string; askShown: string):
+    tuple[ok: bool, path, error: string] =
+  ## Resolve a rule command's argument to the target it applies to.
+  ## `@^` names the sandbox ask the caller is answering (`askShown`); from
+  ## the idle prompt it falls back to the most recent ask this session
+  ## named. `@d` is the same token under its legacy spelling. The whole
+  ## argument is the path - it is substituted, never reparsed - so a path
+  ## with spaces arrives intact.
+  let a = arg.strip
+  if a == "@^" or a == "@d":
+    let shown = if askShown.len > 0: askShown else: lastAskDisplayPath()
+    if shown.len == 0:
+      return (false, "", "no sandbox ask yet: " & a &
+        " is the last path an ask requested")
+    return (true, shown, "")
+  if a.len == 0:
+    return (false, "", "missing path")
+  (true, a, "")
+
+proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
+  ## Apply one parsed policy operation and report what it did. The caller
+  ## owns every byte it shows: the model-facing `message`, the diff
+  ## receipt and the status `receipt`, each emitted once.
+  let sf = sandboxPathInCwd()
+  if cmd.verb == svEdit:
+    if not fileExists(sf) and not ensureRepoPolicy(getCurrentDir()):
+      return SandboxApply(error: "could not create sandbox file at " & sf)
+    let before = ruleKeys(sf)
+    let status = editPolicy(sf)
+    if status.startsWith("error:"):
+      # Keep the editor's own wording, prefix included: it is what the
+      # prompt printed before the executor existed.
+      return SandboxApply(error: status)
+    let after = ruleKeys(sf)
+    result.ok = true
+    result.receipt = status
+    result.diff = lastRuleDiff
+    result.changed = before != after
+    result.addedAllow = addedAllowRule(before, after)
+    return
+  let (rok, target, rerr) = resolveSandboxArg(cmd.arg, askShown)
+  if not rok: return SandboxApply(error: rerr)
+  # The argument is resolved first, then the directory conversion applies:
+  # `:f @^` names the ask path's directory, never the parent of a token.
+  let path = if cmd.dir: dirComponent(target) else: target
+  if cmd.verb == svClear:
+    if not removeRule(sf, path):
+      return SandboxApply(error: "no sandbox rule for " & path & " in " & sf)
+    result.ok = true
+    result.changed = true
+    result.message = "sandbox clear " & path
+    result.diff = lastRuleDiff
+    return
+  if not fileExists(sf) and not ensureRepoPolicy(getCurrentDir()):
+    return SandboxApply(error: "could not write sandbox file at " & sf)
+  # Snapshot AFTER materialization: a first-ever edit materializes the
+  # whole baseline, and only what this operation adds is its change.
+  let before = ruleKeys(sf)
+  let access =
+    case cmd.verb
+    of svAllow: akWritable
+    of svReadonly: akReadOnly
+    of svAsk: akAsk
+    of svDeny: akDeny
+    else: akDeny
+  if not appendRule(sf, path, access):
+    return SandboxApply(error: "could not write sandbox file at " & sf)
+  let after = ruleKeys(sf)
+  result.ok = true
+  result.diff = lastRuleDiff
+  result.changed = before != after
+  result.addedAllow = addedAllowRule(before, after)
+  result.message = "sandbox " & $cmd.verb & " " & path
