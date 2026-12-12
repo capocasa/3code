@@ -111,12 +111,12 @@ const ReadlineShortcuts* = {
     "delete-horizontal-space": "",
     "tab-insert": "",
     # The browser hard-reload analogue: retry the in-flight request now.
-    # Ctrl-G while a retry countdown is on screen cuts the backoff short
-    # (the classic "go again now" key, and one every terminal delivers).
-    # Ctrl+9 is kept as the digit alias for kitty-protocol terminals and
-    # the Windows console, plus the CtrlX>9 chord (Ctrl-X then 9) they
-    # all send as two ordinary keys. The app installs the handler.
-    "retry": "CtrlG Ctrl9 CtrlX>9",
+    # Ctrl+9 is the digit key for kitty-protocol terminals and the
+    # Windows console, plus the CtrlX>9 chord (Ctrl-X then 9) every
+    # terminal delivers as two ordinary keys. Ctrl-G is NOT bound here:
+    # it is the sandbox ask's `allow` key, and only an ongoing ask may
+    # claim it (see the hard rule in 3CODE.md). The app installs the handler.
+    "retry": "Ctrl9 CtrlX>9",
     # Expand/collapse the ongoing live shell viewport to a bit less than
     # the terminal height. Same Ctrl+digit story as Ctrl9; the app
     # installs the handler.
@@ -131,6 +131,10 @@ const ReadlineShortcuts* = {
     # requested path, Ctrl-O the containing directory, Esc denies the
     # request (not the turn). Ctrl+digit and the CtrlX>N chord stay as
     # the digit aliases; the typed :allow/:deny/:f remain everywhere.
+    # HARD RULE (3CODE.md): these keys only ever post the decision to
+    # the waiting gate. They must never submit the same-named system
+    # command (no ieCommand, no activeCommandHook, no prompt fill or
+    # echo), and with no ask ongoing they do nothing at all.
     "allow": "CtrlG Ctrl1 CtrlX>1",
     "allow-dir": "CtrlO Ctrl2 CtrlX>2",
     "deny": "Esc Ctrl4 CtrlX>4"

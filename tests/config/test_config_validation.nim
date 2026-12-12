@@ -377,6 +377,26 @@ suite "config validation: [shortcuts] schema (in-process)":
                     ("shortcuts", "end", "CmdRight SuperLeft", 5)]
     check validateConfig(P, entries) == ""
 
+  test "ask answer commands rebind per action in [shortcuts]":
+    # allow / allow-dir / deny are first-class shortcut commands:
+    # each validates and parses on its own, an unbind is accepted,
+    # and a bad spec for one is rejected like any other command.
+    let entries = @[("settings", "current", "p.m", 2),
+                    ("shortcuts", "allow", "CmdG", 5),
+                    ("shortcuts", "allow-dir", "AltB", 6),
+                    ("shortcuts", "deny", "Ctrl4", 7)]
+    check validateConfig(P, entries) == ""
+    let tmp = getTempDir() / "3code-cfgval-ask.ini"
+    writeFile(tmp, "[shortcuts]\nallow = \"CmdG\"\nallow-dir = \"\"\ndeny = \"Ctrl4\"\n")
+    defer: removeFile(tmp)
+    let (_, _, _, _, _, shortcuts) = parseConfigFile(tmp)
+    check shortcuts["allow"] == "CmdG"
+    check shortcuts["allow-dir"] == ""
+    check shortcuts["deny"] == "Ctrl4"
+    let bad = @[("settings", "current", "p.m", 2),
+                ("shortcuts", "allow", "MetaX", 5)]
+    check "invalid shortcut value" in validateConfig(P, bad)
+
   test "shortcuts chord with a bad member rejected":
     let entries = @[("settings", "current", "p.m", 2),
                     ("shortcuts", "cancel", "CtrlX>MetaX", 5)]

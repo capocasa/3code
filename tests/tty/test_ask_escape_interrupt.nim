@@ -12,6 +12,7 @@ discard """
 import std/[json, os, strutils, times, unittest]
 import tty_expect
 import stub_helpers
+import ttty/grid
 
 proc newFixture(name: string): string =
   result = getTempDir() / "3code_tty_fixture" /
@@ -307,3 +308,157 @@ suite "the sandbox ask card's classic keys":
       check "first line" in tty.screenText()
       check "second line" in tty.screenText()
       echo "  PASS: the draft survived the card and submitted intact"
+
+  test "Ctrl-G and Ctrl-O are inert at the idle prompt":
+    # Hard rule (3CODE.md): with no ask ongoing the keys do nothing —
+    # no grant is written, no system command is submitted (no
+    # :allow/:allow-dir echo, no prompt fill), and the draft typed
+    # around them submits exactly as typed.
+    when defined(windows): skip()
+    else:
+      let root = newFixture("idle-keys")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      writeDenialResponses(root, followUp = "Idle keys ok.")
+      let policyBefore = policyText(root)
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = askEnv(root),
+                              keepHistory = false)
+      defer:
+        tty.writeFrameArtifact(root / "idle_keys_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      tty.send "\x07"       # Ctrl-G at idle: no ask, no-op
+      tty.send "\x0f"       # Ctrl-O at idle: no ask, no-op
+      tty.drain(300)
+      check policyText(root) == policyBefore
+      tty.expectNo ":allow"
+      typeText(tty, "read the vault")
+      tty.send "\x07"       # Ctrl-G mid-draft: no-op, draft untouched
+      tty.send "\x0f"       # Ctrl-O mid-draft: no-op, draft untouched
+      tty.send "\n"
+      tty.expectInHistory "read the vault", 10_000
+      # The draft submits as typed: no allow command reached the
+      # prompt log, and no grant was written.
+      tty.drain(300)
+      check policyText(root) == policyBefore
+      tty.expectNeverInHistory ":allow-dir"
+      tty.expectAlive()
+      echo "  PASS: idle Ctrl-G/Ctrl-O did nothing (no command, no fill)"
+
+  test "the ask card paints magenta, key rows included":
+    # Hard rule (3CODE.md): the permission request and its key-combo
+    # message are magenta, not off-white.
+    when defined(windows): skip()
+    else:
+      let root = newFixture("magenta")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      writeDenialResponses(root)
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = askEnv(root),
+                              keepHistory = true)
+      defer:
+        tty.writeFrameArtifact(root / "magenta_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      typeText(tty, ":! " & scriptedDenial())
+      tty.send "\n"
+      tty.expectInHistory "Ctrl-G or :a      allow ./vault/out.txt", 30_000
+      # The card is volatile viewport chrome: in test-frame mode the
+      # gui thread paints it only on the ticker handshake, so pump
+      # frames (like the retry-notice waits) until a recorded frame
+      # carries a key row, then assert that frame's cell color. The
+      # live grid at this point may already hold a later repaint.
+      # The card renders incrementally (one renderLine per row), so
+      # find a frame carrying the LAST card row: by then every card
+      # row has been painted with the card up. Assert each card row's
+      # leading cell in that frame.
+      var cardFrame = -1
+      let magentaDeadline = epochTime() + 15.0
+      while epochTime() < magentaDeadline and cardFrame < 0 and
+          not tty.exited:
+        tty.advanceTicker()
+        tty.drain(100, recordFrame = true)
+        for fi in 0 ..< tty.frames.len:
+          for r in 0 ..< tty.frames[fi].rows.len:
+            if "auto-deny" in tty.frames[fi].rows[r]:
+              cardFrame = fi
+              break
+          if cardFrame >= 0: break
+      doAssert cardFrame >= 0,
+        "ask card never appeared in a recorded frame\n" &
+        tty.dumpFramesAround("auto-deny")
+      proc fgAt(needle: string): Color =
+        # Color of the first cell of the card row (the row's leading
+        # cell carries the row tone; the needle starts mid-row).
+        for r in 0 ..< tty.frames[cardFrame].rows.len:
+          if needle in tty.frames[cardFrame].rows[r] and
+              tty.frames[cardFrame].visual.cells[r].len > 0:
+            return tty.frames[cardFrame].visual.cells[r][0].fgColor
+        colDefault
+      check fgAt("Ctrl-G or :a") == colMagenta
+      check fgAt("Esc or :d") == colMagenta
+      check fgAt("auto-deny") == colMagenta
+      tty.send "\x07"       # answer it so the session ends clean
+      tty.expectInHistory "+allow ./vault/out.txt", 30_000
+      tty.expectAlive()
+      echo "  PASS: the ask card (request + key rows) is magenta"
+
+  test "ask keys rebind per action in [shortcuts]":
+    # allow/allow-dir/deny are configurable per action: with allow
+    # rebound to Cmd-G and allow-dir unbound, the card names the new
+    # key (and falls back to :f with no key), Cmd-G grants, and the
+    # old Ctrl-G/Ctrl-O defaults do nothing while the card waits.
+    when defined(windows): skip()
+    else:
+      let root = newFixture("rebind")
+      defer: removeDir(root)
+      # Provider plus a [shortcuts] layer: allow -> Cmd-G, allow-dir off.
+      createDir(root / "xdg" / "3code")
+      writeFile(root / "xdg" / "3code" / "config", """
+[settings]
+current = "stub.stub-model"
+
+[shortcuts]
+allow = "CmdG"
+allow-dir = ""
+
+[provider]
+name = "stub"
+url = "stub://provider"
+key = "stub"
+family = "glm"
+models = "stub-model"
+""")
+      writeDenialResponses(root)
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = askEnv(root),
+                              keepHistory = false)
+      defer:
+        tty.writeFrameArtifact(root / "rebind_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      typeText(tty, ":! " & scriptedDenial())
+      tty.send "\n"
+      # The card names the rebound key; no plain key for allow-dir
+      # means its row falls back to the written :f alone.
+      tty.expectInHistory "Cmd-G or :a       allow ./vault/out.txt", 30_000
+      tty.expectNo "Ctrl-O or :f"
+      # The old defaults are inert while it waits: the card survives.
+      tty.send "\x07"       # Ctrl-G: no longer allow
+      tty.send "\x0f"       # Ctrl-O: allow-dir unbound
+      tty.drain(300)
+      check "allow ./vault/out.txt" notin policyText(root)
+      tty.expectInHistory "Cmd-G or :a       allow ./vault/out.txt", 5_000
+      # Cmd-G posts the decision itself: grant written, no command
+      # typed into the prompt (no :allow echo in scrollback).
+      tty.send "\x1b[103;9u"  # Cmd-G (CSI 103;9 u)
+      tty.expectInHistory "+allow ./vault/out.txt", 30_000
+      check "allow ./vault/out.txt" in policyText(root)
+      tty.expectNeverInHistory ":allow"
+      tty.expectAlive()
+      echo "  PASS: [shortcuts] rebinds each ask action; old keys inert"

@@ -143,6 +143,7 @@ type
     maxLines*: int
     committed*: int   # lines already flowed to scrollback by live follow
     icon*: string     # command-row override; empty = the rotating $ ticker
+    alert*: bool      # sandbox ask card up: paint banner + lines magenta
 
   FrameModel* = object
     ## Single source of truth for what the GUI animation thread paints.
@@ -380,9 +381,11 @@ func waitBarLabel*(w: RetryWaitState): string =
 
 proc retryHintText*(): string =
   ## Second notice row: how to cut the wait short and retry now. The
-  ## countdown's key is Ctrl-G (the `retry` shortcut); the label comes
-  ## from the active shortcut table, so a user override renames it, and
-  ## an unbound retry falls back to the written `:retry`.
+  ## countdown's key is Ctrl+9 (the `retry` shortcut; Ctrl-X 9 on
+  ## terminals without Ctrl+digit); the label comes from the active
+  ## shortcut table, so a user override renames it, and an unbound
+  ## retry falls back to the written `:retry`. Ctrl-G never names
+  ## retry: it is the sandbox ask's allow key (3CODE.md hard rule).
   let label = keyLabel("retry")
   let keyHint = if label.len > 0: " or " & label else: ""
   ":retry" & keyHint & " to retry now"

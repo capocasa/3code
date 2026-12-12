@@ -467,15 +467,14 @@ suite "ask decisions belong to the card they answered":
     # change no rule even if a decision landed in the same instant.
     check not acceptsAnswer(true, 2, 2, true)
 
-suite "ask keys that collide with another live key":
-  test "the allow key stands down while the retry countdown shows":
-    # Ctrl-G is both "allow" and "retry now". With a countdown on screen
-    # the allow key yields, so one press never silently becomes a grant;
-    # the directory grant, deny and the written commands still answer.
-    check askKeyStandsDown(true, true)
-    check not askKeyStandsDown(true, false)
-    check not askKeyStandsDown(false, true)
-    check not askKeyStandsDown(false, false)
+suite "ask keys act only while an ask is ongoing":
+  test "askKeyActs is exactly the armed gate (hard rule, 3CODE.md)":
+    # Ctrl-G/Ctrl-O (and their aliases) do something only while a
+    # sandbox ask waits; idle they are no-ops and must never submit
+    # the same-named system command into the prompt. Ctrl-G is also
+    # no longer the retry key, so the two never collide.
+    check askKeyActs(true)
+    check not askKeyActs(false)
 
 suite "ask answers never ride the draft":
   test "isAskAnswerLine recognizes every bare answer spelling":

@@ -775,10 +775,11 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
   # paint (followIdx is 0 at rest), which would drop the ask card's rows.
   var view = initStreamingView(StreamMaxLines, idx, bannerFor(act))
   view.setSymbol(display.SandboxChangeIcon)
+  view.setAlert(true)
 
   proc renderView() =
     pushAnimViewport(view.banner, view.buf, view.exitCode, view.idx,
-                     view.maxLines, icon = view.symbol)
+                     view.maxLines, icon = view.symbol, alert = view.alert)
     requestViewportPaint()
 
   proc renderLine(line: string) =
@@ -796,6 +797,7 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
   # carries the tool's own icon again.
   proc clearCard() =
     view.setSymbol(toolIcon(act.kind))
+    view.setAlert(false)
     view.buf = @[]
     view.total = 0
     renderView()
@@ -819,6 +821,7 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
         displayPaths.add op.path
     for deniedPath in displayPaths:
       view.setSymbol(display.SandboxChangeIcon)
+      view.setAlert(true)
       discard askGateDecide(deniedPath, "", renderLine, updateLine,
         "tool", clearCard)
   else:
@@ -867,7 +870,8 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
     # count when the caller just committed lines to scrollback itself.
     pushAnimViewport(view.banner, view.buf, view.exitCode, view.idx,
                      view.maxLines, flowedDelta,
-                     if view.symbol == "$": "" else: view.symbol)
+                     if view.symbol == "$": "" else: view.symbol,
+                     alert = view.alert)
     requestViewportPaint()
 
   proc takeLine(line: string) =
@@ -974,6 +978,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         # denial lines drop, so the question block is all the user
         # sees while it waits.
         view.setSymbol(display.SandboxChangeIcon)
+        view.setAlert(true)
         view.buf = @[]
         view.total = 0
         renderView()
@@ -987,6 +992,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         # item it is.
         proc clearCard() =
           view.setSymbol("$")
+          view.setAlert(false)
           view.buf = @[]
           view.total = 0
           renderView()

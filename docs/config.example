@@ -99,6 +99,13 @@ current = "ollama.qwen3-coder:480b"
 ; [shortcuts]
 ; cancel = "DoubleESC CtrlC"
 ; clear = "ESC"
+; Sandbox ask answers, one binding per action (defaults shown).
+; Each key only acts while its ask card waits, and only posts the
+; decision — it never types or submits the command. An empty value
+; unbinds that action (the written :a / :f / :d still answer).
+; allow = "CtrlG Ctrl1 CtrlX>1"
+; allow-dir = "CtrlO Ctrl2 CtrlX>2"
+; deny = "Esc Ctrl4 CtrlX>4"
 
 # Colour tone. 3code detects dark vs light background automatically by
 # querying the terminal background (OSC 11). Set `tone` to pin it instead

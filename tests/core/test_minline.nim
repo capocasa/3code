@@ -3270,6 +3270,58 @@ suite "minline editor: the ask card owns its answer keys":
       minline.CommandProcs.del(name)
       minline.CommandProcsAll.del(name)
 
+  test "ask answer keys are rebindable per action in [shortcuts]":
+    # Each ask action (allow / allow-dir / deny) has its own binding:
+    # rebinding or unbinding one leaves the others at their defaults,
+    # and the rebound key reaches only its own command while the old
+    # default key goes inert for it. The card label follows the same
+    # table (`keyLabel`), so hints rename with the binding.
+    var fired: seq[string]
+    proc makeCb(tag: string): minline.KeyCallback =
+      result = proc(ed: var minline.LineEditor) =
+        fired.add tag
+    for name in ["allow", "allow-dir", "deny"]:
+      let cb = makeCb(name)
+      minline.CommandProcs[name] = cb
+      minline.CommandProcsAll[name] = cb
+    defer:
+      for name in ["allow", "allow-dir", "deny"]:
+        minline.CommandProcs.del(name)
+        minline.CommandProcsAll.del(name)
+      minline.configuredShortcuts = initTable[string, string]()
+    # Defaults first: Ctrl-G allow, Ctrl-O allow-dir, Esc deny.
+    check minline.keyLabel("allow") == "Ctrl-G"
+    check minline.keyLabel("allow-dir") == "Ctrl-O"
+    check minline.keyLabel("deny") == "Esc"
+    # Rebind allow alone onto Cmd-G: the label follows, the other two
+    # stay put, and only Cmd-G reaches allow now (plain g types).
+    minline.configuredShortcuts = {"allow": "CmdG"}.toTable
+    check minline.keyLabel("allow") == "Cmd-G"
+    check minline.keyLabel("allow-dir") == "Ctrl-O"
+    check minline.keyLabel("deny") == "Esc"
+    var ed = initEditor()
+    let d = newDriver()
+    d.pushString "ab"
+    d.push @[27, 91, 49, 48, 51, 59, 57, 117]  # Cmd-G (CSI 103;9 u): allow, rebound
+    d.pushString "c"
+    d.push @[7]             # Ctrl-G: no longer bound to allow
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "abc"
+    check fired == @["allow"]
+    fired = @[]
+    # Unbind allow-dir entirely: label goes empty (the card falls back
+    # to its written :f), Ctrl-O goes inert, allow keeps its rebind.
+    minline.configuredShortcuts = {"allow": "CmdG", "allow-dir": ""}.toTable
+    check minline.keyLabel("allow-dir") == ""
+    var ed2 = initEditor()
+    let d2 = newDriver()
+    d2.pushString "x"
+    d2.push @[15]           # Ctrl-O: unbound, inert
+    d2.push @[27, 91, 49, 48, 51, 59, 57, 117]  # Cmd-G: allow still fires
+    d2.push Enter
+    check d2.run(ed2, prompt = "> ") == "x"
+    check fired == @["allow"]
+
   test "Ctrl-X still opens chords, so Ctrl-X digit answers reach the card":
     var fired: seq[string]
     let allowKey: minline.KeyCallback = proc(ed: var minline.LineEditor) =
