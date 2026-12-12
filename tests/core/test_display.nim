@@ -602,17 +602,14 @@ suite "display: truncated tool output expansion":
     check "omitted" notin shown
     check "hidden" notin shown
 
-  test "read hint is a file:// hyperlink over a dump of the full output":
+  test "read hint names :show and Ctrl-O, not a dump link":
     var lines: seq[string]
     for i in 1..30: lines.add "line" & align($i, 2)
     let output = lines.join("\n")
     let bytes = toolResultBytes(akRead, output, 0, 7)
-    check "… 23 lines hidden · T7.log ↗" in bytes
-    check "\x1b]8;;file://" in bytes
-    check "\x1b]8;;\x1b\\" in bytes   # the link span closes
-    let dump = toolOutDir() / "T7.log"
-    check fileExists(dump)
-    check readFile(dump) == output
+    check "… 23 lines hidden · :show 7 to list or Ctrl-O to expand" in bytes
+    check "file://" notin bytes           # the row is keyboard-first now
+    check not fileExists(toolOutDir() / "T7.log")
 
   test ":show counts a negative index back from the latest call":
     var toolLog: seq[ToolRecord]
@@ -626,25 +623,21 @@ suite "display: truncated tool output expansion":
     check "is past T1" in captureShow("-3", toolLog)     # nothing older
     check "not a number" in captureShow("x", toolLog)
 
-  test "bash omitted hint links its dump":
+  test "bash omitted hint names the call and both expanders":
     var lines: seq[string]
     for i in 1..12: lines.add "out" & align($i, 2)
     let output = lines.join("\n") & "\n"
     let bytes = toolResultBytes(akBash, output, 0, 3)
-    check "... 5 lines omitted · T3.log ↗" in bytes
-    let dump = toolOutDir() / "T3.log"
-    check fileExists(dump)
-    check readFile(dump) == output
+    check "... 5 lines omitted · :show 3 to list or Ctrl-O to expand" in bytes
+    check not fileExists(toolOutDir() / "T3.log")
 
-  test "diff hint links a .diff dump":
+  test "long diff hint names :show and Ctrl-O":
     var lines: seq[string]
     for i in 1..50: lines.add "+added line " & $i
     let diff = lines.join("\n")
     let bytes = toolResultBytes(akBash, "done", 0, 5, diff = diff)
-    check "… 15 lines hidden · T5.diff ↗" in bytes
-    let dump = toolOutDir() / "T5.diff"
-    check fileExists(dump)
-    check readFile(dump) == diff
+    check "… 15 lines hidden · :show 5 to list or Ctrl-O to expand" in bytes
+    check not fileExists(toolOutDir() / "T5.diff")
 
   test "short patch diff still dumps and links T<n>.diff (#60)":
     let diff = "*** fix.nim\n+beta2\n-beta"
@@ -692,8 +685,8 @@ suite "display: truncated tool output expansion":
 
   test "diff rows without a file header stay unlinked":
     # A diff that never names a path must not link rows against a
-    # guessed URL; the paint stays plain. The T<n>.diff hint keeps its
-    # own dump link (exactly one: two ]8;; markers).
+    # guessed URL; the paint stays plain. The short-diff dump row keeps
+    # its own link (exactly one: two ]8;; markers).
     let diff = "+added line 1\n+added line 2"
     let bytes = toolResultBytes(akBash, "done", 0, 5, diff = diff)
     check bytes.count("\x1b]8;;") == 2

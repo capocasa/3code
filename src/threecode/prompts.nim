@@ -4450,9 +4450,11 @@ input:
                 less than the terminal height (also ctrl+5; on
                 kitty-protocol terminals and the Windows console -
                 elsewhere Ctrl-X then 8, and :show remains)
-  ctrl+6        :show as a key: the latest tool call, full output inline
-                while it runs (kitty-protocol terminals and the Windows
-                console; elsewhere Ctrl-X then 6, and :show remains)
+  ctrl+6 / o    :show as a key: the latest tool call, full output inline
+                while it runs. ctrl+o is the plain byte every terminal
+                delivers (the elision row names it); ctrl+6 needs the
+                kitty protocol or the Windows console, else Ctrl-X then 6.
+                While a sandbox ask card waits, ctrl+o answers the card
   ctrl+g        retry immediately while a retry countdown shows: cuts the
                 backoff and resets its timer (:retry still works). With
                 no countdown on screen it does nothing at all - the

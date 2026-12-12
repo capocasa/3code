@@ -3754,9 +3754,10 @@ max-tokens = "8192"
       # With 9+ lines the capped tail hides the head behind an omitted row;
       # ctrl+5 expands the viewport to a bit less than the terminal height
       # (48 rows here), revealing every line; a second press collapses back
-      # to the capped tail and the fold links T4.log. The kitty protocol
-      # reports ctrl+5 as CSI 53;5u; legacy terminals fold it into a typed
-      # digit, so the press stays a no-op there.
+      # to the capped tail and the fold row names the keyboard ways back
+      # (:show 4, or Ctrl-O). The kitty protocol reports ctrl+5 as
+      # CSI 53;5u; legacy terminals fold it into a typed digit, so the
+      # press stays a no-op there.
       require tty.waitForText("expand-3")
       tty.send("\x1b[53;5u")
       tty.drain(200)
@@ -3767,7 +3768,7 @@ max-tokens = "8192"
       tty.drain(200)
       check tty.rowContaining("lines omitted") >= 0
       tty.expectInHistory "expand-done"
-      tty.expectInHistory "T4.log ↗"
+      tty.expectInHistory ":show 4 to list or Ctrl-O to expand"
       tty.expectInHistory "$ printf 'expand-1"
       # A long bash command wraps to fill the terminal width instead of being
       # clipped at a fixed column. The full command is present in scrollback,
