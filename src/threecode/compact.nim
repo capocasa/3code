@@ -258,10 +258,15 @@ proc asideWireCacheAffinity(p: Profile, body: JsonNode, roster: JsonNode) =
   ## re-bill the whole history as fresh input), `tool_choice: "none"`
   ## is what forbids the model to call any of them (its answer is prose,
   ## never a tool run of its own), and the conversation's cache key pins
-  ## the shard the main call warmed (gh #58).
+  ## the shard the main call warmed (gh #58). Muse is the exception:
+  ## Meta's API 400s on any tool_choice but "auto" (its tool-calling
+  ## docs: only "auto" is supported on Chat Completions), so the
+  ## aside there sends the main call's own "auto" — the trailing
+  ## question's prose-only prefix is what keeps its answer tool-free,
+  ## and a tool_calls reply parses as no answer, never an execution.
   if roster != nil and roster.kind == JArray and roster.len > 0:
     body["tools"] = roster
-    body["tool_choice"] = %"none"
+    body["tool_choice"] = if p.family == "muse": %"auto" else: %"none"
   if responsesApi(p) and conversationId != "":
     body["prompt_cache_key"] = %conversationId
 

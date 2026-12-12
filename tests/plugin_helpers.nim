@@ -14,6 +14,7 @@ proc buildPluginFixtures*(dataRoot: string) =
   let libdir = dataRoot / "3code" / "lib"
   createDir(libdir)
   let cwd = getCurrentDir()
+
   proc build(src, outp: string) =
     # -p entries stay RELATIVE on purpose: absolute ones are searched
     # after config-file paths, and in a worktree the parent checkout's

@@ -18,6 +18,10 @@ proc newFixture(name: string): string =
   if dirExists(result): removeDir(result)
   createDir(result); createDir(result / "data"); createDir(result / "run")
   createDir(result / "xdg" / "3code")
+  # Resolved spelling: the app keys its pending draft by the cwd getcwd()
+  # reports, and on macOS /var is a symlink into /private, so an
+  # unresolved fixture path would name a different sidecar.
+  result = expandFilename(result)
 
 proc writeConfiguredProvider(root: string) =
   writeFile(root / "xdg" / "3code" / "config", """

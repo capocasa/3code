@@ -463,6 +463,10 @@ suite "sandbox ask prompt":
       tty.answerAsk ":a"
       tty.expectInHistory np("+allow ./vault2"), 30_000
       tty.expectInHistory "two", 60_000
+      # Each grant flips its own `ask` rule in the line that rule already
+      # occupies, so the second one lands above `deny ./locked` instead of
+      # being re-stacked after it (the paths are disjoint, so the order
+      # changes no decision - it pins the in-place rewrite).
       check policyLines(root) ==
         nativePolSeq(["deny /", "allow ./", "allow ./vault", "allow ./vault2",
           "deny ./locked"])
