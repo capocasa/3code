@@ -13,7 +13,9 @@ import std/[unittest, os, strutils, json, sequtils]
 import threecode/sandbox
 import threecode/util
 import threecode/dirsettings
-import threecode/[ui, minline, session, types, display, turns]
+import threecode/[ui, minline, session, types, display, turns, engine]
+import threecode/fatprompt/rendering
+import ttty/grid
 import threecode/fatprompt/runtime
 
 const
@@ -1645,3 +1647,57 @@ suite "the ask gate without a terminal":
           check util.MagentaFg notin row
       check sawAllowRow
       check rows.anyIt("denied" in it and "not retried" in it)
+
+proc captureStdout(body: proc()): string =
+  ## Swap the `stdout` var for a temp file around the call (same pattern
+  ## as test_sync_frames/test_display).
+  let outPath = getTempDir() / "threecode_askcolor_" &
+    $getCurrentProcessId() & ".txt"
+  let saved = stdout
+  let f = open(outPath, fmWrite)
+  stdout = f
+  try:
+    body()
+    stdout.flushFile()
+  finally:
+    stdout = saved
+    close(f)
+  result = readFile(outPath)
+  removeFile(outPath)
+
+suite "the ask card paints bright white on the wire":
+  test "the engine's row bytes land as bright white cells, never magenta":
+    # The live viewport paints its rows verbatim - the editor paint path
+    # adds no color of its own - so each card row must carry its own SGR
+    # or it inherits whatever the previous write left behind (the magenta
+    # this used to show). This drives the real paint path and replays its
+    # bytes into ttty's grid, the same terminal model the tty suite
+    # asserts colors on, so the check is on painted bytes.
+    var e: TerminalEngine
+    var ed = initEditor(historyFile = "")
+    ed.width = 80
+    let card = @[
+      display.sandboxAskRow("Ctrl-G or :a      allow ./vault/out.txt"),
+      display.sandboxAskRow("Ctrl-O or :f      allow ./vault"),
+      display.sandboxAskRow("Esc or :d         deny  ./vault/out.txt"),
+      display.sandboxAskRow("auto-deny in 20s"),
+    ]
+    let bytes = captureStdout(proc() =
+      e.renderToolViewport(card, noFooterFrame(), inputRunning = true,
+        editor = addr ed, termW = 80, bannerRows = 0))
+    var g = newGrid()
+    g.resize(80, 24)
+    g.feed(bytes)
+    var checked = 0
+    for r in 0 ..< g.rows.len:
+      var text = ""
+      for c in g.rows[r]:
+        text.add c.text
+      if "Ctrl-G or :a" notin text and "auto-deny in" notin text: continue
+      inc checked
+      # Column 0 is where the row text starts: bright white, the
+      # assistant-text tier.
+      check g.cellAt(r, 0).fgColor == colBrightWhite
+      for c in 0 ..< g.rows[r].len:
+        check g.cellAt(r, c).fgColor != colMagenta
+    check checked == 2
