@@ -918,9 +918,37 @@ proc toolBannerBytes*(banner: string; kind: ActionKind; code: int;
       result.add suffix
     result.add "\r\n"
 
+proc isCancelNoticeLine(line: string): bool =
+  ## True when `line` is exactly the cancel notice streamexec appends
+  ## to a killed run's output (ANSI colour stripped). Display-side
+  ## only: the notice stays in the model-facing tool result.
+  ## `onTurnInterrupted` is the single documented on-screen renderer,
+  ## so `toolResultBytes` drops a trailing copy for cancelled runs.
+  var s = line.strip()
+  # strip SGR sequences ([...m)
+  var outp = ""
+  var i = 0
+  while i < s.len:
+    if s[i] == '\x1b' and i + 1 < s.len and s[i + 1] == '[':
+      inc i, 2
+      while i < s.len and s[i] notin {'A'..'Z', 'a'..'z'}:
+        inc i
+      inc i
+    else:
+      outp.add s[i]
+      inc i
+  outp.strip() == InterruptedByUserMsg
+
 proc toolResultBytes*(kind: ActionKind; res: string; code: int; idx: int;
                       diff = ""): string =
   if kind == akBash:
+    var res = res
+    if code == 130:
+      var ls = res.splitLines
+      trimBoundaryBlank(ls)
+      if ls.len > 0 and isCancelNoticeLine(ls[^1]):
+        ls.setLen(ls.len - 1)
+        res = ls.join("\n")
     var lines = res.splitLines
     trimBoundaryBlank(lines)
     if lines.len <= StreamMaxLines:
@@ -963,6 +991,13 @@ proc fullToolResultBytes*(kind: ActionKind; res: string; code: int;
   ## transcript but no head/tail compaction, so the middle the scrollback
   ## elided is finally visible. Nothing is dumped here - this IS the full
   ## output - but the painted diff rows keep their per-line hyperlinks.
+  var res = res
+  if kind == akBash and code == 130:
+    var ls = res.splitLines
+    trimBoundaryBlank(ls)
+    if ls.len > 0 and isCancelNoticeLine(ls[^1]):
+      ls.setLen(ls.len - 1)
+      res = ls.join("\n")
   if kind == akWrite and diff.len > 0:
     var links: DiffLinkState
     for l in diff.splitLines:

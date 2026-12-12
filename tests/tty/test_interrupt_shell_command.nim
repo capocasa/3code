@@ -1,10 +1,5 @@
 ## Covers: src/threecode/streamexec.nim
 ## Covers: src/threecode/fatprompt/runtime.nim
-discard """
-  disabled: "win"
-  ## Under ConPTY conhost swallows raw \x03 (see tty_expect.ctrlC); the
-  ## Windows interrupt path is covered by test_quit_signals.
-"""
 ## Regression: ESC and Ctrl-C must stop a running bash tool promptly.
 ## The interrupt has to reach the tool's process tree, not just set a
 ## flag the turn loop reads after the command has already finished:
@@ -99,6 +94,10 @@ proc runInterruptCase(name, command, key: string, keyLabel: string;
   # interrupt notice is committed once the tool returns. Without the
   # escalation a TERM-ignoring command keeps this waiting until it ends.
   tty.expectInHistory "interrupted by user"
+  # Exactly one copy in the raw stream: the tool output appends the
+  # notice (streamexec) and the turn-end commits it again
+  # (onTurnInterrupted), the user-visible double-notice bug.
+  tty.expectCount("interrupted by user", 1, where = "raw")
   let elapsed = epochTime() - t0
   doAssert elapsed < 6.0,
     keyLabel & " did not stop the shell command: took " &
