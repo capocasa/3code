@@ -3322,7 +3322,7 @@ proc applyErgoReasoning(p: Profile, body: JsonNode) =
   ## Amazon Ergo on Bedrock's OpenAI-compatible endpoint: top-level
   ## `reasoning_effort`, thinking always on (`none`/`off` 400), so only
   ## the graded levels pass through and anything else sends nothing.
-  if p.reasoning in ["low", "medium", "high"]:
+  if p.reasoning in ["low", "medium", "high", "xhigh", "max"]:
     body["reasoning_effort"] = %p.reasoning
 
 proc applyClaudeReasoning(p: Profile, body: JsonNode) =
@@ -3817,7 +3817,10 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
   if not useResponses and p.family == "gpt" and p.variant == "pro":
     raise newHttpError(404, "", p.model & " is not a chat model; " &
       "chat/completions rejects it, use a chat variant instead")
-  if p.family == "deepseek":
+  if p.family in ["deepseek", "ergo"]:
+    # Ergo's native format carries a reasoning block in every assistant
+    # turn; backfill the empty field the tbCurrentTurn replay then keeps
+    # inside the active tool loop (deepseek 400s without it outright).
     ensureReasoningField(messages)
   let wireMessages = repairToolCallPairing(stripInternalFields(messages,
     keepThinkingFields = anthropicProfile(p)))
