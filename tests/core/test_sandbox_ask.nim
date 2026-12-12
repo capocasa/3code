@@ -888,6 +888,18 @@ suite "seatbelt deny line":
       "DiagnosticMessagesHistory.plist"
 
 suite "ask necessity":
+  test "SSH missing identity diagnostics do not request local access":
+    let (base, proj) = newFixture("ssh_probe")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let key = proj / "vault" / "k.txt"
+      let events = @[sandbox.DenyEvent(op: doRead, call: "open", path: key)]
+      let output = "no such identity: " & key & ": No such file or directory\n" &
+        "    + FullyQualifiedErrorId : UnauthorizedAccess\nWIN-08CQVFDPB0K"
+      check sandbox.detectAskNecessity("vmssh beck hostname", output, 0,
+        events).kind != avAsk
+      check sandbox.detectAskNecessity("cat " & key, output, 0, events).kind == avAsk
+
   test "case-insensitive denial shapes":
     for s in ["open /x: permission denied", "EACCES: permission denied, open '/x'",
               "java.nio.file.AccessDeniedException: /x",

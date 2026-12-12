@@ -2118,8 +2118,17 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   var best: array[1 .. 4, DenyEvent]
   var hasTier: array[1 .. 4, bool]
   let mutResolved = if askEvents.len > 0: resolvedMutationPath(cmd) else: ""
+  # SSH lists missing default identities even when it connects. Those
+  # diagnostics alone don't make an optional read necessary.
+  var evidence = rawOut
+  if askEvents.len > 0 and (code == 0 or semanticExit) and "no such identity: " in rawOut:
+    evidence = ""
+    for line in rawOut.splitLines:
+      if line.startsWith("no such identity: ") and
+          line.endsWith(": No such file or directory"): continue
+      evidence.add line & "\n"
   for e in askEvents:
-    let tier = if pathMentionedIn(e.path, rawOut): 1
+    let tier = if pathMentionedIn(e.path, evidence): 1
       elif pathMentionedIn(e.path, cmd) or
            (mutResolved.len > 0 and mutResolved == resolveRawPath(e.path)): 2
       elif e.op in {doWrite, doExec}: 3
