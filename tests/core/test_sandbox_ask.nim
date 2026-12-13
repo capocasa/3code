@@ -402,12 +402,15 @@ suite "grant":
       dirsettings.dirConfigLocation = "user"
       defer: dirsettings.dirConfigLocation = prevDirCfg
       withPolicy(proj):
-        check sandbox.askCoveredPath("/etc/hosts")
-        check sandbox.grantAskAllow("/etc/hosts")
+        let target = getHomeDir() / ".aws" / "credentials"
+        let targetShown = when defined(windows): "~\\.aws\\credentials"
+                          else: "~/.aws/credentials"
+        check sandbox.askCoveredPath(target)
+        check sandbox.grantAskAllow(target)
         let text = readFile(sandbox.repoPolicyPath(proj))
         check ("allow " & relCur) in text
-        check ("allow " & etcHostsShown) in text
-        check sandbox.checkRawPath("/etc/hosts", needsWrite = false).allowed
+        check ("allow " & targetShown) in text
+        check sandbox.checkRawPath(target, needsWrite = false).allowed
 
 suite "allow-dir path shaping":
   test "dirComponent: existing dir stays, file yields parent, bare name dots":

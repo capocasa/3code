@@ -108,6 +108,12 @@ suite "single active policy file":
       # is seeded as a file copy instead of granted by rule.
       check s.checkPath(h / "AppData" / "Local" / "Temp") == akWritable
       check s.checkPath(h / "AppData" / "Local" / "npm-cache") == akAsk
+      # Windows OS baseline trees are explicit readonly rules so reads
+      # under them do not trigger ask prompts while drive root stays ask.
+      check s.checkPath(r"C:\Windows\System32\cmd.exe") == akReadOnly
+      check s.checkPath(r"C:\Program Files\Git\bin\git.exe") == akReadOnly
+      check s.checkPath(r"C:\Program Files (x86)\Common Files") == akReadOnly
+      check s.checkPath(r"C:\") == akAsk
     else:
       check s.checkPath(h / ".gitconfig") == akReadOnly
       check s.checkPath(h / ".config" / "git") == akReadOnly
@@ -119,13 +125,19 @@ suite "single active policy file":
       check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
       when defined(macosx):
         check s.checkPath(h / "Library" / "Caches") == akWritable
+        check s.checkPath("/System/Library") == akReadOnly
+        check s.checkPath("/Applications") == akReadOnly
       else:
         check s.checkPath(h / "Library" / "Caches") == akAsk
-      # System binaries are readable to the file tools (the gate sees
-      # only this table, not the sandwall baseline the bash fence
-      # auto-grants).
+        check s.checkPath(resolveRawPath("/lib")) == akReadOnly
+        check s.checkPath(resolveRawPath("/proc")) == akReadOnly
+      # OS baseline paths live in the default rules directly (no hidden
+      # baseline injected by sandwall).
       check s.checkPath(resolveRawPath("/usr/bin/env")) == akReadOnly
       check s.checkPath(resolveRawPath("/bin/sh")) == akReadOnly
+      check s.checkPath(resolveRawPath("/etc/hosts")) == akReadOnly
+      check s.checkPath(resolveRawPath("/dev/null")) == akWritable
+      check s.checkPath(resolveRawPath("/dev/ptmx")) == akWritable
     # Toolchain homes are not pre-granted: `ask /` handles them on
     # demand (they used to be allow/readonly lines here).
     for p in [h / "go" / "pkg" / "mod", h / ".cargo" / "registry",

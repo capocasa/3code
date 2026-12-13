@@ -10,6 +10,7 @@ discard """
 ## requested path, Ctrl-O allows its containing directory, and a draft
 ## typed while the card waits survives every one of them.
 import std/[json, os, strutils, times, unittest]
+import threecode/defaults
 import tty_expect
 import stub_helpers
 import ttty/grid
@@ -23,7 +24,7 @@ proc newFixture(name: string): string =
   createDir(result / "tmp")
   writeFile(result / "run" / "vault" / "out.txt", "secret\n")
   writeFile(result / "run" / ".sandbox",
-    "deny /\nallow ./\nask ./vault/out.txt\ndeny ./locked\n")
+    "deny /\n" & baselinePolicyText & "allow ./\nask ./vault/out.txt\ndeny ./locked\n")
 
 proc writeConfiguredProvider(root: string) =
   createDir(root / "xdg" / "3code")
@@ -193,7 +194,8 @@ suite "the sandbox ask card's classic keys":
       writeConfiguredProvider(root)
       # A directory ask: the card offers the folder row, so Ctrl-O has
       # somewhere to widen to.
-      writeFile(root / "run" / ".sandbox", "deny /\nallow ./\nask ./vault\n")
+      writeFile(root / "run" / ".sandbox",
+        "deny /\n" & baselinePolicyText & "allow ./\nask ./vault\n")
       let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
                               cwd = root / "run", env = askEnv(root),
                               keepHistory = false)

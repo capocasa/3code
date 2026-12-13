@@ -26,6 +26,7 @@ discard """
   ## note the session records.
 """
 import std/[json, os, osproc, strutils, times, unittest]
+import threecode/defaults
 import tty_expect
 from ask_catalogue import noteRowOf
 import ttty/grid
@@ -41,11 +42,20 @@ func np(s: string): string =
   else:
     s
 
+proc baselinePolLines(): seq[string] =
+  for line in baselinePolicyText.strip.splitLines:
+    let s = line.strip
+    if s.len > 0: result.add s
+
 func nativePolText(s: string): string =
-  when defined(windows):
+  let base = when defined(windows):
     np(s).replace("deny /\n", "deny *:\\\n").replace("ask /\n", "ask *:\\\n")
   else:
     s
+  for floor in ["deny /\n", "ask /\n", "deny *:\\\n", "ask *:\\\n"]:
+    if base.startsWith(floor):
+      return floor & baselinePolicyText & base[floor.len .. ^1]
+  base
 
 func nativePolSeq(lines: openArray[string]): seq[string] =
   for line in lines:
@@ -214,7 +224,7 @@ proc restrictBaselineBites(): bool =
   let tmp = getTempDir() / ("restrict_baseline_" & $getCurrentProcessId())
   try: removeDir(tmp) except CatchableError: discard
   createDir(tmp / "proj")
-  writeFile(tmp / ".sandbox", "deny /\nallow ./\nask ./proj/vault\n")
+  writeFile(tmp / ".sandbox", nativePolText("deny /\nallow ./\nask ./proj/vault\n"))
   let probe = getTempDir() / ("restrict_out_" & $getCurrentProcessId())
   try: removeFile(probe) except CatchableError: discard
   when defined(windows):
@@ -249,7 +259,7 @@ proc landlockBites(): bool =
   let tmp = getTempDir() / ("landlock_bites_" & $getCurrentProcessId())
   try: removeDir(tmp) except CatchableError: discard
   createDir(tmp)
-  writeFile(tmp / ".sandbox", "deny /\nallow ./\n")
+  writeFile(tmp / ".sandbox", nativePolText("deny /\nallow ./\n"))
   let probe = getTempDir() / ("landlock_out_" & $getCurrentProcessId())
   try: removeFile(probe) except CatchableError: discard
   when defined(windows):
@@ -287,7 +297,7 @@ proc bashSandboxWorks(): bool =
   let tmp = getTempDir() / ("ask_backend_" & $getCurrentProcessId())
   try: removeDir(tmp) except CatchableError: discard
   createDir(tmp / "vault")
-  writeFile(tmp / ".sandbox", "deny /\nallow ./\nask ./vault\n")
+  writeFile(tmp / ".sandbox", nativePolText("deny /\nallow ./\nask ./vault\n"))
   let probe = tmp / "vault" / "confine_probe_out"
   when defined(windows):
     let cmd = "cmd /c echo x > " & probe.quoteShell
@@ -341,9 +351,13 @@ proc sessionText(root: string): string =
     except CatchableError: discard
 
 proc policyLines(root: string): seq[string] =
-  ## The active repo policy file, line by line: rule order and position
-  ## are what the grant semantics are about.
-  readFile(root / "run" / ".sandbox").strip.splitLines
+  ## The active repo policy file, line by line (excluding the injected OS
+  ## baseline lines): rule order and position are what the grant semantics
+  ## are about.
+  let base = baselinePolLines()
+  for line in readFile(root / "run" / ".sandbox").strip.splitLines:
+    if line notin base:
+      result.add line
 
 proc scriptedDenial(): string =
   ## A bash command that fails with a denial-shaped line naming an
@@ -974,7 +988,7 @@ suite "sandbox ask prompt":
         defer: removeDir(root)
         writeConfiguredProvider(root)
         writeFile(root / "run" / ".sandbox",
-          "deny /\nallow ./\nask ./vault/out.txt\ndeny ./locked\n")
+          nativePolText("deny /\nallow ./\nask ./vault/out.txt\ndeny ./locked\n"))
         let tty = startAskSession(root, 20_000)
         defer: tty.close()
 

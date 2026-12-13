@@ -1,4 +1,5 @@
 import std/[net, os, osproc, posix, strtabs, strutils, times, unittest]
+import threecode/defaults
 import threecode/sandbox as sb
 import sandwall/wall as sw
 
@@ -191,7 +192,8 @@ when defined(linux):
       createDir(dir)
       defer: removeDir(dir)
       let pol = dir / "policy"
-      writeFile(pol, "deny /\nallow " & dir & "\nallow " & getTempDir() & "\nallow 127.0.0.1\n")
+      writeFile(pol, "deny /\n" & baselinePolicyText & "allow " & dir &
+        "\nallow " & getTempDir() & "\nallow 127.0.0.1\n")
       # echo server on host loopback
       let echoSock = newSocket(buffered = false)
       echoSock.setSockOpt(OptReuseAddr, true)
@@ -309,7 +311,8 @@ when defined(linux):
         createDir(dir)
         defer: removeDir(dir)
         let pol = dir / "policy"
-        writeFile(pol, "deny /\nallow " & dir & "\nallow " & getTempDir() &
+        writeFile(pol, "deny /\n" & baselinePolicyText & "allow " & dir &
+          "\nallow " & getTempDir() &
           "\nallow " & getCurrentDir() & "\nallow 127.0.0.1\n")
         # banner reader: accept, read the client's SSH banner, close
         let srv = newSocket(buffered = false)
@@ -488,7 +491,8 @@ when defined(linux):
       createDir(dir)
       defer: removeDir(dir)
       let pol = dir / ".sandbox"
-      writeFile(pol, "allow " & dir & "/\n")
+      let polText = "deny /\n" & baselinePolicyText & "allow " & dir & "/\n"
+      writeFile(pol, polText)
       proc sandboxed(args: string): tuple[output: string, exitCode: int] =
         execCmdEx(binPath() & " sandbox --policy " & pol.quoteShell &
           " restrict -- " & args, options = {poStdErrToStdOut})
@@ -516,7 +520,7 @@ when defined(linux):
         except CatchableError:
           discard
         check r.exitCode != 0
-        check readFile(pol) == "allow " & dir & "/\n"
+        check readFile(pol) == polText
         # Reads keep working: the fence still reads its own policy,
         # and so does anything the command runs.
         let rc = sandboxed("cat " & pol.quoteShell)

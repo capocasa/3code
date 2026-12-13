@@ -1,5 +1,6 @@
 when defined(posix):
   import std/[os, osproc, posix, streams, strformat, strutils, unittest]
+  import threecode/defaults
 
   ## Unix sockets under the sandbox, end to end through the real
   ## `3code sandbox` binary (gh #55): build tools bind AF_UNIX sockets
@@ -53,7 +54,7 @@ when defined(posix):
         createDir(dir)
         defer: removeDir(dir)
         let pol = dir / "policy"
-        writeFile(pol, &"deny /\nallow {dir}\nallow *\n")
+        writeFile(pol, &"deny /\n{baselinePolicyText}allow {dir}\nallow *\n")
         # One process, the three syscalls the fence must let through:
         # bind+listen on a socket in the writable dir, connect to it,
         # accept the connection. `allow *` mirrors the default
@@ -116,7 +117,7 @@ print('SOCKET-OK')
         # getTempDir, not a hardcoded /tmp: TMPDIR is where dotnet
         # binds its diagnostic and MSBuild node sockets, and on macOS
         # runners that is /var/folders, not /tmp.
-        writeFile(pol, &"deny /\nallow {getTempDir()}\nallow {dir}\n" &
+        writeFile(pol, &"deny /\n{baselinePolicyText}allow {getTempDir()}\nallow {dir}\n" &
           "allow ~/.nuget/packages\nreadonly ~/.nuget/NuGet\n" &
           "allow ~/.dotnet\nallow *\n")
         # dotnet's first-run NuGet migrations take their named mutex via

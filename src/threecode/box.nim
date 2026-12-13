@@ -129,7 +129,8 @@ when defined(linux):
         stderr.writeLine("3code sandbox: read-only bind for " & p &
           " failed (errno " & $errno & "); continuing without it")
 
-  proc maskUngrantedDevices(writable, readOnly: openArray[string]) =
+  proc maskUngrantedDevices(writable, readOnly: openArray[string];
+                            includeBaseline: bool = true) =
     ## Bind a private, permission-less scratch file over every /dev
     ## device node the effective grants do not cover.
     ##
@@ -174,8 +175,9 @@ when defined(linux):
     var roots: seq[string]
     for g in writable: roots.add g
     for g in readOnly: roots.add g
-    for g in baselineRead: roots.add g
-    for g in baselineWrite: roots.add g
+    if includeBaseline:
+      for g in baselineRead: roots.add g
+      for g in baselineWrite: roots.add g
     var grants: seq[string]
     for g in roots:
       try:
@@ -205,7 +207,7 @@ when defined(linux):
         if S_ISDIR(st.st_mode):
           scan(p, depth + 1)
         elif (S_ISCHR(st.st_mode) or S_ISBLK(st.st_mode)) and
-            p != "/dev/ptmx" and not granted(p):
+            not granted(p):
           nodes.add p
     # A pty slave can vanish mid-walk; a partial scan just leaves those
     # nodes as they were, never fails the launch.
@@ -443,7 +445,8 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     # symlink-equivalent rules (macOS `/tmp/x` vs `/private/tmp/x`, or a
     # symlinked dir and its target) match and supersede each other the
     # same way `sandbox.checkRawPath` and the OS backends see them.
-    let r = canonicalRules(pol).resolve()
+    # Policies are enforced literally: no hidden OS baseline is added.
+    let r = canonicalRules(pol).resolve(includeBaseline = false)
     writable.add r.writable
     readonly.add r.readonly
     denied.add r.denied
@@ -520,6 +523,7 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     else:
       try: absolutePath(p).normalizedPath
       except CatchableError: p
+  let useBaseline = a.policies.len == 0
   var kept: seq[string]
   for d in denied:
     let dn = absNorm(d)
@@ -529,7 +533,7 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     if not meaningful:
       for root in readonly:
         if isPathUnder(dn, absNorm(root)): meaningful = true; break
-    if not meaningful:
+    if not meaningful and useBaseline:
       for root in baselineRead:
         if isPathUnder(dn, absNorm(root)): meaningful = true; break
     if not meaningful: continue
@@ -644,10 +648,11 @@ proc boxRestrict(args: seq[string]): int =
     stderr.writeLine("\nError: no command given (use -- before the command)")
     return 2
 
-  # System dirs (/usr, /bin, /lib, /dev/*, etc.) are auto-added as
-  # read-only inside each sandwall backend's restrictImpl (baseline.nim),
-  # so the command's binaries, libs, and device nodes stay accessible
-  # without listing them here.
+  # Policy-driven runs (`--policy`) enforce the policy literally without
+  # auto-adding sandwall's hidden OS baseline (the OS baseline lives in
+  # 3code's default rules instead). Bare `3code sandbox restrict DIR -- CMD`
+  # invocations without `--policy` keep sandwall's built-in baseline.
+  let useBaseline = a.policies.len == 0
   # Network wall: the first host rule in the policy fences egress.
   # The parent (streamexec) runs the wall proxy and tells box where it
   # is via the `[wall]` config file passed as `--config` (loopback port
@@ -718,7 +723,8 @@ proc boxRestrict(args: seq[string]): int =
         setRelayExe(relay)
       return int(runSandboxed(writable, a.cmd, read = readOnly,
                               denied = denied, writableSelf = writableSelf,
-                              readSelf = readOnlySelf, deniedSelf = deniedSelf))
+                              readSelf = readOnlySelf, deniedSelf = deniedSelf,
+                              includeBaseline = useBaseline))
     except CatchableError as e:
       stderr.writeLine("3code sandbox: " & e.msg)
       return 127
@@ -755,19 +761,21 @@ proc boxRestrict(args: seq[string]): int =
       # shows true device owners and skips the honesty mask (see
       # maskUngrantedDevices).
       if fence or maskRo.len > 0 or denied.len > 0:
-        maskUngrantedDevices(writable, readOnly)
+        maskUngrantedDevices(writable, readOnly, includeBaseline = useBaseline)
       grantControllingTerminal(writable)
       restrict(writable, read = readOnly, denied = denied,
                writableSelf = writableSelf, readSelf = readOnlySelf,
                deniedSelf = deniedSelf,
                fenceNet = fence, proxyPort = wallPort,
-               proxySockPath = wallSock)
+               proxySockPath = wallSock,
+               includeBaseline = useBaseline)
       repairUsernsIds(idmaps, outerUid, outerGid)
     else:
       restrict(writable, read = readOnly, denied = denied,
                writableSelf = writableSelf, readSelf = readOnlySelf,
                deniedSelf = deniedSelf,
-               fenceNet = fence, proxyPort = wallPort)
+               fenceNet = fence, proxyPort = wallPort,
+               includeBaseline = useBaseline)
     when defined(linux) and not defined(android):
       # LD_PRELOAD is the only handoff to the child; the log path is
       # the shim's own to derive. Append so a host preload survives.

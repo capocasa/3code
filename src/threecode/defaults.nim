@@ -13,6 +13,12 @@
 ## every entry backed by a real run.
 ##
 ## Shape:
+## * OS baseline paths (system binaries, shared libraries, system config,
+##   and required device nodes like /dev/null and /dev/ptmx) are listed
+##   directly in this table instead of being silently auto-added by the
+##   sandbox engine: what the user sees in the policy is the complete set
+##   of grants enforced by both the in-process file-tool gate and the OS
+##   sandbox, and removing a line removes that grant;
 ## * temp dirs and the project dir are writable;
 ## * ~/.cache is writable because the XDG Base Directory spec defines
 ##   it as non-essential data (the same reason macOS gets
@@ -21,17 +27,9 @@
 ##   are *fatal* without it: git aborts every invocation when
 ##   ~/.gitconfig exists but is unreadable (it treats EACCES unlike
 ##   ENOENT). Those lines mirror git's and mercurial's own documented
-##   config search paths, of which the system tier (/etc) is already
-##   covered by the sandwall baseline; mercurial and git ride the
-##   same tier;
+##   config search paths; mercurial and git ride the same tier;
 ## * ~/.local/bin is read-only: user-installed executables are code,
-##   not data, exactly like the system /usr the sandwall baseline
-##   already grants;
-## * the file tools read a project that uses absolute system paths
-##   (shebangs, `/usr/bin/env` in scripts), so the system binary dirs
-##   ride explicit readonly lines: the in-process gate for the file
-##   tools sees only this table, not the sandwall baseline the bash
-##   fence auto-grants.
+##   not data, matching the system binary directories.
 ##
 ## The floor is `ask /`: everything the table does not name stays
 ## closed, but a closed path the agent bumps into offers the user a
@@ -66,8 +64,14 @@
 ## airgapped.
 
 when defined(windows):
-  const defaultPolicyText* = """
-ask *:\
+  const baselinePolicyText* = """
+readonly C:\Windows
+readonly C:\Program Files
+readonly C:\Program Files (x86)
+"""
+  const defaultPolicyText* =
+    "ask *:\\\n" &
+    baselinePolicyText & """
 allow ~\AppData\Local\Temp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
@@ -75,8 +79,29 @@ allow .\
 allow *
 """
 elif defined(macosx):
-  const defaultPolicyText* = """
-ask /
+  const baselinePolicyText* = """
+readonly /usr
+readonly /bin
+readonly /sbin
+readonly /etc
+readonly /System
+readonly /Library
+readonly /opt
+readonly /Applications
+readonly /private/var/db/timezone
+readonly /private/var/db/dyld
+readonly /private/etc
+readonly /private/tmp
+readonly /private/var/tmp
+readonly /dev/zero
+readonly /dev/random
+readonly /dev/urandom
+allow /dev/null
+allow /dev/ptmx
+"""
+  const defaultPolicyText* =
+    "ask /\n" &
+    baselinePolicyText & """
 allow /tmp
 allow /var/tmp
 allow ./
@@ -89,13 +114,30 @@ readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-readonly /usr/bin
-readonly /bin
 allow *
 """
 else:
-  const defaultPolicyText* = """
-ask /
+  const baselinePolicyText* = """
+readonly /usr
+readonly /bin
+readonly /sbin
+readonly /lib
+readonly /lib64
+readonly /lib32
+readonly /etc
+readonly /proc
+readonly /sys
+readonly /dev/zero
+readonly /dev/random
+readonly /dev/urandom
+readonly /dev/dri
+readonly /dev/shm
+allow /dev/null
+allow /dev/ptmx
+"""
+  const defaultPolicyText* =
+    "ask /\n" &
+    baselinePolicyText & """
 allow /tmp
 allow /var/tmp
 allow ./
@@ -107,7 +149,5 @@ readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-readonly /usr/bin
-readonly /bin
 allow *
 """

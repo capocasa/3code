@@ -1,6 +1,6 @@
 import std/[net, os, osproc, posix, sequtils, streams, strtabs, strutils,
                times, unittest]
-import threecode/session
+import threecode/[defaults, session]
 
 const binName = when defined(windows): "3code.exe" else: "3code"
 
@@ -798,7 +798,7 @@ suite "sandbox subcommand (built-in sandwall)":
       createDir(proj)
       # `allow ./` is the project tree: a path rule covers the whole
       # tree, so the touch below lands inside it.
-      writeFile(proj / ".sandbox", "deny /\nallow ./\n")
+      writeFile(proj / ".sandbox", "deny /\n" & baselinePolicyText & "allow ./\n")
       let inside = proj / "ok.txt"
       let rIn = run(["sandbox", "--policy", proj / ".sandbox",
                      "restrict", "--", "touch", inside])
@@ -811,10 +811,43 @@ suite "sandbox subcommand (built-in sandwall)":
       check not fileExists(outside)
       # A fully locked policy (no writable root) is accepted: the touch
       # simply has nowhere legal to land.
-      writeFile(proj / ".sandbox", "deny /\n")
+      writeFile(proj / ".sandbox", "deny /\n" & baselinePolicyText)
       let rLock = run(["sandbox", "--policy", proj / ".sandbox",
                        "restrict", "--", "true"])
       check rLock.code == 0
+    else:
+      skip()
+
+  test "sandbox --policy enforces rules literally without hidden baseline":
+    # Removing an OS baseline line from the policy must actually deny it
+    # in the kernel sandbox rather than keeping a hidden grant in sandwall.
+    when defined(posix):
+      if backendWorks:
+        let proj = boxTmp / "proj_literal"
+        createDir(proj)
+        let pol = proj / ".sandbox"
+        # Minimal exec baseline WITHOUT /etc.
+        when defined(macosx):
+          let noEtc = "deny /\nreadonly /usr\nreadonly /bin\nreadonly /sbin\n" &
+            "readonly /System\nreadonly /Library\nreadonly /private/var/db/dyld\n" &
+            "allow /dev/null\nallow ./\n"
+        else:
+          let noEtc = "deny /\nreadonly /usr\nreadonly /bin\nreadonly /sbin\n" &
+            "readonly /lib\nreadonly /lib64\nreadonly /lib32\n" &
+            "allow /dev/null\nallow ./\n"
+        writeFile(pol, noEtc)
+        let rDenied = run(["sandbox", "--policy", pol, "restrict", "--",
+                           "cat", "/etc/hosts"])
+        check rDenied.code != 0
+        when defined(macosx):
+          writeFile(pol, noEtc & "readonly /etc\nreadonly /private/etc\n")
+        else:
+          writeFile(pol, noEtc & "readonly /etc\n")
+        let rAllowed = run(["sandbox", "--policy", pol, "restrict", "--",
+                            "cat", "/etc/hosts"])
+        check rAllowed.code == 0
+      else:
+        skip()
     else:
       skip()
 
@@ -826,10 +859,10 @@ suite "sandbox subcommand (built-in sandwall)":
       createDir(proj)
       let pol = proj / ".sandbox"
       let target = proj / "t.txt"
-      writeFile(pol, "deny /\nallow ./\n")
+      writeFile(pol, "deny /\n" & baselinePolicyText & "allow ./\n")
       check run(["sandbox", "--policy", pol, "restrict", "--", "touch", target]).code == 0
       removeFile(target)
-      writeFile(pol, "deny /\n")
+      writeFile(pol, "deny /\n" & baselinePolicyText)
       check run(["sandbox", "--policy", pol, "restrict", "--", "touch", target]).code != 0
       check not fileExists(target)
     else:
@@ -865,7 +898,8 @@ suite "sandbox subcommand (built-in sandwall)":
     if backendWorks:
       let proj = boxTmp / "proj3"
       createDir(proj / ".3code")
-      writeFile(proj / ".3code" / "sandbox", "- /\n+\n")
+      writeFile(proj / ".3code" / "sandbox",
+        "deny /\n" & baselinePolicyText & "allow ./\n")
       let r = run(["sandbox", "--policy", proj / ".3code" / "sandbox",
                    "restrict", "--", "true"])
       check r.code == 0
@@ -889,10 +923,10 @@ suite "sandbox subcommand (built-in sandwall)":
           check r.code == 0
           parseInt(r.o)
         let withGrant = boxTmp / "tty-policy"
-        writeFile(withGrant, "allow /dev/tty\n")
+        writeFile(withGrant, baselinePolicyText & "allow /dev/tty\n")
         check ttyNr(withGrant) != 0
         let withoutGrant = boxTmp / "no-tty-policy"
-        writeFile(withoutGrant, "allow /dev/pts\n")
+        writeFile(withoutGrant, baselinePolicyText & "allow /dev/pts\n")
         check ttyNr(withoutGrant) == 0
       else:
         skip()

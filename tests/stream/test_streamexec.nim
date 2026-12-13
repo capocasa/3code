@@ -1,5 +1,5 @@
 import std/[os, osproc, streams, strutils, times, unittest]
-import threecode/[actions, types, streamexec]
+import threecode/[actions, defaults, types, streamexec]
 
 suite "streamexec: basic streaming":
   test "streams stdout lines":
@@ -720,7 +720,7 @@ when defined(posix):
         createDir(dir)
         # Paths only, no host rules: the contract under test is the
         # interpreter, so the wall-proxy leg stays out of the run.
-        writeFile(dir / ".sandbox", "deny /\nallow " & dir & "\n")
+        writeFile(dir / ".sandbox", "deny /\n" & baselinePolicyText & "allow " & dir & "\n")
         let prevDir = getCurrentDir()
         let saved = (sandboxEnabled, sandbox.active, sandbox.procboxExe,
                      sandbox.current)
@@ -784,7 +784,8 @@ when defined(posix):
         # The probe must load a rule file like the real command: the
         # degrade notice under test ("WITHOUT read-only rule-file
         # enforcement") only fires when a policy is loaded.
-        writeFile(probeDir / ".sandbox", "allow " & probeDir & "\n")
+        writeFile(probeDir / ".sandbox",
+          "deny /\n" & baselinePolicyText & "allow " & probeDir & "\n")
         let (probeMerged, probeCode) = execCmdEx(
           bin.quoteShell & " sandbox --policy " &
           (probeDir / ".sandbox").quoteShell & " restrict " &
@@ -797,7 +798,8 @@ when defined(posix):
             ("3code-implied-deny-" & $getCurrentProcessId() & "-" &
               $epochTime().int64)
           createDir(dir)
-          writeFile(dir / ".sandbox", "deny /\nallow " & dir & "\n")
+          writeFile(dir / ".sandbox",
+            "deny /\n" & baselinePolicyText & "allow " & dir & "\n")
           defer: removeDir(dir)
           let guarded = "/nonexistent/3code-implied-deny/config"
           let cmd = bin.quoteShell & " sandbox --policy " &

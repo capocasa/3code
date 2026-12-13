@@ -29,6 +29,7 @@
 ## (the same note was painted under the sandbox icon), plus `hints=` (gate
 ## strings that should never reach the model).
 import std/[json, os, osproc, parseopt, sequtils, strformat, strutils, times]
+import threecode/defaults
 import ../ask_catalogue
 
 var
@@ -73,7 +74,7 @@ proc kernelFenceWorks(): bool =
   let tmp = getTempDir() / ("3code_askfence_" & $getCurrentProcessId())
   removeDir(tmp)
   createDir(tmp / "proj")
-  writeFile(tmp / ".sandbox", "deny /\nallow ./\nask ./proj/vault\n")
+  writeFile(tmp / ".sandbox", "deny /\n" & baselinePolicyText & "allow ./\nask ./proj/vault\n")
   let probe = getTempDir() / ("3code_askfence_out_" & $getCurrentProcessId())
   removeFile(probe)
   let cmd = "\"" & ensureStubBinary() & "\" sandbox --policy " &

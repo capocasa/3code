@@ -1437,7 +1437,8 @@ export DEBIAN_FRONTEND=noninteractive
             # which the profile-loaded logon makes writable.
             childCmd = sandwallWall.wallProxyRegPreamble(
               sandbox.wallProxyPort()) & bashCmd
-          let resolved = sandbox.canonicalRules(sandbox.current).resolve()
+          let resolved = sandbox.canonicalRules(sandbox.current).resolve(
+            includeBaseline = false)
           var writable = resolved.writable
           var readonly: seq[string] = @[]
           var readonlySelf: seq[string] = @[]
@@ -1502,7 +1503,8 @@ export DEBIAN_FRONTEND=noninteractive
                 restrict(writable, read = readonly, denied = denied,
                          writableSelf = resolved.writableSelf,
                          readSelf = readonlySelf,
-                         deniedSelf = resolved.deniedSelf)
+                         deniedSelf = resolved.deniedSelf,
+                         includeBaseline = false)
               else:
                 discard sandwallWall.endCapture()
                 return (InterruptedByUserMsg, 130, cap)

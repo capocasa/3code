@@ -1,6 +1,7 @@
 ## Shared runner for the sandbox ask-gate matrix tests
 ## (tests/tty/test_ask_matrix.nim and tests/tty/test_ask_matrix_tools.nim).
 import std/[os, osproc, sequtils, strutils, unittest]
+import threecode/defaults
 import ask_catalogue
 
 export ask_catalogue
@@ -11,7 +12,7 @@ proc kernelFenceWorks*(): bool =
   let tmp = getTempDir() / ("3code_askfence_" & $getCurrentProcessId())
   removeDir(tmp)
   createDir(tmp / "proj")
-  writeFile(tmp / ".sandbox", "deny /\nallow ./\nask ./proj/vault\n")
+  writeFile(tmp / ".sandbox", "deny /\n" & baselinePolicyText & "allow ./\nask ./proj/vault\n")
   let probe = getTempDir() / ("3code_askfence_out_" & $getCurrentProcessId())
   removeFile(probe)
   let cmd = "\"" & ensureStubBinary() & "\" sandbox --policy " &

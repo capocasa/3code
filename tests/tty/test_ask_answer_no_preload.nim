@@ -8,6 +8,7 @@
 ## assert no draft sidecar holds the answer, and restart in the same
 ## cwd to assert a fresh session preloads nothing.
 import std/[json, os, strutils, times, unittest]
+import threecode/defaults
 import tty_expect
 import stub_helpers
 
@@ -19,7 +20,7 @@ proc newFixture(name: string): string =
   createDir(result / "data")
   createDir(result / "run" / "vault")
   writeFile(result / "run" / ".sandbox",
-    "deny /\nallow ./\nask ./vault/out.txt\ndeny ./locked\n")
+    "deny /\n" & baselinePolicyText & "allow ./\nask ./vault/out.txt\ndeny ./locked\n")
 
 proc writeConfiguredProvider(root: string) =
   createDir(root / "xdg" / "3code")

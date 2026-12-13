@@ -19,6 +19,7 @@
 ## instead; the sweep runs them when the host has one and reports them
 ## as skipped otherwise.
 import std/[json, os, strutils, times]
+import threecode/defaults
 import tty_expect, stub_helpers
 
 export tty_expect, stub_helpers
@@ -169,8 +170,22 @@ models = "stub-model"
 """)
   (root, run)
 
+proc baselinePolicyLines(): seq[string] =
+  for line in baselinePolicyText.strip.splitLines:
+    let s = line.strip
+    if s.len > 0: result.add s
+
 proc writePolicy*(run: string; lines: seq[string]) =
-  writeFile(run / ".sandbox", lines.join("\n") & "\n")
+  var full: seq[string]
+  var inserted = false
+  for line in lines:
+    full.add line
+    if not inserted and line in ["deny /", "ask /", "deny *:\\", "ask *:\\"]:
+      full.add baselinePolicyLines()
+      inserted = true
+  if not inserted:
+    full = baselinePolicyLines() & full
+  writeFile(run / ".sandbox", full.join("\n") & "\n")
 
 proc askEnv*(root: string; askTimeoutMs: int): seq[EnvVar] =
   @[ (key: "TERM", val: "xterm-256color"),
@@ -201,7 +216,12 @@ proc submitAnswer*(s: TtySession; answer: string; settleMs = 80) =
 
 proc policyLines*(run: string): seq[string] =
   let f = run / ".sandbox"
-  if fileExists(f): readFile(f).strip.splitLines else: @[]
+  if not fileExists(f): return @[]
+  let base = baselinePolicyLines()
+  let all = readFile(f).strip.splitLines
+  for line in all:
+    if line notin base:
+      result.add line
 
 proc sessionLogText*(root: string): string =
   result = ""
