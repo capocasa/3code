@@ -469,7 +469,7 @@ host when the user interrupts while your call is in flight), and
 - the agent services (`agentOpen`, `agentClose`, `agentStart`,
   `agentCancel`, `agentBusy`, `agentCommand`, `agentScrollback`,
   `agentPollEvent`, `agentLastError`): legal only from `frontend`'s
-  thread. See [an in-process GUI frontend](#an-in-process-gui-frontend)
+  thread. See [an in-process GUI frontend](#an-inminusprocess-gui-frontend)
   for the full contract; the Nim-side wrappers are the `s.agent*`
   conveniences, plus `agentLastErrorStr` for a copy of the message.
 

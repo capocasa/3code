@@ -45,11 +45,16 @@ The modules a host or contributor touches most, with their job in one line:
 | [api](dev/threecode/api.html) | HTTP client and SSE parsing |
 | [session](dev/threecode/session.html) | session persistence in the `.3log` format |
 | [config](dev/threecode/config.html) | config file parsing and provider/profile resolution |
+| [dirsettings](dev/threecode/dirsettings.html) | per-directory `.3code` settings store and parent cascade |
+| [sandbox](dev/threecode/sandbox.html) | filesystem/network policies, ask gate, and OS fence wiring |
 | [types](dev/threecode/types.html) | shared types and process-level globals |
 | [engine](dev/threecode/engine.html) | stateful terminal layout engine |
-| [minline](dev/threecode/minline.html) | multiline line editor |
+| [minline](dev/threecode/minline.html) | multiline line editor and keymaps |
+| [vim](dev/threecode/vim.html) | readline-style vi command mode layered onto the editor |
 | [display](dev/threecode/display.html) | transcript formatting: markdown, receipts, banners |
 | [web](dev/threecode/web.html) | fetch and search helpers exposed as native tools |
+| [acp](dev/threecode/acp.html) | Agent Client Protocol v1 stdio frontend (`--acp`) |
+| [rpc](dev/threecode/rpc.html) | plain-text loopback HTTP RPC frontend (`--rpc`) |
 
 The root module's list also carries the newer surfaces (`library` for
 embedding, the plugin ABI, the sandbox and ACP frontends) and the long tail

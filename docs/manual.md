@@ -280,9 +280,9 @@ Keys die: they expire, get revoked, get rotated on you. Nothing breaks
 at startup, the provider's own 401 just shows up on the next turn. To
 re-enter a key, run `:provider edit <name>`; every field offers
 enter-to-keep, so the re-entry is one paste and a few Enters. The same
-wizard renews a subscription login (ChatGPT, SuperGrok, Claude Code,
-Gemini CLI) with its optional browser re-login. `:provider` lists your
-providers and the verbs; tab completes both.
+wizard renews a subscription login (ChatGPT, SuperGrok, Claude Code)
+with its optional browser re-login. `:provider` lists your providers
+and the verbs; tab completes both.
 
 ### xAI and SuperGrok
 
@@ -379,6 +379,29 @@ The open-model lineup (DeepSeek, GLM, Kimi, MiniMax, Grok, MiMo) rides the
 gateway's OpenAI-compatible `/provider/v1/chat/completions` endpoint.
 Usage is metered against the plan's credits.
 
+### Amazon Bedrock
+
+Amazon Bedrock exposes an OpenAI-compatible endpoint shaped by AWS region.
+Add it with the wizard:
+
+```
+:provider add bedrock
+```
+
+The wizard prompts for an AWS region (tab-completed across the 33 commercial
+AWS regions), builds `https://bedrock-runtime.<region>.amazonaws.com/openai/v1`,
+and asks for your region-minted Bedrock API key. From the command line,
+`3code provider add bedrock --key ...` defaults to `us-west-2`.
+
+The curated lineup includes Amazon Ergo (`global.amazon.ergo-1.0` and
+`us.amazon.ergo-1.0` — native-style prompt, 1M context, 32k output, full
+`low`..`max` reasoning ladder, with `temperature` omitted because Bedrock
+rejects anything other than 1), alongside Bedrock-hosted OpenAI GPT-OSS, GLM,
+DeepSeek, Kimi, Grok, and Qwen models. Region prefixes (`global.`, `us.`,
+`eu.`, `apac.`) and vendor namespaces strip cleanly when resolving model
+names. Claude is not included on Bedrock: Claude runs on the native Anthropic
+Messages wire, which Bedrock's OpenAI-compatible endpoint does not speak.
+
 ## Provider catalog
 
 Everything the wizard knows about, grouped by where inference actually
@@ -410,20 +433,21 @@ login that rides on `anthropic`.
 | moonshot / moonshot-cn | China | same models; `moonshot-cn` is the domestic endpoint |
 | minimax / minimax-cn | China | `minimax-cn` is the domestic endpoint |
 | qwen / qwen-cn / qwen-us | China (Alibaba) | intl, domestic, and US-hosted DashScope endpoints |
-| tencent | China (intl endpoint) | Hunyuan on Tencent MaaS |
+| tencent | China (intl endpoint) | Hunyuan Hy4 GA on Tencent MaaS (the retired `hy4-preview` id folds onto `hy4`) |
 | volccode | China (Beijing) | Volcengine (ByteDance) Ark coding plan: GLM, Kimi, MiniMax, and Doubao under one subscription, 5-hour windows |
 | alibabatoken / alibabatoken-cn | China (Singapore / Beijing regions) | Alibaba Model Studio token plan: credits subscription carrying GLM and DeepSeek alongside Qwen |
 | ★ openai | US | API key, or log in as `chatgpt` on a Plus/Pro subscription |
 | ★ xai | US | API key, or log in as `supergrok` on SuperGrok/X Premium+ |
 | anthropic | US | Claude on the Messages wire, or log in as `claudecode` on Pro/Max |
-| google | US | Gemini on the native generateContent wire |
-| meta | US | Meta Model API: Muse Wonder / Spark / Ember on the OpenAI-compatible `/v1` (1M context, 128k output); curated `muse-wonder-1.0`, `muse-spark-1.3` / `1.2` / `1.1`, `muse-ember-1.1` / `1.0`; reasoning only (effort minimal..max, no off), streaming, structured tool calls, vision; `LLM_` keys infer the provider |
+| google | US | Gemini 4 (Carbon, Neon, Hydrogen, Argon) and Gemma 4 on the native generateContent wire |
+| meta | US | Meta Model API: Muse Wonder / Spark / Ember on the OpenAI-compatible `/v1` (1M context, 64k output); curated `muse-wonder-1.0`, `muse-spark-1.3` / `1.2` / `1.1`, `muse-ember-1.1` / `1.0`; reasoning only (effort minimal..max, no off), streaming, structured tool calls, vision; `LLM_` keys infer the provider |
 | mistral | France (EU) | Mistral first-party, plus hosted GLM |
 
 ### US inference clouds
 
 | provider | hosting | notes |
 | --- | --- | --- |
+| bedrock | AWS (33 commercial regions) | Amazon Bedrock OpenAI-compatible runtime: Amazon Ergo (`global.amazon.ergo-1.0`, `us.amazon.ergo-1.0`) plus hosted GPT-OSS, GLM, DeepSeek, Kimi, Grok, and Qwen; region-shaped URL picked in the wizard |
 | baseten | US | |
 | cerebras | US | wafer-scale serving, fast GLM |
 | deepinfra | US | **quantized** (fp8 weights); hosts Muse Glimmer 30B (`meta-models/Muse-Glimmer-30B`) |
@@ -477,14 +501,16 @@ route before blaming the model.
 | opencode / opencodego | gateway | OpenCode Zen (metered) and Go (subscription) gateways |
 | vercel | US company, upstreams worldwide | **parked.** Vercel AI Gateway lists the Muse line, but every inference call answers 403 `customer_verification_required` ("add a credit card") until the account is payment-verified, at any key tier and for every model, so the provider is out of the wizard catalog and its curated rows are commented out. `:provider add vercel https://ai-gateway.vercel.sh/v1` still works by hand on a verified account (rows run under `--experimental` until they are curated again) |
 | aihubmix | China | aggregator speaking four wire protocols; a one-time $1 top-up unlocks permanent daily free GLM/Kimi/MiniMax coding quotas |
+| commandcode | gateway | Command Code subscription gateway (DeepSeek, GLM, Kimi, MiniMax, Grok, MiMo) |
 | engy | varies (GPU fleet) | verified inference from a permissionless fleet; cheapest DS 4.1 flash around, GLM capped at 328K context |
 | jarvislabs | India | GPU cloud's per-token Token Factory API: GLM, DeepSeek, Qwen, Nemotron on their own H200s (fp8/fp4), one credit balance with their GPU rentals |
 | huggingface | varies | router to partner clouds |
 | cheaperinference | varies | discount aggregator; serves Muse at below-OpenRouter prices (Spark 1.3 / 1.2, Wonder, Ember, Spark Open, Glimmer 30B) and, unlike Meta/OpenRouter, honors `reasoning_effort: "none"` |
+| mimo | China | Xiaomi MiMo first-party API |
 
 The known-good registry also covers a few providers that are not in the
 wizard catalog: TensorX (EU, Dublin and Helsinki), poolside, kilo, LongCat,
-and Xiaomi MiMo. Add those by hand as custom providers when wanted.
+and LiteLLM. Add those by hand as custom providers when wanted.
 
 ## Interactive use
 
@@ -580,6 +606,40 @@ old reject behavior on every surface: the terminal prompt ignores Enter,
 the library raises `AgentError`, ACP answers invalid params, HTTP answers
 400.
 
+Both prompts and `:` commands are recorded in prompt history, so Up and
+`Ctrl+R` recall commands like `:sandbox allow` and `:model` alongside ordinary
+prompts. During `Ctrl+R` / `Ctrl+S` incremental search, pressing an arrow key,
+Home, or End keeps the matched entry in the editor for editing instead of
+snapping back to your old draft.
+
+### Mid-turn queueing
+
+You do not have to wait for a turn to finish before typing the next prompt or
+command. Whatever you submit while a turn (or a `:!` command) runs is handled
+immediately or queued depending on whether it touches the active turn:
+
+- **Prompts and mutating commands queue** behind the running turn and pin
+  above the footer marked with an hourglass (`⧖`). You can stack several in a
+  row. When the current turn finishes (or yields after pairing a tool batch),
+  they run in order and the hourglass clears as each one commits.
+- **Backspace join pulls a queued prompt back:** press Backspace at the start
+  of the editor (column 0, or on an empty line) and the newest queued entry
+  rejoins your editor buffer so you can revise or extend it before it runs.
+- **Read-only commands run immediately** without waiting: `:help`, `:tokens`,
+  `:show` / `:unshow`, `:cmd`, `:log`, `:sessions`, `:session`, `:prompt`,
+  `:version`, `:plugins`, `:sandbox` (status), bare `:goal` / `:rename`,
+  `:btw`, and `:notify` / `:tab-title` toggles.
+- **Ask-card answers and sandbox rule commands** (`:a`, `:f`, `:d`, `:sandbox
+  readonly ...`, `:sandbox edit`) typed while a permission card is waiting act
+  on the card immediately instead of queueing behind the turn.
+- **`:goal edit`** opens your editor immediately on a snapshot of the active
+  goal while the turn keeps running behind it, then applies your edit at the
+  next turn boundary.
+
+Interrupting a turn with `Ctrl+C` (or `Esc`) keeps any half-typed draft
+prefilled and leaves already-queued prompts intact; the next queued prompt
+starts cleanly instead of being swallowed by the cancellation.
+
 ### Vi editing mode
 
 `editing = both` in `[settings]` layers vi command mode on top of the
@@ -621,7 +681,15 @@ Terminals without the protocol ignore the handshake, and unbound Cmd keys
 simply do nothing. This is what makes the Command key usable on macOS:
 Option composes characters there (a dead accent on German layouts, so
 Alt+E and friends cannot arrive as keystrokes), while Cmd chords are
-reported as-is through the protocol.
+reported as-is through the protocol. `Cmd+A` selects the whole buffer,
+`Shift+Space` inserts an ordinary space, and `Ctrl+Z` suspends cleanly in
+cooked mode and repaints the prompt when you `fg` back.
+
+On Windows, the console reader consumes native console key events directly,
+so `Ctrl+digit`, `Shift+Enter`, and multi-line single-draft paste work in the
+Windows console without extra wrappers. On POSIX terminals that drop
+`Ctrl+digit`, every digit shortcut has a `Ctrl-X` chord fallback (`Ctrl-X 1`,
+`2`, `4`, `5`, `6`, `8`).
 
 ### Selecting text
 
@@ -714,19 +782,19 @@ The sandbox ask card's answers have keys too, one key per card:
 `allow` (Ctrl+G) grants the requested path, `allow-dir` (Ctrl+O) grants
 the folder around it, and `deny` (Esc) turns just that request down —
 the turn itself keeps running, and Ctrl+C remains the whole-turn
-interrupt. The card itself — the request line and its key rows —
-paints magenta, so a waiting permission request reads at a glance.
-Ctrl+G and Ctrl+O do nothing for the card when none is up (the
-retry countdown is the one exception: a visible countdown turns
-Ctrl+G into its retry key), and while a
-card is up a press never submits the typed command: it posts the same
-decision the command would post, without filling the prompt or
-touching the draft. Ctrl+1/Ctrl+2/Ctrl+4 and `Ctrl-X` then the digit
-stay bound to the same answers where the terminal reports Ctrl+digit,
-and the written `:a` / `:f` / `:d` always work. The keys answer only
-while the card is up, and a press answers at most the card it was
-pressed on: an expired card or a replaced one cannot be granted by a
-stale keystroke.
+interrupt. The tool banner stays bright white while the sandbox prompt
+below it — the `▤ allow` question, key rows, and countdown — paints
+magenta so a waiting permission request reads at a glance.
+Ctrl+G and Ctrl+O do nothing for the card when none is up (a visible
+retry countdown turns Ctrl+G into its retry key instead, and idle
+Ctrl+O runs `show-last`), and while a card is up a press never submits
+the typed command: it posts the same decision the command would post,
+without filling the prompt or touching your draft. Ctrl+1/Ctrl+2/Ctrl+4
+and `Ctrl-X` then the digit stay bound to the same answers where the
+terminal reports Ctrl+digit, and the written `:a` / `:f` / `:d` always
+work. The keys answer only while the card is up, and a press answers at
+most the card it was pressed on: an expired card or a replaced one
+cannot be granted by a stale keystroke.
 The card names the key you actually have, so a `[shortcuts]` override
 shows up in its rows. Each answer rebinds on its own — `allow`,
 `allow-dir` and `deny` are ordinary shortcut commands, so e.g.
@@ -737,17 +805,16 @@ changes what a press does — only which key posts the decision, and
 only while the card waits. In vi mode Esc belongs to vi (Normal
 mode), so the card names the next key and `:d` instead.
 
-The card is bright white throughout, the same tier as the model's own
-output: a permission request is a question, not a warning. It is also
-not modal. Any rule command typed while it waits is a decision about the
-policy the original call was denied under, so the waiting turn applies
-it on the spot:
+The card is not modal. Any rule command typed while it waits is a decision
+about the policy the original call was denied under, so the waiting turn
+applies it on the spot:
 
 | typed at the card | effect |
 | --- | --- |
 | `:a` / `:f` / `:d` | the card's three answers (bare `:sandbox allow\|deny` too) |
 | `:a P`, `:f P`, `:d P` | the ordinary rule write, under the ordinary rule semantics |
 | `:d @^`, `:sandbox deny @^` | a persistent deny of the path the card names (`@d` is the old spelling) |
+| `:sandbox readonly @^` | grant read-only access to the asked path instead of read-write |
 | `:sandbox readonly P`, `ask P`, `clear P` | the policy change, applied now |
 | `:sandbox edit` | `$VISUAL`/`$EDITOR` opens on the policy file with the countdown paused |
 
@@ -811,9 +878,12 @@ Each conversation event gets a one-character marker or banner icon:
 
 | icon | item |
 | --- | --- |
-| `❯` | your prompt, echoed as submitted |
+| `❯` | your prompt, echoed as submitted (with a trailing `⧖` while queued behind a running turn) |
 | `●` | assistant message, rendered as markdown (headings, code fences, tables fitted to the terminal width, `[text](url)` links as clickable OSC 8 hyperlinks with the target kept visible) |
-| `»` | a harness-autosend: a note 3code itself sent to the model (empty-reply steer, loop nudges), with the exact text shown; goal-mode autosends carry `⚑` instead |
+| `»` | a harness-autosend: a note 3code itself sent to the model (empty-reply steer, loop nudges), with the exact text shown |
+| `⚑` | goal-mode kickoff or continuation; `✓` (green), `✗` (red), and `⊘` (dim) mark satisfied, unmet/blocked, and cancelled goal verdicts |
+| `?` / `!` | `:btw` side question and its dim async answer |
+| `▤` | sandbox ask prompt, policy diff receipt, or skipped optional read |
 | `$` | bash command with its command line; the icon turns `Ø` when the exit code is nonzero |
 | `r` | file read (path and line range) |
 | `w` | file write (path; the diff follows) |
@@ -831,11 +901,10 @@ omitted · :show N to list or Ctrl-O to expand`); `:show` prints the whole
 capture of the latest call as a fresh scrollback block, `:show N` picks call N,
 and a negative N counts back from the latest (`:show -1` is the call
 before it, `:show -2` the one before that); `:log` lists every tool call
-of the session. A multiline bash command shows its first
-line(s) in the banner (`banner_lines` in the config widens that, default
-1) and collapses the rest into a linked `… +N lines · T7.cmd ↗` tail row;
-`:cmd N` prints the whole command, `:cmd N edit` opens it in
-$VISUAL/$EDITOR. While tool call N is still running, the same `:show N`
+of the session. A multiline bash command shows its first line(s) in the
+banner (`banner_lines` in the config widens that, default 1) and collapses
+the rest into a linked `… +N lines · T7.cmd ↗` tail row; `:cmd N` prints
+the whole command, `:cmd N edit` opens it in `$VISUAL`/`$EDITOR`. While tool call N is still running, the same `:show N`
 (or a Ctrl-8 press, rebindable as `expand-shell`) follows its output
 live: the held lines flush into scrollback and every new line lands as
 it arrives; `:unshow` returns to the capped viewport, and the fold pins
@@ -865,6 +934,14 @@ auto-summarization, the elapsed time when a turn ends without usage, the
 something odd happened: they are the interventions described in
 [when the model misbehaves](#when-the-model-misbehaves), shown verbatim
 instead of hidden, so you can see exactly what was sent on your behalf.
+
+Long lines clip cleanly inside the live viewport rather than triggering
+terminal auto-wrap mismatches, vertical cursor movement inside the multiline
+editor avoids full-frame repaints, and resizing a POSIX terminal window
+re-breaks committed scrollback at the new width. On quit, unhandled
+exceptions, or fatal signals (`SIGSEGV`, `SIGABRT`, `SIGTERM`, `SIGHUP`),
+3code restores terminal echo, cursor visibility, and input modes before
+exiting so a crash never leaves your shell wedged in raw mode.
 
 ### The token bar
 
@@ -971,8 +1048,11 @@ Even with patient retry off, 3code gives transient failures about a minute
 before returning to the interactive prompt. The setting is stored as
 `patient_retry` in `[settings]` ([settings in the
 reference](reference.html#settings)). Press Esc to cancel the wait.
-A stream that stalls network-quiet or arrives truncated mid-response is
-detected and retried on its own, regardless of the setting.
+Hung providers and broken streams are caught and retried on their own:
+connections time out after 30 seconds, a live SSE stream that goes silent
+for 45 seconds or drops mid-reply before completion is closed and retried,
+and non-streaming calls (`:streaming off`) carry a 30-minute ceiling so
+long reasoning passes survive while black-holed peers still abort.
 
 For a provider whose streaming is the problem rather than its availability,
 `:streaming off` switches requests to plain request/response mode: the
@@ -994,10 +1074,12 @@ Sometimes a model gets stuck repeating the same tool call: the same failing
 patch, the same unhelpful grep, a loop it cannot think its way out of. Every
 repeat burns another round trip and another batch of output tokens while
 making no progress. The flailing detector fingerprints each tool call and
-watches the recent window for repeats: identical calls back to back,
-A-B-A-B cycles, or a long uninterrupted streak of near-identical calls to
-the same tool whose results stopped saying anything new; a call about
-something else restarts the streak, and a streak that keeps delivering
+watches the recent window for repeats: identical calls back to back whose
+output stopped saying anything new (progress-gated, so a repeated poll that
+still reports fresh lines is left alone), A-B-A-B cycles, or a long
+uninterrupted streak of near-identical calls to the same tool whose results
+have gone stale; a call about something else restarts the streak, and a
+streak that keeps delivering
 fresh output is never a loop no matter how similar the calls look, so a
 systematic scan (one fixed query walked over successive windows of a
 file) runs uninterrupted: every window is a new question, and "no match
@@ -1044,11 +1126,18 @@ saying why and when the next attempt fires. If the provider stays empty,
 the turn ends with a notice instead of a silent nothing, and the scrollback
 shows exactly what was tried.
 
+If a long session hits an opaque HTTP 400 (typically an undocumented payload
+or message-count ceiling), 3code automatically compacts the conversation,
+clamps oversized tool tails while keeping tool-call pairing intact, and
+retries once rather than dropping the turn.
+
 ## Bash timeouts
 
 Every bash tool call runs under a cap: 120 seconds unless the model passes
 `timeout`, clamped to a 600 second ceiling. A run that outlives its cap is
-killed and the result carries a harness note stating the fact and nothing
+killed (sending `SIGTERM` to the process group and escalating to `SIGKILL` so
+children that trap or ignore `SIGTERM` cannot wedge a cancel or timeout) and
+the result carries a harness note stating the fact and nothing
 else: a `»` row reading `Timed out after 600s`, above that run's partial
 output, the same shape every other harness note has. What to do next (raise
 the timeout? background the work? change the command?) depends on the
@@ -1057,7 +1146,7 @@ command, so the note leaves it to the model.
 One setting in the config file makes that whole dance unnecessary on a box
 where long builds are legitimate:
 
-```ini
+```
 [settings]
 max_timeout = 1800
 ```
@@ -1072,6 +1161,18 @@ compile on a small VPS survives with no model cooperation at all.
 exactly N seconds, model requests ignored), but with `max_timeout` raising
 the default too it is rarely the answer anymore. Both are documented in
 [settings in the reference](reference.html#settings).
+
+### Shell and diffs
+
+On POSIX, the bash tool uses your login `$SHELL` when it is a working
+bash-compatible shell (`bash` or `zsh`; non-POSIX shells like `fish` or `nu`
+are skipped in favor of `bash`, then `zsh`), inheriting your full launching
+environment. Wrapper path prefixes are stripped from bash and zsh diagnostics
+so command errors read like ordinary shell output.
+
+File diffs in `write`, `patch`, `apply_patch`, and goal-mode workspace
+snapshots are computed in-process with `nimdiff` (linear-space Myers diff),
+removing both the external `diff` dependency and the old O(n×m) size cap.
 
 ## Private mode
 
@@ -1138,7 +1239,7 @@ turning private off keeps writing where it is, so private turns can never
 end up in the plain directory.
 
 The sandbox fences that directory absolutely: it rides as a hidden deny
-that no `.sandbox` rule can re-allow, so no agent session — private or
+that no policy rule can re-allow, so no agent session — private or
 not — can read private transcripts off disk through bash or the file
 tools. `:sessions`, `--list` and `--find` still show them (marked
 `private`), `--resume` finds them by id, and only `[settings] sandbox = off`
@@ -1279,25 +1380,30 @@ model:
 
 Which models can see: the ones `--good` marks as `(vision)`. The mark
 is earned. Every curated combo was probed with a real image (grok looked
-at a button and said "Button."). Two exceptions stay off: nebius, whose
-proxy rejects image parts outright, and the claude line, whose wire path
-has no image translation yet.
+at a button and said "Button."). Across the curated catalog that covers
+Gemini 3 and Gemini 4 (`carbon`, `neon`, `hydrogen`, `argon`), Grok, the
+GPT chat line, GLM-5.4 and GLM-5.3-Flash, DeepSeek V4.1 Flash (plus
+`v4-flash-vision-exp`), Meta Muse (all curated rows across Meta, OpenRouter,
+cheaperinference, Together, and DeepInfra), Kimi K3 / K3.1 Pro, MiniMax-M4,
+Qwen4-Max, Tencent Hy4, and Mistral Large 4. Two exceptions stay off:
+nebius, whose proxy rejects image parts outright, and the claude line,
+whose Anthropic Messages wire path has no image translation yet. Gemma 4
+and dated DeepSeek `-1017` snapshots stay unmarked until probed.
 
-DeepSeek sees on the V4.1 Flash ids — first-party `deepseek.deepseek-flash`
-and every host's `deepseek-v4.1-flash` row — and on the `v4-flash-vision-exp`
-hostings that still serve it. The V4/V3 ids (`deepseek-v4-flash`,
-`deepseek-v4-pro`, `v3.2`, `deepseek-chat`) are text-only weights, and the
-dated `-1017` gateway snapshots stay unmarked until a live image probe
-earns them: `[params] vision = "on"` opts one in after you've probed it.
+DeepSeek V4/V3 text ids (`deepseek-v4-flash`, `deepseek-v4-pro`, `v3.2`,
+`deepseek-chat`) are text-only weights; `[params] vision = "on"` opts an
+unmarked model in once you have probed it, or `"off"` revokes a curated
+row:
 
-Muse sees on every curated row: Meta first-party, OpenRouter, and the
-cheaperinference, together and deepinfra hostings of Glimmer 30B and Spark
-Open (all read a 128px solid-color probe).
+```
+[params]
+provider = "sference"
+model = "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+vision = "on"
+```
 
-You can overrule the mark with `[params] vision = "off"` or `"on"` (set
-via `:provider edit`). Nothing fails quietly either way: on a model
-without vision, `@x.png` and `read x.png` both fail with a hint naming a
-model that has it.
+Nothing fails quietly either way: on a model without vision, `@x.png` and
+`read x.png` both fail with a hint naming a model that has it.
 
 Delivery is budgeted, not original: images are re-encoded once to JPEG q85
 inside a 1280 px box and a 190 KB base64 budget, with a quality-then-scale
@@ -1312,10 +1418,10 @@ the image re-embeds from disk when file and checksum still match; otherwise
 it becomes an `[image stale: name]` note. Compaction collapses old image
 blocks to `[image WxH]` text notes — summaries never carry image blobs.
 
-`read` on an image needs a resizer for the budget ladder: ImageMagick
-(`magick` or `convert`) or, on macOS, `sips`. Without one, small originals
-pass through unchanged and large ones error with an install hint. (Windows
-resizer support is pending the Windows sandbox work.)
+Resizing for the budget ladder uses ImageMagick (`magick` or `convert` on
+`PATH`, on any OS including Windows) or, on macOS, `sips`. Without a resizer
+installed, small originals under the 190 KB budget pass through unchanged
+and larger ones fail with an install hint.
 
 ## Sessions
 
@@ -1439,12 +1545,20 @@ when it ends. The project directory rides along for wide tabs. Toggle it
 with `:tab-title on|off` or the `tab-title` setting.
 
 Prebuilt binaries self-update in the background: a detached worker checks
-GitHub releases at most every four hours, downloads the matching tarball,
-and atomically swaps the binary for the next launch. One dim line on the
-first launch after a swap is the whole visible footprint. Source builds do
-not self-update by default (what you built should not quietly replace
-itself); the `auto-update` setting overrides the default either way. Both
-settings are covered in [settings in the reference](reference.html#settings).
+GitHub releases at most every four hours, downloads the flat release archive,
+verifies it against `SHASUMS256.txt`, and atomically swaps the running binary
+in place for the next launch — even if you renamed the executable (for
+example `3code-09`). One dim line (`· updated to v...`) on the first launch
+after a swap is the whole visible footprint. Source builds do not self-update
+by default (what you built should not quietly replace itself); the
+`auto-update` setting overrides the default either way. Both settings are
+covered in [settings in the reference](reference.html#settings).
+
+Pre-release builds also publish from CI as `main` builds
+(`https://3code.capocasa.dev/main/builds/`) and `dev` channel builds
+(`https://3code.capocasa.dev/dev/builds/`, unsigned on Windows) alongside
+their `.sha256` checksum files; `-v` / `:version` prints the branch and
+commit provenance of any non-tag build.
 
 ## Context management
 
@@ -1469,6 +1583,8 @@ task must continue but the context has become expensive:
 If the old work is no longer relevant, clear it. A fresh context is safer than
 a summary of things the model no longer needs.
 
+### Side questions (:btw)
+
 `:btw` asks the model a side question about the conversation — "what did that
 error mean?", "why did we pick the parser rewrite?" — without touching the
 context:
@@ -1480,28 +1596,33 @@ context:
 The command returns at once: the typed line lands in scrollback as a
 `?`-led item holding the question alone (the `:btw` is plumbing, the
 question is the item), and the answer runs on a background request and
-lands under a dim `!` block as soon as it arrives, so the prompt never
-waits for it. That holds while a turn is running too: a `:btw` typed
-mid-turn asks right away and its answer lands under the live reply, so you
-can question the work while it happens (its tokens join the bar once the
-turn rests). The request retries like a normal one (a 429 or 5xx backs
-off and goes again), and an interrupt cancels it along with the running
-turn: the question then gets a dim `! interrupted by user` row instead of
-an answer. The question and its answer are printed to your terminal
-only. Neither becomes a message: the next turn the model sees is exactly
-the conversation you had before asking, so a `:btw` costs no context window
-— but its burned tokens are real spend: they are added to the session and
-the token bar shows the sum of the rest's requests (the turn's own call,
-the verifier check, and any other side call that landed on the same
-rest, all added together).
+lands under a dim `!` block with its own token receipt as soon as it arrives,
+so the prompt never waits for it. That holds while a turn is running too: a
+`:btw` typed mid-turn asks right away and its answer lands under the live
+reply, so you can question the work while it happens (its tokens join the bar
+once the turn rests). The request retries like a normal one (a 429, 5xx, or
+empty reply backs off and goes again), and an interrupt cancels it along with
+the running turn: the question then gets a dim `! interrupted by user` row
+instead of an answer.
+
+Neither the question nor the answer enters the model's wire messages: the
+next turn the model sees is exactly the conversation you had before asking,
+so a `:btw` costs no context window — though its burned tokens are real spend
+and are added to the session ledger and token bar. Both sides are recorded in
+the `.3log` as scrollback-only entries, so `3code -r` replays your `?`
+questions, `!` answers, and receipts right where they landed without adding
+them to the model's history. To bring the last side answer into a real prompt
+later, splice it with `@?`.
 
 The side request carries the conversation verbatim — the same system
 prompt, tool roster, and history the turn itself sends — so the provider's
 prompt cache stays hot and the aside bills the history at cached-input
 prices, with only the question and the answer fresh. Tool use is switched
-off for that one request (`tool_choice: "none"`), so the answer is always
-prose: the model may read the tool calls in the history but cannot
-answer with a run of its own.
+off for that one request (`tool_choice: "none"`, or `"auto"` on Meta Muse),
+so the answer is always prose: the model may read the tool calls in the
+history but cannot answer with a run of its own. ChatGPT subscription
+profiles stream both `:btw` and `:summarize` over the Codex SSE endpoint
+just like regular turns.
 
 ## Chunked mode
 
@@ -1583,14 +1704,40 @@ stripped:
     ✓ │ this is the
       │ verdict text
 
-A green `✓` when the goal is satisfied, a red `✗` when it is not. Nothing
-the harness runs is ever silent. The verdict rows are session history, not
-live-only paint: each one is written into the `.3log` at the spot it was
-committed, so `3code -r` replays them between the reply they judged and the
-`⚑` continuation that followed — a resumed scrollback shows every check the
-session ran, not just the feedback text the continuation carries. (A
-compaction that collapses the history drops its verify rows with it, like
-any other detail of the collapsed turns.)
+A green `✓` when the goal is satisfied, a red `✗` when it is not (or when
+the goal is blocked). Nothing the harness runs is ever silent. If the
+verifier determines the task cannot proceed without missing user input or an
+external prerequisite (`VERDICT: BLOCKED`), it prints `Goal blocked: ...`
+and retires the goal cleanly instead of looping forever. The verdict rows
+are session history, not live-only paint: each one is written into the `.3log`
+at the spot it was committed, so `3code -r` replays them between the reply
+they judged and the `⚑` continuation that followed — a resumed scrollback
+shows every check the session ran, not just the feedback text the continuation
+carries. (A compaction that collapses the history drops its verify rows with
+it, like any other detail of the collapsed turns.)
+
+### Workspace snapshots
+
+File edits from `write`, `patch`, and `apply_patch` are easy to track, but
+real work also runs shell commands that generate, rename, or delete files.
+While a goal is armed, 3code maintains a cross-platform workspace snapshot in
+`.3code/snapshot/` so the verifier sees the true net per-path diff of the
+session, shell mutations included:
+
+- **Gitignore and worktree aware:** the tree walk applies `.gitignore`
+  cascades, `.3code/ignore`, and built-in skips (`.git/`, `.hg/`,
+  `node_modules/`, `__pycache__/`, `target/`, `nimcache/`, `.3code/`),
+  pruning ignored directories unless a later negation rule could re-include
+  files beneath them. Nested git worktrees, symlinks, and special files are
+  skipped automatically.
+- **Incremental and backgrounded:** arming runs on a background thread
+  behind an ephemeral `Snapshotting...` status line (cancellable with
+  `Ctrl+C` or `Esc`), skipping files whose `(mtime, size, inode)` have not
+  changed. After each bash command, 3code re-walks the tree, matches renames
+  by file identity, and folds net diffs with `nimdiff`.
+- **Bounded:** workspaces past 20,000 files or 512 MB refuse snapshotting
+  with a notice and fall back to tool-write tracking instead of stalling.
+  When the goal retires, `.3code/snapshot/` is cleaned up automatically.
 
 ### Verifier models
 
@@ -1648,11 +1795,12 @@ lands as a `⚑` row and the next turn starts on its own, no key pressed.
 the retirement record (`:goal new <text>` is the balking synonym that
 refuses a live goal, `:goal! <text>` replaces it, bare `:goal` shows
 it, `:goal edit` revises the text in `$VISUAL/$EDITOR` through a scratch
-copy: a changed text re-arms, an emptied one cancels). Interrupt pauses
-(work and check skip; the goal stays armed). A failing verifier call is
-retried at the next turn end; the harness does not give up on its own.
-A `goal.md` left in the project root by an older 3code arms nothing —
-the conversation is the whole protocol now.
+copy — even mid-turn: a changed text re-arms, an unchanged buffer is a
+no-op, and an emptied one cancels). Interrupt pauses (work and check skip;
+an interrupt at the turn boundary retires the mode). A failing or empty
+verifier call is retried at the next turn end; the harness does not give up
+on its own. A `goal.md` left in the project root by an older 3code arms
+nothing — the conversation is the whole protocol now.
 
 ## No sub-agents
 
@@ -1682,51 +1830,60 @@ its floor rule is `ask /`, so a path the default table does not name stays
 closed but grants one key away instead of failing silent and forever. An
 `ask` rule denies exactly like `deny`, but when a sandboxed bash command
 fails on an ask-protected path,
-or a `read`/`write`/`patch`/`apply_patch` call targets one, 3code puts one
-question on screen — in magenta, request line and key rows both:
+or a `read`/`write`/`patch`/`apply_patch` call targets one, 3code keeps the
+command banner in bright white, fires a desktop notification (`Permission
+needed`, when notifications are on), and shows the sandbox question below it
+in magenta:
 
-    ▤ cat ~/vault/notes/x.md
+```
+$ cat ~/vault/notes/x.md
 
-      Ctrl-G or :a      allow ~/vault/notes/x.md
-      Ctrl-O or :f      allow ~/vault/notes
-      Esc or :d         deny  ~/vault/notes/x.md
+▤ allow ~/vault/notes/x.md?
 
-      auto-deny in 60s
+  Ctrl-G   :a       yes
+  Ctrl-O   :f       yes, with parent directory
+  ESC      :d       no
+
+  no in 60s
+```
 
 Press Ctrl-G (or type `:a`) to
-allow the denied path itself, Ctrl-O (or `:f`) for the folder around it
-(the folder and the files directly in it, never the subdirectories in
-it: those ask on their own), and Esc (or `:d`) to keep the denial. Esc
-answers the question, not the turn: the turn goes on, and Ctrl+C is
-still the interrupt. The keys are the plain ones every terminal
+allow the denied path itself, Ctrl-O (or `:f`) for the parent directory
+(omitted when the asked target is already that directory), and Esc (or `:d`)
+to decline once without writing a rule. To grant read-only access instead of
+read-write, type `:sandbox readonly @^` while the card waits (`@^` expands
+to the asked path). Esc answers the question, not the turn: the turn goes on,
+and Ctrl+C is still the interrupt. The keys are the plain ones every terminal
 delivers; Ctrl+1/2/4 and `Ctrl-X` then the digit stay bound to the same
 answers where the terminal reports Ctrl+digit, and the written commands
 always work. One press answers one card, and a draft typed while the
-card waits stays in the editor untouched. A grant is written without the
-trailing separator (`allow ~/vault/notes`, `allow ~/vault/notes/x.md`),
-so approving a folder never quietly opens a tree you did not name. The
-active policy file, so it sticks for the session and beyond. No answer
+card waits stays in the editor untouched. Grants are written into the active
+project policy file (`.3code/sandbox`), so they stick for the session and
+beyond; `:d` and timeouts write no rule. No answer
 within 60 seconds counts as `d`, and the failed call is never retried
 without an explicit grant. That countdown is a silence detector: any
 key press — a movement key, an unrelated chord, plain typing — restarts
 it at the full budget, so the card only expires once you have walked
-away. The budget is `[settings] ask_timeout_ms` (milliseconds, 60000 by
-default). When the rule that denied names the granted
-target - the path for `a` once it widens to an ask root (an allow for a
-file under a directory `ask` has to cover that directory, or the kernel
-mask would keep denying the retry), the folder for `f` - that rule flips
-to the grant in its own line, so a rule below it keeps the last word.
-Anything broader keeps its meaning and the grant is appended after every
-existing rule. The file tools ask before running (the target path is
-known exactly, so there is no failed call first); bash asks after the
+away (and `:sandbox edit` pauses it while the editor is open). The budget is
+`[settings] ask_timeout_ms` (milliseconds, 60000 by default). When the rule
+that denied names the granted target — the path for `a` once it widens to an
+ask root (an allow for a file under a directory `ask` has to cover that
+directory, or the kernel mask would keep denying the retry), the folder for
+`f` — that rule flips to the grant in its own line, so a rule below it keeps
+the last word. Anything broader keeps its meaning and the grant is appended
+after every existing rule. The file tools ask before running (the target path
+is known exactly, so there is no failed call first); bash asks after the
 denial, because the blocked path only surfaces in the command's error
-output. The gate itself records nothing in the tool result: a denial
+output (on Windows, simple literal `:!` write commands also preflight before
+ACL setup). The gate itself records nothing in the tool result: a denial
 reaches the model as the fence's own error, and a grant as the retried
 call's ordinary result. The one exception is bash running a command a
-second time: that tool result opens with `Note: Command was re-executed
-after user approval`, and the same sentence is committed to scrollback
-under the sandbox icon. A `read` of a file that does not exist still
-asks (the denial
+second time: scrollback shows the policy diff receipt (`▤ -...` / `▤ +...`)
+with `command rerun` below it, and the tool result opens with
+`Note: Command was re-executed after user approval`. When a command succeeds
+(exit 0) after an uncorroborated optional read on an ask-covered path, 3code
+prints a quiet `▤ skipped <path>` row once per session instead of popping a
+card. A `read` of a file that does not exist still asks (the denial
 hides existence, and skipping the ask would leak exactly that under a
 policy written to gate it); a skill read of an ask path asks mid-load and
 commits silently when answered. An `apply_patch` with ops under several
@@ -1774,20 +1931,26 @@ In practice:
   cheap, silent, and total (read, write, and network), so err on the side
   of denying.
 
-Exactly one policy source is active:
+Exactly one policy source is active (walking up from the working directory,
+nearest first):
 
-1. `.sandbox` in the project directory, if it exists
+1. `.3code/sandbox` in the project or an ancestor directory (or the matching
+   slot under `~/.config/3code/dirs/` when `[settings] dirconfig = "user"`),
+   falling back to a legacy `.sandbox` in the same directory
 2. `~/.config/3code/sandbox`, if you created it
 3. the built-in default, held in memory
 
 Policies do not cascade or merge. One file wins, so what is allowed remains
 inspectable. A project file replaces the user file. 3code never creates the
-user file; create it yourself to set defaults for projects without `.sandbox`.
+user file; create it yourself to set defaults for projects without a project
+policy.
 
-The first `:sandbox allow`, `:sandbox readonly`, `:sandbox deny`, or
-`:sandbox edit` command in a project copies the effective policy to `.sandbox`
-before changing it. You get a complete project policy, not a mysterious patch
-on top of another file.
+The first `:sandbox allow`, `:sandbox readonly`, `:sandbox deny`, `:sandbox
+ask`, `:sandbox edit`, or ask-gate grant in a directory copies the effective
+policy to that directory's own `.3code/sandbox` (or updates an existing
+legacy `.sandbox` in place) before changing it, never mutating an ancestor's
+policy or `~/.config/3code/sandbox`. You get a complete project policy, not a
+mysterious patch on top of another file.
 
 ### Policy format
 
@@ -1880,10 +2043,34 @@ OS, so it is as inspectable as any policy file:
 [src/threecode/defaults.nim](https://github.com/capocasa/3code/blob/main/src/threecode/defaults.nim).
 It changes only through ordinary commits.
 
-On macOS, Linux, and other POSIX systems, the built-in policy is:
+OS baseline paths (system binaries, shared libraries, system config, and
+required device nodes) live directly in this policy instead of being
+silently auto-added by `sandwall`. What you see in the policy is the exact
+set enforced by both the in-process file tools and the OS sandbox: removing
+a baseline line removes that grant, and `3code sandbox --policy FILE restrict
+-- CMD` enforces `FILE` literally. (Only standalone `3code sandbox restrict
+DIR -- CMD` with no `--policy` keeps `sandwall`'s built-in OS baseline.)
+
+On Linux (and other non-macOS POSIX systems), the built-in policy is:
 
 ```
 ask /
+readonly /usr
+readonly /bin
+readonly /sbin
+readonly /lib
+readonly /lib64
+readonly /lib32
+readonly /etc
+readonly /proc
+readonly /sys
+readonly /dev/zero
+readonly /dev/random
+readonly /dev/urandom
+readonly /dev/dri
+readonly /dev/shm
+allow /dev/null
+allow /dev/ptmx
 allow /tmp
 allow /var/tmp
 allow ./
@@ -1895,33 +2082,67 @@ readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-readonly /usr/bin
-readonly /bin
 allow *
 ```
 
-On macOS the same policy plus `allow ~/Library/Caches` applies. This lets the
-model write in the project and temporary directories and `~/.cache` (the XDG
-spec defines it as non-essential data), not wander through other user files.
-The floor is `ask /`: a path the table does not name stays closed, but a call
-that lands on one offers the one-key grant instead of failing silently
-(headless sessions treat `ask` exactly like `deny`). Toolchain homes are
-deliberately not pre-granted: the first build that touches a cache or
-binary dir under `$HOME` (`~/.cargo`, `~/go/pkg/mod`, `~/.npm`, a JDK)
-asks, and the grant (or a rule in the policy file) settles it for good.
-System binaries and `~/.local/bin` are read-only by rule because the file
-tools' in-process gate reads this table, not the kernel baseline the bash
-fence auto-grants. Under `~/.ssh` only `config` and `known_hosts` are
-readable, so `ssh` keeps resolving hosts and identities; the private keys,
-OpenSSH default names and your own alike, stay under `ask /`. The
-version-control config lines exist because git and mercurial abort when
-their user config exists but is unreadable. `allow *` leaves the network
-open.
+On macOS, the built-in policy is:
+
+```
+ask /
+readonly /usr
+readonly /bin
+readonly /sbin
+readonly /etc
+readonly /System
+readonly /Library
+readonly /opt
+readonly /Applications
+readonly /private/var/db/timezone
+readonly /private/var/db/dyld
+readonly /private/etc
+readonly /private/tmp
+readonly /private/var/tmp
+readonly /dev/zero
+readonly /dev/random
+readonly /dev/urandom
+allow /dev/null
+allow /dev/ptmx
+allow /tmp
+allow /var/tmp
+allow ./
+allow ~/.cache
+allow ~/Library/Caches
+readonly ~/.local/bin
+readonly ~/.gitconfig
+readonly ~/.config/git
+readonly ~/.hgrc
+readonly ~/.config/hg
+readonly ~/.ssh/config
+readonly ~/.ssh/known_hosts
+allow *
+```
+
+This lets the model write in the project, temporary directories, and
+`~/.cache` (`~/Library/Caches` on macOS — non-essential cache data per XDG),
+not wander through other user files. The floor is `ask /`: a path the table
+does not name stays closed, but a call that lands on one offers the one-key
+grant instead of failing silently (headless sessions treat `ask` exactly
+like `deny`). Toolchain homes are deliberately not pre-granted: the first
+build that touches a cache or binary dir under `$HOME` (`~/.cargo`,
+`~/go/pkg/mod`, `~/.npm`, a JDK) asks, and the grant (or a rule in the
+policy file) settles it for good. Under `~/.ssh` only `config` and
+`known_hosts` are readable, so `ssh` keeps resolving hosts and identities;
+private keys stay under `ask /`. The version-control config lines exist
+because git and mercurial abort when their user config exists but is
+unreadable. `allow *` leaves the network open.
 
 On Windows, the built-in policy is:
 
 ```
 ask *:\
+readonly C:\Windows
+readonly C:\Program Files
+readonly C:\Program Files (x86)
 allow ~\AppData\Local\Temp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
@@ -1942,19 +2163,19 @@ itself (`allow ./`), so a fresh project is writable out of the box.
 
 ### Sandbox settings collection
 
-Recipes for stacks past the basics. The default policy already covers
-git, mercurial, C, Zig, Go, Nim, Python (pip, uv, venv), Rust, and the
-npm/pip caches; on macOS `javac` itself runs too (the JDK homes are
-read-only by default, the JVM's system-level lookups ride the sandbox
-profile: the `kern.grade_cputype` sysctl, opendirectoryd for user
-lookups, and the dirhelper mach service that backs temp-dir
-resolution - without the last one `java` hangs before `main` on a
-Mac) - nothing below is needed for those. Copy the
-lines you need into `.sandbox` (via `:sandbox allow` /
-`:sandbox readonly`), or into `~/.config/3code/sandbox` to make them
-your baseline. Each entry is the tool's own documented home, narrowed
-wherever the tool keeps credentials next to its data; the Windows
-line is given when the paths move.
+Recipes for stacks you want pre-granted so they never trip the `ask /`
+gate. The default policy already covers git, mercurial, `~/.cache`
+(`~/Library/Caches` on macOS), and system binaries; toolchain caches under
+`$HOME` (`~/.cargo`, `~/go/pkg/mod`, `~/.npm`, user JDK homes) ride `ask /`
+on first touch unless you grant them up front. On macOS the JVM's own
+system-level lookups ride the sandbox profile (`kern.grade_cputype`,
+opendirectoryd, and the `dirhelper` mach service that backs temp-dir
+resolution — without the last one `java` hangs before `main` on a Mac), so
+only a user-installed JDK home needs a rule. Copy the lines you need into
+`.3code/sandbox` (via `:sandbox allow` / `:sandbox readonly`), or into
+`~/.config/3code/sandbox` to make them your baseline. Each entry is the
+tool's own documented home, narrowed wherever the tool keeps credentials
+next to its data; the Windows line is given when the paths move.
 
 `maven` (Java)::
 
@@ -2154,15 +2375,15 @@ carried the same way - the allowlist decides per host and port, loopback
 targets included (on Linux they go through the proxy too; the fenced
 namespace has no loopback of the host's). Denied HTTP connections return
 403; denied SSH targets fail with a ``proxy denied`` message from the wrapper.
-The wrapper also points ssh at a copy of ``~/.ssh/config`` (with ``~``
-rewritten to absolute paths) and at your real keys and ``known_hosts``:
-the fenced child runs as uid 65534, whose passwd home is ``/``, so ssh's
-own defaults would look under ``/.ssh`` and every login would die at
-host-key or auth. This repair applies to every fenced launch, not only
-the proxied ones: a policy without host rules leaves the network open,
-but the child still runs as uid 65534, so the wrapper installs with the
-tunnel line omitted and the config, keys, and ``known_hosts`` repair
-kept.
+The wrapper also points `ssh` at a sanitized copy of `~/.ssh/config` (with
+`~` expanded to absolute paths, `ControlMaster no` and `ControlPath none`
+forced so OpenSSH never dies trying to bind a mux socket inside read-only
+`~/.ssh`, and user/key/`known_hosts` fallbacks if uid mapping ever degrades
+to `nobody`). When network rules are active it injects a `ProxyCommand`
+through the wall proxy (and sets `GIT_SSH_COMMAND` when unset). Missing
+default-identity diagnostics (`no such identity`) on a successful command
+are filtered so they do not trigger false ask cards. This wrapper installs
+for every POSIX fenced launch, proxied or not.
 
 ``scp`` and ``sftp`` are the exception: their binaries exec ``/usr/bin/ssh``
 by absolute path (OpenSSH 9.8+), where no PATH wrapper or environment
@@ -2212,149 +2433,87 @@ Use an editor or the sandbox commands:
 :sandbox readonly /var
 :sandbox ask ~/vault
 :sandbox deny ./secrets
+:sandbox clear ~/vault
 :sandbox on
 :sandbox off
 ```
 
-`:sandbox edit` tries `$VISUAL`, then `$EDITOR`, then the platform default.
-Changes take effect when the editor exits. Rule commands store project paths in
-portable `./foo` form and reload immediately. A rule command for a target the
-file already covers rewrites that rule where it sits instead of stacking a new
-one at the end; the order you wrote is the order that is enforced, and moving a
-rule would silently change what falls under it (the last matching rule wins).
+`:sandbox edit` tries `$VISUAL`, then `$EDITOR`, then the platform default,
+and reloads the policy when the editor exits. Rule commands store project
+paths in portable `./foo` form and reload immediately. A rule command for a
+target the file already covers rewrites that rule where it sits instead of
+stacking a new one at the end; the order you wrote is the order that is
+enforced, and moving a rule would silently change what falls under it (the
+last matching rule wins). `:sandbox clear TARGET` removes every rule
+matching `TARGET` regardless of verb.
 
 `:sandbox off` disables filesystem and network enforcement for the session,
 live: the fence lifts (ask approvals included) and the wall proxy stops. The
-setting is stored as `sandbox = off` in the `[settings]` of the current
-directory's own settings store — never in your user config, and never in any
-other directory's — so the choice follows the directory the way `:provider`
-does, and the global value in `~/.config/3code/config` (set it there by hand)
-stays the floor every other directory falls back to. `:sandbox on` restores
-enforcement just as live and the same way: the running session arms with the
-same steps a launch uses, so bash and the file tools fence immediately. Bare `:sandbox`
-prints the state line (off, armed with the governing policy file, or on but
-not yet armed) and then the rules; `:sandbox show` is the same dump spelled
-out. A command
-already running keeps its fence until it exits; there is no un-fencing a
-live process. The one-shot equivalent is the
-`--no-sandbox` flag, and `3code sandbox --policy FILE restrict -- CMD` runs a
-single command under a policy without starting the REPL.
+setting is stored as `sandbox = "off"` in the `[settings]` of the current
+directory's own settings store (`.3code/config`, or under
+`~/.config/3code/dirs/` when `dirconfig = "user"`) — never in your user
+config, and never in any other directory's — so the choice follows the
+directory the way `:provider` does, and the global value in
+`~/.config/3code/config` stays the floor every other directory falls back
+to. `:sandbox on` restores enforcement just as live and the same way: the
+running session arms with the same steps a launch uses, so bash and the file
+tools fence immediately. Bare `:sandbox` prints the state line (`▤ off`,
+`▤ on  <policy-path>`, or `▤ on  (session not armed; :sandbox on arms it)`)
+and then the active rules; `:sandbox show` is the same dump spelled out. A
+command already running keeps its fence until it exits; there is no
+un-fencing a live process. The one-shot equivalent is the `--no-sandbox`
+flag, and `3code sandbox --policy FILE restrict -- CMD` runs a single
+command under a policy without starting the REPL.
 
 To allow the full filesystem, replace the policy with `allow /`. Without host
 rules, the network is unrestricted too. This is yolo mode. 3code makes you ask
 for it explicitly and will not have the bright idea on its own.
 
-### Project settings cannot weaken the sandbox
+### Per-directory settings and config protection
 
-A project directory can carry its own settings store, `.3code/config`, and it
-cascades: your own directory wins, then each ancestor's, nearest first. That is
-handy for preferences — which provider a monorepo root uses, which model a
-subdirectory sticks to — but those files are controlled by whoever controls the
-repository, so they never get the last word on security. Every `[settings]`
-key follows this cascade (compiled default, then your
-`~/.config/3code/config`, then the nearest store): `notify`, `tone`,
-timeouts, the verifier pick, `limitproviders`, everything — except
-`dirconfig` (store placement is your call alone) and the security
-switches, which keep the one-way rule below. The three sandbox
-switches (`sandbox`, its `sandbox_enabled` alias, and `sandbox_wall_warn`) read
-from the cascade with a one-way rule: a project store may turn a setting **on**
-(it can tighten a sandbox you disabled globally for that tree), but a request
-to turn an enabled sandbox off — or to suppress the Windows wall warning — is
-ignored, whichever directory level writes the line, and a missing or malformed
-store file changes nothing. Non-security preferences keep normal nearest-wins
-behavior.
+Every directory can carry its own settings store, `.3code/config`, cascading
+nearest-first up the parent chain over `~/.config/3code/config`. Every
+`[settings]` key resolves through this cascade (`current`, `sandbox`,
+`sandbox_wall_warn`, `notify`, `tone`, timeouts, `verifier`, `limitproviders`,
+and so on) — except `dirconfig` and `allow_root`, which are user-config only
+and ignored in project stores.
 
-When you want per-directory sandbox choices that the project cannot override,
-say where the stores live: set `dirconfig = "user"` in your config and each
-directory's store moves under `~/.config/3code/dirs/`. Stores there are yours,
-so their switches are authoritative — `sandbox = off` in one directory's store
-disables the sandbox for that directory only. The user-owned alternatives,
-all of which work exactly as written:
+A session's config writes never leak a directory store's value back into your
+user config: toggling `:sandbox off` in one directory writes `sandbox = "off"`
+into that directory's store alone while leaving your global config intact.
 
-- globally: `sandbox = off` in `[settings]` of `~/.config/3code/config`
-  (set it there by hand), or the one-shot `--no-sandbox` flag;
-- per directory: `dirconfig = "user"` plus `sandbox = off` in that
-  directory's store under the config root — which is exactly where
-  `:sandbox off` writes it.
-
-Your own files are also the ones the model must not edit: the user config
-and, under `dirconfig = "user"`, the store configs the session reads are
-hidden read-only for the tools and the fenced shell, exactly like the policy
-files. A model that could write `sandbox = off` into your config would
-otherwise disarm the next session without any policy file involved.
+If you do not want settings or policies stored inside repositories (or want
+to keep cloned repos' `.3code/` files out of the cascade), set
+`dirconfig = "user"` in `~/.config/3code/config`. Each directory's store then
+lives under `~/.config/3code/dirs/<mangled-path>/` under your config root,
+where only you own it.
 
 ### Policy file protection
 
-A policy is not much use if the model can edit it. The file tools therefore
-cannot change `.sandbox` or `~/.config/3code/sandbox`. After loading the policy,
-3code adds hidden read-only guards for both files. They do not appear in
-`:sandbox show`, and later rules cannot override them.
+A policy is not much use if the model can edit it or disarm the next launch.
+After loading the policy, 3code adds hidden read-only guards for every
+cascade policy file (`.3code/sandbox`, legacy `.sandbox`, and
+`~/.config/3code/sandbox`), your user config (`~/.config/3code/config`), and
+every ancestor store `config` file in the cascade. They do not appear in
+`:sandbox show`, and later policy rules cannot override them.
 
-macOS and Windows enforce these guards for Bash and in-process tools. On Linux
-the Bash side needs unprivileged user namespaces to enforce a read-only guard
-under an already writable root. Where that is unavailable (namespaces disabled
-by sysctl or seccomp), the in-process tools still enforce the guard, but a
-Bash command under a policy that allows the file's parent can write it. Avoid
-handing out that parent if policy-file protection matters.
+macOS, Windows, and Linux enforce these guards for both Bash and the
+in-process file tools. On Linux, existing policy files, config files, and
+ancestor `.3code` store directories sitting under a writable root are
+bind-mounted read-only inside the user namespace (`open_tree` / `move_mount`
+/ `mount_setattr`). Where unprivileged user namespaces are unavailable
+(disabled by sysctl or seccomp), the in-process tools still enforce the
+guards, but a Bash command under a policy that allows a file's parent can
+write it.
 
 The same mechanism carries one hidden deny: the private-mode transcript
 directory (see [Private transcripts](#private-transcripts)). No policy rule
 can open it, even under `allow /` — any session able to read it would
-defeat private mode. The user config file rides the same way as read-only
-(and, with `[settings] dirconfig = "user"`, so do the per-directory store
-configs the session reads), so a repo cannot edit the files that would
-disable the fence on the next launch.
+defeat private mode.
 
 A denied Bash command usually reports `Permission denied`. 3code includes the
 active policy path in denial messages, saving you from debugging the wrong
 layer.
-
-### Who may turn the sandbox off
-
-Disabling the sandbox is a user decision, never a project one. A
-`.3code/config` in the project (or any parent) is also a full config layer
-(see [Providers and authentication](#providers-and-authentication)), but
-for the security switches it works one way only: it may turn an off sandbox
-**on** (a team that wants enforcement despite a global `off`), and it may
-never turn an on sandbox **off** or silence the sandbox warning. The same
-holds for `dirconfig` (a repository cannot relocate your stores) and for
-`allow_root`, which stays user-owned the same way. Everything else in
-the store (`current`, timeouts, `limitproviders`, ...) keeps its
-nearest-store-wins cascade, and a session's config writes never copy
-another layer's value into the write target: an in-session toggle
-(`:streaming off`, ...) writes your choice, the other layers re-apply
-their own on the next launch.
-
-The explicit ways to run unconfined, none of which a repository can reach:
-
-```
-[settings]
-sandbox = "off"        # global, in the user config
-```
-
-```
-3code --no-sandbox     # one run
-```
-
-```
-:sandbox off           # this session, writes the line above
-```
-
-Per directory: set `[settings] dirconfig = "user"` in the user config. The
-stores then live under `~/.config/3code/dirs/<directory>/` instead of inside
-each project, and a store's own `sandbox = off` there is yours and is
-honored. In `project` mode the same line in a repo's `.3code/config` is
-ignored.
-
-Config writes respect the same boundary: a session that ran with a store's
-tightened sandbox persists your original setting, and an ignored local
-disable request is never written into the user config.
-
-This boundary does not make an arbitrary third-party repository safe to
-open. The repo still chooses the policy file that ships with it (within
-which `allow /` is possible), and a repo-controlled policy can broaden what
-the session may read or write inside that session. It only means a clone
-cannot switch the sandbox off for you, in this session or the next.
 
 ### What is sandboxed
 
@@ -2387,12 +2546,67 @@ runs on pipes. `export GPG_TTY=$(tty)` in the shell that starts 3code routes
 gpg-agent passphrase prompts to your terminal; the display recovers when the
 command finishes.
 
+### Linux and macOS hardening
+
+On **Linux**, sandboxed commands run under your own uid and gid inside the
+user namespace (no longer `nobody` / uid 65534), so file ownership and tool
+lookups behave naturally; if `uid_map` fails in a restricted container,
+3code warns and falls back. Every `/dev` character or block device node not
+granted by the policy is bind-mounted over with a mode-`0000` scratch file
+so ungranted devices fail honestly (`EACCES`), while baseline nodes
+(`/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom`, `/dev/dri`,
+`/dev/shm`, `/dev/ptmx`) stay usable. Adding `allow /dev/tty` both skips the
+mask and hands the child a private pty as its controlling terminal.
+
+On **macOS**, 3code streams Seatbelt denials live via `/usr/bin/log stream`
+rather than polling `log show`, so ask-covered paths surface immediately
+when a command is blocked. Both Landlock and Seatbelt permit `AF_UNIX`
+sockets in writable directories (keeping `.NET` / MSBuild working), and
+macOS Seatbelt grants the `dirhelper` mach service needed by the JVM.
+
+### Windows sandbox isolation
+
+On Windows, `3code setup` creates 32 restricted-token slot groups
+(`sandwall-0` through `sandwall-31`, `sandwall 0.5.30`) so concurrent and
+sequential sessions do not share filesystem grants with each other. Each
+command launches through an embedded restricted-token relay
+(`sandwall-relay.exe`) that drops all other slot groups plus `Authenticated
+Users`, `INTERACTIVE`, `BATCH`, and `SERVICE` from the child token, paired
+with per-slot temp directories and grant ledgers.
+
+- **Fast non-inheriting ACLs and read-only enforcement:** grants apply
+  without recursing across unrelated subtrees (and bundled PortableGit /
+  MSYS2 trees get a single read-execute grant), while read-only rules under
+  writable roots remain enforced.
+- **System root listing blocks:** listing `C:\`, `C:\Users`,
+  `C:\Users\Public`, and `C:\ProgramData` is blocked by default and lifted
+  temporarily only when a policy explicitly grants one of them.
+- **Profile, git, and schannel plumbing:** `HOME` stays at your real user
+  profile while `GIT_CONFIG_GLOBAL` points at a seeded temporary copy of
+  `~/.gitconfig` (with `safe.directory = *`), and 3code publishes the wall
+  proxy into the sandbox user's HKCU registry before each run so
+  schannel/crypt32 clients (`curl.exe`, git, PowerShell) can complete HTTPS
+  revocation checks.
+- **Native paths and MSYS translation:** asks and policies use native drive
+  paths (`C:\...`, `*:\`, `.\`, `~\...`), translate MSYS `/c/...` spellings
+  automatically, and catch MSYS2 `EISDIR` denials on existing files so the
+  ask gate still fires. Simple literal `:!` write commands also preflight
+  before ACL setup.
+- **Upgrades and status:** `3code` checks the setup version at launch and
+  warns when a newer hardening version is available; re-running `3code setup`
+  upgrades the slot groups and cleans up legacy project ACLs. Check slot
+  readiness at any time with:
+
+```
+3code setup --status
+```
+
 ### Platform behavior and fallback
 
-The Bash backend uses Landlock on Linux, Seatbelt on macOS, and restricted
-tokens plus ACLs on Windows. 3code probes it at startup rather than assuming it
-works. Old Linux kernels and containers whose seccomp policy blocks Landlock
-can fail the probe.
+The Bash backend uses Landlock on Linux, Seatbelt on macOS, and 32-slot
+restricted tokens plus ACLs on Windows. 3code probes it at startup rather
+than assuming it works. Old Linux kernels and containers whose seccomp
+policy blocks Landlock can fail the probe.
 
 If the OS backend is unavailable, Bash runs without filesystem confinement.
 The in-process read, write, and patch checks remain active. This keeps 3code
@@ -2434,28 +2648,29 @@ a rendering surface that can itself be buggy (every terminal-rendering bug
 3code ever had lived in the footer, never in the history). The live
 surface is deliberately two rows.
 
-### Kernel enforcement, no questions
+### Kernel enforcement, with an escape hatch
 
-The sandbox asks nothing and enforces at the kernel (Landlock, Seatbelt,
-Windows restricted tokens). The alternative architectures were worse. A
-judge model re-reading every command is unacceptable: it burns tokens on
-guesswork, adds latency to every tool call, and is security by vibes, a
-second model approving what the first one wrote. Approval prompts are
-security by interruption, and in practice train users to mash yes. A
-static kernel policy uses zero tokens, adds microseconds, and fails
-closed; the cost is the one-time setup described in
-[the sandbox section](#sandbox). And the honest calibration: most coding
-agent sessions run effectively unfenced anyway (yolo mode, `--dangerously-
-skip-permissions` and friends), so a fence that is cheap to set up and
-never interrupts is a real improvement over both the nagging gate and the
-absent one, even before it stops anything.
+The sandbox enforces at the kernel (Landlock, Seatbelt, Windows restricted
+tokens) from a static policy rather than running a judge model or prompting
+on every shell command. A judge model re-reading every command is
+unacceptable: it burns tokens on guesswork, adds latency to every tool call,
+and is security by vibes, a second model approving what the first one wrote.
+Per-command approval prompts are security by interruption, and in practice
+train users to mash yes. A static kernel policy uses zero tokens, adds
+microseconds, and fails closed; the built-in `ask /` floor adds a single
+one-key escape hatch when the agent bumps into a path outside your policy,
+writing the grant into `.3code/sandbox` once instead of nagging on every
+call. And the honest calibration: most coding agent sessions run effectively
+unfenced anyway (yolo mode, `--dangerously-skip-permissions` and friends),
+so a fence that works out of the box and stays quiet after the first grant
+is a real improvement over both the nagging gate and the absent one.
 
 ### One model, small tool set
 
 No sub-agents, no trees of delegated prompts. A single conversation with
 bash, file tools, plan, and web access, plus skills loaded on demand, keeps
 the token budget on the work instead of on orchestration. When a task
-outgrows one context, chunked mode and goal files split it along worktrees
+outgrows one context, chunked mode and goal mode split it along worktrees
 instead of spawning agents.
 
 ## Scripting
@@ -2574,6 +2789,44 @@ elicitation, modes, and authentication.
 Diagnostics go to stderr; stdout is protocol records only, so the stream
 stays parseable.
 
+## Headless HTTP RPC
+
+`3code --rpc` (or `3code --rpc=PORT`) exposes a loopback-only (`127.0.0.1`)
+plain-text HTTP surface for GUI clients and custom tools. One session per
+process, one worker thread per turn, with stdout kept protocol-clean (one
+startup line: `3code rpc listening on 127.0.0.1:<port> cwd=<dir>`) and
+diagnostics on stderr.
+
+```
+3code --rpc=8501
+curl -s http://127.0.0.1:8501/id
+curl -s -X POST --data-binary 'summarize this repo' http://127.0.0.1:8501/prompt
+curl -s 'http://127.0.0.1:8501/events?after=0'
+```
+
+On startup each instance writes a discovery row to
+`~/.local/share/3code/rpc/<pid>` (`port`, `pid`, `cwd`, `epoch`, tab-separated);
+on POSIX, dead PIDs are swept on the next start. Clients list that directory
+and ping `/id`.
+
+Request bodies are raw text and every response is `text/plain; charset=utf-8`,
+either a status word or TSV rows where backslash, tab, CR, and LF are escaped
+as `\\`, `\t`, `\r`, and `\n` so every row is one line:
+
+| endpoint | response / behavior |
+| --- | --- |
+| `GET /id` | one TSV row: `pid`, `cwd`, `model`, `busy` (`0`/`1`), `version`, `sessionid`, `error` |
+| `GET /events?after=N` | long-poll (up to 25 s) returning TSV rows `seq`, `kind`, `text`; `after=now` starts at the latest event (2000-row ring) |
+| `GET /scrollback` | stored conversation as TSV rows `role`, `text` (`409` while a turn runs) |
+| `POST /prompt` | raw prompt body (empty body continues the ongoing session unless `allow-empty-prompt = off`); returns `started`, `409 busy`, `400`, or `500 error: ...` |
+| `POST /cancel` | interrupt the running turn; returns `ok` or `idle` |
+| `POST /session/new?dir=DIR` | close the current session and open a fresh one in `DIR` (default: cwd); returns the new `sessionid`, `409 busy`, or `500 error: ...` |
+
+Event kinds emitted by `/events`: `user`, `delta`, `reasoning`, `tool`,
+`notice`, `retry`, `error`, `usage` (`prompt=N completion=N window=N elapsed=S`),
+and `end` (`end_turn`, `cancelled`, or `error`). Accepts `-m`/`--model`,
+`-c`/`--config`, `-C`/`--config-clear`, `--debug`, and `--experimental`.
+
 ## Headless and native GUI frontends
 
 `3code --headless [flags] [prompt words...]` runs the agent with ZERO
@@ -2605,10 +2858,17 @@ plugin IS the native app.
 ## Build from source
 
 ```
-nimble install https://github.com/capocasa/3code
+git clone https://github.com/capocasa/3code
+cd 3code
+nimble setup
+nim c -d:release -o:3code src/threecode.nim
 ```
 
-Requires [Nim](https://nim-lang.org) >= 2.0 and `curl` on `PATH`.
+Requires [Nim](https://nim-lang.org) >= 2.0. Optional experimental features
+(headless-Chrome `web_fetch` via `-d:browserFetch`, X11 computer use via
+`-d:computerUse`, and file-backed `-d:cybernetic` mode) are compile-time
+gated out of release builds. For fast local debug builds, `--ic:on` enables
+Nim incremental compilation.
 
 ## Contributing
 

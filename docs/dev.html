@@ -66,11 +66,16 @@
 <tr><td><a class="reference external" href="dev/threecode/api.html">api</a></td><td>HTTP client and SSE parsing</td></tr>
 <tr><td><a class="reference external" href="dev/threecode/session.html">session</a></td><td>session persistence in the <tt class="docutils literal"><span class="pre">.3log</span></tt> format</td></tr>
 <tr><td><a class="reference external" href="dev/threecode/config.html">config</a></td><td>config file parsing and provider/profile resolution</td></tr>
+<tr><td><a class="reference external" href="dev/threecode/dirsettings.html">dirsettings</a></td><td>per-directory <tt class="docutils literal"><span class="pre">.3code</span></tt> settings store and parent cascade</td></tr>
+<tr><td><a class="reference external" href="dev/threecode/sandbox.html">sandbox</a></td><td>filesystem/network policies, ask gate, and OS fence wiring</td></tr>
 <tr><td><a class="reference external" href="dev/threecode/types.html">types</a></td><td>shared types and process-level globals</td></tr>
 <tr><td><a class="reference external" href="dev/threecode/engine.html">engine</a></td><td>stateful terminal layout engine</td></tr>
-<tr><td><a class="reference external" href="dev/threecode/minline.html">minline</a></td><td>multiline line editor</td></tr>
+<tr><td><a class="reference external" href="dev/threecode/minline.html">minline</a></td><td>multiline line editor and keymaps</td></tr>
+<tr><td><a class="reference external" href="dev/threecode/vim.html">vim</a></td><td>readline-style vi command mode layered onto the editor</td></tr>
 <tr><td><a class="reference external" href="dev/threecode/display.html">display</a></td><td>transcript formatting: markdown, receipts, banners</td></tr>
 <tr><td><a class="reference external" href="dev/threecode/web.html">web</a></td><td>fetch and search helpers exposed as native tools</td></tr>
+<tr><td><a class="reference external" href="dev/threecode/acp.html">acp</a></td><td>Agent Client Protocol v1 stdio frontend (<tt class="docutils literal"><span class="pre">--acp</span></tt>)</td></tr>
+<tr><td><a class="reference external" href="dev/threecode/rpc.html">rpc</a></td><td>plain-text loopback HTTP RPC frontend (<tt class="docutils literal"><span class="pre">--rpc</span></tt>)</td></tr>
 </table><p>The root module's list also carries the newer surfaces (<tt class="docutils literal"><span class="pre">library</span></tt> for embedding, the plugin ABI, the sandbox and ACP frontends) and the long tail of wire translations, auth flows, and terminal internals.</p>
 
 <h2 id="development-guidelines">Development guidelines</h2><p>Rules that keep the interactive front ends responsive. They bind every change that adds or touches a <tt class="docutils literal"><span class="pre">:</span></tt> command.</p>
@@ -90,7 +95,7 @@ The API here is internal. It serves readers of the source and embedders who acce
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-09 13:15:57 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 20:42:34 UTC</small>
       </div>
     </div>
   </div>

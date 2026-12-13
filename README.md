@@ -50,8 +50,8 @@ Or use your existing subscription:
 | provider | model | |
 |---|---|---|
 | [supergrok](https://x.ai) | grok | comes with an X pro account |
-| [antigravity](https://antigravity.google) | gemini | comes with a google account |
 | [chatgpt](https://chatgpt.com) | gpt | use an existing chatgpt pro account |
+| [claudecode](https://claude.ai) | claude | use an existing claude pro/max account |
 
 Also supported: moonshot's Kimi (subscriptions and API), Deepseek, OpenRouter, and many others, plus Kolibri (Aleph Alpha's open-weight German/English model): self-hosted on your own vLLM, or hosted by Tesseracted. The [provider guide](https://3code.capocasa.dev/docs#known-good-models) has the full list.
 
@@ -85,12 +85,11 @@ $ 3code
 
 With no provider configured, the setup wizard starts by itself. Enter a provider name or URL, paste your key, done.
 
-On Windows the PowerShell installer also fetches a private MSYS2 tree (bash
-+ unix tools) under `%LOCALAPPDATA%\3code`. If you already run
-[Git for Windows](https://git-scm.com/download/win), you can skip that:
-unpack `3code-windows-amd64.zip` from the
-[releases page](https://github.com/capocasa/3code/releases/latest) anywhere and
-3code uses Git's bash. Details in the
+On Windows, unpack `3code-windows-amd64.zip` from the
+[releases page](https://github.com/capocasa/3code/releases/latest) anywhere or
+use the PowerShell installer above; 3code auto-detects PortableGit,
+[Git for Windows](https://git-scm.com/download/win), and MSYS2 for its bash
+tool. Details in the
 [manual](https://3code.capocasa.dev/docs#manual-install-on-windows).
 
 The Termux build runs on your phone: the installer detects `$PREFIX` and drops the binary in `$PREFIX/bin`. Android has no OS sandbox, but the in-process path checks still apply. Details in the [manual](https://3code.capocasa.dev/docs#termux-on-android-arm64).
