@@ -116,6 +116,7 @@ proc shPath*(): string =
 
 when defined(windows):
   var cachedBash* {.threadvar.}: string
+  var msysExecGranted = false
 
   proc bundledGitRoot*(): string =
     ## Root of the 3code-owned PortableGit tree
@@ -1438,22 +1439,37 @@ export DEBIAN_FRONTEND=noninteractive
               sandbox.wallProxyPort()) & bashCmd
           let resolved = sandbox.canonicalRules(sandbox.current).resolve()
           var writable = resolved.writable
-          var readonly = resolved.readonly
+          var readonly: seq[string] = @[]
+          var readonlySelf: seq[string] = @[]
+          var denied = resolved.denied
+          # Authority guards (user config carrying API keys and sandbox=off
+          # switches, plus ancestor store configs) must stay denied on Windows
+          # just like POSIX's `--deny` args - never stamped RX.
+          var authKeys: seq[string] = @[]
+          for ap in sandbox.authorityGuardPaths(getCurrentDir()):
+            let an = sandbox.resolveRawPath(ap)
+            if an.len > 0:
+              authKeys.add an.toLowerAscii
+              denied.add an
+          for ro in resolved.readonly:
+            if sandbox.resolveRawPath(ro).toLowerAscii notin authKeys:
+              readonly.add ro
+          for ro in resolved.readonlySelf:
+            if sandbox.resolveRawPath(ro).toLowerAscii notin authKeys:
+              readonlySelf.add ro
           if fenced: writable.add tmp else: readonly.add tmp
-          # The sandwall account re-spawns bash out of THIS user's
-          # bundled tree (PortableGit or legacy MSYS2), which sits under
-          # a private profile the sandwall account cannot traverse. The
-          # one-time `setup` grant used the elevated setup account's
-          # %LOCALAPPDATA%, which differs whenever a standard user
-          # elevated with a separate admin's credentials - so the tree
-          # the sandbox actually runs bash from had no ACE and bash died
-          # with access denied. Stamp read+execute here, in the invoking
-          # user's own context (they own the tree, so no admin needed);
-          # sandwall's read list handles the ancestors + skip-when-
-          # already-stamped. A system-wide bash needs no stamp.
+          # Ensure the bundled bash tree (PortableGit or legacy MSYS2) is
+          # readable/executable by the shared `sandwall` user once per process,
+          # rather than stamping 10k+ files per slot group.
           let msysRoot = bundledRootOf(b)
-          if msysRoot.len > 0 and dirExists(msysRoot):
-            readonly.add msysRoot
+          if not msysExecGranted and msysRoot.len > 0 and dirExists(msysRoot):
+            try:
+              discard sandwallWall.grantExecute(msysRoot)
+              msysExecGranted = true
+            except CatchableError: discard
+          let relay = sandbox.winRelayFile()
+          if relay.len > 0:
+            setRelayExe(relay)
           sandwallWall.beginCapture()
           var inProcCode = 127
           var cancelledIn = false
@@ -1483,7 +1499,10 @@ export DEBIAN_FRONTEND=noninteractive
                   while not toolCancelHit.load(moAcquire) and epochTime() < deadline:
                     sleep(10)
               if not toolCancelHit.load(moAcquire):
-                restrict(writable, read = readonly, denied = resolved.denied)
+                restrict(writable, read = readonly, denied = denied,
+                         writableSelf = resolved.writableSelf,
+                         readSelf = readonlySelf,
+                         deniedSelf = resolved.deniedSelf)
               else:
                 discard sandwallWall.endCapture()
                 return (InterruptedByUserMsg, 130, cap)
@@ -1502,6 +1521,7 @@ export DEBIAN_FRONTEND=noninteractive
             cancelledIn = stopToolCancelWatcher()
             timedOutIn = stopToolTimeoutWatcher()
             toolSandwallRun = false
+            clearInterrupt()
           let captured = sandwallWall.endCapture()
           var rawIn = ""
           var accIn = LineAcc()

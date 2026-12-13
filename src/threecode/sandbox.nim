@@ -108,6 +108,45 @@ proc denyShimFile*(): string =
     materializeDenyShim(userDataRoot(), embeddedDenyShim)
   else: ""
 
+const embeddedWinRelayPath {.strdefine.}: string = ""
+  ## Build-time path to the compiled Windows restricted-token relay
+  ## (config.nims builds `src/threecode/sandbox_winrelay.c` and bakes it in).
+
+const embeddedWinRelay* =
+  when defined(windows) and embeddedWinRelayPath.len > 0:
+    staticRead(embeddedWinRelayPath)
+  else: ""
+
+when defined(windows):
+  var winRelayCached: string = ""
+
+  proc materializeWinRelay*(dir, content: string): string =
+    ## Extract the embedded Windows relay exe under a content-derived name
+    ## and grant the `sandwall` user read+execute on it once.
+    let p = dir / ("sandwall-relay-" & $hash(content) & ".exe")
+    if not fileExists(p):
+      try:
+        createDir(dir)
+        let tmp = p & "." & $getCurrentProcessId() & ".tmp"
+        writeFile(tmp, content)
+        moveFile(tmp, p)
+      except CatchableError:
+        if not fileExists(p): return ""
+    try:
+      discard sandwallWall.grantExecute(p)
+    except CatchableError: discard
+    p
+
+  proc winRelayFile*(): string =
+    ## Path to the extracted `sandwall-relay-*.exe`, or "" when none was
+    ## embedded. Cached per process after first materialization.
+    if winRelayCached.len > 0 and fileExists(winRelayCached):
+      return winRelayCached
+    if embeddedWinRelay.len > 0:
+      let base = getEnv("LOCALAPPDATA", userDataRoot()) / "3code" / "bin"
+      winRelayCached = materializeWinRelay(base, embeddedWinRelay)
+    winRelayCached
+
 const
   PolicyFile* = ".sandbox"
     ## The repo-level policy file, directly in the project root.
@@ -783,6 +822,11 @@ proc arm*(projectDir: string) =
   procboxExe = findProcbox()
   if not backendWorks(procboxExe):
     procboxExe = ""
+  when defined(windows):
+    if procboxExe.len > 0:
+      let relay = winRelayFile()
+      if relay.len > 0:
+        setRelayExe(relay)
 
 proc disarm*() =
   ## Lift enforcement for the running session (`:sandbox off`): the

@@ -1,4 +1,4 @@
-import std/os
+import std/[os, strutils, hashes]
 
 switch("path", "src")
 switch("path", "tests")  # test helpers (tty_expect, stub_helpers, minline_testutils)
@@ -64,6 +64,39 @@ when defined(linux) and not defined(android):
     quoteShell(shimDir) & " " & quoteShell(shimOut) & " " &
     quoteShell(shimSrc) & " " & quoteShell(ccExe))
   switch("define", "embeddedDenyShimPath=../../build/denyshim/" & shimFile)
+
+when defined(windows):
+  # Windows sandbox relay: tiny zero-DLL launcher (~22 KB) run as the
+  # `sandwall` user to apply CreateRestrictedToken(WRITE_RESTRICTED +
+  # SidsToDisable) before spawning bash/tools. Built at compile time and
+  # embedded via staticRead (mirroring embeddedDenyShimPath on Linux).
+  let relayRoot = currentSourcePath().parentDir
+  let relayDir = relayRoot / "build" / "winrelay"
+  let relayFile = "sandwall-relay.exe"
+  let relayOut = relayDir / relayFile
+  let relaySrc = relayRoot / "src" / "threecode" / "sandbox_winrelay.c"
+  if getEnv("OS") == "Windows_NT":
+    mkDir(relayDir)
+    if not fileExists(relayOut):
+      let ccExe = getEnv("CC", "gcc")
+      let tmpOut = relayOut & "." & $hash(commandLineParams().join(" ")) & ".tmp"
+      exec(ccExe & " -O2 -s -municode -o " & quoteShell(tmpOut) & " " &
+        quoteShell(relaySrc) & " -ladvapi32")
+      if not fileExists(relayOut):
+        try: mvFile(tmpOut, relayOut)
+        except CatchableError: discard
+      if fileExists(tmpOut):
+        try: rmFile(tmpOut)
+        except CatchableError: discard
+  else:
+    let ccExe = getEnv("WIN_CC", "x86_64-w64-mingw32-gcc")
+    let rDir = relayDir.replace('\\', '/')
+    let rOut = relayOut.replace('\\', '/')
+    let rSrc = relaySrc.replace('\\', '/')
+    exec("sh -c 'mkdir -p \"$1\" && if [ ! -f \"$2\" ] || [ \"$3\" -nt \"$2\" ]; then tmp=\"$2.$$\"; \"$4\" -O2 -s -municode -o \"$tmp\" \"$3\" -ladvapi32 && mv -f \"$tmp\" \"$2\"; fi' _ " &
+      quoteShell(rDir) & " " & quoteShell(rOut) & " " &
+      quoteShell(rSrc) & " " & quoteShell(ccExe))
+  switch("define", "embeddedWinRelayPath=../../build/winrelay/" & relayFile)
 
 # Plain http is accepted for local/LAN hosts (see util.plainHttpHost);
 # non-local HTTP stays forbidden so keys never cross a public network in

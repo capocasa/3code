@@ -386,9 +386,10 @@ proc parseBoxArgs(args: seq[string]): tuple[a: BoxArgs, err: string] =
   (a, "")
 
 proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
+                   writableSelf, readonlySelf, deniedSelf,
                    maskRo: seq[string]; fence: bool] =
   ## Resolve the policy file(s) plus explicit args into the
-  ## (writable, readonly, denied, maskRo) sets. The 3code policy paths ride
+  ## (writable, readonly, denied, *Self, maskRo) sets. The 3code policy paths ride
   ## the parse as hidden read-only guards; any other --policy file is
   ## force-added read-only. `denied` carries the policy's last-wins
   ## narrowing (a deny under an allowed root); the backend enforces it
@@ -396,6 +397,9 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
   var writable = a.writable
   var readonly = a.readOnly
   var denied: seq[string]
+  var writableSelf: seq[string]
+  var readonlySelf: seq[string]
+  var deniedSelf: seq[string]
   var maskRo: seq[string]
   var hostRules = 0
   if a.policies.len > 0:
@@ -443,6 +447,9 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     writable.add r.writable
     readonly.add r.readonly
     denied.add r.denied
+    writableSelf.add r.writableSelf
+    readonlySelf.add r.readonlySelf
+    deniedSelf.add r.deniedSelf
     hostRules = r.hosts.len
     # The sandboxed command may read its policy but never change it.
     for f in a.policies:
@@ -476,6 +483,26 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
   # Explicit --deny args union with the policy's denies: the backends
   # enforce both against the writable roots (mask/Seatbelt/ACL).
   denied.add a.denied
+  when defined(windows):
+    # Authority guards (user config carrying API keys and sandbox=off
+    # switches, plus ancestor store configs) must stay denied on Windows
+    # just like POSIX's `--deny` args - never stamped RX.
+    var authKeys: seq[string] = @[]
+    for ap in authorityGuardPaths(getCurrentDir()):
+      let an = resolveRawPath(ap)
+      if an.len > 0:
+        authKeys.add an.toLowerAscii
+        denied.add an
+    var filteredRo: seq[string] = @[]
+    for ro in readonly:
+      if resolveRawPath(ro).toLowerAscii notin authKeys:
+        filteredRo.add ro
+    readonly = filteredRo
+    var filteredRoSelf: seq[string] = @[]
+    for ro in readonlySelf:
+      if resolveRawPath(ro).toLowerAscii notin authKeys:
+        filteredRoSelf.add ro
+    readonlySelf = filteredRoSelf
   # A deny is meaningful only where it narrows something the backends
   # would otherwise grant: under a policy root (the Linux bind-mask's
   # job) or under an auto-granted baseline root (Landlock's carve-out).
@@ -516,7 +543,8 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
       if isPathUnder(absNorm(p), absNorm(root)):
         masked.add p
         break
-  (writable, readonly, denied, masked, hostRules > 0)
+  (writable, readonly, denied, writableSelf, readonlySelf, deniedSelf,
+   masked, hostRules > 0)
 
 when defined(linux):
   const
@@ -605,8 +633,9 @@ proc boxRestrict(args: seq[string]): int =
     stderr.writeLine(usage)
     stderr.writeLine("\nError: " & err)
     return 2
-  var (writable, readOnly, denied, maskRo, fence) = resolvePolicy(a)
-  if writable.len == 0 and a.policies.len == 0:
+  var (writable, readOnly, denied, writableSelf, readOnlySelf, deniedSelf,
+       maskRo, fence) = resolvePolicy(a)
+  if writable.len == 0 and writableSelf.len == 0 and a.policies.len == 0:
     stderr.writeLine(usage)
     stderr.writeLine("\nError: no writable paths given")
     return 2
@@ -684,8 +713,12 @@ proc boxRestrict(args: seq[string]): int =
     # of ms and the fence is installed once by `3code setup`. The
     # production tool path already warns when the fence is missing.
     try:
+      let relay = sandbox.winRelayFile()
+      if relay.len > 0:
+        setRelayExe(relay)
       return int(runSandboxed(writable, a.cmd, read = readOnly,
-                              denied = denied))
+                              denied = denied, writableSelf = writableSelf,
+                              readSelf = readOnlySelf, deniedSelf = deniedSelf))
     except CatchableError as e:
       stderr.writeLine("3code sandbox: " & e.msg)
       return 127
@@ -725,11 +758,15 @@ proc boxRestrict(args: seq[string]): int =
         maskUngrantedDevices(writable, readOnly)
       grantControllingTerminal(writable)
       restrict(writable, read = readOnly, denied = denied,
+               writableSelf = writableSelf, readSelf = readOnlySelf,
+               deniedSelf = deniedSelf,
                fenceNet = fence, proxyPort = wallPort,
                proxySockPath = wallSock)
       repairUsernsIds(idmaps, outerUid, outerGid)
     else:
       restrict(writable, read = readOnly, denied = denied,
+               writableSelf = writableSelf, readSelf = readOnlySelf,
+               deniedSelf = deniedSelf,
                fenceNet = fence, proxyPort = wallPort)
     when defined(linux) and not defined(android):
       # LD_PRELOAD is the only handoff to the child; the log path is

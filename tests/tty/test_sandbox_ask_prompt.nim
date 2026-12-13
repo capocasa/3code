@@ -367,6 +367,50 @@ proc waitForFileContent(tty: TtySession; path, want: string;
 
 suite "sandbox ask prompt":
   when defined(windows):
+    test "Windows sibling project writes require a fresh decision":
+      if bashSandboxWorks():
+        let root = newFixture("sibling")
+        defer:
+          try: removeDir(root)
+          except CatchableError: discard
+        writeConfiguredProvider(root)
+        let sibling = root / "other"
+        createDir(sibling)
+        let target = sibling / "foo"
+        writeFile(target, "original")
+        let policy = nativePolText("ask /\nallow ./\n")
+        writeFile(root / "run" / ".sandbox", policy)
+        writeFile(sibling / ".sandbox", policy)
+        let first = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+          cwd = sibling, env = askEnv(root, 20_000))
+        try:
+          first.expect "❯"
+          runShellCmd(first, "echo original > foo")
+          check waitForFileContent(first, target, "original\n", 30_000)
+        finally:
+          first.close()
+        let tty = startAskSession(root, 20_000, keepHistory = true)
+        defer: tty.close()
+        tty.expect "❯"
+        let before = readFile(target)
+        let drive = target.replace('\\', '/').toLowerAscii
+        let msys = "/" & drive[0] & drive[2..^1]
+        for cmd in [
+          "echo \"FOO\" > " & msys,
+          "echo \"FOO\" > " & drive,
+          "t=" & msys & "; echo \"FOO\" > \"$t\""
+        ]:
+          runShellCmd(tty, cmd)
+          try:
+            tty.expectInHistory "▤ allow ", 30_000
+            tty.answerAsk ":d"
+            tty.expectInHistory "denied; not retried", 30_000
+            tty.expect "❯", 30_000
+          finally:
+            check readFile(target) == before
+      else:
+        skip()
+
     test "idle parent touch asks promptly and accepts a typed denial":
       let root = newFixture("parent_touch")
       defer: removeDir(root)
