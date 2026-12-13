@@ -21,11 +21,12 @@ concurrency:
 
 jobs:
   build:
-    # Binary build + packaging on main and tags only, as linux-amd64.yml;
-    # on branches the sandbox matrix runs in the core-1 test shard (a
-    # tenth macOS job here queued past the 15-minute acquisition limit
-    # while the test shards took the runners, run 46929886657).
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # Binary build + packaging on main, the dev channel branch, and tags,
+    # as linux-amd64.yml; on other branches the sandbox matrix runs in the
+    # core-1 test shard (a tenth macOS job here queued past the 15-minute
+    # acquisition limit while the test shards took the runners, run
+    # 46929886657).
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     # Pinned label (macos-latest rolls to new macOS releases); the image
     # still receives weekly tool updates under the label, recorded in the
     # artifact's BUILD_INFO.
@@ -119,7 +120,7 @@ jobs:
         run: sh tests/tools/fetch_openssl.sh 3.5 darwin64-arm64
 
       - name: Restore static OpenSSL x86_64 cache
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')
         id: cache-openssl-x86_64
         uses: actions/cache@v4
         with:
@@ -127,7 +128,7 @@ jobs:
           key: openssl-darwin64-x86_64-${{ steps.openssl.outputs.version }}-${{ hashFiles('tests/tools/fetch_openssl.sh') }}
 
       - name: Build static OpenSSL x86_64 (latest 3.5 LTS)
-        if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && steps.cache-openssl-x86_64.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')) && steps.cache-openssl-x86_64.outputs.cache-hit != 'true'
         run: sh tests/tools/fetch_openssl.sh 3.5 darwin64-x86_64
 
       - name: Compute build flags
@@ -284,9 +285,9 @@ jobs:
           cat nimble.paths
 
       - name: Build x86_64 and create universal binary
-        # Packaging-only: skipped on branch pushes, which run tests against
-        # the native arm64 build and publish no binaries.
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        # Packaging-only: skipped on other branch pushes, which run tests
+        # against the native arm64 build and publish no binaries.
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')
         env:
           SLICE_DIR: ${{ runner.temp }}
         run: |
@@ -312,7 +313,7 @@ jobs:
           lipo -archs "$SLICE_DIR/3code-universal" | grep -qw x86_64 || { echo "missing x86_64 slice" >&2; exit 1; }
 
       - name: Package
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')
         # Deterministic archive: entry order from a sorted list, mtimes
         # anchored to the commit (SOURCE_DATE_EPOCH), owner normalized,
         # gzip without name/timestamp. Python tarfile, not bsdtar: the
@@ -395,7 +396,7 @@ jobs:
           [ "$h1" = "$h2" ] || { echo "archive not reproducible: $h1 vs $h2" >&2; exit 1; }
 
       - name: Upload artifact (GitHub Actions)
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v4
         with:
           name: 3code-macos-universal
@@ -725,7 +726,9 @@ jobs:
 
   deploy:
     needs: [build, test]
-    if: github.ref == 'refs/heads/main'
+    # main publishes the main channel, dev publishes dev; tags skip the
+    # site entirely and go out as a GitHub release.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -734,7 +737,8 @@ jobs:
       - name: Upload artifact to 3code.capocasa.dev
         run: |
           sha256sum 3code-macos-universal.tar.gz > 3code-macos-universal.tar.gz.sha256
+          channel=${{ github.ref == 'refs/heads/dev' && 'dev' || 'main' }}
           curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-macos-universal.tar.gz" \
-            https://3code.capocasa.dev/main/builds/upload.nim
+            "https://3code.capocasa.dev/$channel/builds/upload.nim"
           curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-macos-universal.tar.gz.sha256" \
-            https://3code.capocasa.dev/main/builds/upload.nim
+            "https://3code.capocasa.dev/$channel/builds/upload.nim"

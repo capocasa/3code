@@ -173,9 +173,9 @@
 <tr><td>Ctrl+I</td><td>complete, like Tab</td></tr>
 <tr><td>Ctrl+R / Ctrl+S</td><td>incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, Enter submits, Esc accepts, Ctrl+G aborts</td></tr>
 <tr><td>Ctrl+8 or Ctrl-X 8</td><td>expand/collapse the running shell viewport to a bit less than the terminal height; the <tt class="docutils literal"><span class="pre">expand-shell</span></tt> shortcut (Ctrl+5 / Ctrl-X 5 too; inert when nothing streams)</td></tr>
-<tr><td>Ctrl+6 or Ctrl-X 6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: the latest tool call's full output inline; the <tt class="docutils literal"><span class="pre">show-last</span></tt> shortcut</td></tr>
+<tr><td>Ctrl+6, Ctrl+O or Ctrl-X 6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: the latest tool call's full output inline; the <tt class="docutils literal"><span class="pre">show-last</span></tt> shortcut (Ctrl+O is the elision row's spelling; while an ask card waits it answers the card instead)</td></tr>
 <tr><td>Ctrl+G</td><td>the countdown's retry key: cuts the backoff short and restarts its curve while a retry countdown is on screen, and does nothing with no countdown on screen; also the sandbox ask's allow-the-path answer (<tt class="docutils literal"><span class="pre">:a</span></tt>) while a card waits, never submitting the typed command</td></tr>
-<tr><td>Ctrl+O</td><td>answer it with the directory grant (<tt class="docutils literal"><span class="pre">:f</span></tt>); inert with no ask waiting</td></tr>
+<tr><td>Ctrl+O</td><td>answer it with the directory grant (<tt class="docutils literal"><span class="pre">:f</span></tt>); inert with no ask waiting (the byte is <tt class="docutils literal"><span class="pre">show-last</span></tt> otherwise)</td></tr>
 <tr><td>Esc</td><td>answer it with a denial (<tt class="docutils literal"><span class="pre">:d</span></tt>); the turn keeps running and Ctrl+C stays the interrupt</td></tr>
 <tr><td>Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4</td><td>the same three answers as digit aliases (kitty-protocol terminals and the Windows console report Ctrl+digit)</td></tr>
 <tr><td>Alt+P / Alt+N</td><td>history search completed at Enter</td></tr>
@@ -300,7 +300,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <tr><td><tt class="docutils literal"><span class="pre">trace_file</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td>write startup timing milestones here (startup-trace builds)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">termdbg</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td>arm terminal-model probes, logged to this path, for rendering bug reports</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">force_sync_output</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt> re-enables DEC 2026 synchronized repaints (off by default)</td></tr>
-<tr><td><tt class="docutils literal"><span class="pre">ask_timeout_ms</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td>ask-gate wait cap in ms (default 60000)</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">ask_timeout_ms</span></tt></td><td><tt class="docutils literal"><span class="pre">[settings]</span></tt></td><td>ask-gate wait cap in ms (default 60000); any key press restarts the countdown, so only real silence expires the card</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">sync_ms</span></tt></td><td><tt class="docutils literal"><span class="pre">[plugins]</span></tt></td><td>sync-hook deadline override in ms (default 2000)</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">tool_ms</span></tt></td><td><tt class="docutils literal"><span class="pre">[plugins]</span></tt></td><td>plugin tool-exec default timeout in ms (default 120000)</td></tr>
 </table><p>A <tt class="docutils literal"><span class="pre">[test]</span></tt> section exists for the test harness (stub responses, the frame channel ids); it changes without notice and belongs in throwaway configs, not a user config. The full audit of what replaced each removed environment variable — including the installers' and the test tooling's former knobs — is recorded in <a class="reference external" href="env-to-config.html">env-to-config</a>.</p>
@@ -318,7 +318,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-12 17:27:02 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-12 23:20:19 UTC</small>
       </div>
     </div>
   </div>

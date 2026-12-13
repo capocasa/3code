@@ -309,11 +309,13 @@ suite "the sandbox ask card's classic keys":
       check "second line" in tty.screenText()
       echo "  PASS: the draft survived the card and submitted intact"
 
-  test "Ctrl-G and Ctrl-O are inert at the idle prompt":
-    # Hard rule (3CODE.md): with no ask ongoing the keys do nothing —
-    # no grant is written, no system command is submitted (no
-    # :allow/:allow-dir echo, no prompt fill), and the draft typed
-    # around them submits exactly as typed.
+  test "Ctrl-G posts nothing at the idle prompt; Ctrl-O is show-last there":
+    # Hard rule (3CODE.md): with no ask ongoing the ask keys post nothing -
+    # no grant is written and no :allow/:allow-dir command is submitted
+    # (no prompt fill, no echo). Ctrl-O carries a second job everywhere
+    # else: it is the elision row's expand key (`show-last`), so without a
+    # card it runs `:show` instead - here with no call to show yet. Ctrl-G
+    # stays fully inert with no countdown on screen.
     when defined(windows): skip()
     else:
       let root = newFixture("idle-keys")
@@ -329,14 +331,16 @@ suite "the sandbox ask card's classic keys":
         tty.close()
 
       tty.expect "\u276f"
-      tty.send "\x07"       # Ctrl-G at idle: no ask, no-op
-      tty.send "\x0f"       # Ctrl-O at idle: no ask, no-op
+      tty.send "\x07"       # Ctrl-G at idle: no ask, no countdown, no-op
       tty.drain(300)
       check policyText(root) == policyBefore
       tty.expectNo ":allow"
+      # Ctrl-O at idle is `show-last`: `:show` as a key, echoed like the
+      # typed command, with nothing to show yet.
+      tty.send "\x0f"       # Ctrl-O
+      tty.expectInHistory "no tool calls yet", 10_000
       typeText(tty, "read the vault")
       tty.send "\x07"       # Ctrl-G mid-draft: no-op, draft untouched
-      tty.send "\x0f"       # Ctrl-O mid-draft: no-op, draft untouched
       tty.send "\n"
       tty.expectInHistory "read the vault", 10_000
       # The draft submits as typed: no allow command reached the
@@ -345,7 +349,7 @@ suite "the sandbox ask card's classic keys":
       check policyText(root) == policyBefore
       tty.expectNeverInHistory ":allow-dir"
       tty.expectAlive()
-      echo "  PASS: idle Ctrl-G/Ctrl-O did nothing (no command, no fill)"
+      echo "  PASS: idle Ctrl-G posted nothing; idle Ctrl-O ran :show"
 
   test "white command above a magenta permission prompt":
     when defined(windows): skip()

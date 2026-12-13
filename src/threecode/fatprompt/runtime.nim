@@ -311,7 +311,10 @@ var inputThreadRunning* = false
 # so the card, the rule write, the receipt and the retry all come from
 # one place. Silence until the timeout (default 60s, override with the
 # [settings] ask_timeout_ms config key) counts as deny, with the
-# deadline ticking down on the card the whole while.
+# deadline ticking down on the card the whole while. A press is not
+# silence: every byte the terminal emits (`askByteTick`) restarts the
+# full countdown, so a movement key, an unrelated chord or plain typing
+# keeps the card open exactly like an answer the editor could use.
 #
 # Every arm carries a generation. A press or a typed line stamps its
 # submission with the generation it saw, and the wait accepts only a
@@ -340,14 +343,28 @@ var
   askGateCancelled: Atomic[bool]
   askSubmitLock: Lock
   askSubmitSlot: AskSubmit
+  askByteTick: Atomic[int]
+    ## Bumped once per terminal byte the input thread takes off stdin.
+    ## The armed ask gate watches it: a key the editor ignores still
+    ## proves the user is there, so any press restarts the countdown.
 initLock(askSubmitLock)
 
 const DefaultAskTimeoutMs = 60_000
 
 proc askTimeoutMs*(): int =
-  ## The ask-gate wait cap, overridable for tests and trials.
+  ## The ask-gate wait cap, overridable with `[settings] ask_timeout_ms`
+  ## (and for tests and trials).
   let v = runtime.num("ask_timeout_ms", 0)
   if v > 0: v else: DefaultAskTimeoutMs
+
+proc noteAskByte*() {.gcsafe.} =
+  ## Input thread: one terminal byte arrived. Called for every byte off
+  ## stdin - printable, control chord or escape-sequence part - because
+  ## the ask gate's rule is "any sign of a user", not "any key the
+  ## editor bound". A relaxed increment: the gate re-reads it every
+  ## 20ms poll and only compares it for change.
+  {.cast(gcsafe).}:
+    discard askByteTick.fetchAdd(1, moRelaxed)
 
 proc askGateAvailable*(): bool =
   ## Whether an ask can be answered in this session: the input thread
@@ -452,18 +469,29 @@ proc waitAsk*(timeoutMs = -1;
   ## editor) costs the user none of their deadline - and false when the
   ## question is decided or ended. `onSecond` fires whenever the whole
   ## seconds left on the deadline change (starting with the full budget),
-  ## so the card can repaint its countdown. An interrupt ends the wait at
-  ## once: the input thread raises it from Ctrl-C, and a gate that kept
-  ## sleeping left "interrupted by user" unpainted until the countdown
-  ## expired.
+  ## so the card can repaint its countdown. Any terminal byte - a
+  ## movement key, an unrelated chord, plain typing - buys the full
+  ## budget back (`noteAskByte`), so the card only expires on real
+  ## silence. An interrupt ends the wait at once: the input thread
+  ## raises it from Ctrl-C, and a gate that kept sleeping left
+  ## "interrupted by user" unpainted until the countdown expired.
   let cap = if timeoutMs > 0: timeoutMs else: askTimeoutMs()
   let myGen = if askGatePending.load(moAcquire): askGateArmGen.load(moAcquire)
               else: 0
   var deadline = epochTime() + cap.float / 1000.0
   var shownS = -1
   var outcome = awTimeout
+  var seenTick = askByteTick.load(moAcquire)
   while true:
     let now = epochTime()
+    let tick = askByteTick.load(moAcquire)
+    if tick != seenTick:
+      # A press restarts the whole countdown and the card repaints it
+      # from the top. Checked ahead of the deadline so a key landing on
+      # the last millisecond still counts.
+      seenTick = tick
+      deadline = now + cap.float / 1000.0
+      shownS = -1
     var sub = takeAskSubmit()
     if sub.kind != askNone:
       if sub.gen == myGen:
@@ -2985,6 +3013,7 @@ proc inputThreadProc() {.thread.} =
         let stashed = takeStashedByte()
         if stashed >= 0:
           pendingInput.add stashed
+          noteAskByte()
           return true
         if stdinEof:
           return false
@@ -3003,6 +3032,7 @@ proc inputThreadProc() {.thread.} =
         let n = posix.read(fd, addr ch, 1)
         if n == 1:
           pendingInput.add ch.ord.int
+          noteAskByte()
         elif n == 0:
           # poll() reports a closed/EOF fd (e.g. `/dev/null` stdin, a
           # daemonized process, or a closed PTY) as perpetually readable,
@@ -3140,6 +3170,7 @@ proc inputThreadProc() {.thread.} =
             while epochTime() < drainDeadline and
                 minline.consoleVtByteReady():
               let first = getchr().int
+              noteAskByte()
               if first in minline.ESCAPES:
                 inSeq = true
                 continue
@@ -3179,7 +3210,9 @@ proc inputThreadProc() {.thread.} =
                 return minline.wizardSentinel
               if minline.consoleVtByteReady():
                 draftLastKeyAt = epochTime()
-                return getchr().int
+                let b = getchr().int
+                if b >= 0: noteAskByte()
+                return b
               maybeSaveDraft()
               sleep(50)
             return -1
@@ -3193,7 +3226,9 @@ proc inputThreadProc() {.thread.} =
             return minline.wizardSentinel
           maybeSaveDraft()
           draftLastKeyAt = epochTime()
-          return getchr().int
+          let b = getchr().int
+          if b >= 0: noteAskByte()
+          return b
         -1
       let hasPendingInput: minline.HasPendingInputProc = nil
 
@@ -3310,12 +3345,16 @@ proc inputThreadProc() {.thread.} =
         if inputModalActive.load(moAcquire): return
         toggleLiveShellExpand()
     minline.CommandProcs["expand-shell"] = expandShellKey
-    # Ctrl+6 (`show-last` in DefaultShortcuts, rebindable via
+    # Ctrl+6 and Ctrl-O (`show-last` in DefaultShortcuts, rebindable via
     # [shortcuts]): `:show` as a key, the latest tool call expanded inline.
-    # Inert while a modal wizard owns the keys.
+    # The sandbox ask's `allow-dir` shares Ctrl-O, so while a card waits
+    # that answer keeps the press and this key stands down - the mirror of
+    # Ctrl-G, where the countdown keeps it and `allow` stands down. Inert
+    # while a modal wizard owns the keys.
     minline.CommandProcs["show-last"] = proc(ed: var minline.LineEditor) =
       {.cast(gcsafe).}:
         if inputModalActive.load(moAcquire): return
+        if askGateArmed(): return
         showLastKey(ed)
     # Ctrl-G allows the requested path, Ctrl-O its directory, Esc denies
     # the request (`allow`, `allow-dir`, `deny` in DefaultShortcuts;

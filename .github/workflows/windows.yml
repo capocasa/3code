@@ -18,8 +18,9 @@ concurrency:
 jobs:
   build:
     # Builds on every push so signing runs continuously (test certificate on
-    # branches and main, release certificate on tags). Packaging and upload
-    # stay limited to main and tags, so branch pushes sign but ship nothing.
+    # main and branches, release certificate on tags). Packaging and upload
+    # stay limited to main, dev and tags, so other branch pushes sign but ship
+    # nothing.
     # Pinned label (windows-latest rolls to new Server releases); the
     # image still receives tool updates under the label, recorded in the
     # artifact's BUILD_INFO.
@@ -140,10 +141,11 @@ jobs:
 
       # The policy follows the ref: tags use `release-signing` (the live
       # SignPath Foundation certificate; SignPath requires manual approval, so
-      # this step waits up to 60 min for an approver). Every other ref (`main`,
-      # branches, manual dispatch) uses `test-signing` (SignPath's self-signed
-      # test certificate) so the pipeline is exercised on every push and `main`
-      # builds carry a verifiable test signature developers can opt into.
+      # this step waits up to 60 min for an approver). `main` and other
+      # branches use `test-signing` (SignPath's self-signed test certificate)
+      # so the pipeline is exercised on every push and `main` builds carry a
+      # verifiable test signature developers can opt into. The `dev` channel
+      # ships unsigned: no certificate is spent on throwaway artifacts.
       # Uses GitHub's artifact upload + SignPath's official GitHub Action so
       # SignPath fetches the artifact via GitHub's Trusted Build System and
       # verifies source code and build origin.
@@ -154,6 +156,12 @@ jobs:
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
         run: |
+          if [[ "${GITHUB_REF}" == refs/heads/dev ]]; then
+            printf 'unsigned: dev channel build\n' > 3code-signing.txt
+            echo "dev channel: leaving 3code.exe unsigned"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             policy="release-signing"
             release="true"
@@ -267,7 +275,7 @@ jobs:
           echo "::warning title=SignPath::signing request failed; packaging an unsigned 3code.exe"
 
       - name: Package (Windows) - single exe, no DLLs
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
           mkdir -p 3code-windows-amd64
@@ -310,7 +318,7 @@ jobs:
           [ "$h1" = "$h2" ] || { echo "archive not reproducible: $h1 vs $h2" >&2; exit 1; }
 
       - name: Upload artifact (GitHub Actions)
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@v4
         with:
           name: 3code-windows-amd64
@@ -523,7 +531,7 @@ jobs:
   # Deploy only once build AND both tty shards are green.
   deploy:
     needs: [build, test]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -532,7 +540,8 @@ jobs:
       - name: Upload artifact to 3code.capocasa.dev
         run: |
           sha256sum 3code-windows-amd64.zip > 3code-windows-amd64.zip.sha256
+          channel=${{ github.ref == 'refs/heads/dev' && 'dev' || 'main' }}
           curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-windows-amd64.zip" \
-            https://3code.capocasa.dev/main/builds/upload.nim
+            "https://3code.capocasa.dev/$channel/builds/upload.nim"
           curl -f --retry 5 --retry-delay 5 --retry-all-errors -H "Authorization: Bearer ${{ secrets.RELEASE_SECRET }}" -F "file=@3code-windows-amd64.zip.sha256" \
-            https://3code.capocasa.dev/main/builds/upload.nim
+            "https://3code.capocasa.dev/$channel/builds/upload.nim"

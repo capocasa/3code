@@ -551,7 +551,7 @@ The daily keys:
 | Ctrl+R / Ctrl+S | search history as you type |
 | Ctrl+G | retry now while the retry countdown shows: cuts the backoff short (`retry`); with no countdown Ctrl+G is the ask's allow key |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command) |
-| Ctrl+6 or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`) |
+| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`; Ctrl+O is the elision row's spelling and yields to the ask card's `allow-dir` while a card waits) |
 | Alt+E or Ctrl+X e | edit the whole draft in $VISUAL/$EDITOR and return with it, unsent |
 | Ctrl+C | interrupt the running request (a typed draft survives and returns prefilled) |
 | Esc | answer a sandbox ask with a denial; otherwise clear the input, or cancel when it is empty |
@@ -705,7 +705,10 @@ an expanded tail a bit less than the terminal height; with a follow
 streaming.
 `show-last` does the same on Ctrl+6: `:show` as a key, the latest tool
 call printed in full (followed live while it still runs), and a draft in
-the editor goes to history first (Up recalls it).
+the editor goes to history first (Up recalls it). Ctrl+O is the same key
+(the elision row names it, since every terminal delivers that byte);
+while a sandbox ask card waits, Ctrl+O answers the card (`allow-dir`)
+and `show-last` stands down, exactly as Ctrl+G splits retry and allow.
 
 The sandbox ask card's answers have keys too, one key per card:
 `allow` (Ctrl+G) grants the requested path, `allow-dir` (Ctrl+O) grants
@@ -824,8 +827,8 @@ Each conversation event gets a one-character marker or banner icon:
 
 Tool output below the banner is dimmed to keep the model's prose the
 loudest thing on screen. Long output is elided in the middle (`... N lines
-omitted · :show or Ctrl-6 to expand`); `:show` prints the whole capture
-of the latest call as a fresh scrollback block, `:show N` picks call N,
+omitted · :show N to list or Ctrl-O to expand`); `:show` prints the whole
+capture of the latest call as a fresh scrollback block, `:show N` picks call N,
 and a negative N counts back from the latest (`:show -1` is the call
 before it, `:show -2` the one before that); `:log` lists every tool call
 of the session. A multiline bash command shows its first
@@ -841,12 +844,12 @@ toggles the running viewport between its capped tail and an expanded
 near-full-terminal tail instead; a second press collapses it. Ctrl-6
 (`show-last`) is the same `:show` as a key, at idle and mid-turn: the
 latest call printed in full and followed live, with the draft stashed to
-history first (Up recalls it).
-The whole elision row is a terminal hyperlink (OSC 8) over a dump of the full output in
-`$TMPDIR/3code_out_<pid>/T<N>.log(.diff)`, so terminals that support links
-open it in the `file:` handler (e.g. `$VISUAL`) on a click; the visible
-file name keeps the row honest where links are unsupported, and the dumps
-live as long as the session does. Diffs are painted green/red, and every
+history first (Up recalls it). Ctrl-O is that same key, and the elision
+row names it because every terminal delivers that byte; while a sandbox
+ask card waits, Ctrl-O answers the card (`allow-dir`) instead. The row
+needs no mouse, then: `:show N` prints the captures it elided, and
+Ctrl-O expands the latest call from the prompt you are already typing
+in. Diffs are painted green/red, and every
 painted row is itself a hyperlink into the edited file at that row's line
 (`file://path:line`: the line is the number after the last colon, so a
 `file:` handler that understands `path:line` (a `$VISUAL` wrapper, an IDE)
@@ -1704,7 +1707,11 @@ trailing separator (`allow ~/vault/notes`, `allow ~/vault/notes/x.md`),
 so approving a folder never quietly opens a tree you did not name. The
 active policy file, so it sticks for the session and beyond. No answer
 within 60 seconds counts as `d`, and the failed call is never retried
-without an explicit grant. When the rule that denied names the granted
+without an explicit grant. That countdown is a silence detector: any
+key press — a movement key, an unrelated chord, plain typing — restarts
+it at the full budget, so the card only expires once you have walked
+away. The budget is `[settings] ask_timeout_ms` (milliseconds, 60000 by
+default). When the rule that denied names the granted
 target - the path for `a` once it widens to an ask root (an allow for a
 file under a directory `ask` has to cover that directory, or the kernel
 mask would keep denying the retry), the folder for `f` - that rule flips

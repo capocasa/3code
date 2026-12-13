@@ -25,6 +25,9 @@ testresults/
 /tests/testdata/probe_minimax_sse
 /tests/testdata/probe_minimax_split
 nimcache/
+# static OpenSSL built by tests/tools/fetch_openssl.sh for packaging and
+# cross-compile builds (source tarball + one dir per target)
+openssl-static/
 config.local.nims
 
 .archive/

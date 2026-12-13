@@ -3272,6 +3272,27 @@ suite "minline editor: the ask card owns its answer keys":
       minline.CommandProcs.del(name)
       minline.CommandProcsAll.del(name)
 
+  test "Ctrl-O is show-last, the elision row's expand key":
+    # The elision row names Ctrl-O: `:show` as a key, on the one byte
+    # every terminal delivers. The ask card's `allow-dir` shares that
+    # byte; the app's handlers decide which of the two acts (the card
+    # keeps it while it waits, `show-last` stands down).
+    var fired: seq[string]
+    let cb: minline.KeyCallback = proc(ed: var minline.LineEditor) =
+      fired.add "show-last"
+    minline.CommandProcs["show-last"] = cb
+    minline.CommandProcsAll["show-last"] = cb
+    defer:
+      minline.CommandProcs.del("show-last")
+      minline.CommandProcsAll.del("show-last")
+    var ed = initEditor()
+    let d = newDriver()
+    d.push @[15]      # Ctrl-O
+    d.push Enter
+    check d.run(ed, prompt = "> ") == ""
+    check fired == @["show-last"]
+    check minline.keyLabel("show-last") == "Ctrl-6"   # Ctrl-6 stays primary
+
   test "ask answer keys are rebindable per action in [shortcuts]":
     # Each ask action (allow / allow-dir / deny) has its own binding:
     # rebinding or unbinding one leaves the others at their defaults,

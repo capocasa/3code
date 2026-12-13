@@ -2,6 +2,36 @@ Changelog
 
 Unreleased
 
+- **The elision row names both keyboard expanders, and Ctrl-O is one of
+  them.** A folded read, diff or bash output used to read `... N lines
+  omitted · T7.log ↗` - a clickable dump link that is useless on a
+  keyboard and a terminal that does not do mouse clicks. The row now
+  reads `... N lines omitted · :show 7 to list or Ctrl-O to expand`: the
+  call index names the `:show` that prints the whole capture, and Ctrl-O
+  (`show-last`, the same key as Ctrl-6, bound to the plain byte every
+  terminal delivers) expands the latest call without leaving the prompt.
+  No dump file is written for these rows any more; the follow fold and
+  the multiline `:cmd` tail keep their `T<n>.log` / `T<n>.cmd` links.
+  While a sandbox ask card waits, Ctrl-O answers the card (`allow-dir`)
+  and `show-last` stands down, exactly as Ctrl-G splits retry and allow.
+  (`src/threecode/display.nim`, `src/threecode/util.nim`,
+  `src/threecode/readline.nim`, `src/threecode/fatprompt/runtime.nim`,
+  `src/threecode/prompts.nim`, `docs/manual.md`, `docs/reference.md`,
+  `docs/config.example`, `tests/core/test_display.nim`,
+  `tests/stream/test_streaming_view.nim`, `tests/api/test_fatprompt.nim`,
+  `tests/core/test_minline.nim`)
+
+- **The sandbox ask card only expires on silence.** Any key press - a
+  movement key, an unrelated chord, plain typing - restarts the full
+  budget, and the card repaints its countdown from the top: a question
+  no longer denies out from under a user who is reading it, and an
+  unattended card times out exactly as before. The budget is
+  `[settings] ask_timeout_ms`, in milliseconds (60000 by default).
+  (`src/threecode/fatprompt/runtime.nim`, `src/threecode/prompts.nim`,
+  `docs/manual.md`, `docs/reference.md`, `docs/config.example`,
+  `tests/core/test_ask_timeout_reset.nim`,
+  `tests/tty/test_sandbox_ask_prompt.nim`)
+
 - **`:btw` and `:summarize` now work with the `chatgpt` twin.** Both
   use the same subscription sign-in and streamed Codex responses as
   the main conversation.

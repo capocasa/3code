@@ -21,6 +21,12 @@
 #   and stops: CI puts that version in a cache key, so a restored build is
 #   always the newest patch too (a cached tree skips the verify-and-build
 #   branch below, since openssl-static/version already exists).
+#
+# Cross-compiling sets CROSS_COMPILE to the target toolchain prefix (e.g.
+# aarch64-apple-darwin24.5- under osxcross) before the script runs. The
+# darwin targets additionally need OPENSSL_RANLIB: they configure
+# `$(CROSS_COMPILE)ranlib -c`, and an llvm-ranlib (what an osxcross
+# cross-build resolves to) rejects -c. Native builds set neither.
 
 set -eu
 
@@ -157,7 +163,11 @@ if [ ! -f "$target/lib/libssl.a" ]; then
   echo "fetch_openssl: Configure done, make starting $(date +%T)" >&2
   make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
   echo "fetch_openssl: make done $(date +%T)" >&2
-  make install_sw
+  if [ -n "${OPENSSL_RANLIB:-}" ]; then
+    make install_sw RANLIB="$OPENSSL_RANLIB"
+  else
+    make install_sw
+  fi
   echo "fetch_openssl: install_sw done $(date +%T)" >&2
 fi
 

@@ -793,6 +793,51 @@ suite "sandbox ask prompt":
     else:
       skip()
 
+  test "a key press restarts the ask countdown":
+    # Any terminal byte says the user is there: a movement key, a plain
+    # typing key, an unrelated chord. The card buys the whole budget
+    # back (`settings.ask_timeout_ms`, 4s here) instead of expiring on
+    # the deadline it had before the press, and only silence still
+    # denies. Typing stays in the editor, so an answer is the only thing
+    # that decides the question.
+    let root = newFixture("keyreset")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let tty = startAskSession(root, 4_000, keepHistory = true)
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    runShellCmd(tty, scriptedDenial())
+    tty.expectInHistory np("▤ allow ./vault/out.txt?"), 30_000
+    # The countdown is live and unattended: 4s ticks down to 3s.
+    tty.expectInHistory "no in 3s", 30_000
+    # A movement key answers nothing and types nothing, and still moves
+    # the deadline a whole budget away.
+    tty.send "\x1b[D"
+    let pressedAt = epochTime()
+    # Past the deadline the card had before that press (the card showed
+    # at t=0 and the press landed ~1s in, so 4s had ~3s left): the
+    # question is still open, so the press really moved the deadline.
+    while epochTime() - pressedAt < 3.5:
+      tty.drain(100, recordFrame = false)
+    let screen = tty.screenText()
+    check ("▤ allow" in screen) or ("no in" in screen)
+    check "denied (timeout)" notin tty.historyText()
+    # A typing key counts the same way; the erase right after leaves the
+    # draft exactly as it was.
+    tty.send "z"
+    tty.send "\x7f"
+    let typedAt = epochTime()
+    # Silence after the last press still denies, and only a whole budget
+    # after it: a gate that ignored presses would have denied at the
+    # card's original deadline, seconds earlier.
+    tty.expectInHistory "denied (timeout); not retried", 30_000
+    check epochTime() - typedAt >= 3.0
+    check policyLines(root) ==
+      nativePolSeq(["deny /", "allow ./", "ask ./vault", "deny ./locked"])
+    tty.expect "\u276f"
+    echo "  PASS: a key press restarts the countdown"
+
   test "scripted denial shows the key card with a live countdown":
     # Runs on every host (no kernel backend needed): the card's shape,
     # the countdown ticking on its own line, and the viewport takeover
