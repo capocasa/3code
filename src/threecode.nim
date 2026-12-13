@@ -903,6 +903,15 @@ proc main() =
         try: stderr.writeLine msg
         except CatchableError: discard
     when defined(windows):
+      if sandboxEnabled and sandbox.active and sandboxWallWarn and
+          sandbox.procboxExe.len > 0 and sandbox.setupNeedsUpgrade():
+        let msg = "  · Windows sandbox setup update available: run " &
+          "'3code setup' again to apply the latest hardening"
+        try:
+          stderr.write(MagentaFg & msg & Reset & "\n")
+        except CatchableError:
+          try: stderr.writeLine msg
+          except CatchableError: discard
       # The other half of the same warning. `3code unsetup` (or a
       # setup whose fence install failed) leaves the sandwall user and
       # credentials in place, so the backend check above still passes

@@ -216,6 +216,19 @@ int wmain(int argc, WCHAR **argv) {
     }
   }
 
+  /* Also disable INTERACTIVE, BATCH, SERVICE, and Authenticated Users so
+   * shared locations like C:\Users\Public (which grant INTERACTIVE/BATCH
+   * rather than Users) are denied for reads as well as writes. */
+  const WCHAR *extraDisable[] = { L"S-1-5-4", L"S-1-5-3", L"S-1-5-6", L"S-1-5-11" };
+  for (int i = 0; i < 4 && disableCount < 128; i++) {
+    PSID ds = NULL;
+    if (ConvertStringSidToSidW(extraDisable[i], &ds)) {
+      disableSids[disableCount].Sid = ds;
+      disableSids[disableCount].Attributes = 0;
+      disableCount++;
+    }
+  }
+
   /* WRITE_RESTRICTED intersection list:
    *   userSid (sandwall) - needed for MSYS2 signal pipe & user-owned objects
    *   allowSid (sandwall-k) - this session's isolated slot group

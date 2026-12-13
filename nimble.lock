@@ -12,15 +12,15 @@
       }
     },
     "sandwall": {
-      "version": "0.5.27",
-      "vcsRevision": "e447fd5cd074c88ba24f7aa320799c7c2a3f5ae9",
+      "version": "0.5.28",
+      "vcsRevision": "dc08904d10fc417c80766868dc5d89db2267fa83",
       "url": "https://github.com/capocasa/sandwall",
       "downloadMethod": "git",
       "dependencies": [
         "nim"
       ],
       "checksums": {
-        "sha1": "063e8bbc59cb8d4d164711cc10865e5eb507f6a1"
+        "sha1": "b169bc0bda7fba9c83445cdc2046c076a09dcb25"
       }
     },
     "streamhttp": {

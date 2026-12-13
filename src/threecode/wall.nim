@@ -159,7 +159,8 @@ when defined(windows):
       except OSError as e:
         stderr.writeLine("3code setup: legacy AC fence not refreshed: " & e.msg)
       if wasUpgrade:
-        echo "setup upgraded (", sandwallSlotCount, " slot groups ready)"
+        echo "setup upgraded (v", CurrentSetupVersion, ", ",
+             sandwallSlotCount, " slot groups ready)"
       echo "setup complete"
       0
     except OSError as e:
@@ -352,9 +353,15 @@ proc setupMain*(args: seq[string]): int =
         echo "fence: installed=", st.installed, " filters=", st.filters
       case setupState()
       of ssReady:
-        echo "slots: ready (", sandwallSlotCount, " groups)"
+        echo "slots: ready (", sandwallSlotCount, " groups, setup v",
+             readSetupVersion(), ")"
       of ssNeedsUpgrade:
-        echo "slots: missing (existing setup needs upgrade; run '3code setup' again)"
+        if not slotGroupsReady():
+          echo "slots: missing (existing setup needs upgrade; run '3code setup' again)"
+        else:
+          echo "slots: ready (", sandwallSlotCount, " groups; setup v",
+               readSetupVersion(), " -> v", CurrentSetupVersion,
+               ", run '3code setup' again to upgrade)"
       of ssNotSetUp:
         echo "slots: not set up (run '3code setup')"
       return 0
