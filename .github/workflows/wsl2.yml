@@ -89,9 +89,9 @@ jobs:
           # the binary into the distro and chmod it back.
           tar -C bin -cf - 3code | wsl.exe -d 3code-probe -e tar -xf - -C /usr/local/bin
           wsl.exe -d 3code-probe -e sh -c 'chmod +x /usr/local/bin/3code; 3code --version; mkdir -p /root/proj'
-          # The shipped default-policy shape: project and /tmp
-          # writable, everything else denied.
-          printf 'deny /\nallow ./\nallow /tmp/\n' | wsl.exe -d 3code-probe -e sh -c 'cat > /root/proj/.sandbox'
+          # The shipped default-policy shape: OS baseline read-only, project
+          # and /tmp writable, everything else denied.
+          printf 'deny /\nreadonly /usr\nreadonly /bin\nreadonly /sbin\nreadonly /lib\nreadonly /lib64\nreadonly /lib32\nreadonly /etc\nreadonly /proc\nreadonly /sys\nreadonly /dev/zero\nreadonly /dev/random\nreadonly /dev/urandom\nreadonly /dev/dri\nreadonly /dev/shm\nallow /dev/null\nallow /dev/ptmx\nallow ./\nallow /tmp/\n' | wsl.exe -d 3code-probe -e sh -c 'cat > /root/proj/.sandbox'
 
       - name: Probe sandbox enforcement
         # Same matrix shape as the osx.yml verify step, filesystem
