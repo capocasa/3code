@@ -248,13 +248,6 @@ when defined(windows):
 
 const PartialLineFlushMs = 700
 
-const SandboxDenyHint* = "sandbox deny: the sandbox policy blocked this " &
-  "operation; do not retry the command unchanged\n"
-  ## Appended to failed tool output that smells like EACCES under an
-  ## active sandbox. Deliberately fileless: the policy file exists only
-  ## after an edit and may live outside the cwd, so naming it sends the
-  ## model hunting for a file that is not there.
-
 var shellDiagPrefix {.threadvar.}: string
   ## Wrapper-script path as the shell knows it; set for the duration of one
   ## bash command, see `stripShellDiagPrefix`.
@@ -1553,15 +1546,6 @@ export DEBIAN_FRONTEND=noninteractive
             if rawIn.len > 0 and not rawIn.endsWith("\n"):
               rawIn.add "\n"
             return (rawIn, 124, cap)
-          if inProcCode != 0 and sandboxEnabled and sandbox.active:
-            let semExit = semanticExitNote(cmd, inProcCode, rawIn).len > 0
-            let v = sandbox.detectAskNecessity(cmd, rawIn, inProcCode,
-                                               collectedEvents,
-                                               semanticExit = semExit)
-            if v.kind == avAsk or v.hardDenied:
-              if rawIn.len > 0 and not rawIn.endsWith("\n"):
-                rawIn.add "\n"
-              rawIn.add SandboxDenyHint
           return (rawIn, inProcCode, cap)
         else:
           if sandboxEnabled and sandboxWallWarn and not wallWarnShown and
@@ -1633,24 +1617,5 @@ export DEBIAN_FRONTEND=noninteractive
     if rawOut.len > 0 and not rawOut.endsWith("\n"):
       rawOut.add "\n"
     return (rawOut, 124, cap)
-
-  # Sandbox denial hint: a sandboxed command cannot tell EPERM from the
-  # kernel sandbox apart from a plain filesystem permission problem, so
-  # a bare "Permission denied" would send the agent retrying blindly.
-  # When the policy is enforced and the output smells like a denial
-  # (denialShaped: POSIX EACCES/EPERM and the Windows ACL shape),
-  # append the sandbox hint so the model does not read EPERM as a
-  # broken command and retry blindly. The policy file is deliberately
-  # not referenced: it exists only after an edit and may live outside
-  # the cwd entirely, so a pointer sends the model hunting for a file
-  # that is not there.
-  if code != 0 and sandboxEnabled and sandbox.active:
-    let semExit = semanticExitNote(cmd, code, rawOut).len > 0
-    let v = sandbox.detectAskNecessity(cmd, rawOut, code, collectedEvents,
-                                       semanticExit = semExit)
-    if v.kind == avAsk or v.hardDenied:
-      if rawOut.len > 0 and not rawOut.endsWith("\n"):
-        rawOut.add "\n"
-      rawOut.add SandboxDenyHint
 
   return (rawOut, code, cap)

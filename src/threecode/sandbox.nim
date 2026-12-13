@@ -1423,8 +1423,7 @@ type
     path*: string
     hardDenied*: bool
       ## True when a real denial hit a hard-deny or readonly rule: no
-      ## ask can redeem it, and the SandboxDenyHint should still point
-      ## at the policy.
+      ## ask can redeem it.
 
 proc parseShimDenyLine*(line: string): tuple[ok: bool, ev: DenyEvent] =
   ## Parse a deny shim line. Current shape:
