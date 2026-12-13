@@ -652,6 +652,12 @@ when defined(windows):
 
   var netFence: NetFenceState = nfsUnknown
 
+  proc setupNeedsUpgrade*(): bool =
+    ## True when an existing pre-slot Windows sandbox setup is present
+    ## (sandwall user + credentials exist) without the 32 slot groups, so
+    ## the user should re-run `3code setup` to upgrade.
+    sandwallWall.setupState() == sandwallWall.ssNeedsUpgrade
+
   proc netFenceState*(): NetFenceState =
     ## Whether the WFP net fence is enforcing, resolved once per process.
     ## `3code unsetup` deliberately leaves the sandwall user and

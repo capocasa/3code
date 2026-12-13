@@ -96,9 +96,60 @@ when defined(windows):
       return false
     elev.tokenIsElevated != 0
 
-  proc runSetup(): int =
+  # TODO: Remove this legacy pre-slot ACE cleanup collector once pre-0.5.26
+  # Windows installations (which stamped explicit `sandwall` user ACEs onto
+  # project directories) are retired.
+  proc extractSessionCwd(logPath: string): string =
+    var f: File
+    if not open(f, logPath, fmRead): return ""
+    defer: close(f)
+    var line = ""
+    if not f.readLine(line): return ""
+    if not line.startsWith("session"): return ""
+    for tok in line.splitWhitespace():
+      if tok.startsWith("cwd=") and tok.len > 4:
+        return tok[4 .. ^1]
+    ""
+
+  proc addUniqueCleanupPath(dst, seen: var seq[string]; p: string) =
+    let trimmed = p.strip()
+    if trimmed.len == 0: return
+    let key = trimmed.replace('/', '\\').strip(
+      leading = false, chars = {'\\'}).toLowerAscii
+    if key.len == 0 or key in seen: return
+    seen.add key
+    dst.add trimmed
+
+  proc collectLegacyCleanupPaths(): seq[string] =
+    ## Gather historical project directories from saved `.3log` session
+    ## headers plus the current working directory (and `%APPDATA%\3code\config`
+    ## in case setup elevates under a different admin account).
+    var seen: seq[string] = @[]
+    addUniqueCleanupPath(result, seen, getCurrentDir())
+    let xdg = getEnv("XDG_DATA_HOME", "")
+    let dataBase = if xdg.len > 0: xdg else: getEnv("APPDATA", "")
+    if dataBase.len > 0:
+      let root = dataBase / "3code"
+      addUniqueCleanupPath(result, seen, root / "config")
+      for sub in ["sessions", "sessions-private"]:
+        let dir = root / sub
+        if not dirExists(dir): continue
+        try:
+          for kind, path in walkDir(dir, relative = false):
+            if kind != pcFile or not path.endsWith(".3log"): continue
+            let cwd = extractSessionCwd(path)
+            if cwd.len > 0:
+              addUniqueCleanupPath(result, seen, cwd)
+        except CatchableError:
+          discard
+
+  proc runSetup(extraCleanupPaths: openArray[string] = @[]): int =
     try:
-      let sid = setupSandwallUser()
+      let wasUpgrade = setupState() == ssNeedsUpgrade
+      var cleanupPaths = collectLegacyCleanupPaths()
+      for p in extraCleanupPaths:
+        cleanupPaths.add p
+      let sid = setupSandwallUser(cleanupPaths)
       installFence(sid, FirstProxyPort, LastProxyPort)
       echo "fence installed; sandwall user SID ", sid
       # The AC fence covers the legacy AppContainer backend; its
@@ -107,6 +158,8 @@ when defined(windows):
         installAcFence()
       except OSError as e:
         stderr.writeLine("3code setup: legacy AC fence not refreshed: " & e.msg)
+      if wasUpgrade:
+        echo "setup upgraded (", sandwallSlotCount, " slot groups ready)"
       echo "setup complete"
       0
     except OSError as e:
@@ -138,9 +191,18 @@ when defined(windows):
     # and relay the child's output. Returns the child's exit code, or
     # -1 when the prompt could not be shown or was declined.
     let log = sharedSetupLog(kind)
+    let pathsFile = log & ".paths"
     if fileExists(log):
       try: removeFile(log)
       except OSError: discard
+    if fileExists(pathsFile):
+      try: removeFile(pathsFile)
+      except OSError: discard
+    if kind == "setup":
+      let paths = collectLegacyCleanupPaths()
+      if paths.len > 0:
+        try: writeFile(pathsFile, paths.join("\n") & "\n")
+        except CatchableError: discard
     var sei = ShellExecuteInfoW(
       cbSize: DWORD(sizeof(ShellExecuteInfoW)),
       fMask: seeMaskNoCloseProcess or seeMaskNoAsync,
@@ -150,6 +212,9 @@ when defined(windows):
       nShow: swHide)
     if shellExecuteExW(addr sei) == 0:
       let e = getLastError()
+      if fileExists(pathsFile):
+        try: removeFile(pathsFile)
+        except OSError: discard
       stderr.writeLine("3code " & kind & ": admin rights " &
         (if e == errorCancelled: "request was declined"
          else: "prompt failed (error " & $e & ")"))
@@ -158,12 +223,29 @@ when defined(windows):
     var code: int32
     discard getExitCodeProcess(sei.hProcess, code)
     discard closeHandle(sei.hProcess)
+    if fileExists(pathsFile):
+      try: removeFile(pathsFile)
+      except OSError: discard
     if fileExists(log):
       try: stdout.write(readFile(log))
       except OSError: discard
       try: removeFile(log)
       except OSError: discard
     int(code)
+
+  proc runElevatedSetup(logPath: string): int =
+    var extra: seq[string] = @[]
+    let pathsFile = logPath & ".paths"
+    if fileExists(pathsFile):
+      try:
+        for line in readFile(pathsFile).splitLines():
+          let s = line.strip()
+          if s.len > 0: extra.add s
+      except CatchableError:
+        discard
+      try: removeFile(pathsFile)
+      except OSError: discard
+    runSetup(extra)
 
   proc elevatedChild(body: proc(): int; logPath: string): int =
     # The UAC-elevated re-run's body: stdout and stderr are dup2'd
@@ -268,10 +350,18 @@ proc setupMain*(args: seq[string]): int =
         echo "fence: unknown (", st.hint, ")"
       else:
         echo "fence: installed=", st.installed, " filters=", st.filters
+      case setupState()
+      of ssReady:
+        echo "slots: ready (", sandwallSlotCount, " groups)"
+      of ssNeedsUpgrade:
+        echo "slots: missing (existing setup needs upgrade; run '3code setup' again)"
+      of ssNotSetUp:
+        echo "slots: not set up (run '3code setup')"
       return 0
     # Internal: the UAC-elevated re-run (see elevatedChild).
     if args.len == 2 and args[0] == "--elevated":
-      return elevatedChild(runSetup, args[1])
+      let logPath = args[1]
+      return elevatedChild(proc(): int = runElevatedSetup(logPath), logPath)
     if not isElevated():
       if inSessionZero():
         stderr.writeLine("3code setup: admin rights are required, and " &

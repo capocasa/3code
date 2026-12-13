@@ -880,10 +880,23 @@ proc main() =
   when not defined(providerStub):
     if sandboxEnabled and sandbox.active and sandboxWallWarn and
         sandbox.procboxExe.len == 0:
-      let msg = "  · sandbox backend unavailable: bash runs unconfined " &
-        "this session (old kernel / container seccomp / on Windows " &
-        "`3code setup` not run); read/write/patch tools stay confined " &
-        "(disable this warning: [settings] sandbox_wall_warn = off)"
+      let msg =
+        when defined(windows):
+          if sandbox.setupNeedsUpgrade():
+            "  · Windows sandbox setup needs an upgrade: bash runs unconfined " &
+            "this session; run '3code setup' again to upgrade " &
+            "(read/write/patch tools stay confined; disable this warning: " &
+            "[settings] sandbox_wall_warn = off)"
+          else:
+            "  · Windows sandbox not set up: bash runs unconfined " &
+            "this session; run '3code setup' once to enable it " &
+            "(read/write/patch tools stay confined; disable this warning: " &
+            "[settings] sandbox_wall_warn = off)"
+        else:
+          "  · sandbox backend unavailable: bash runs unconfined " &
+          "this session (old kernel / container seccomp); " &
+          "read/write/patch tools stay confined " &
+          "(disable this warning: [settings] sandbox_wall_warn = off)"
       try:
         stderr.write(MagentaFg & msg & Reset & "\n")
       except CatchableError:

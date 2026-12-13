@@ -1565,10 +1565,16 @@ export DEBIAN_FRONTEND=noninteractive
           if sandboxEnabled and sandboxWallWarn and not wallWarnShown and
               sandbox.active and sandbox.wallProxyNeeded(sandbox.current):
             wallWarnShown = true
-            stderr.writeLine("3code: policy has host rules but the " &
-              "Windows sandbox is not set up; bash runs unfenced. " &
-              "Run `3code setup` once as admin. " &
-              "(disable this warning: [settings] sandbox_wall_warn = off)")
+            if sandbox.setupNeedsUpgrade():
+              stderr.writeLine("3code: policy has host rules but the " &
+                "Windows sandbox setup needs an upgrade; bash runs unfenced. " &
+                "Run `3code setup` again as admin to upgrade. " &
+                "(disable this warning: [settings] sandbox_wall_warn = off)")
+            else:
+              stderr.writeLine("3code: policy has host rules but the " &
+                "Windows sandbox is not set up; bash runs unfenced. " &
+                "Run `3code setup` once as admin. " &
+                "(disable this warning: [settings] sandbox_wall_warn = off)")
           startProcess(b, args = ["-c", bashCmd],
                        options = {poStdErrToStdOut, poUsePath})
       else:
