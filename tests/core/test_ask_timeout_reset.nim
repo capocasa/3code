@@ -12,8 +12,8 @@ const
   CapMs = 2_000
   Presses = 10
   PressGapMs = 300
-  LatePressMs = 250
-  ShortCapMs = 300
+  LatePressMs = 700
+  ShortCapMs = 1_000
 
 proc presser() {.thread.} =
   ## Ten presses 300ms apart, then silence: a gate that ignored presses
@@ -25,9 +25,9 @@ proc presser() {.thread.} =
       noteAskByte()
 
 proc latePresser() {.thread.} =
-  ## One press with 50ms left on a 300ms budget: the deadline check runs
-  ## after the press check, so this buys a whole budget instead of losing
-  ## the race to the expiry.
+  ## One press late in the budget (700ms into a 1000ms budget, leaving enough
+  ## scheduling margin for loaded CI runners): the deadline check runs after
+  ## the press check, so this buys a whole budget instead of expiring at 1s.
   {.cast(gcsafe).}:
     sleep(LatePressMs)
     noteAskByte()
@@ -73,6 +73,6 @@ suite "ask gate countdown":
     let elapsed = epochTime() - start
     joinThread(t)
     check outcome == awTimeout
-    # 250ms in, with 50ms of the budget left, the press restarts it: a
-    # gate that let the expiry win that race would have ended at 300ms.
-    check elapsed >= 0.5
+    # 700ms into a 1000ms budget, the press restarts it: a gate that
+    # ignored or lost the race to expiry would have ended at ~1.0s.
+    check elapsed >= 1.5

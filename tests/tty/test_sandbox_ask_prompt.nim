@@ -826,9 +826,11 @@ suite "sandbox ask prompt":
     # The countdown is live and unattended: 4s ticks down to 3s.
     tty.expectInHistory "no in 3s", 30_000
     # A movement key answers nothing and types nothing, and still moves
-    # the deadline a whole budget away.
-    tty.send "\x1b[D"
+    # the deadline a whole budget away. Stamp `pressedAt` BEFORE `send`:
+    # on Windows ConPTY, `tty.send` drains output up to 1s after writing
+    # the key, so stamping after `send` would undercount elapsed time.
     let pressedAt = epochTime()
+    tty.send "\x1b[D"
     # Past the deadline the card had before that press (the card showed
     # at t=0 and the press landed ~1s in, so 4s had ~3s left): the
     # question is still open, so the press really moved the deadline.
@@ -838,10 +840,11 @@ suite "sandbox ask prompt":
     check ("▤ allow" in screen) or ("no in" in screen)
     check "denied (timeout)" notin tty.historyText()
     # A typing key counts the same way; the erase right after leaves the
-    # draft exactly as it was.
+    # draft exactly as it was. Stamp `typedAt` before the final `send`
+    # for the same Windows ConPTY settle reason as `pressedAt` above.
     tty.send "z"
-    tty.send "\x7f"
     let typedAt = epochTime()
+    tty.send "\x7f"
     # Silence after the last press still denies, and only a whole budget
     # after it: a gate that ignored presses would have denied at the
     # card's original deadline, seconds earlier.
