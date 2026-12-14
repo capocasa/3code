@@ -2109,6 +2109,42 @@ proc resolvedMutationPath(cmd: string): string =
       return resolveRawPath(mut, st.dir)
   ""
 
+func isSystemRuntimePath(path: string): bool =
+  ## OS runtime / IPC trees (`/run`, `/var/run`) where libc, NSS,
+  ## systemd, dbus, and resolvers routinely probe sockets and state
+  ## directories in the background. Uncorroborated read probes there
+  ## are optional plumbing, not user data the command failed to read;
+  ## explicit references (tiers 1-2) and writes/execs (tier 3) still
+  ## ask normally.
+  when defined(posix):
+    path == "/run" or path.startsWith("/run/") or
+      path == "/var/run" or path.startsWith("/var/run/")
+  else:
+    false
+
+proc isPassiveReadProbe(e: DenyEvent): bool =
+  ## Whether an uncorroborated read (`doRead`, neither named in the
+  ## command nor in its output) is a passive discovery/runtime probe
+  ## that stays a quiet notice (`avOptionalNotice`) instead of being
+  ## promoted to an ask card when the command exits non-zero for an
+  ## unrelated reason:
+  ## - directory enumeration (`opendir`, or `open`/`openat` on an
+  ##   existing directory — e.g. `libnss_systemd` scanning
+  ##   `/run/systemd/userdb`, or a library scanning plugin/font dirs);
+  ## - uncorroborated reads under OS runtime trees (`/run`, `/var/run`).
+  ## Explicit `chdir` is excluded so a failing directory change can
+  ## still ask.
+  if e.op != doRead: return false
+  let r = resolveRawPath(e.path)
+  if isSystemRuntimePath(e.path) or (r.len > 0 and isSystemRuntimePath(r)):
+    return true
+  if e.call == "opendir":
+    return true
+  if e.call in ["open", "open64", "openat", "openat64", "file-read-data"] and
+      r.len > 0 and dirExists(r):
+    return true
+  false
+
 proc detectAskNecessity*(cmd, rawOut: string; code: int;
     events: openArray[DenyEvent]; semanticExit = false): AskVerdict =
   ## Whether a finished sandboxed bash command needs the user's ask
@@ -2123,14 +2159,20 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   ## 4. a read of an existing ask-covered file, uncorroborated (on macOS
   ## the traversal probe of the ask-coverage DIRECTORY stands in for it:
   ## Seatbelt denies the metadata lookup before the read is attempted).
+  ## Passive read probes (uncorroborated directory enumerations such as
+  ## `opendir`, and uncorroborated reads under OS runtime trees like
+  ## `/run`) are held aside from tier 4 so an unrelated non-zero exit
+  ## never blames them with an ask card.
   ## Phantom probes of nonexistent paths are dropped first, and a
   ## denial that hit a hard rule instead of an ask is reported as
   ## `hardDenied` for the policy hint.
   ##
-  ## A failing command asks for its best tier. A successful one (exit
-  ## 0, or a failure the caller classified as semantic, like ripgrep's
-  ## no-match) only asks when the denial is visible (tiers 1 and 2, or
-  ## denial wording); an uncorroborated read becomes a non-blocking
+  ## A failing command asks for its best tier (1..4); passive probes
+  ## fall back to `avOptionalNotice` if no real ask or hard deny
+  ## applies. A successful one (exit 0, or a failure the caller
+  ## classified as semantic, like ripgrep's no-match) only asks when
+  ## the denial is visible (tiers 1 and 2, or denial wording); an
+  ## uncorroborated read or passive probe becomes a non-blocking
   ## `avOptionalNotice`, never a prompt. With no events, denial wording
   ## and strerror-less open failures are scraped as a fallback.
   if not active or not sandboxEnabled: return
@@ -2164,6 +2206,7 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
 
   when defined(macosx):
     var metaProbe = ""
+  var passiveProbe = ""
   var best: array[1 .. 4, DenyEvent]
   var hasTier: array[1 .. 4, bool]
   let mutResolved = if askEvents.len > 0: resolvedMutationPath(cmd) else: ""
@@ -2181,7 +2224,13 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
       elif pathMentionedIn(e.path, cmd) or
            (mutResolved.len > 0 and mutResolved == resolveRawPath(e.path)): 2
       elif e.op in {doWrite, doExec}: 3
-      elif e.op == doRead: 4
+      elif e.op == doRead:
+        if isPassiveReadProbe(e):
+          if passiveProbe.len == 0:
+            passiveProbe = e.path
+          0
+        else:
+          4
       else: 0
     if tier == 0:
       when defined(macosx):
@@ -2217,6 +2266,9 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if hasTier[4]:
       return AskVerdict(kind: avOptionalNotice, path: best[4].path,
                         hardDenied: hardDenied)
+    if passiveProbe.len > 0:
+      return AskVerdict(kind: avOptionalNotice, path: passiveProbe,
+                        hardDenied: hardDenied)
     when defined(macosx):
       if metaProbe.len > 0:
         return AskVerdict(kind: avOptionalNotice, path: metaProbe,
@@ -2236,6 +2288,8 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if eisdir.hardDenied: return AskVerdict(hardDenied: true)
   let p = extractNoStrerrorAskPath(rawOut, cmd)
   if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
+  if passiveProbe.len > 0 and not hardDenied:
+    return AskVerdict(kind: avOptionalNotice, path: passiveProbe)
   AskVerdict(hardDenied: hardDenied)
 
 proc nodeExistsOnHost(path: string): bool =

@@ -1052,6 +1052,105 @@ suite "ask necessity":
       let v2 = sandbox.detectAskNecessity("cat vault/nope.txt", "", 1, @[missing])
       check v2.kind == avNone
 
+  test "uncorroborated directory-enumeration probe stays a notice on unrelated failure":
+    let (base, proj) = newFixture("dirprobe")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let probe = sandbox.DenyEvent(op: doRead, call: "opendir",
+        path: proj / "vault", err: "Permission denied")
+      let v = sandbox.detectAskNecessity(
+        "ls -la missing.paths; head -20 missing.paths",
+        "head: cannot open 'missing.paths' for reading: No such file or directory\n",
+        1, @[probe])
+      check v.kind == avOptionalNotice
+      check v.path == proj / "vault"
+      check not v.hardDenied
+      # Direct openat on an existing directory (O_DIRECTORY) is the same passive scan.
+      let openDir = sandbox.DenyEvent(op: doRead, call: "openat",
+        path: proj / "vault", err: "Permission denied")
+      let vOpen = sandbox.detectAskNecessity("ls -la missing.paths", "", 1, @[openDir])
+      check vOpen.kind == avOptionalNotice
+      check vOpen.path == proj / "vault"
+      # Corroborated by command or output still asks.
+      check sandbox.detectAskNecessity("ls vault", "", 2, @[probe]).kind == avAsk
+      check sandbox.detectAskNecessity("sh -c x",
+        "ls: cannot open directory './vault': Permission denied\n",
+        2, @[probe]).kind == avAsk
+      # Explicit chdir is not a passive scan.
+      let chdirEv = sandbox.DenyEvent(op: doRead, call: "chdir",
+        path: proj / "vault", err: "Permission denied")
+      check sandbox.detectAskNecessity("sh -c x", "", 1, @[chdirEv]).kind == avAsk
+
+  test "passive directory probe does not mask a real read or fallback denial":
+    let (base, proj) = newFixture("probemask")
+    defer: removeDir(base)
+    createDir(proj / "other")
+    writeFile(proj / ".sandbox",
+      "deny /\nallow ./\nask ./vault\nask ./other\ndeny ./locked\n")
+    withPolicy(proj):
+      let fileRead = sandbox.DenyEvent(op: doRead, call: "fopen",
+        path: proj / "vault" / "k.txt", err: "Permission denied")
+      let dirProbe = sandbox.DenyEvent(op: doRead, call: "opendir",
+        path: proj / "other", err: "Permission denied")
+      # Even when the passive probe arrives last, the real file read wins.
+      let v = sandbox.detectAskNecessity("myprog", "", 1, @[fileRead, dirProbe])
+      check v.kind == avAsk
+      check v.path == proj / "vault" / "k.txt"
+      # A passive probe also does not block strerror-less fallback scraping.
+      let v2 = sandbox.detectAskNecessity("nim r t.nim",
+        "cannot open: ./vault/k.txt [IOError]\n", 1, @[dirProbe])
+      check v2.kind == avAsk
+      check v2.path == "./vault/k.txt"
+      # A hard deny alongside a passive probe still reports hardDenied cleanly.
+      writeFile(proj / "locked" / "f.txt", "f")
+      let hardEv = sandbox.DenyEvent(op: doWrite, call: "openat",
+        path: proj / "locked" / "out.txt", err: "Permission denied")
+      let v3 = sandbox.detectAskNecessity("echo x > locked/out.txt", "", 1,
+        @[dirProbe, hardEv])
+      check v3.kind == avNone
+      check v3.hardDenied
+
+  when defined(linux):
+    test "uncorroborated /run runtime probe stays a notice on unrelated failure":
+      let target =
+        if dirExists("/run/systemd/userdb"): "/run/systemd/userdb"
+        elif dirExists("/run"): "/run"
+        else: ""
+      if target.len > 0:
+        let (base, proj) = newFixture("runprobe")
+        defer: removeDir(base)
+        writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+        withPolicy(proj):
+          let probe = sandbox.DenyEvent(op: doRead, call: "opendir",
+            path: target, err: "Permission denied")
+          let v = sandbox.detectAskNecessity(
+            "ls -la nimble.paths config.nims; head -20 nimble.paths",
+            "head: cannot open 'nimble.paths' for reading: No such file or directory\n",
+            1, @[probe])
+          check v.kind == avOptionalNotice
+          check v.path == target
+          # Naming the runtime path explicitly or writing to it still asks.
+          check sandbox.detectAskNecessity("ls " & target, "", 2,
+            @[probe]).kind == avAsk
+          let writeEv = sandbox.DenyEvent(op: doWrite, call: "openat",
+            path: target, err: "Permission denied")
+          check sandbox.detectAskNecessity("myclient", "", 1,
+            @[writeEv]).kind == avAsk
+          # Even a regular-file read under /run stays a notice when uncorroborated.
+          var runFile = ""
+          for kind, p in walkDir("/run"):
+            if kind == pcFile and fileExists(p):
+              runFile = p
+              break
+          if runFile.len > 0:
+            let fProbe = sandbox.DenyEvent(op: doRead, call: "fopen",
+              path: runFile, err: "Permission denied")
+            let vf = sandbox.detectAskNecessity("myprog", "", 1, @[fProbe])
+            check vf.kind == avOptionalNotice
+            check vf.path == runFile
+            check sandbox.detectAskNecessity("cat " & runFile, "", 1,
+              @[fProbe]).kind == avAsk
+
 suite "missing-file bash grant widening":
   test "widenMissing lifts a non-existent target under ask / to its existing parent dir":
     # OS-level bash backends (Landlock on Linux, NTFS ACLs on Windows)
