@@ -824,6 +824,10 @@ proc toolAskGateApplies(act: Action): bool =
   ## patches and headless sessions fall through to the plain denial.
   if not (sandboxEnabled and sandbox.active and askGateAvailable()):
     return false
+  # Reload before evaluating ask coverage so an externally created or
+  # edited local/ancestor policy file matches what `checkRawPath` is about
+  # to enforce (otherwise the first file-tool call could deny without asking).
+  discard sandbox.reloadIfChanged(getCurrentDir())
   case act.kind
   of akRead, akWrite, akPatch:
     sandbox.askCoveredPath(act.path)

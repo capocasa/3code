@@ -418,7 +418,8 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     # relative `.sandbox` would otherwise resolve `./x` targets against
     # the filesystem root.
     let last = absolutePath(a.policies[^1])
-    var projectDir = getCurrentDir()
+    let cwd = getCurrentDir()
+    var projectDir = cwd
     if last.extractFilename == PolicyFile:
       let parent = last.parentDir
       # ".sandbox" (bare) has an empty parentDir; that is cwd, not
@@ -432,15 +433,45 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
       # purpose and keeps the cwd fallback.)
       let owner = last.parentDir.parentDir
       if owner.len > 0: projectDir = owner
+    elif last.extractFilename == sandbox.UserPolicyFile and
+        last.parentDir.parentDir.extractFilename == "dirs":
+      # `dirconfig = "user"` store (`~/.config/3code/dirs/<mangled>/sandbox`):
+      # match `<mangled>` back to the owning ancestor of cwd so `./`
+      # targets resolve against that ancestor, matching `activePolicyRoot`.
+      let mangled = last.parentDir.extractFilename
+      for d in dirsettings.ancestorsNearestFirst(cwd):
+        if dirsettings.mangleDirPath(d) == mangled or
+            dirsettings.mangleDirPath(resolveRawPath(d)) == mangled:
+          projectDir = d
+          break
     # Relative projectDir (".") makes ".\bar" normalize to the same
     # string as the bare allow, so last-wins drops the deny.
     try: projectDir = absolutePath(projectDir)
     except CatchableError: discard
     var combined = ""
     for t in texts: combined.add t & "\n"
-    let pol = parsePolicy(combined, projectDir) &
-                (if hiddenRules.len > 0: hiddenRules
-                 else: guardRules(projectDir))
+    var guards: seq[Rule]
+    if hiddenRules.len > 0:
+      guards = hiddenRules
+    else:
+      # Guard every loadable policy/config slot in cwd's cascade AND in
+      # the policy owner's cascade (when standalone `--policy` names a
+      # foreign project dir). Without cwd's cascade, a parent policy's
+      # `allow ./` would leave `cwd/.3code/sandbox` unguarded.
+      guards = guardRules(cwd)
+      if resolveRawPath(projectDir) != resolveRawPath(cwd):
+        var seen: seq[string]
+        for g in guards:
+          if g.kind == rkPath: seen.add $ord(g.access) & "\x00" & g.path.normalizedPath
+        for g in guardRules(projectDir):
+          if g.kind == rkPath:
+            let key = $ord(g.access) & "\x00" & g.path.normalizedPath
+            if key notin seen:
+              seen.add key
+              guards.add g
+          else:
+            guards.add g
+    let pol = parsePolicy(combined, projectDir) & guards
     # Canonicalize path rule roots before last-wins resolution so
     # symlink-equivalent rules (macOS `/tmp/x` vs `/private/tmp/x`, or a
     # symlinked dir and its target) match and supersede each other the
@@ -474,7 +505,11 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
       if r.hidden and r.access == akReadOnly and r.kind == rkPath and
           fileExists(r.path) and r.path notin maskRo:
         maskRo.add r.path
-    for d in dirsettings.ancestorsNearestFirst(projectDir):
+    var storeAncestors = dirsettings.ancestorsNearestFirst(cwd)
+    if resolveRawPath(projectDir) != resolveRawPath(cwd):
+      for d in dirsettings.ancestorsNearestFirst(projectDir):
+        if d notin storeAncestors: storeAncestors.add d
+    for d in storeAncestors:
       let sd = storePolicyPath(d).parentDir
       if dirExists(sd) and sd notin maskRo:
         block notARoot:

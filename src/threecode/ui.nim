@@ -3187,6 +3187,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           # bare "not active" that reads like the setting did not take.
           var shown = sandboxStatusLine()
           if sandboxEnabled and sandbox.active:
+            discard sandbox.reloadIfChanged(getCurrentDir())
             shown.add "\n\n" & sandbox.renderSandbox(sandbox.current)
           resp shown
       of sckAnswer:

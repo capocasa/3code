@@ -1003,6 +1003,51 @@ suite "policy reload (reloadIfChanged)":
       sandbox.active = wasActive
       sandbox.current = saved
 
+  test ":sandbox show reloads an externally created local policy":
+    let (home, projDir) = newFixture("showreload")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    writeFile(projDir / ".3code" / "sandbox", "allow ./\n")
+    let sub = projDir / "sub"
+    createDir(sub)
+    let wasActive = sandbox.active
+    let saved = sandbox.current
+    let wasEnabled = sandboxEnabled
+    let oldCwd = getCurrentDir()
+    setCurrentDir(sub)
+    sandboxEnabled = true
+    sandbox.active = true
+    try:
+      sandbox.current = sandbox.loadPolicy(sub)
+      var messages = %*[]
+      var session = Session()
+      var prof = Profile()
+      var editor: minline.LineEditor
+      createDir(sub / ".3code")
+      writeFile(sub / ".3code" / "sandbox",
+        "ask /\nallow ./\nreadonly " & opt & "\n")
+      let r = handleCommandResult(":sandbox", messages, session, prof, editor)
+      check r.ok
+      check ("readonly  " & opt) in r.body
+    finally:
+      sandbox.active = wasActive
+      sandbox.current = saved
+      sandboxEnabled = wasEnabled
+      setCurrentDir(oldCwd)
+
+  test "wallPolicyText falls back to defaultPolicyText when no policy file exists":
+    let dirt = pollutingAncestorSlot()
+    if dirt.len > 0:
+      echo "skip: machine ancestor slot " & dirt & " owns the cascade"
+      skip()
+    else:
+      let (home, projDir) = newFixture("walldefault")
+      defer:
+        putEnv("XDG_CONFIG_HOME", "")
+        removeDir(home.parentDir)
+      check wallPolicyText(projDir).strip == defaultPolicyText().strip
+
   test "resolve surfaces narrowing denies (deny under an allow)":
     let s = parsePolicy("allow " & opt & "\ndeny " & opt / "locked" & "\n", proj)
     let r = canonicalRules(s).resolve()
