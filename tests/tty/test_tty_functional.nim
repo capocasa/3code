@@ -833,23 +833,16 @@ suite "terminal visual contract":
       check "Feature xyz" notin liveLog
       tty.send ":resume Feature xyz\n"
       tty.expectInHistory "session not found: Feature xyz"
-      # Rename again, wipe the conversation (:clear rotates to a fresh
-      # unnamed id), and resume the named session by name alone.
+      # Rename again, wipe the conversation (:clear stays on the same
+      # session id and keeps its name in the same .3log).
       tty.send ":rename Feature xyz\n"
       tty.expectInHistory "session named: Feature xyz"
-      # Idle, then a beat, before :clear: the ack paints before the editor
-      # restarts for the next line, and bytes that land in that window
-      # are dropped (":clear" reached the app as "lear" in runs
-      # 46901878253 and 46933100627 and went to the model as a prompt;
-      # the idle signal alone did not clear the window).
       tty.expectIdleCaret(30_000)
       tty.drain(400)
       tty.send ":clear\n"
       tty.expectInHistory "══════════"
       tty.send ":resume Feature xyz\n"
-      tty.expectInHistory "resumed " & liveId
-      # :session reports the swapped-in id (snapshot the count before the
-      # send: the result can commit faster than a post-send snapshot).
+      tty.expectInHistory "already on session " & liveId
       let sessionsBefore = tty.countInHistory(liveId)
       tty.send ":session\n"
       tty.expectNewInHistory(liveId, sessionsBefore)

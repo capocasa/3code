@@ -4254,25 +4254,18 @@ const ConfigExample* = """  [settings]
 (values are Nim string literals — always wrap them in double quotes.)
 """
 
-when cyberneticBuild:
-  const CyberHelp* = """  :cyber              show the active plan (cybernetic.md in this directory)
-  :cyber TEXT         write a cybernetic.md plan skeleton and start on
-                      it at once: harness-directed checkboxes and
-                      next-step orientation in every check (retired to
-                      cybernetic-confirmed.md)
-  :cyber new TEXT     same, but bawks when a plan is already active
-  :cyber edit         revise cybernetic.md in $VISUAL/$EDITOR,
-                      creating it when missing
-  :cyber cancel       cancel the active plan (same as :cyber!; retires to
-                      cybernetic-cancelled.md)
-  :cyber! TEXT        replace an active plan and restart toward it
-  (goal and cybernetic modes are mutually exclusive: one mode, one
-  verb)
+const CyberHelp* = """  :cyber              show the active cybernetic plan (.3code/cyber)
+  :cyber TEXT         plan ~10-20 tasks in .3code/cyber, verify the plan,
+                      then execute each task in a fresh context with
+                      goal-mode verification and implementation learnings
+                      updates between tasks
+  :cyber new TEXT     same, but balks when a plan is already active
+  :cyber edit         revise .3code/cyber in $VISUAL/$EDITOR
+  :cyber abort        abort the active cybernetic plan (same as :cyber cancel / :cyber!)
+  :cyber! TEXT        replace an active plan and restart
+  (goal and cybernetic modes are mutually exclusive: one mode, one verb)
 """
-  const CyberAbbrev* = ":cy = :cyber, "
-else:
-  const CyberHelp* = ""
-  const CyberAbbrev* = ""
+const CyberAbbrev* = ":cy = :cyber, "
 
 const HelpText* = """
 3code the economical coding agent
@@ -4329,10 +4322,10 @@ commands:
   :goal edit          revise the goal text in $VISUAL/$EDITOR; the editor
                       opens at once, even while a turn runs (a changed
                       text re-arms and restarts the work at once)
-  :goal cancel        cancel the active goal (same as :goal!)
+  :goal abort         abort the active goal (same as :goal cancel / :goal!)
   :goal! TEXT         replace an active goal and restart toward it
-  :goal!              cancel the active goal; interrupt only skips one
-                      satisfaction check
+  :goal!              abort the active goal; interrupt pauses the turn so
+                      you can add comments and auto-resume
 """ & CyberHelp & """  :prompt             show the active system prompt
   :show [N]           dump tool call N's full output into scrollback (default:
                       the running call, else the last; a negative N counts back

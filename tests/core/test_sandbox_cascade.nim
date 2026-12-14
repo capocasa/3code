@@ -841,6 +841,24 @@ suite "single active policy file":
     check p.checkPath(dirsettings.storeFileFor(sub,
       dirsettings.StoreConfigFile)) == akReadOnly
 
+  test "out-of-tree .3code store gets full sandbox access except policy/config":
+    let (home, projDir) = newFixture("userstoreallow")
+    dirsettings.dirConfigLocation = "user"
+    defer:
+      dirsettings.dirConfigLocation = "project"
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    sandbox.hiddenRules = sandbox.guardRules(projDir)
+    defer: sandbox.hiddenRules = @[]
+    let p = parsePolicy(defaultPolicyText(), projDir) & sandbox.hiddenRules
+    let c = canonicalRules(p)
+    let storeDir = dirsettings.storeDirFor(projDir)
+    check c.checkPath(storeDir / "cyber") == akWritable
+    check c.checkPath(storeDir / "notes.txt") == akWritable
+    check c.checkPath(storeDir / "sandbox") == akReadOnly
+    check c.checkPath(storeDir / "config") == akReadOnly
+    check policySlotShaped(storeDir / "sandbox")
+
   test "box policy resolution keeps the policy file read-only":
     # The bash subprocess re-loads the policy itself; the hidden guards
     # must land in the backend's read-only set there too.

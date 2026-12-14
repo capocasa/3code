@@ -71,11 +71,10 @@ suite "goal mode":
       step: GoalStep(prose: "", verdict: gvkSatisfied))])
 
   test "a cybernetic kickoff is not a goal kickoff":
-    check not isGoalKickoffMsg(cyberKickoffMessage(
-      "- [ ] x\n\n## Current state\n\ns"))
     check not isGoalKickoffMsg(%*{"role": "user", "agentSent": true,
-      "content": "Goal armed: cybernetic.md in this repository now " &
-        "states the session's plan:\n\nbody"})
+      "cyberSent": true, "content": "Cybernetic planning:\n\nbuild it"})
+    check not isGoalKickoffMsg(%*{"role": "user", "agentSent": true,
+      "cyberSent": true, "content": "Goal armed: cyber"})
     check isGoalKickoffMsg(goalKickoffMessage("mine"))
     # A session saved before the goalSent marker: the content lead is
     # the witness.
@@ -239,8 +238,6 @@ suite "goal mode":
     var preMarker = marked[0]
     preMarker.delete("goalSent")          # a session saved before the mark
     check modeKickoffIn(%*[preMarker])
-    check modeKickoffIn(%*[cyberKickoffMessage(
-      "- [ ] first\n\n## Current state\n\nNot begun.\n")])
 
   test "a verdict step landing in scrollback re-owns the work":
     # `stepLandsInScrollback` is the one place a step enters scrollback,
@@ -430,7 +427,7 @@ suite "goal mode":
     check "bash: ran tests" in p
     check "the session's goal, armed with :goal" in p
     # A file mode's prompt still cites its file.
-    check "from cybernetic.md in the repo root" in
+    check "from cyber in the repo root" in
       verifierPrompt("ship it", "", sourceFile = CyberFileName)
     # No change log yet: the section is absent, not an empty header, and
     # no git feed exists to fall back to — the change log is the record.

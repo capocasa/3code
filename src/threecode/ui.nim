@@ -13,7 +13,7 @@ import std/[algorithm, atomics, json, locks, options, os, sequtils, strformat, s
 import types, util, prompts, session, config, api, compact, display, minline,
   fatprompt, streamexec, sandbox, sandboxcmd, actions, tabtitle, engine as termengine,
   auth_xai, auth_anthropic, auth_openai, oauth, turns, plugins,
-  images, goal, screen, dirsettings, btwthread, terminal as termui,
+  images, goal, cyber, screen, dirsettings, btwthread, terminal as termui,
   transcript
 
 export sandboxcmd
@@ -225,7 +225,7 @@ proc modeArmWrite*(cmd: string): bool =
   case canon
   of ":goal", ":cyber":
     let parts = (if sp < 0: "" else: c[sp+1 .. ^1]).splitWhitespace()
-    parts.len > 0 and parts[0] notin ["cancel", "edit"]
+    parts.len > 0 and parts[0] notin ["cancel", "abort", "edit"]
   else: false
 
 proc isGoalEdit*(cmd: string): bool =
@@ -2723,10 +2723,10 @@ proc modeVerbResult*(m: ModeDesc; parts: seq[string]; arg: string;
       result.ok = false
       result.line = "no " & m.name & " active; arm one with " & m.verb &
         " <text>"
-  elif parts.len == 0 or parts[0] == "cancel":
+  elif parts.len == 0 or parts[0] in ["cancel", "abort"]:
     if parts.len > 1:
       result.ok = false
-      result.line = m.verb & " cancel takes no argument (cancel retires " &
+      result.line = m.verb & " " & parts[0] & " takes no argument (abort retires " &
         "the whole " & (if m.transcript: m.name else: label) & ")"
     elif m.transcript:
       if retireGoalCancelled(session, messages):
@@ -2895,6 +2895,127 @@ proc modeVerbResult*(m: ModeDesc; parts: seq[string]; arg: string;
       result.armed = true
       if m.transcript: result.armText = arg
 
+proc cyberVerbResult*(parts: seq[string]; arg: string; forced: bool;
+                      session: var Session; messages: JsonNode):
+    tuple[ok: bool, line: string, armed: bool, armText: string] =
+  ## Command grammar for `:cyber`:
+  ##   - `:cyber`                show the active plan (or planning prompt)
+  ##   - `:cyber abort|cancel` / `:cyber!`  abort and retire active plan
+  ##   - `:cyber new TEXT` / `:cyber TEXT` / `:cyber! TEXT`  start planning
+  ##   - `:cyber edit`           edit `<store>/cyber` in $VISUAL/$EDITOR
+  result.ok = true
+  let cwd = if session.cwd.len > 0: session.cwd else: "."
+  let label = cyberPlanDisplayPath(cwd)
+  if parts.len == 0 and not forced:
+    if cyberActive(cwd):
+      let body = readCyberPlan(cwd).strip
+      if body.len > 0:
+        result.line = body
+      else:
+        let st = loadCyberState(cwd)
+        result.line = "cybernetic planning active: " & st.prompt
+    else:
+      result.ok = false
+      result.line = "no cybernetic active; arm one with :cyber <text>"
+  elif parts.len == 0 or parts[0] in ["cancel", "abort"]:
+    if parts.len > 1:
+      result.ok = false
+      result.line = ":cyber " & parts[0] & " takes no argument (abort retires the whole cybernetic plan)"
+    else:
+      let (cok, cerr) = abortCyberRun(cwd)
+      if not cok:
+        result.ok = false
+        result.line = cerr
+      else:
+        session.goalNotified = false
+        result.line = "cybernetic aborted (" & label & " retired to " &
+          CyberCancelledName & ")"
+  elif parts[0] == "new":
+    if parts.len == 1:
+      result.ok = false
+      result.line = "usage: :cyber new <text>"
+    else:
+      let text = arg[parts[0].len .. ^1].strip
+      let (gok, gerr) = startCyberRun(cwd, text, force = forced,
+                                      messages, session.goalSteps)
+      if not gok:
+        result.ok = false
+        result.line = gerr
+      else:
+        result.armed = true
+        result.armText = text
+  elif parts[0] == "edit" and parts.len == 1:
+    let planPath = cyberPlanPath(cwd)
+    var created = false
+    if not fileExists(planPath):
+      if goalActiveIn(messages, session.goalSteps):
+        result.ok = false
+        result.line = "goal mode is already active; harness modes are " &
+          "mutually exclusive - abort it first with :goal abort"
+      else:
+        try:
+          createDir(planPath.parentDir)
+          writeFile(planPath, "")
+          created = true
+        except OSError, IOError:
+          result.ok = false
+          result.line = getCurrentExceptionMsg()
+    if result.ok:
+      let before = readCyberPlan(cwd)
+      let code = runExternalEditor(planPath)
+      proc createdLeftEmpty(): bool =
+        created and (not fileExists(planPath) or readCyberPlan(cwd).strip.len == 0)
+      if code != 0:
+        result.ok = false
+        result.line = "editor exited with status " & $code
+        if createdLeftEmpty(): discard tryRemoveFile(planPath)
+      elif createdLeftEmpty():
+        if fileExists(planPath): discard tryRemoveFile(planPath)
+        result.line = "cybernetic not armed (nothing written to " & label & ")"
+      elif not fileExists(planPath):
+        discard abortCyberRun(cwd)
+        session.goalNotified = false
+        result.line = "cybernetic aborted (" & label & " removed in the editor)"
+      elif readCyberPlan(cwd).strip.len == 0:
+        let (cok, cerr) = abortCyberRun(cwd)
+        session.goalNotified = false
+        if not cok:
+          result.ok = false
+          result.line = cerr
+        else:
+          result.line = "cybernetic cleared (" & label & " retired to " &
+            CyberCancelledName & ")"
+      else:
+        let after = readCyberPlan(cwd)
+        let verr = validateCyberPlan(after)
+        if verr.len > 0:
+          result.ok = false
+          result.line = verr
+        elif after != before:
+          let doc = parseCyberPlan(after)
+          var st = loadCyberState(cwd)
+          st.active = true
+          if st.prompt.len == 0: st.prompt = doc.title
+          let nextIdx = nextPendingTaskIndex(doc)
+          if st.phase in {cpInactive, cpPlanning}:
+            st.phase = if nextIdx >= 0: cpTask else: cpFinalReview
+            st.currentTaskIndex = nextIdx
+          elif st.phase == cpUpdating:
+            st.canonicalTasks = doc.tasks
+          saveCyberState(cwd, st)
+          result.armed = true
+        else:
+          result.line = label & " unchanged"
+  else:
+    let (gok, gerr) = startCyberRun(cwd, arg, force = forced,
+                                    messages, session.goalSteps)
+    if not gok:
+      result.ok = false
+      result.line = gerr
+    else:
+      result.armed = true
+      result.armText = arg
+
 proc sandboxRuleBody*(sc: SandboxCmd; messages: var JsonNode;
     ok: var bool): string =
   ## Apply one parsed policy operation from the idle prompt and build its
@@ -3049,30 +3170,25 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           body.add errLnS(InterruptedByUserMsg)
         if code != 0:
           ok = false
-    of ":goal", ":cyber":
-      # The mode-verb grammar lives in `modeVerbResult`; the command name
-      # picks the registry entry (`:goal` #1, `:cyber` #2). An arm sets
-      # `startGoalTurn` so the controller kicks the mode's work off
-      # immediately; the `⚑` kickoff item is the arm's whole announcement,
-      # so an arm answers with no body at all.
-      let m =
-        when cyberneticBuild:
-          if name == ":cyber": cyberneticMode else: goalMode
-        else:
-          goalMode
-      when not cyberneticBuild:
-        # Compiled out of this build: the verb answers and nothing arms.
-        if name == ":cyber":
-          ok = false
-          respErr ":cyber is not compiled into this build"
-          break dispatch
-      let r = modeVerbResult(m, parts, arg, forced, session, messages)
+    of ":goal":
+      let r = modeVerbResult(goalMode, parts, arg, forced, session, messages)
       if not r.ok:
         ok = false
         respErr r.line
       elif r.armed:
         armGoal = true
-        armMode = m
+        armMode = goalMode
+        armText = r.armText
+      elif r.line.len > 0:
+        resp r.line
+    of ":cyber":
+      let r = cyberVerbResult(parts, arg, forced, session, messages)
+      if not r.ok:
+        ok = false
+        respErr r.line
+      elif r.armed:
+        armGoal = true
+        armMode = cyberneticMode
         armText = r.armText
       elif r.line.len > 0:
         resp r.line
@@ -3091,35 +3207,20 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
     of ":clear":
       # A `:clear <text>` arm reports its text through `followPrompt`: the
       # clear ran here, the controller sends `text` as the next ordinary
-      # prompt on the fresh context.
+      # prompt on the fresh context. Keeps the same `.3log` file, session
+      # identity, name, and cumulative usage; pre-clear history is archived
+      # inside the same session so resume replays it with the clear divider.
       armClearFollow = arg
-      messages = %* [{"role": "system", "content": buildSystemPrompt(prof)}]
-      # Fresh promptState like the akClear path: the next refresh builds
-      # anew instead of resume-substituting the old conversation's
-      # catalog stamp.
-      session.promptState = PromptState()
-      session.toolLog.setLen 0
-      session.usage = Usage()
-      session.lastPromptTokens = 0
-      session.readCache = nil
-      session.plan.setLen 0
+      archiveAndClearContext(session, messages, buildSystemPrompt(prof))
       emitFatPromptEvent clearPendingHintEvent()
       emitFatPromptEvent clearBarEvent()
       # Same as akClear: the wiped conversation's resting label must not
       # outlive it into a later usage-less turn end.
       emitFatPromptEvent setRestingLabelEvent("")
       if session.savePath != "":
-        clearDraft(session)
-        releaseSessionLock(session.savePath)
-        session.savePath = newSessionPath()
-        session.created = $now()
-        session.cwd = safeCwd()
-        # A fresh conversation is an unnamed session: the cleared name
-        # must not follow the new id.
-        session.name = ""
-        acquireSessionLock(session.savePath)
-        updateActiveDirLockSession(session.savePath)
-      resp "════════════════════════════════════════"
+        try: saveSession(session, messages)
+        except SessionSaveError: discard
+      resp ClearDividerLine
     of ":model":
       body.add cmdModel(arg, prof)
       session.profileName = prof.name

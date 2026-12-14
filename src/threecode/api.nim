@@ -2588,14 +2588,14 @@ proc stripInternalFields*(messages: JsonNode;
     var node = m
     if m.kind == JObject and
        ("usage" in m or "interrupted" in m or "finish_reason" in m or
-        "agentSent" in m or "goalSent" in m or "harnessNote" in m or
-        "flailNote" in m or "sandboxNote" in m or
+        "agentSent" in m or "goalSent" in m or "cyberSent" in m or
+        "harnessNote" in m or "flailNote" in m or "sandboxNote" in m or
         ("reasoning_blocks" in m and not keepThinkingFields)):
       var clean = newJObject()
       for k, v in m.pairs:
         if k != "usage" and k != "interrupted" and k != "finish_reason" and
-           k != "agentSent" and k != "goalSent" and k != "harnessNote" and
-           k != "flailNote" and k != "sandboxNote" and
+           k != "agentSent" and k != "goalSent" and k != "cyberSent" and
+           k != "harnessNote" and k != "flailNote" and k != "sandboxNote" and
            (k != "reasoning_blocks" or keepThinkingFields):
           clean[k] = v
       node = clean

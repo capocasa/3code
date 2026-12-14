@@ -36,8 +36,8 @@ import threecode/[types, util, prompts, shell, session, compact,
                   config, actions, api, display, ui, update, fatprompt,
                   toolstream, turns, transcript, sandbox, box, wall,
                   auth_xai, auth_openai, auth_anthropic,
-                  streamexec, cli, search, tabtitle, plugins, goal,
-                  dirsettings]
+                  streamexec, cli, search, tabtitle, plugins, goal, cyber,
+                  dirsettings, snap]
 import threecode/acp
 import threecode/headless
 import threecode/pluginagent
@@ -1185,7 +1185,8 @@ proc main() =
                               contextWindowFor(prof), prof.family,
                               session.goalSteps,
                               btwAsides = session.btwAsides,
-                              live = true)
+                              live = true,
+                              clearedSegments = session.clearedSegments)
 
   proc runDeferredCommand(cmd: string) =
     ## Execute one command deferred from mid-turn. Identical to the idle
@@ -1435,6 +1436,61 @@ proc main() =
   # kickoff IS the arm, so it is not in the conversation yet); file
   # modes ignore it and read their trigger file.
   proc runModeKickoff(m: ModeDesc; armText = ""): bool =
+    let cwd = if session.cwd.len > 0: session.cwd else: safeCwd()
+    if m.name == "cybernetic":
+      var st = loadCyberState(cwd)
+      if not st.active: return false
+      session.goalNotified = true
+      session.readCache = newReadCache()
+      session.changeCountStart = 0
+      let armOutcome = armSnapshotInteractive(session.readCache, cwd, messages)
+      case armOutcome
+      of soCancelled:
+        return false
+      of soTooManyFiles, soTooManyBytes:
+        let why =
+          if armOutcome == soTooManyFiles: "tree has too many files to snapshot"
+          else: "tree is too large to snapshot"
+        let bytes = receiptBytes("cybernetic: " & why & ", tracking tool-writes only")
+        termengine.noteNonMessageTail(bytes, messages.len)
+        commitTranscriptBytes(bytes, true)
+      of soArmed: discard
+      let other = conflictingMode(m, cwd, messages, session.goalSteps)
+      if not noMode(other):
+        let conflictBytes = receiptBytes(modeConflictLabel(m, other))
+        termengine.noteNonMessageTail(conflictBytes, messages.len)
+        commitTranscriptBytes(conflictBytes, true)
+      let planDisplay = cyberPlanDisplayPath(cwd)
+      var kickoff: JsonNode
+      case st.phase
+      of cpPlanning:
+        let promptText = if armText.len > 0: armText else: st.prompt
+        kickoff = cyberPlanningPrompt(promptText, planDisplay)
+      of cpTask:
+        let doc = parseCyberPlan(readCyberPlan(cwd))
+        var idx = st.currentTaskIndex
+        if idx < 0 or idx >= doc.tasks.len or doc.tasks[idx].status != ctsPending:
+          idx = nextPendingTaskIndex(doc)
+        if idx < 0:
+          return false
+        st.currentTaskIndex = idx
+        saveCyberState(cwd, st)
+        kickoff = cyberTaskKickoffPrompt(doc, idx, planDisplay)
+      of cpUpdating:
+        let doc = parseCyberPlan(readCyberPlan(cwd))
+        let idx = if st.currentTaskIndex >= 0 and st.currentTaskIndex < doc.tasks.len:
+                    st.currentTaskIndex else: 0
+        let taskText = if idx < doc.tasks.len: doc.tasks[idx].text else: ""
+        kickoff = cyberUpdaterPrompt(planDisplay, idx, doc.tasks.len,
+                                     taskText, gvkSatisfied, "")
+      of cpFinalReview, cpInactive:
+        return false
+      messages.add kickoff
+      refreshSystemPrompt(messages, prof, session.promptState)
+      saveSessionReporting(session, messages)
+      commitTranscriptBytes(
+        formatItem(agentPromptItemFor(kickoff, kickoff{"content"}.getStr)), true)
+      return runTurnWithSafetyNet()
     let modeText =
       if m.transcript: armText else: readModeText(m, session.cwd)
     session.goalNotified = true
@@ -1506,7 +1562,8 @@ proc main() =
       let lastUsage = replaySessionTail(messages, session.toolLog,
                                         window, prof.family,
                                         session.goalSteps,
-                                        btwAsides = session.btwAsides)
+                                        btwAsides = session.btwAsides,
+                                        clearedSegments = session.clearedSegments)
       if lastUsage.totalTokens > 0:
         # Same shape as `endTurn`: gap row + bar+prompt in typing-ready
         # state, carrying the last response's usage so
@@ -1595,7 +1652,8 @@ proc main() =
             contextWindowFor(inputProfile[]), inputProfile[].family,
             termengine.tailJournalSnapshot(), width, budget,
             inputSession[].goalSteps,
-            btwAsides = inputSession[].btwAsides)
+            btwAsides = inputSession[].btwAsides,
+            clearedSegments = inputSession[].clearedSegments)
       termengine.transcriptTailRows = tailRowsAt
     while true:
       # Parked: the input wait is the one window where the session

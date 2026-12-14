@@ -1071,6 +1071,7 @@ proc goalVerdictStyle*(verdict: GoalVerdictKind): tuple[glyph, color: string] =
   case verdict
   of gvkSatisfied: ("✓", "\x1b[32m")
   of gvkCancelled: ("⊘", GreyFg)
+  of gvkAbort: ("⊘", "\x1b[31m")
   else: ("✗", "\x1b[31m")
 
 proc goalStepBytes*(step: GoalStep): string =

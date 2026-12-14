@@ -727,6 +727,16 @@ proc guardRules*(projectDir: string): seq[Rule] =
   ## Only `[settings] sandbox = off` (guard rules never load) lifts it.
   var guarded: seq[string]
   var candidates: seq[string]
+  # When the `.3code` store lives out-of-tree (`dirconfig = "user"`),
+  # give the project's store directory full sandbox access just like an
+  # in-tree `.3code` directory. Added before the read-only guards below
+  # (last-match-wins) so `<store>/sandbox` and `<store>/config` remain
+  # strictly read-only.
+  if dirsettings.dirConfigLocation == "user":
+    let storeDir = dirsettings.storeDirFor(projectDir)
+    if storeDir.len > 0:
+      result.add Rule(access: akWritable, kind: rkPath, hidden: true,
+                      path: storeDir)
   # Every slot the active-policy cascade consults, existent or not:
   # creating an unguarded slot is the same hijack as editing the
   # active file (nearest ancestor wins, store slot beats legacy), so
@@ -1026,7 +1036,10 @@ proc policySlotShaped*(path: string): bool =
   if name == PolicyFile: return true
   if name != UserPolicyFile: return false
   let holder = path.parentDir.extractFilename
-  holder == ".3code" or holder == "3code"
+  let parentParent = path.parentDir.parentDir
+  let inUserDirs = parentParent.extractFilename == "dirs" and
+    parentParent.parentDir.extractFilename == "3code"
+  holder == ".3code" or holder == "3code" or inUserDirs
 
 proc checkRawPath*(path: string; needsWrite: bool): tuple[allowed: bool, reason: string] =
   ## Check a raw (possibly relative) path against the current policy,

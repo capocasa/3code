@@ -6,7 +6,7 @@
 
 import std/[json, strutils, tables]
 
-import actions, display, fatprompt, goal, session, types, util, images
+import actions, display, fatprompt, goal, cyber, session, types, util, images
 import engine as termengine
 
 export isEmptyReplyMsg
@@ -58,24 +58,23 @@ proc userPromptItem*(line: string): TranscriptItem =
 const
   AgentPromptMarker* = "»"   ## the default harness-autosend marker
   GoalPromptMarker* = "⚑"    ## goal-mode autosends: the flag leads
+  CyberPromptMarker* = "◈"   ## cybernetic-mode autosends: the diamond leads
 
 proc agentPromptItem*(line: string; marker = AgentPromptMarker): TranscriptItem =
   TranscriptItem(kind: tiAgentPrompt, marker: marker, body: line,
                  attachSeparator: false)
 
 proc agentPromptMarker*(m: JsonNode): string =
-  ## The marker a harness-autosent message replays under: `⚑` when the
-  ## message carries the goal-mode mark, `»` for every other autosend
-  ## (steers, flail notes, cybernetic continuations). A kickoff's
-  ## `Goal armed:` content lead also claims the flag: sessions saved
-  ## before the marker existed still replay their kickoff under it.
-  if m != nil and m.kind == JObject and
-      (m{"goalSent"}.getBool(false) or
-       (m{"agentSent"}.getBool(false) and
-        m{"content"}.getStr("").startsWith("Goal armed:"))):
-    GoalPromptMarker
-  else:
-    AgentPromptMarker
+  ## The marker a harness-autosent message replays under: `◈` when the
+  ## message carries the cybernetic-mode mark, `⚑` when it carries the
+  ## goal-mode mark, `»` for every other autosend (steers, flail notes).
+  if m != nil and m.kind == JObject:
+    if m{"cyberSent"}.getBool(false): return CyberPromptMarker
+    if m{"goalSent"}.getBool(false) or
+        (m{"agentSent"}.getBool(false) and
+         m{"content"}.getStr("").startsWith("Goal armed:")):
+      return GoalPromptMarker
+  AgentPromptMarker
 
 proc assistantItem*(content: string): TranscriptItem =
   TranscriptItem(kind: tiAssistant, marker: "●", body: content,
@@ -89,12 +88,16 @@ proc sandboxNoteItem*(note: string): TranscriptItem =
 
 proc agentPromptItemFor*(m: JsonNode; c: string): TranscriptItem =
   ## The scrollback item for a harness-autosent message with body `c`:
-  ## the marker by marking, and a kickoff's body stripped to the goal
-  ## text alone (the flag plus the goal is the whole item, live and
-  ## replay alike).
-  agentPromptItem(
-    if c.startsWith("Goal armed:"): kickoffDisplayText(c) else: c,
-    agentPromptMarker(m))
+  ## the marker by marking, and a kickoff's body stripped to its display form
+  ## (live and replay alike).
+  let body =
+    if m != nil and m.kind == JObject and m{"cyberSent"}.getBool(false):
+      cyberDisplayText(c)
+    elif c.startsWith("Goal armed:"):
+      kickoffDisplayText(c)
+    else:
+      c
+  agentPromptItem(body, agentPromptMarker(m))
 
 proc toolItem*(act: Action; res: string; code, idx: int; diff = "";
                elapsedS = -1): TranscriptItem =
@@ -166,51 +169,29 @@ proc btwQuestionBytes*(question: string): string =
   if question.strip.len == 0: return ""
   formatItem(agentPromptItem(question, BtwQuestionIcon))
 
-proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
-                       window: int, family: string,
-                       goalSteps: seq[GoalStepRecord] = @[];
-                       btwAsides: seq[BtwAsideRecord] = @[];
-                       live = false): Usage =
-  ## Replay the whole conversation into scrollback so a resumed session drops
-  ## the user back into the full prior context, reachable by scrolling up.
-  ## `live` renders for an in-session `:resume`: the buffered rows are
-  ## committed through the footer-preserving transcript path below the
-  ## command output. The default writes raw rows, the startup `-r` shape
-  ## before any chrome exists.
-  ## The session file is already bounded by compaction to roughly one context
-  ## window, so replaying it in full stays manageable. Renders through the
-  ## same TranscriptItem formatters the live path uses (`formatItem`,
-  ## `toolItem`, `attachReceipt`); usage is read from each assistant
-  ## message's inline `usage` field (legacy sessions saved before the inline
-  ## format simply skip the receipt). The last assistant's inline receipt is
-  ## suppressed and its usage is returned instead: the caller paints the
-  ## live token bar with it, so the resumed shape matches the post-`endTurn`
-  ## typing-ready state.
+proc clearDividerBytes*(): string =
+  ## The scrollback item for an in-session context clear, matching live `:clear`.
+  plainCommandBodyBytes(ClearDividerLine & "\n")
+
+proc replayOneSegment(messages: JsonNode, toolLog: seq[ToolRecord],
+                      window: int, family: string,
+                      goalSteps: seq[GoalStepRecord],
+                      btwAsides: seq[BtwAsideRecord],
+                      suppressLastReceipt: bool,
+                      emitItem: proc (bytes: string)): Usage =
   if messages == nil or messages.kind != JArray or messages.len == 0: return
   # Start at the first non-system message: the `case` below discards the
   # system message anyway, but skipping it keeps the leading separator clean.
   var start = 0
   while start < messages.len and messages[start]{"role"}.getStr == "system":
     inc start
-  if start >= messages.len: return
-  var liveBytes = ""
-  proc emitItem(bytes: string) =
-    ## One replayed item. The live path buffers items and commits them as
-    ## one blob at the end (one footer walk-up, one chrome repaint); the
-    ## raw startup path writes each item and notes its rows for the
-    ## rebreak window.
-    if live:
-      if liveBytes.len > 0: liveBytes.add "\r\n\r\n"
-      liveBytes.add bytes
-    else:
-      stdout.write "\n"
-      stdout.write bytes & "\n"
-      termengine.noteCommittedRows(bytes)
+  if start >= messages.len and goalSteps.len == 0 and btwAsides.len == 0: return
   var lastAssistant = -1
-  for i in countdown(messages.len - 1, start):
-    if messages[i]{"role"}.getStr == "assistant":
-      lastAssistant = i
-      break
+  if suppressLastReceipt:
+    for i in countdown(messages.len - 1, start):
+      if messages[i]{"role"}.getStr == "assistant":
+        lastAssistant = i
+        break
   # Every replayed item gets the same one-blank leading separator a live
   # commit writes (`writeTranscriptItem` always prepends "\r\n"): the first
   # item included, so a resumed screen shows the same hint/blank/echo shape
@@ -289,9 +270,7 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
           continue
         let c = stripPreamble(text).strip & " " & ImageAttachMark
         let bytes = formatItem(userPromptItem(c))
-        stdout.write "\n"
-        stdout.write bytes & "\n"
-        termengine.noteCommittedRows(bytes)
+        emitItem(bytes)
         continue
       # The one-time computer-use activation note entered the conversation
       # silently live (the :computer response covered the terminal); replay
@@ -469,6 +448,41 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
     else: discard
   btwAfter(messages.len)
   goalChecksAfter(messages.len)
+
+proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
+                       window: int, family: string,
+                       goalSteps: seq[GoalStepRecord] = @[];
+                       btwAsides: seq[BtwAsideRecord] = @[];
+                       live = false;
+                       clearedSegments: seq[ClearedSegment] = @[]): Usage =
+  ## Replay the whole conversation into scrollback so a resumed session drops
+  ## the user back into the full prior context, reachable by scrolling up.
+  ## Archived pre-clear segments replay first with their clear divider intact,
+  ## followed by the active segment after the last clear.
+  let hasActive = messages != nil and messages.kind == JArray and messages.len > 0
+  if not hasActive and clearedSegments.len == 0: return
+  var liveBytes = ""
+  proc emitItem(bytes: string) =
+    if live:
+      if liveBytes.len > 0: liveBytes.add "\r\n\r\n"
+      liveBytes.add bytes
+    else:
+      stdout.write "\n"
+      stdout.write bytes & "\n"
+      termengine.noteCommittedRows(bytes)
+  for seg in clearedSegments:
+    discard replayOneSegment(seg.messages, seg.toolLog, window, family,
+                             seg.goalSteps, seg.btwAsides,
+                             suppressLastReceipt = false, emitItem)
+    if not seg.hideDivider:
+      var divBytes = clearDividerBytes()
+      divBytes.trimTranscriptTail()
+      if divBytes.len > 0:
+        emitItem(divBytes)
+  if hasActive:
+    result = replayOneSegment(messages, toolLog, window, family,
+                              goalSteps, btwAsides,
+                              suppressLastReceipt = true, emitItem)
   if live:
     if liveBytes.len > 0:
       commitTranscriptBytes(liveBytes, restoreEditor = true,
@@ -481,7 +495,8 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
                      journal: seq[termengine.TailJournalRecord];
                      width, budget: int;
                      goalSteps: seq[GoalStepRecord] = @[];
-                     btwAsides: seq[BtwAsideRecord] = @[]): seq[string] =
+                     btwAsides: seq[BtwAsideRecord] = @[];
+                     clearedSegments: seq[ClearedSegment] = @[]): seq[string] =
   ## The rebreak window's content: the committed transcript tail re-rendered
   ## at the CURRENT terminal width (the formatters read the live width; the
   ## `width` argument is advisory), newest content last, at most `budget`
@@ -492,31 +507,8 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
   ## records — committed scrollback the messages cannot re-render — merge in
   ## by their messages-length anchor and keep the wraps they were committed
   ## with; only their content must survive a resize.
-  if messages == nil or messages.kind != JArray or budget <= 0: return
-  var start = 0
-  while start < messages.len and messages[start]{"role"}.getStr == "system":
-    inc start
-  if start >= messages.len: return
-  var lastAssistant = -1
-  for i in countdown(messages.len - 1, start):
-    if messages[i]{"role"}.getStr == "assistant":
-      lastAssistant = i
-      break
-  var agentNotes = initTable[string, string]()
-  var noteByCall = initTable[string, string]()
-  var sandboxNotes = initTable[string, string]()
-  for m in messages:
-    if m.kind != JObject or m{"role"}.getStr != "tool": continue
-    if m{"agentSent"}.getBool(false):
-      agentNotes[m{"tool_call_id"}.getStr] = m{"content"}.getStr("")
-    let fn = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
-    if fn.len > 0:
-      noteByCall[m{"tool_call_id"}.getStr] = fn
-    let sn = m{"sandboxNote"}.getStr("")
-    if sn.len > 0:
-      sandboxNotes[m{"tool_call_id"}.getStr] = sn
-  var lastAgentNote = ""
-  var toolIdx = 0
+  let hasActive = messages != nil and messages.kind == JArray and messages.len > 0
+  if (not hasActive and clearedSegments.len == 0) or budget <= 0: return
   type TailUnit = tuple[anchor: int, rows: seq[string]]
   proc itemRows(bytes: string): seq[string] =
     var rows: seq[string] = @[]
@@ -530,6 +522,45 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
     let rows = itemRows(bytes)
     if rows.len > 0:
       units.add (anchor, rows)
+  for seg in clearedSegments:
+    discard replayOneSegment(seg.messages, seg.toolLog, window, family,
+                             seg.goalSteps, seg.btwAsides,
+                             suppressLastReceipt = false,
+                             proc (bytes: string) = emit(0, bytes))
+    if not seg.hideDivider:
+      var divBytes = clearDividerBytes()
+      divBytes.trimTranscriptTail()
+      if divBytes.len > 0:
+        emit(0, divBytes)
+  var start = 0
+  if hasActive:
+    while start < messages.len and messages[start]{"role"}.getStr == "system":
+      inc start
+  if not hasActive or (start >= messages.len and goalSteps.len == 0 and
+      btwAsides.len == 0 and units.len == 0):
+    return
+  var lastAssistant = -1
+  if hasActive:
+    for i in countdown(messages.len - 1, start):
+      if messages[i]{"role"}.getStr == "assistant":
+        lastAssistant = i
+        break
+  var agentNotes = initTable[string, string]()
+  var noteByCall = initTable[string, string]()
+  var sandboxNotes = initTable[string, string]()
+  if hasActive:
+    for m in messages:
+      if m.kind != JObject or m{"role"}.getStr != "tool": continue
+      if m{"agentSent"}.getBool(false):
+        agentNotes[m{"tool_call_id"}.getStr] = m{"content"}.getStr("")
+      let fn = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
+      if fn.len > 0:
+        noteByCall[m{"tool_call_id"}.getStr] = fn
+      let sn = m{"sandboxNote"}.getStr("")
+      if sn.len > 0:
+        sandboxNotes[m{"tool_call_id"}.getStr] = sn
+  var lastAgentNote = ""
+  var toolIdx = 0
   # Same position rule as the replay walk: a verifier step anchors after
   # the first `after` messages, older than the message that follows it,
   # so emitting it at the top of message i's iteration keeps both the
