@@ -1490,9 +1490,10 @@ The name is session identity, not display chrome: the terminal tab title
 
 Or, without restarting, from inside a running 3code: `:resume` lists this
 directory's sessions, `:resume abc123` swaps the running REPL onto that
-session (state, locks, and profile move with it; the scrollback is not
-replayed, scroll up or `:show` for old turns). `:resume 1` takes a
-position in that listing the same way `-r1` does.
+session (state, locks, and profile move with it) and replays the whole
+prior conversation into your scrollback, the same rows a startup `-r`
+paints, below the command's own output. `:resume 1` takes a position in
+that listing the same way `-r1` does.
 
 Sessions are listed and searched per working directory by default, so
 unrelated projects stay out of each other's history; `-a` opts out of the

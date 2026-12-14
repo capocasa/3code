@@ -169,9 +169,14 @@ proc btwQuestionBytes*(question: string): string =
 proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
                        window: int, family: string,
                        goalSteps: seq[GoalStepRecord] = @[];
-                       btwAsides: seq[BtwAsideRecord] = @[]): Usage =
+                       btwAsides: seq[BtwAsideRecord] = @[];
+                       live = false): Usage =
   ## Replay the whole conversation into scrollback so a resumed session drops
   ## the user back into the full prior context, reachable by scrolling up.
+  ## `live` renders for an in-session `:resume`: the buffered rows are
+  ## committed through the footer-preserving transcript path below the
+  ## command output. The default writes raw rows, the startup `-r` shape
+  ## before any chrome exists.
   ## The session file is already bounded by compaction to roughly one context
   ## window, so replaying it in full stays manageable. Renders through the
   ## same TranscriptItem formatters the live path uses (`formatItem`,
@@ -188,6 +193,19 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
   while start < messages.len and messages[start]{"role"}.getStr == "system":
     inc start
   if start >= messages.len: return
+  var liveBytes = ""
+  proc emitItem(bytes: string) =
+    ## One replayed item. The live path buffers items and commits them as
+    ## one blob at the end (one footer walk-up, one chrome repaint); the
+    ## raw startup path writes each item and notes its rows for the
+    ## rebreak window.
+    if live:
+      if liveBytes.len > 0: liveBytes.add "\r\n\r\n"
+      liveBytes.add bytes
+    else:
+      stdout.write "\n"
+      stdout.write bytes & "\n"
+      termengine.noteCommittedRows(bytes)
   var lastAssistant = -1
   for i in countdown(messages.len - 1, start):
     if messages[i]{"role"}.getStr == "assistant":
@@ -233,9 +251,7 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
       inc markIdx
       if bytes.len == 0: continue
       bytes.trimTranscriptTail()
-      stdout.write "\n"
-      stdout.write bytes & "\n"
-      termengine.noteCommittedRows(bytes)
+      emitItem(bytes)
   var btwIdx = 0
   template btwAfter(n: int) =
     while btwIdx < btwAsides.len and btwAsides[btwIdx].after <= n:
@@ -249,9 +265,7 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
           b
       if bytes.len == 0: continue
       bytes.trimTranscriptTail()
-      stdout.write "\n"
-      stdout.write bytes & "\n"
-      termengine.noteCommittedRows(bytes)
+      emitItem(bytes)
   var lastAgentNote = ""
   var toolIdx = 0
   for i in start ..< messages.len:
@@ -297,10 +311,7 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
       # No length truncation: the live path echoes the full submitted line
       # (wrapped at terminal width by `formatUserPromptItem`), so the replay
       # must too.
-      let bytes = formatItem(item)
-      stdout.write "\n"
-      stdout.write bytes & "\n"
-      termengine.noteCommittedRows(bytes)
+      emitItem(formatItem(item))
     of "assistant":
       var c = m{"content"}.getStr("").strip
       # Sessions saved by `renderSession` persist a tool-less empty reply as
@@ -338,9 +349,6 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
         var bytes = formatItem(assistantItem(c))
         if receiptCap:
           bytes.attachReceipt(receiptBytes(tokenLineLabel(u, window, elapsed)), true)
-        stdout.write "\n"
-        stdout.write bytes & "\n"
-        termengine.noteCommittedRows(bytes)
         # A tool-less empty reply persisted with the provider's explanation
         # (`finish_reason`) gets the same explanatory line the live retry
         # loop painted (`empty reply: <reason>. ...`), so a resumed session
@@ -351,8 +359,8 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
           if fr.len > 0:
             var reason = errLnS("empty reply: " & fr)
             reason.trimTranscriptTail()
-            stdout.write reason & "\n"
-            termengine.noteCommittedRows(reason, separator = false)
+            bytes.add "\r\n" & reason
+        emitItem(bytes)
       if isLast:
         result = u
       if hasTools:
@@ -375,9 +383,7 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
               var bytes = formatItem(agentPromptItem(agentNote))
               if deferredReceipt.len > 0 and j == tcs.len - 1:
                 bytes.attachReceipt(deferredReceipt, true)
-              stdout.write "\n"
-              stdout.write bytes & "\n"
-              termengine.noteCommittedRows(bytes)
+              emitItem(bytes)
             continue
           var code = 0
           var output = ""
@@ -447,21 +453,15 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
           let sandboxNote = sandboxNotes.getOrDefault(tc{"id"}.getStr, "")
           if sandboxNote.len > 0:
             let noteBytes = formatItem(sandboxNoteItem(sandboxNote))
-            stdout.write "\n"
-            stdout.write noteBytes & "\n"
-            termengine.noteCommittedRows(noteBytes)
-          stdout.write "\n"
-          stdout.write bytes & "\n"
-          termengine.noteCommittedRows(bytes)
+            emitItem(noteBytes)
+          emitItem(bytes)
           # The harness-noted call's `»` warning rides below its tool item,
           # the same position the live commit wrote it.
           let harnessNote = noteByCall.getOrDefault(tc{"id"}.getStr, "")
           if harnessNote.len > 0 and harnessNote != lastAgentNote:
             lastAgentNote = harnessNote
             let noteBytes = formatItem(agentPromptItem(harnessNote))
-            stdout.write "\n"
-            stdout.write noteBytes & "\n"
-            termengine.noteCommittedRows(noteBytes)
+            emitItem(noteBytes)
     of "tool":
       # Result already rendered alongside the assistant's tool_call via
       # toolLog; nothing to do here.
@@ -469,7 +469,12 @@ proc replaySessionTail*(messages: JsonNode, toolLog: seq[ToolRecord],
     else: discard
   btwAfter(messages.len)
   goalChecksAfter(messages.len)
-  stdout.flushFile
+  if live:
+    if liveBytes.len > 0:
+      commitTranscriptBytes(liveBytes, restoreEditor = true,
+                            reserveFooter = true)
+  else:
+    stdout.flushFile
 
 proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
                      window: int; family: string;

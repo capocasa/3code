@@ -713,6 +713,19 @@ suite "terminal visual contract":
     tty.expectInHistory "resume with :resume <id>"
     tty.send ":resume " & targetId & "\n"
     tty.expectInHistory "resumed " & targetId
+    # The seeded turn replays into scrollback below the command output,
+    # the same rows a startup `-r` paints, so the swap lands the user in
+    # the resumed conversation instead of only rewiring it.
+    tty.expectInHistory "seeded question"
+    tty.expectInHistory "seeded answer"
+    let swapped = tty.historyText()
+    let swapRow = swapped.find("resumed " & targetId)
+    check swapRow >= 0
+    if swapRow >= 0:
+      let questionRow = swapped.find("seeded question", swapRow)
+      let answerRow = swapped.find("seeded answer", questionRow)
+      check questionRow > swapRow
+      check answerRow > questionRow
     # The token bar carries the seeded turn's usage in the typing-ready
     # shape a startup resume paints: ↑80 is the raw fresh input
     # (prompt 100 minus the 20 cached tokens riding ↻), ↓20 the output.
