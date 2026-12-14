@@ -552,6 +552,18 @@ suite "prompts: setup — deepseek":
     check "In generated docs and reports: state what is and what changed" in
       s.prompt
 
+  test "prompt balances orientation against acting and treats CLIs as black boxes":
+    let s = setup(Profile(name: "deepseek.deepseek-flash",
+                          model: "deepseek-flash", family: "deepseek"))
+    check "Orient only until you know the next concrete action" in s.prompt
+    check "black boxes" in s.prompt
+    check "Verify outputs, not internals" in s.prompt
+    check "do not open source code for installed CLIs" in s.prompt
+    check "Never `find /` or `find ~`" in s.prompt or "never `find /` or `find ~`" in s.prompt
+    # Guard against the old wording that nudged source-code spelunking.
+    check "compiler's lib for stdlib" notin s.prompt
+    check "Treat every fact you \"know\" as a hypothesis" notin s.prompt
+
   test "prompt stays terse (under 9.9KB with splices)":
     let p = Profile(name: "deepseek.deepseek-flash", url: "x", key: "k",
                     model: "deepseek-flash", family: "deepseek",
