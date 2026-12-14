@@ -1175,6 +1175,18 @@ proc main() =
     ## paths below (runDeferredCommand, the idle loop) and the startup
     ## detection after them.
 
+  proc replayResumedHistory() =
+    ## A `:resume` swapped `session`/`messages` in place: play the loaded
+    ## conversation into scrollback, the same items the startup `-r`
+    ## replay renders, committed above the live footer so the chrome
+    ## survives. `:resume` already primed the token bar from the last
+    ## assistant usage, so the returned usage is not needed here.
+    discard replaySessionTail(messages, session.toolLog,
+                              contextWindowFor(prof), prof.family,
+                              session.goalSteps,
+                              btwAsides = session.btwAsides,
+                              live = true)
+
   proc runDeferredCommand(cmd: string) =
     ## Execute one command deferred from mid-turn. Identical to the idle
     ## loop's command path except there is no prompt echo to commit: the
@@ -1240,6 +1252,8 @@ proc main() =
       termengine.noteNonMessageTail(questionBytes, messages.len)
       commitTranscriptBytes(questionBytes, restoreEditor = true,
                             reserveFooter = true)
+    if res.replayHistory:
+      replayResumedHistory()
     if res.startGoalTurn:
       # A mid-turn mode arm (e.g. a queued `:goal`): work starts as soon
       # as the command has yielded (now). The armed mode comes with the
@@ -1718,6 +1732,10 @@ proc main() =
           reserveFooter = true,
           clearEditor = true,
           extraWalkRows = commandResult.preNewlineRows)
+        # A `:resume` body announces the swap above; the replay lands
+        # the loaded conversation below it, above the footer chrome.
+        if commandResult.replayHistory:
+          replayResumedHistory()
         # The command's line is sent and the editor buffer is gone, so its
         # draft sidecar goes with it. A `:goal ...` arm is a message send
         # like any prompt: left on disk, the goal statement comes back

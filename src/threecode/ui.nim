@@ -66,6 +66,10 @@ type
     followPrompt*: string
       ## A `:clear <text>` arm: the clear already ran, `text` continues
       ## as an ordinary prompt on the fresh context.
+    replayHistory*: bool
+      ## A `:resume` swapped the session in place. The controller replays
+      ## the loaded conversation into scrollback after the command's own
+      ## echo/body commit, through the footer-preserving transcript path.
     preNewlineRows*: int
       ## Volatile rows the modal greeting newline opened above the cursor
       ## (written before a modal dispatch). A command converted to a
@@ -2996,6 +3000,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
   var armText = ""
   var btwQuestion = ""
   var armClearFollow = ""
+  var replayHistory = false
   template resp(b: string) = body.add cmdResponseS(b)
   template respErr(b: string) = body.add cmdErrorS(b)
   block dispatch:
@@ -3302,10 +3307,10 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
       # command. Bare `:resume` lists candidates (same shape as
       # `:sessions`); `:resume <id>` loads that session in place (a bare
       # number is a position in the listed order, see resolveSessionPath).
-      # The startup resume's scrollback replay is NOT run here: the replay
-      # writes raw scrollback rows, which mid-REPL would land on the
-      # footer chrome; the conversation itself is fully restored on the
-      # wire (and so cache-hot) either way.
+      # The startup resume's scrollback replay writes raw rows, which
+      # would land on the footer chrome here. The controller replays it
+      # into scrollback after this command's echo/body commit (see
+      # `replayHistory`), through the footer-preserving transcript path.
       if parts.len == 0:
         let paths = listSessionPathsForCwd(safeCwd())
         if paths.len == 0:
@@ -3383,6 +3388,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
                                    prof.name, prof.model, true, messages.len)
               resp "resumed " & sessionIdFromPath(session.savePath) &
                 " (" & $messages.len & " messages)"
+              replayHistory = true
     of ":summarize":
       if prof.name == "":
         ok = false
@@ -3446,4 +3452,5 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
                 armMode: armMode,
                 armText: armText,
                 btwQuestion: btwQuestion,
-                followPrompt: armClearFollow)
+                followPrompt: armClearFollow,
+                replayHistory: replayHistory)
