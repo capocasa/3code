@@ -1367,6 +1367,33 @@ suite "sandbox ask prompt":
     tty.expect "\u276f"
     echo "  PASS: ask accept materializes local .3code/sandbox from ancestor"
 
+  test "mid-session externally created parent .3code/sandbox asks on first file tool call":
+    let root = newFixture("tool_anc_mid_session")
+    defer: removeDir(root)
+    removeFile(root / "run" / ".sandbox")
+    createDir(root / ".3code")
+    let parentPol = root / ".3code" / "sandbox"
+    # Initially allow the whole tree so vault/out.txt is writable at startup.
+    writeFile(parentPol, "ask /\nallow ./\n")
+    writeConfiguredProvider(root)
+    writeTurnResponses(root, "vault/out.txt", "reloaded\n")
+    let tty = startAskSession(root, 20_000,
+                              responses = root / "run" / "stub_responses.json")
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    # Tighten the parent policy externally after startup (mtime advance
+    # ensures reloadIfChanged detects the rewrite on 1s-granularity filesystems).
+    sleep(1100)
+    writeFile(parentPol, "ask /\nallow ./\nask ./run/vault\n")
+    tty.send "save it\n"
+    tty.expectInHistory np("▤ allow ./vault/out.txt?"), 30_000
+    tty.answerAsk ":a"
+    check waitForFileContent(tty, root / "run" / "vault" / "out.txt", "reloaded\n")
+    tty.expectInHistory "saved"
+    tty.expect "\u276f"
+    echo "  PASS: mid-session parent policy edit asks on first file tool call"
+
   test "an answered card leaves the screen at once, with one separator":
     # A retry can raise the next ask within a frame, so the answered
     # card must be gone before the retry paints: a card that stayed up

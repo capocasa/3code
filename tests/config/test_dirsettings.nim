@@ -330,6 +330,22 @@ suite "dirsettings: sandbox policy selection":
     check pol.checkPath(f.proj / "src") == akWritable
     check pol.checkPath(f.base / "elsewhere") != akWritable
 
+  test "user-mode parent store policy ./ targets resolve against the parent":
+    let f = newFixture("userpolicyroot")
+    defer:
+      dirsettings.dirConfigLocation = "project"
+      dropFixture(f.base)
+    dirsettings.dirConfigLocation = "user"
+    let parentPol = sandbox.storePolicyPath(f.proj)
+    createDir(parentPol.parentDir)
+    writeFile(parentPol, "deny /\nallow ./\nask ./sub/vault\n")
+    check sandbox.activePolicyPath(f.sub) == parentPol
+    check sandbox.activePolicyRoot(f.sub) == f.proj
+    let pol = sandbox.canonicalRules(sandbox.loadPolicy(f.sub))
+    check pol.checkPath(f.proj / "sibling") == akWritable
+    check pol.checkPath(f.sub / "vault" / "k.txt") == akAsk
+    check pol.checkPath(f.base / "elsewhere") == akDeny
+
 suite "dirsettings: dirconfig validation":
   test "bad dirconfig value is a config error":
     let f = newFixture("badval")

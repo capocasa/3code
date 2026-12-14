@@ -236,17 +236,13 @@ proc activePolicyPath*(projectDir: string): string =
 
 proc activePolicyRoot*(projectDir: string): string =
   ## The directory the active policy file belongs to: policy `./`
-  ## targets resolve against it. A store file at `<dir>/.3code/sandbox`
-  ## belongs to `<dir>` (the store's parent), a legacy `.sandbox` to its
-  ## parent, and the user config file stays anchored to the session cwd
-  ## like it always was.
-  let f = activePolicyPath(projectDir)
-  if f == systemPolicyPath(): return projectDir
-  let dir = f.parentDir
-  if dir.splitFile.name == StoreDirName:
-    return dir.parentDir
-  if f.extractFilename == PolicyFile:
-    return dir
+  ## targets resolve against it. A store file (whether `<dir>/.3code/sandbox`
+  ## or its `dirconfig = "user"` twin under the config root) or a legacy
+  ## `<dir>/.sandbox` belongs to `<dir>`, and the user config file stays
+  ## anchored to the session cwd like it always was.
+  for d in dirsettings.ancestorsNearestFirst(projectDir):
+    if fileExists(storePolicyPath(d)) or fileExists(d / PolicyFile):
+      return d
   projectDir
 
 proc readPolicyText*(projectDir: string): string =
@@ -326,9 +322,9 @@ when defined(posix):
 
 proc wallPolicyText*(projectDir: string): string =
   ## The effective policy text the proxy enforces: the active policy
-  ## file's contents, matching loadPolicy.
-  let f = activePolicyPath(projectDir)
-  (if fileExists(f): readFile(f) else: "") & "\n"
+  ## file's contents (or the built-in default when none exists), matching
+  ## loadPolicy.
+  readPolicyText(projectDir) & "\n"
 
 proc wallProxyPolicyDir(): string =
   ## Temp dir holding the proxy's merged policy file.
