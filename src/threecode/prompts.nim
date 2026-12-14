@@ -4408,7 +4408,8 @@ input:
                 / :d spell the same answers (a grant persists as a
                 sandbox rule, a denial writes none, and the elapsed
                 countdown denies too; a key press restarts that
-                countdown, so it only runs out on real silence). Any
+                countdown, so it only runs out on real silence; Ctrl-D
+                there quits, like it does at the prompt). Any
                 other rule command typed at the card (:d @^,
                 :sandbox readonly P, :sandbox edit) is applied on the
                 spot: a change ends the question, a failed or no-op

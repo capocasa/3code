@@ -162,6 +162,38 @@ suite "the sandbox ask card's classic keys":
       echo "  PASS: Ctrl-C interrupted the ask in ",
         formatFloat(elapsed, ffDecimal, 2), "s"
 
+  test "Ctrl-D at the waiting card quits the session":
+    # Ctrl-D is the quit key, and the card is a prompt: a user who presses
+    # it there wants out, not a denial. It woke the gate (no 60s countdown
+    # stall) and exited.
+    when defined(windows): skip()
+    else:
+      let root = newFixture("ctrl-d")
+      defer: removeDir(root)
+      writeConfiguredProvider(root)
+      writeDenialResponses(root)
+      let tty = newTtySession(ensureStubBinary(), args = ["-x", "-i"],
+                              cwd = root / "run", env = askEnv(root),
+                              keepHistory = false)
+      defer:
+        tty.writeFrameArtifact(root / "ctrl_d_frames.txt")
+        tty.close()
+
+      tty.expect "\u276f"
+      tty.send "read the vault"
+      tty.send "\n"
+      tty.expectInHistory "▤ allow ./vault/out.txt?", 30_000
+
+      let t0 = epochTime()
+      tty.send "\x04"             # Ctrl-D at the card
+      tty.expectExit(0, timeoutMs = 20_000)
+      let elapsed = epochTime() - t0
+      doAssert elapsed < 6.0,
+        "Ctrl-D at the card did not quit: took " &
+        formatFloat(elapsed, ffDecimal, 1) & "s (the ask countdown ran instead)"
+      echo "  PASS: Ctrl-D at the card quit the session in ",
+        formatFloat(elapsed, ffDecimal, 2), "s"
+
   test "Ctrl-G allows the requested path":
     when defined(windows): skip()
     else:
