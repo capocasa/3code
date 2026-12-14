@@ -1696,7 +1696,10 @@ suite "sandbox ask viewport":
       for cell in row: text.add cell.text
       rows.add text.strip(leading = false)
     check rows[0..3] == @["▤ -ask ~", "  +allow ~", "", "  command rerun"]
-    check g.cellAt(3, 2).fgColor == colBrightWhite
+    # The rerun hint is the off-white tier (dark-mode `OffWhiteFg`, 252), a
+    # step below the bright-white assistant tone.
+    check g.cellAt(3, 2).fgColor == col256
+    check g.cellAt(3, 2).fgColorIdx == 252
     check "command rerun" notin display.sandboxChangeBytes(diff)
     const warning = "Applying sandbox rule"
     when defined(windows):
