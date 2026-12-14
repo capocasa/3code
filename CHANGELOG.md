@@ -2,6 +2,11 @@ Changelog
 
 Unreleased
 
+- **`:resume` plays the session history.** `:resume <id>` inside a
+  running REPL now replays the loaded conversation into scrollback, the
+  same `❯`/`●`/tool rows a startup `-r` paints, committed below the
+  command's own output and above the live footer.
+
 0.9.0  sandbox ask gate, Windows 32-slot isolation and OS baselines in default
        rules, goal mode and snapshots, :btw side questions, ACP and --rpc,
        vision, vi mode, plugins, layered .3code config, and refreshed catalogs
