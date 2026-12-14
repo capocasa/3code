@@ -3757,6 +3757,18 @@ proc inputThreadProc() {.thread.} =
         if not inputTurnActive.load(moAcquire) and
            inputIdleLinePending.load(moAcquire):
           continue
+        # An armed ask card is the exception: the card IS the question the
+        # turn is blocked on, so Ctrl-D there is a quit, not a keystroke in
+        # a turn the user is only watching. Cancel the ask so the countdown
+        # ends now rather than expiring under the user, and interrupt the
+        # turn so the queued quit is drained at the turn's own end - the
+        # same pair a `:q` typed mid-turn pushes (`ckQuit`).
+        if askGateArmed():
+          postAskCancel()
+          pushInputEvent(InputEvent(kind: ieQuit))
+          if inputTurnActive.load(moAcquire):
+            requestTurnInterrupt("quit-at-ask-card")
+          break
         # Ctrl-D while a turn is running is inert, like Ctrl-D on a
         # non-empty line. Queueing ieQuit here made the quit fire the
         # moment the turn ended (Ctrl-C interrupt, stream done), exiting
