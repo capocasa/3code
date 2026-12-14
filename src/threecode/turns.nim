@@ -16,6 +16,7 @@ import runtime
 import types, util, prompts, session, compact, config, actions, api, plugins,
   display, fatprompt, streamexec, toolstream, transcript, images, screen
 from shell import bashMutationPath
+from web import validateWebUrl
 when defined(windows):
   from shell import literalWriteTarget
 from minline import keyLabel
@@ -606,20 +607,28 @@ var bashRetryNote = ""
   ## The note a bash run owes the model after a grant re-executed it; the
   ## turn loop moves it into the tool message (see `runBashWithViewport`).
 
-proc askGateDecide(deniedPath: string; cmd: string;
+type
+  AskTarget = object
+    isHost: bool
+    path: string
+    host: string
+    port: uint16
+
+proc askGateDecide(askTarget: AskTarget; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retryNoun: string; clearCard: proc() = nil):
     tuple[fired, granted: bool, pendingDiff: SandboxDiff] =
   ## The interactive half of the sandbox ask gate: render the key card
-  ## (`Ctrl-G` allows the path, `Ctrl-O` its directory, `Esc` denies it;
-  ## the written `:a` / `:f` / `:d` spell the same answers), count the
-  ## deadline down on the countdown row, and wait for the decision. A
-  ## bare answer arrives as a submission (a key press, or the command the
-  ## input hook parsed) and this - the waiting owner - is the one that
-  ## applies it: allow persists a grant via sandbox.grantAskAllow,
-  ## flipping an ask rule that names the target exactly in place; deny
-  ## (explicit or the timeout) changes no rule at all, so the ask rule
-  ## keeps its meaning and the command is simply not retried.
+  ## (`Ctrl-G` allows the path/host, `Ctrl-O` its directory or entire
+  ## domain, `Esc` denies it; the written `:a` / `:f` / `:d` spell the
+  ## same answers), count the deadline down on the countdown row, and
+  ## wait for the decision. A bare answer arrives as a submission (a key
+  ## press, or the command the input hook parsed) and this - the waiting
+  ## owner - is the one that applies it: allow persists a grant via
+  ## sandbox.grantAskAllow / sandbox.grantAskAllowHost, flipping an ask
+  ## rule that names the target exactly in place; deny (explicit or the
+  ## timeout) changes no rule at all, so the ask rule keeps its meaning
+  ## and the command is simply not retried.
   ##
   ## A policy operation typed at the card (`:sandbox readonly P`, `:d @^`,
   ## `:sandbox edit`, ...) is applied here too, through the same executor
@@ -631,26 +640,34 @@ proc askGateDecide(deniedPath: string; cmd: string;
   ## by a terminal decision.
   ##
   ## No retry runs here: callers that have something to rerun use
-  ## runAskGate, callers that ask pre-emptively (apply_patch) run their
-  ## single action after all asks are decided. The gate says nothing to the
-  ## model: a grant's retried result and a denial's own error are the whole
-  ## story, and a fence the human lifted or confirmed on the fly is not the
-  ## model's business. (The one exception is a bash command a grant made run
-  ## twice: `bashRetryNote` carries that to the caller, which tells the
-  ## model.) The zero-init result
+  ## runAskGate, callers that ask pre-emptively (apply_patch, web_fetch)
+  ## run their action after the ask is decided. The zero-init result
   ## (fired=false) is the not-covered verdict callers break on.
-  ## `clearCard` drops the question rows the moment the answer lands,
-  ## before any resolution line or the change receipt paints: a retry
-  ## can raise the next ask within a frame, and a card that stayed up
-  ## would keep the new question indistinguishable from the answered
-  ## one.
-  let rootPath = sandbox.askRuleRoot(deniedPath)
-  if rootPath.len == 0: return
-  let target = sandbox.askCanonical(deniedPath)
-  let shown = sandbox.askPathDisplay(deniedPath)
-  # `@^` from here on: the operations typed at this card name the path
-  # this ask displays, never a wider directory the grant may widen to.
-  sandbox.noteAskRequested(deniedPath)
+  var target = ""
+  var shown = ""
+  var wideTarget = ""
+  var offerWide = false
+  var wideLabel = ""
+  if askTarget.isHost:
+    if not sandbox.askCoveredHost(askTarget.host, askTarget.port): return
+    target = sandbox.askHostTarget(askTarget.host, askTarget.port)
+    shown = target
+    sandbox.noteAskHostRequested(shown)
+    wideTarget = sandbox.hostDomainComponent(target)
+    offerWide = wideTarget != target
+    wideLabel = "yes, entire domain"
+  else:
+    let rootPath = sandbox.askRuleRoot(askTarget.path)
+    if rootPath.len == 0: return
+    target = sandbox.askCanonical(askTarget.path)
+    shown = sandbox.askPathDisplay(askTarget.path)
+    # `@^` from here on: the operations typed at this card name the path
+    # this ask displays, never a wider directory the grant may widen to.
+    sandbox.noteAskRequested(askTarget.path)
+    wideTarget = sandbox.dirComponent(target)
+    let dirShown = sandbox.askPathDisplay(wideTarget)
+    offerWide = dirShown != shown
+    wideLabel = "yes, with parent directory"
   # Arm before painting: the decision is a submission now, but the arm
   # must still precede the card - a `:a` typed the moment the question
   # shows must post to THIS ask, never queue behind the turn.
@@ -662,16 +679,11 @@ proc askGateDecide(deniedPath: string; cmd: string;
     renderLine(BrightWhiteFg & "$ " & cmd & Reset)
     renderLine("")
   renderLine(display.sandboxAskRow(display.SandboxChangeIcon & " allow " & shown & "?"))
-  let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
     display.sandboxAskRow("  no in " & $remainS & "s")
   # The card leads with the classic keys, each answering exactly the
-  # request on screen: Ctrl-G allows the path, Ctrl-O its containing
-  # directory, Esc denies the request (not the turn). The labels come
-  # from the active shortcut table, so a user override renames them, and
-  # a command with no plain key falls back to its written spelling. Esc
-  # is only offered while the editor still owns it: vi mode takes it for
-  # Normal mode, leaving `:d` as the card's denial.
+  # request on screen: Ctrl-G allows the path/host, Ctrl-O its containing
+  # directory or entire domain, Esc denies the request (not the turn).
   let allowKey = keyLabel("allow")
   let dirKey = keyLabel("allow-dir")
   let denyKey = keyLabel("deny")
@@ -682,8 +694,8 @@ proc askGateDecide(deniedPath: string; cmd: string;
       "  " & alignLeft(key, keyWidth) & alignLeft(cmd, 9) & answer))
   renderLine("")
   choice(allowKey, ":a", "yes")
-  if dirShown != shown:
-    choice(dirKey, ":f", "yes, with parent directory")
+  if offerWide:
+    choice(dirKey, ":f", wideLabel)
   choice(denyKey, ":d", "no")
   renderLine("")
   let budgetMs = askTimeoutMs()
@@ -736,14 +748,15 @@ proc askGateDecide(deniedPath: string; cmd: string;
           result = case sub.kind
           of askAnswer:
             if sub.answer in {saAllow, saAllowDir}:
-              # 'A' (:allow-dir) widens the grant to the path's directory:
-              # an existing directory stays itself, a file's basename is
-              # shaved.
               let allowTarget =
                 if sub.answer == saAllow: target
-                else: sandbox.dirComponent(target)
-              granted = sandbox.grantAskAllow(allowTarget,
-                widenMissing = retryNoun in ["command", "launch"])
+                else: wideTarget
+              if askTarget.isHost:
+                granted = sandbox.grantAskAllowHost(allowTarget,
+                  askTarget.host, askTarget.port)
+              else:
+                granted = sandbox.grantAskAllow(allowTarget,
+                  widenMissing = retryNoun in ["command", "launch"])
               if not granted:
                 notice("· policy update failed  (still waiting)")
                 return true
@@ -790,6 +803,29 @@ proc askGateDecide(deniedPath: string; cmd: string;
   if resolution.len > 0: renderLine(BrightWhiteFg & resolution & Reset)
   (true, granted, default(SandboxDiff))
 
+proc askGateDecide(deniedPath: string; cmd: string;
+    renderLine: proc(line: string); updateLine: proc(line: string);
+    retryNoun: string; clearCard: proc() = nil):
+    tuple[fired, granted: bool, pendingDiff: SandboxDiff] =
+  askGateDecide(AskTarget(isHost: false, path: deniedPath), cmd,
+                renderLine, updateLine, retryNoun, clearCard)
+
+proc runAskGate(askTarget: AskTarget; cmd: string;
+    renderLine: proc(line: string); updateLine: proc(line: string);
+    retry: proc(): tuple[output: string, code: int, diff: string];
+    retryNoun: string; clearCard: proc() = nil):
+    tuple[fired: bool, granted: bool,
+    result: tuple[output: string, code: int, diff: string]] =
+  let decide = askGateDecide(askTarget, cmd, renderLine, updateLine,
+                             retryNoun, clearCard)
+  if not decide.fired: return
+  var retried: tuple[output: string, code: int, diff: string]
+  let rerun = decide.granted and not isInterrupted()
+  if decide.pendingDiff.removed.len > 0 or decide.pendingDiff.added.len > 0:
+    commitSandboxChangeItem(decide.pendingDiff, rerun)
+  if rerun: retried = retry()
+  (decide.fired, rerun, retried)
+
 proc runAskGate*(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retry: proc(): tuple[output: string, code: int, diff: string];
@@ -800,19 +836,19 @@ proc runAskGate*(deniedPath: string; cmd: string;
   ## the single-path file tools. The caller owns the entry conditions
   ## (an ask-covered denied path); on anything but a grant the original
   ## denial stands and the caller's unretried result is the verdict.
-  let decide = askGateDecide(deniedPath, cmd, renderLine, updateLine,
-                             retryNoun, clearCard)
-  if not decide.fired: return
-  var retried: tuple[output: string, code: int, diff: string]
-  # An interrupt that landed while the decision was being applied outranks
-  # the grant: the user asked to stop, so the command is not re-run and
-  # the caller keeps its original (denied) result. The rule the grant
-  # wrote stays - it was a deliberate edit.
-  let rerun = decide.granted and not isInterrupted()
-  if decide.pendingDiff.removed.len > 0 or decide.pendingDiff.added.len > 0:
-    commitSandboxChangeItem(decide.pendingDiff, rerun)
-  if rerun: retried = retry()
-  (decide.fired, rerun, retried)
+  runAskGate(AskTarget(isHost: false, path: deniedPath), cmd,
+             renderLine, updateLine, retry, retryNoun, clearCard)
+
+proc runAskHostGate*(deniedHost: string; port: uint16; cmd: string;
+    renderLine: proc(line: string); updateLine: proc(line: string);
+    retry: proc(): tuple[output: string, code: int, diff: string];
+    retryNoun: string; clearCard: proc() = nil):
+    tuple[fired: bool, granted: bool,
+    result: tuple[output: string, code: int, diff: string]] =
+  ## Hostname counterpart of `runAskGate`: prompts for an ask-covered
+  ## `deniedHost:port` (offering `yes, entire domain` for subdomains).
+  runAskGate(AskTarget(isHost: true, host: deniedHost, port: port), cmd,
+             renderLine, updateLine, retry, retryNoun, clearCard)
 
 proc toolAskGateApplies(act: Action): bool =
   ## Pre-emptive mirror of the bash ask gate for the file tools: the
@@ -840,8 +876,20 @@ proc toolAskGateApplies(act: Action): bool =
       if op.path.len > 0 and sandbox.askCoveredPath(op.path):
         return true
     false
+  of akWebFetch:
+    if act.body.len == 0: return false
+    try:
+      let (u, port) = validateWebUrl(act.body)
+      discard sandbox.reloadIfChanged(getCurrentDir())
+      sandbox.askCoveredHost(u.hostname, port)
+    except CatchableError:
+      false
   else:
     false
+
+const MaxBashAskRetries = 3
+  ## Upper bound on the ask-retry loop: each grant lets the command/fetch run
+  ## again and may surface the next ask path/host, each asked once.
 
 proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
     visionDir: string; idx = 0): tuple[output: string, code: int, diff: string] =
@@ -904,16 +952,42 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
       view.setAlert(true)
       discard askGateDecide(deniedPath, "", renderLine, updateLine,
         "tool", clearCard)
+    result = runAction(act, cache, vision, visionDir)
+  elif act.kind == akWebFetch:
+    var seenHosts: seq[string]
+    try:
+      let (u, port) = validateWebUrl(act.body)
+      if sandbox.askCoveredHost(u.hostname, port):
+        let key = sandbox.askHostTarget(u.hostname, port)
+        seenHosts.add key
+        discard askGateDecide(AskTarget(isHost: true, host: u.hostname,
+                                        port: port),
+                              "", renderLine, updateLine, "tool", clearCard)
+    except CatchableError:
+      discard
+    result = runAction(act, cache, vision, visionDir)
+    # A redirect hop can land on a different ask-covered host (e.g.
+    # google.com -> www.google.com); prompt for each distinct host and retry.
+    for _ in 0 ..< MaxBashAskRetries:
+      if isInterrupted() or result.code == 0: break
+      let blk = lastWebFetchBlockedHost
+      if blk.host.len == 0 or not sandbox.askCoveredHost(blk.host, blk.port):
+        break
+      let key = sandbox.askHostTarget(blk.host, blk.port)
+      if key.len == 0 or key in seenHosts: break
+      seenHosts.add key
+      view.setAlert(true)
+      let dec = askGateDecide(AskTarget(isHost: true, host: blk.host,
+                                        port: blk.port),
+                              "", renderLine, updateLine, "tool", clearCard)
+      if not dec.fired or not dec.granted or isInterrupted(): break
+      result = runAction(act, cache, vision, visionDir)
   else:
     discard askGateDecide(act.path, "", renderLine, updateLine,
       "tool", clearCard)
-  result = runAction(act, cache, vision, visionDir)
+    result = runAction(act, cache, vision, visionDir)
   if result.output.len > 0 and not result.output.endsWith("\n"):
     result.output.add "\n"
-
-const MaxBashAskRetries = 3
-  ## Upper bound on the ask-retry loop: each grant lets the command run
-  ## again and may surface the next ask path, each asked once.
 
 var notifiedOptionalPaths: seq[string]
   ## Display paths of optional-read notices already shown; one notice
@@ -1006,6 +1080,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         takeLine(line)
       var events: seq[sandbox.DenyEvent]
       var fullOut = ""
+      var allowedConns = 0
       proc cardLine(line: string) =
         view.addLine(line)
         renderView()
@@ -1040,38 +1115,29 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       result = runActionStreaming(act, cache, onLine,
                                   denyEvents = addr events,
                                   unclippedOut = addr fullOut,
-                                  timeoutNote = timeoutNote, onSetup = showSetup)
+                                  timeoutNote = timeoutNote, onSetup = showSetup,
+                                  allowedConnects = addr allowedConns)
       # Sandbox ask gate: a command denied by the sandbox on an
-      # `ask`-covered path (not a hard deny) can be redeemed by the
-      # user, one path at a time. The verdict comes from the structured
-      # deny report (the shim's log on Linux, Seatbelt's log on macOS)
-      # ranked against what the command and its output corroborate, with
-      # the stderr wording as fallback. The exit code is not an entry
-      # condition: a piped command (`fenced-prog ... | tail`) reports the
-      # last leg's code, so a real denial can arrive wrapped in a zero
-      # exit. A zero exit with only an uncorroborated read is a notice,
-      # not a question. The question line rides the tool viewport with
-      # its deadline ticking down; the answer is the submitted `:a`/`:d`
-      # the command hook posts to the gate (typing is never diverted).
-      # On allow the denied path lands in the active policy file as
-      # `allow` and the command is retried; a retry may hit the next
-      # ask path, so the loop runs until a grant stops changing
-      # anything (bounded, each path once). A deny (explicit or the
-      # timeout) writes no rule: the denial stands and the result goes
-      # back to the model unretried, so the next attempt asks again.
-      # Canonical paths already asked for in this run, so a grant that
-      # did not lift the fence cannot loop the same question.
+      # `ask`-covered path or host (not a hard deny) can be redeemed by
+      # the user, one target at a time. The verdict comes from the
+      # structured deny report (the shim's log on Linux, Seatbelt's log
+      # on macOS, and the wall proxy's capture for network connects on
+      # all platforms) ranked against what the command and its output
+      # corroborate, with the stderr wording as fallback.
       for attempt in 0 ..< MaxBashAskRetries:
         if isInterrupted() or not sandboxEnabled or not sandbox.active: break
         let semExit = semanticExitNote(act.body, result.code, fullOut).len > 0
         let verdict = sandbox.detectAskNecessity(act.body, fullOut,
                                                  result.code, events,
-                                                 semanticExit = semExit)
+                                                 semanticExit = semExit,
+                                                 allowedConnects = allowedConns)
         if verdict.kind == avOptionalNotice:
-          # The read was skipped, the command did not need it: tell the
-          # human in scrollback only; the model's output stays as is,
+          # The read/connect was skipped, the command did not need it: tell
+          # the human in scrollback only; the model's output stays as is,
           # so no tokens are spent on a non-problem.
-          let shown = sandbox.askPathDisplay(verdict.path)
+          let shown =
+            if verdict.isHost: sandbox.askHostTarget(verdict.host, verdict.port)
+            else: sandbox.askPathDisplay(verdict.path)
           if shown.len > 0 and shown notin notifiedOptionalPaths:
             notifiedOptionalPaths.add shown
             commitTranscriptBytes(display.SandboxChangeIcon &
@@ -1079,8 +1145,14 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
             renderView()
           break
         if verdict.kind != avAsk or not askGateAvailable(): break
-        let deniedPath = verdict.path
-        let canon = sandbox.askCanonical(deniedPath)
+        let askTarget =
+          if verdict.isHost:
+            AskTarget(isHost: true, host: verdict.host, port: verdict.port)
+          else:
+            AskTarget(isHost: false, path: verdict.path)
+        let canon =
+          if verdict.isHost: "host:" & sandbox.askHostTarget(verdict.host, verdict.port)
+          else: sandbox.askCanonical(verdict.path)
         if canon.len == 0 or canon in seenAskPaths: break
         seenAskPaths.add canon
         # Keep the command banner and replace the denial with the prompt.
@@ -1089,13 +1161,15 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         view.total = 0
         renderView()
         emitTestFrameEvent()
-        let gate = runAskGate(deniedPath, "", cardLine, updateCard,
+        let gate = runAskGate(askTarget, "", cardLine, updateCard,
           proc(): tuple[output: string, code: int, diff: string] =
             events.setLen(0)
             fullOut.setLen(0)
+            allowedConns = 0
             runActionStreaming(act, cache, onLine, denyEvents = addr events,
                                unclippedOut = addr fullOut,
-                               timeoutNote = timeoutNote),
+                               timeoutNote = timeoutNote,
+                               allowedConnects = addr allowedConns),
           "command", clearCard)
         if not gate.fired: break
         if gate.granted: result = gate.result
@@ -2111,8 +2185,17 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
                   runActionWithAskGate(act, session.readCache, p.vision,
                                        sessionImageDir(session.savePath), idx)
                 else:
-                  runAction(act, session.readCache, p.vision,
-                            sessionImageDir(session.savePath))
+                  let plain = runAction(act, session.readCache, p.vision,
+                                        sessionImageDir(session.savePath))
+                  if act.kind == akWebFetch and plain.code != 0 and
+                      sandboxEnabled and sandbox.active and askGateAvailable() and
+                      lastWebFetchBlockedHost.host.len > 0 and
+                      sandbox.askCoveredHost(lastWebFetchBlockedHost.host,
+                                             lastWebFetchBlockedHost.port):
+                    runActionWithAskGate(act, session.readCache, p.vision,
+                                         sessionImageDir(session.savePath), idx)
+                  else:
+                    plain
           except CatchableError as e:
             r = "ERROR: tool execution failed: " & e.msg
             code = -1

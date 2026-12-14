@@ -4364,32 +4364,34 @@ commands:
   :sandbox allow T    add a writable/connectable rule (allow T)
   :sandbox readonly P  add a read-only rule (readonly P)
   :sandbox deny T     add a deny rule (deny T)
-  :sandbox ask P      deny P, but a sandboxed command blocked on P
-                      raises the timed ask card (see input): Ctrl-1 (or
-                      Ctrl-X then 1) or :a allows the path and retries,
-                      Ctrl-2 (Ctrl-X 2) or :f allows its directory,
-                      Ctrl-4 (Ctrl-X 4) or :d (or the countdown) denies
-                      it; a grant persists as a rule, a denial writes none
+  :sandbox ask T      deny T, but a sandboxed command or web_fetch blocked
+                      on T raises the timed ask card (see input): Ctrl-G
+                      or :a allows the path/host and retries, Ctrl-O or
+                      :f allows its parent directory or entire domain,
+                      Esc or :d (or the countdown) denies it; a grant
+                      persists as a rule, a denial writes none
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on
                       quit; typed at a waiting ask, a change to the rules
                       ends the question (an added allow retries it)
-  :a / :allow         answer the waiting ask: allow the asked path
+  :a / :allow         answer the waiting ask: allow the asked path or host
                       (bare `:sandbox allow` is that same answer)
-  :a P                write `allow P` - an ordinary rule write, whether
+  :a T                write `allow T` - an ordinary rule write, whether
                       or not an ask waits
-  :f / :allow-dir     answer it: allow the asked path's directory
-  :f P                write `allow P's directory` (basename shaved when
-                      P names a file)
+  :f / :allow-dir     answer it: allow the asked path's parent directory,
+                      or the asked subdomain's entire domain (`*.domain`)
+  :f T                write `allow` for T's parent directory (paths) or
+                      entire domain (subdomains)
   :d / :deny          answer it: decline this once, and write no rule
                       (the next attempt asks again)
-  :d P                write `deny P` without answering anything - the
+  :d T                write `deny T` without answering anything - the
                       rule is persistent
   (T is a path or a host; P a path. Project paths write as ./foo,
-  home paths as ~/foo; a bare word is a host. Policy words: allow,
-  readonly, deny, ask; see .sandbox. `@^` is the path the ask named -
-  the card's own path while it waits, else the most recent one; `@d` is
+  home paths as ~/foo; a bare word is a host; `%` means all hostnames
+  (`*` is accepted as a deprecated alias). Policy words: allow,
+  readonly, deny, ask; see .sandbox. `@^` is the target the ask named -
+  the card's own target while it waits, else the most recent one; `@d` is
   the old spelling of the same token. Any rule command typed while a
   card waits applies to the new policy and ends the question.)
   :! CMD              run CMD directly through the sandboxed shell

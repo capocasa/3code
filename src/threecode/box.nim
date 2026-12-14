@@ -438,7 +438,7 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     except CatchableError: discard
     var combined = ""
     for t in texts: combined.add t & "\n"
-    let pol = parsePolicy(combined, projectDir) &
+    let pol = sandbox.parsePolicy(combined, projectDir) &
                 (if hiddenRules.len > 0: hiddenRules
                  else: guardRules(projectDir))
     # Canonicalize path rule roots before last-wins resolution so
@@ -446,7 +446,7 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     # symlinked dir and its target) match and supersede each other the
     # same way `sandbox.checkRawPath` and the OS backends see them.
     # Policies are enforced literally: no hidden OS baseline is added.
-    let r = canonicalRules(pol).resolve(includeBaseline = false)
+    let r = sandbox.resolve(canonicalRules(pol), includeBaseline = false)
     writable.add r.writable
     readonly.add r.readonly
     denied.add r.denied
@@ -752,22 +752,30 @@ proc boxRestrict(args: seq[string]): int =
       # file mask created first would silently drop the loopback-only
       # netns from a fenced run. restrict() retries the enter and
       # reports when it fails; the mask degrades on its own below.
+      var netnsEntered = false
       if fence:
-        try: enterNetns()
-        except OSError: discard
+        try:
+          enterNetns()
+          netnsEntered = true
+        except OSError:
+          discard
       maskRuleFilesReadOnly(maskRo, writable)
       # Device masks ride the namespace the net fence, the rule-file
       # binds, or a narrowed deny already entered; a namespace-free run
       # shows true device owners and skips the honesty mask (see
       # maskUngrantedDevices).
-      if fence or maskRo.len > 0 or denied.len > 0:
+      if netnsEntered or maskRo.len > 0 or denied.len > 0:
         maskUngrantedDevices(writable, readOnly, includeBaseline = useBaseline)
       grantControllingTerminal(writable)
+      # Only hand `bridgeToUnix` a socket path when `enterNetns` succeeded:
+      # without a fresh netns the child shares the host loopback where the
+      # parent's wall proxy already listens on `wallPort`, so bridging onto
+      # `wallPort` would crash with EADDRINUSE.
       restrict(writable, read = readOnly, denied = denied,
                writableSelf = writableSelf, readSelf = readOnlySelf,
                deniedSelf = deniedSelf,
-               fenceNet = fence, proxyPort = wallPort,
-               proxySockPath = wallSock,
+               fenceNet = fence and netnsEntered, proxyPort = wallPort,
+               proxySockPath = if netnsEntered: wallSock else: "",
                includeBaseline = useBaseline)
       repairUsernsIds(idmaps, outerUid, outerGid)
     else:

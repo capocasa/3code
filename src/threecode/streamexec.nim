@@ -1140,7 +1140,8 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
                        onLine: proc(line: string) = nil,
                        denyEvents: ptr seq[sandbox.DenyEvent] = nil,
                        unclippedOut: ptr string = nil,
-                       onSetup: proc(active: bool) = nil):
+                       onSetup: proc(active: bool) = nil,
+                       allowedConnects: ptr int = nil):
     tuple[rawOut: string, code: int, cap: int] =
   # When the OS sandbox backend is unavailable, bash runs unconfined
   # here; that is announced once at startup (see main), not refused.
@@ -1153,7 +1154,10 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     if fileExists(p) and cache.state.hasKey(p) and localFileSig(p) == cache.state[p]:
       return (&"[unchanged since prior read of {p} — wasted call; refer to the earlier read instead. Do not re-read to verify; patch/write would have failed if the change had not applied.]", 0, bashTimeoutSecs(0))
 
-  let tmp = tempDir() / ("3code_bash_" & $getCurrentProcessId() & "_" & $epochTime().int64)
+  var bashRunSeq {.global.}: int
+  inc bashRunSeq
+  let tmp = tempDir() / ("3code_bash_" & $getCurrentProcessId() & "_" &
+    $epochTime().int64 & "_" & $bashRunSeq)
   createDir(tmp)
   let scriptPath = tmp / "cmd.sh"
   let stdinPath = tmp / "stdin"
@@ -1165,6 +1169,9 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     createDir(denyDir)
     writeFile(denyDir / "deny.log", "")
   var collectedEvents: seq[sandbox.DenyEvent]
+  var wallCapturing = false
+  var allowedConnCount = 0
+  if allowedConnects != nil: allowedConnects[] = 0
   when defined(macosx):
     var macCapturing = false
 
@@ -1242,6 +1249,8 @@ export DEBIAN_FRONTEND=noninteractive
           when sandbox.DenyShimOnLinux:
             denyDirForConf = denyDir
           if proxied:
+            sandbox.beginHostDenyCapture()
+            wallCapturing = true
             # box args: swap the --ro tmp for a writable tmp so the
             # bridge can connect() the unix socket inside the netns.
             # The wall coordinates reach the box child and the ssh
@@ -1419,6 +1428,8 @@ export DEBIAN_FRONTEND=noninteractive
                 "present but the WFP fence is not installed. The child " &
                 "will have OPEN network access. Run '3code setup' once.")
           if fenced:
+            sandbox.beginHostDenyCapture()
+            wallCapturing = true
             # box runs in-process here: hand it the wall coordinates
             # through the runtime store directly (the POSIX child gets
             # them via a [wall] config file). The proxy vars below are
@@ -1437,8 +1448,8 @@ export DEBIAN_FRONTEND=noninteractive
             # which the profile-loaded logon makes writable.
             childCmd = sandwallWall.wallProxyRegPreamble(
               sandbox.wallProxyPort()) & bashCmd
-          let resolved = sandbox.canonicalRules(sandbox.current).resolve(
-            includeBaseline = false)
+          let resolved = sandbox.resolve(
+            sandbox.canonicalRules(sandbox.current), includeBaseline = false)
           var writable = resolved.writable
           var readonly: seq[string] = @[]
           var readonlySelf: seq[string] = @[]
@@ -1506,6 +1517,9 @@ export DEBIAN_FRONTEND=noninteractive
                          deniedSelf = resolved.deniedSelf,
                          includeBaseline = false)
               else:
+                if wallCapturing:
+                  sandbox.cancelHostDenyCapture()
+                  wallCapturing = false
                 discard sandwallWall.endCapture()
                 return (InterruptedByUserMsg, 130, cap)
             finally:
@@ -1517,6 +1531,9 @@ export DEBIAN_FRONTEND=noninteractive
               childCmd = "exit 130"
             inProcCode = int(spawnSandboxedAndWait([b, "-c", childCmd]))
           except CatchableError as e:
+            if wallCapturing:
+              sandbox.cancelHostDenyCapture()
+              wallCapturing = false
             discard sandwallWall.endCapture()
             return ("3code sandbox: " & e.msg, 127, cap)
           finally:
@@ -1524,6 +1541,17 @@ export DEBIAN_FRONTEND=noninteractive
             timedOutIn = stopToolTimeoutWatcher()
             toolSandwallRun = false
             clearInterrupt()
+            if wallCapturing:
+              if not cancelledIn and not timedOutIn:
+                let hostCap = sandbox.endHostDenyCapture()
+                allowedConnCount = hostCap.allowedCount
+                for he in hostCap.events:
+                  collectedEvents.add sandbox.DenyEvent(
+                    op: sandbox.doConnect, call: he.proto,
+                    host: he.host, port: he.port, err: "403 Forbidden")
+              else:
+                sandbox.cancelHostDenyCapture()
+              wallCapturing = false
           let captured = sandwallWall.endCapture()
           var rawIn = ""
           var accIn = LineAcc()
@@ -1542,6 +1570,7 @@ export DEBIAN_FRONTEND=noninteractive
           emitFinalPartial(rawIn, accIn, onLine, partialShownIn,
                            partialTextIn, suppressIn)
           if denyEvents != nil: denyEvents[] = collectedEvents
+          if allowedConnects != nil: allowedConnects[] = allowedConnCount
           if unclippedOut != nil: unclippedOut[] = rawIn
           try: removeDir(tmp) except CatchableError: discard
           if cancelledIn:
@@ -1557,7 +1586,8 @@ export DEBIAN_FRONTEND=noninteractive
             let semExit = semanticExitNote(cmd, inProcCode, rawIn).len > 0
             let v = sandbox.detectAskNecessity(cmd, rawIn, inProcCode,
                                                collectedEvents,
-                                               semanticExit = semExit)
+                                               semanticExit = semExit,
+                                               allowedConnects = allowedConnCount)
             if v.kind == avAsk or v.hardDenied:
               if rawIn.len > 0 and not rawIn.endsWith("\n"):
                 rawIn.add "\n"
@@ -1616,11 +1646,23 @@ export DEBIAN_FRONTEND=noninteractive
             ('|' in cmd or ';' in cmd or "2>" in cmd or "||" in cmd))
           collectedEvents = seatbeltEndCapture(expectEvents)
           macCapturing = false
+    if wallCapturing:
+      if not cancelled and not timedOut:
+        let hostCap = sandbox.endHostDenyCapture()
+        allowedConnCount = hostCap.allowedCount
+        for he in hostCap.events:
+          collectedEvents.add sandbox.DenyEvent(
+            op: sandbox.doConnect, call: he.proto,
+            host: he.host, port: he.port, err: "403 Forbidden")
+      else:
+        sandbox.cancelHostDenyCapture()
+      wallCapturing = false
     when defined(macosx):
       if macCapturing:
         seatbeltCancelCapture()
         macCapturing = false
     if denyEvents != nil: denyEvents[] = collectedEvents
+    if allowedConnects != nil: allowedConnects[] = allowedConnCount
     if unclippedOut != nil: unclippedOut[] = rawOut
     try: removeDir(tmp) except CatchableError: discard
 
@@ -1647,7 +1689,8 @@ export DEBIAN_FRONTEND=noninteractive
   if code != 0 and sandboxEnabled and sandbox.active:
     let semExit = semanticExitNote(cmd, code, rawOut).len > 0
     let v = sandbox.detectAskNecessity(cmd, rawOut, code, collectedEvents,
-                                       semanticExit = semExit)
+                                       semanticExit = semExit,
+                                       allowedConnects = allowedConnCount)
     if v.kind == avAsk or v.hardDenied:
       if rawOut.len > 0 and not rawOut.endsWith("\n"):
         rawOut.add "\n"
