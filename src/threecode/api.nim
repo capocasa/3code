@@ -788,6 +788,15 @@ proc shutdownCachedStreamFd*() {.gcsafe.} =
       if v != 0:
         discard winlean.shutdown(SocketHandle(v - 1), 2'i32)  # SD_BOTH
 
+var lastCancelPressMs: Atomic[int64]
+  ## Wall-clock milliseconds of the last cancel press that armed the
+  ## interrupt flag. A key event is not a signal: a press arriving within
+  ## `CancelPressRepeatMs` of the previous one is the same stop gesture (a
+  ## mashed Esc, or a key already in flight while the interrupted turn
+  ## tears down), not a fresh decision, and must not re-arm the flag.
+
+const CancelPressRepeatMs* = 750
+
 proc requestTurnInterruptFromSignal*() {.gcsafe.} =
   ## Async-signal-safe interrupt entry for POSIX signal handlers
   ## (SIGINT/SIGTERM/SIGHUP). Touches only atomics and raw syscalls
@@ -805,6 +814,21 @@ proc requestTurnInterrupt*(source = "unspecified") {.gcsafe.} =
   ## (visible with -D) naming the watcher/hook that fired, so a spurious
   ## "interrupted by user" on a turn nobody cancelled can be traced.
   debugOut("interrupt flag set", source)
+  # Coalesce a mashed cancel key. The flag is what aborts model calls, and
+  # the drain that sends the prompts queued before the press starts its
+  # turns right after: re-arming it from a repeat press would abort the
+  # drain turn delivering the user's next queued message, so that message
+  # would ride along in the following request instead of being sent (its
+  # own turn, echo and answer lost - "only the most recent message was
+  # sent"). The wake and tool-cancel side effects still run, so a wedged
+  # read or command is still torn down.
+  let nowMs = (epochTime() * 1000.0).int64
+  let lastMs = lastCancelPressMs.load(moAcquire)
+  if lastMs > 0 and nowMs - lastMs <= CancelPressRepeatMs:
+    shutdownCachedStreamFd()
+    cancelActiveTool()
+    return
+  lastCancelPressMs.store(nowMs, moRelease)
   requestTurnInterruptFromSignal()
 
 proc requestQuietShutdown*() {.gcsafe.} =

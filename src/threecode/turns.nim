@@ -1462,11 +1462,19 @@ func pluginToolBanner*(name, argsJson: string): string =
   if outp.len > 48: outp = outp[0 ..< 48] & "…"
   name & (if outp.len > 0: " " & outp else: "")
 
-proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
+proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
+    pendingMessage = false): bool =
   ## Returns true if the turn was interrupted by the user (Ctrl-C / ESC).
   ## Callers use this to skip end-of-turn side effects like desktop
   ## notifications: the user was at the keyboard to cancel, so alerting
   ## them that the turn finished would be noise.
+  ##
+  ## `pendingMessage` marks a turn that only exists to deliver a prompt the
+  ## user already submitted while an earlier turn ran (the queue drain).
+  ## A cancel press that lands before such a turn's request goes out was
+  ## aimed at the turn that just ended - a mashed Esc, or a press still in
+  ## flight during the teardown - not at the message the user queued. It
+  ## must not swallow that message: see the pre-call guard in the loop.
   ## Headless (library) sessions installed their own hooks at session init;
   ## reinstalling the terminal set would clobber them (and paint on a tty
   ## that isn't there), so only the terminal path re-installs here.
@@ -1612,6 +1620,15 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
     # Runtime-internal journal records (context notice, turn-end lines)
     # anchor against this; it is the messages length their commits sit at.
     journalAnchorMessagesLen = messages.len
+    if pendingMessage and isInterrupted():
+      # The interrupt that ended the previous turn is spent: the user
+      # queued this message before pressing it, and the press was aimed at
+      # the request that just stopped. Aborting here would pair the queued
+      # prompt with the next one in the same request (its own turn, its own
+      # echo, and its own answer lost), which reads as "only the most
+      # recent message was sent". Clear it and let this message go out; a
+      # press arriving once the request is in flight still interrupts.
+      clearInterrupted()
     try:
       msg = callModel(wire, messages, usage, session.lastPromptTokens,
         maxTokensOverride)
@@ -2632,7 +2649,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
   result = false
 
 proc runTurnsInteractive*(p: Profile, messages: var JsonNode,
-    session: var Session): bool =
+    session: var Session; pendingMessage = false): bool =
   ## Returns true if the turn was interrupted by the user. See `runTurns`.
   # The catalog gates ad-hoc picks (`-m`, `:model`, `:provider` all check
   # `gateExperimental` themselves before anything is set). A profile that
@@ -2654,7 +2671,7 @@ proc runTurnsInteractive*(p: Profile, messages: var JsonNode,
     releaseIdleSubmittedInput()
     return false
   try:
-    result = runTurns(p, messages, session)
+    result = runTurns(p, messages, session, pendingMessage)
     when defined(macosx):
       debugOut "runTurnsInteractive: runTurns returned interrupted=" & $result
     return result
