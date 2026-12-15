@@ -307,11 +307,17 @@ suite "cli resume value forms":
     # 30s cap: the debug test binary with static OpenSSL is ~60MB;
     # its cold start under testament load can be slow on a 3-core
     # runner. The window only stretches on failure - the loop exits
-    # the moment the lock appears.
+    # the moment the lock appears and has its owner record written
+    # (O_CREAT makes the file visible before publishOwnerInfo writes
+    # the pid/session lines, so wait for non-empty content).
+    result = ""
     for i in 0 ..< 600:
-      if fileExists(lockPath): break
+      if fileExists(lockPath):
+        let content = try: readFile(lockPath).strip except CatchableError: ""
+        if content.len > 0:
+          result = content.splitLines[^1]
+          break
       sleep 50
-    result = try: readFile(lockPath).strip.splitLines[^1] except CatchableError: ""
     p.inputStream().close()
     discard p.waitForExit()
     close(p)
@@ -846,6 +852,29 @@ suite "sandbox subcommand (built-in sandwall)":
         let rAllowed = run(["sandbox", "--policy", pol, "restrict", "--",
                             "cat", "/etc/hosts"])
         check rAllowed.code == 0
+      else:
+        skip()
+    else:
+      skip()
+
+  test "sandbox exec failure omits internal wrapper arguments and explains policy denial":
+    when defined(posix):
+      let shExe = findExe("sh")
+      if backendWorks and shExe.len > 0:
+        let proj = boxTmp / "proj_exec_err"
+        createDir(proj)
+        let pol = proj / ".sandbox"
+        # Deny everything except the project dir so exec of the shell fails
+        # with EACCES/EPERM (as happens with a legacy policy missing baseline
+        # system paths).
+        writeFile(pol, "deny /\nallow ./\n")
+        let r = run(["sandbox", "--policy", pol, "restrict", "--", shExe, "-c",
+                     "exec \"/bin/bash\" \"/tmp/3code_bash_secret/cmd.sh\" <\"/tmp/3code_bash_secret/stdin\" 2>&1"])
+        check r.code == 127
+        check ("cannot execute " & shExe) in r.o
+        check "cmd.sh" notin r.o
+        check "3code_bash_secret" notin r.o
+        check "policy may be missing system paths" in r.o
       else:
         skip()
     else:

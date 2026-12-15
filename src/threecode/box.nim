@@ -625,6 +625,27 @@ when defined(linux):
       stderr.writeLine("3code sandbox: mapping the user namespace " &
         "failed; commands run as nobody (uid 65534)")
 
+proc formatExecError*(prog, errMsg: string; hasPolicy: bool): string =
+  ## Format a failed `sandwall.exec` without leaking command arguments or
+  ## internal wrapper script paths. Turns raw trailing errno numbers
+  ## (`failed: 13`) into a readable OS error string and hints at missing
+  ## baseline rules when a policy-driven launch hits EACCES/EPERM.
+  var code = 0
+  const marker = ") failed: "
+  let idx = errMsg.rfind(marker)
+  if idx >= 0:
+    let tail = errMsg[idx + marker.len .. ^1].strip
+    try: code = parseInt(tail)
+    except ValueError: discard
+  let reason =
+    if code != 0: osErrorMsg(OSErrorCode(code))
+    elif errMsg.startsWith("sandwall: exec("): "exec failed"
+    else: errMsg
+  result = "3code sandbox: cannot execute " & prog & ": " & reason
+  when defined(posix):
+    if hasPolicy and (code == int(EACCES) or code == int(EPERM)):
+      result.add " (policy may be missing system paths like /usr, /bin, /lib)"
+
 proc boxRestrict(args: seq[string]): int =
   ## Parse the `box restrict` args and confine-then-exec. Returns the
   ## process exit code.
@@ -795,7 +816,7 @@ proc boxRestrict(args: seq[string]): int =
     try:
       exec(a.cmd)
     except CatchableError as e:
-      stderr.writeLine("3code sandbox: " & e.msg)
+      stderr.writeLine(formatExecError(a.cmd[0], e.msg, a.policies.len > 0))
       return 127
 
 proc boxMain*(args: seq[string]): int =
