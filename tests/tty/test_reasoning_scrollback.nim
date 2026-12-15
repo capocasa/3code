@@ -87,6 +87,10 @@ suite "show_reasoning scrollback items":
 
     tty.expect "❯"
     tty.send "go\r"
+    # Wait for the reply before the idle check: the turn-state event is only
+    # a signal once the turn has started, so an immediate expectIdleCaret can
+    # pass on the pre-turn idle state and race the whole turn.
+    tty.expectInHistory "Answer after reasoning.", timeoutMs = 10000
     tty.expectIdleCaret(timeoutMs = 10000)
     tty.drain(150)
 
@@ -151,6 +155,7 @@ suite "show_reasoning scrollback items":
 
     tty.expect "❯"
     tty.send "go\r"
+    tty.expectInHistory "Answer after reasoning.", timeoutMs = 10000
     tty.expectIdleCaret(timeoutMs = 10000)
     tty.drain(150)
 
@@ -202,6 +207,7 @@ suite "show_reasoning scrollback items":
         tty.close()
       tty.expect "❯"
       tty.send "go\r"
+      tty.expectInHistory "Answer after reasoning.", timeoutMs = 10000
       tty.expectIdleCaret(timeoutMs = 10000)
       tty.drain(150)
       # Off: the reply lands, no reasoning item is displayed.
