@@ -342,9 +342,12 @@ suite "dirsettings: sandbox policy selection":
     check sandbox.activePolicyPath(f.sub) == parentPol
     check sandbox.activePolicyRoot(f.sub) == f.proj
     let pol = sandbox.canonicalRules(sandbox.loadPolicy(f.sub))
-    check pol.checkPath(f.proj / "sibling") == akWritable
-    check pol.checkPath(f.sub / "vault" / "k.txt") == akAsk
-    check pol.checkPath(f.base / "elsewhere") == akDeny
+    # canonicalRules resolves the rule paths, so the queries must be
+    # canonical too: sandwall's checkPath compares literally, and a temp
+    # root behind a symlink (macOS /var -> /private/var) would miss.
+    check pol.checkPath(sandbox.askCanonical(f.proj / "sibling")) == akWritable
+    check pol.checkPath(sandbox.askCanonical(f.sub / "vault" / "k.txt")) == akAsk
+    check pol.checkPath(sandbox.askCanonical(f.base / "elsewhere")) == akDeny
 
 suite "dirsettings: dirconfig validation":
   test "bad dirconfig value is a config error":

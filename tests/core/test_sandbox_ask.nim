@@ -1059,7 +1059,10 @@ suite "ask necessity":
     writeFile(extFile, "info\n")
     writeFile(proj / ".sandbox", "ask /\nallow ./\n")
     withPolicy(proj):
-      check sandbox.grantAskReadOnly(extFile)
+      # The grant takes the canonical target, as the ask gate passes it: the
+      # rule it writes is then the display form the receipt shows, even when
+      # the raw path reaches through a symlink (macOS /var -> /private/var).
+      check sandbox.grantAskReadOnly(sandbox.askCanonical(extFile))
       let shown = sandbox.askPathDisplay(extFile)
       check sandbox.lastGrantDisplayPath() == shown
       check ("readonly " & shown & "\n") in readFile(proj / ".sandbox")
