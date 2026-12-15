@@ -852,7 +852,7 @@ suite "single active policy file":
     defer: sandbox.hiddenRules = @[]
     let p = parsePolicy(defaultPolicyText(), projDir) & sandbox.hiddenRules
     let c = canonicalRules(p)
-    let storeDir = dirsettings.storeDirFor(projDir)
+    let storeDir = resolveRawPath(dirsettings.storeDirFor(projDir))
     check c.checkPath(storeDir / "cyber") == akWritable
     check c.checkPath(storeDir / "notes.txt") == akWritable
     check c.checkPath(storeDir / "sandbox") == akReadOnly
