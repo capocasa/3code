@@ -70,3 +70,18 @@ suite "web_fetch network gate":
       let (outp, code, _) = runAction(act)
       check code == 1
       check "sandbox" notin outp
+
+  test "ask % and deny % gate web_fetch hosts and report ask coverage":
+    withPolicy("askall", "deny /\nallow ./\nask %\n"):
+      check sandbox.askCoveredHost("example.org", 443)
+      let act = Action(kind: akWebFetch, body: "http://192.0.2.1/secret")
+      let (outp, code, _) = runAction(act)
+      check code == 1
+      check "sandbox" in outp
+      check "192.0.2.1" in outp
+      check lastWebFetchBlockedHost == ("192.0.2.1", 80'u16)
+    withPolicy("denypercent", "deny /\nallow ./\ndeny %\nallow *.example.org\n"):
+      check not sandbox.askCoveredHost("foo.example.org", 443)
+      check sandbox.checkRawHost("example.org", 443)
+      check sandbox.checkRawHost("foo.example.org", 443)
+      check not sandbox.checkRawHost("other.org", 443)

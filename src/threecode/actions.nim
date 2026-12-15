@@ -399,12 +399,17 @@ proc parseV4APatch*(text: string): seq[V4AOp] =
     else:
       inc i
 
+var lastWebFetchBlockedHost*: tuple[host: string, port: uint16]
+  ## The host:port most recently blocked by the sandbox during `akWebFetch`
+  ## (initial URL or redirect hop), cleared at the start of every `akWebFetch`.
+
 proc runActionStreaming*(act: Action, cache: ReadCache = nil,
     onLine: proc(line: string) = nil, vision = false, visionDir = "",
     denyEvents: ptr seq[sandbox.DenyEvent] = nil,
     unclippedOut: ptr string = nil,
     timeoutNote: ptr string = nil,
-    onSetup: proc(active: bool) = nil): tuple[output: string, code: int, diff: string]
+    onSetup: proc(active: bool) = nil,
+    allowedConnects: ptr int = nil): tuple[output: string, code: int, diff: string]
 
 proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
     visionDir = ""): tuple[output: string, code: int, diff: string] =
@@ -698,6 +703,7 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
     except CatchableError as e:
       return ("error: web_search: " & e.msg, 1, "")
   of akWebFetch:
+    lastWebFetchBlockedHost = ("", 0'u16)
     if act.body.len == 0:
       return ("error: web_fetch requires a url", 1, "")
     # Validate scheme/host/port up front (blocks file://, cloud metadata,
@@ -719,10 +725,12 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
       discard sandbox.reloadIfChanged(getCurrentDir())
       if sandbox.wallProxyNeeded(sandbox.current):
         if not sandbox.checkRawHost(initialHost, initialPort):
+          lastWebFetchBlockedHost = (initialHost, initialPort)
           return ("error: sandbox: " & initialHost & " is denied by the " &
                   "policy (" & sandbox.policyHint() & ")", 1, "")
         hostGate = proc(host: string; port: uint16) =
           if not sandbox.checkRawHost(host, port):
+            lastWebFetchBlockedHost = (host, port)
             raise newException(IOError, "sandbox: " & host & " is denied by the " &
               "policy (" & sandbox.policyHint() & ")")
     when browserFetchBuild:
@@ -790,7 +798,8 @@ proc runActionStreaming*(act: Action, cache: ReadCache = nil,
     denyEvents: ptr seq[sandbox.DenyEvent] = nil,
     unclippedOut: ptr string = nil,
     timeoutNote: ptr string = nil,
-    onSetup: proc(active: bool) = nil): tuple[output: string, code: int, diff: string] =
+    onSetup: proc(active: bool) = nil,
+    allowedConnects: ptr int = nil): tuple[output: string, code: int, diff: string] =
   ## Like `runAction` but streams bash stdout line-by-line via `onLine`.
   ## Non-bash actions delegate to `runAction` (no streaming needed).
   ## `denyEvents` receives the structured sandbox denials of the run
@@ -816,7 +825,8 @@ proc runActionStreaming*(act: Action, cache: ReadCache = nil,
   let beforeExists = mutPath != "" and mutPath != "." and
                        fileExists(resolvePath(mutPath))
   let (rawOut, code, cap) = runStreamingBash(act, cache, onLine,
-                                            denyEvents, unclippedOut, onSetup)
+                                            denyEvents, unclippedOut, onSetup,
+                                            allowedConnects)
   # Cache early-return paths: runStreamingBash returns the error body
   # directly with code != 0 (or 0 for unchanged-read). Detect and
   # short-circuit.

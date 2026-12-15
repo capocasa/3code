@@ -51,7 +51,9 @@ import std/[os, osproc, streams, strutils, times]
 when defined(posix):
   from std/posix import kill, Pid, stat, Stat
 import sandwall
-import sandwall/wall as sandwallWall
+when defined(windows):
+  import sandwall/wall as sandwallWall
+import wallproxy as wp
 import runtime
 import config
 import defaults
@@ -59,16 +61,19 @@ import types
 import util
 import sandboxcmd
 import dirsettings
-import config
 import terminal
 from shell import bashMutationInStmt, shellTokens, splitStatements
 from std/hashes import hash
 
 export sandwall.AccessKind, sandwall.Rule,
-       sandwall.RuleKind, sandwall.parsePolicy, sandwall.checkPath,
-       sandwall.renderPolicy, sandwall.resolve,
+       sandwall.RuleKind, sandwall.checkPath,
+       sandwall.renderPolicy,
        sandwall.Resolved, sandwall.isWinAllDrivesTarget,
-       sandwall.formatWindowsPolicyPath, sandwall.isFilesystemRoot
+       sandwall.formatWindowsPolicyPath, sandwall.isFilesystemRoot,
+       wp.AllHostsTarget, wp.isAllHosts,
+       wp.HostMatcher, wp.HostList,
+       wp.HostConnectEvent, wp.toHostList,
+       wp.checkHost, wp.allows, wp.parseHostTarget
 
 const embeddedDenyShimPath {.strdefine.}: string = ""
   ## Build-time path to the compiled deny shim (config.nims builds it
@@ -157,6 +162,21 @@ type Policy* = seq[Rule]
   ## The effective rule set. Sandwall 0.2.4 dropped the wrapper object
   ## in favour of a bare seq[Rule]; 3code keeps the alias so the rest
   ## of the codebase reads `Policy`.
+
+proc parsePolicy*(text, projectDir: string): Policy =
+  ## Parse policy DSL text, supporting `%` as the canonical "all hostnames"
+  ## target alongside deprecated `*` (normalized to `%`) and `ask` host rules.
+  wp.parsePolicyWithHosts(text, projectDir)
+
+proc resolve*(rules: openArray[Rule]; includeBaseline: bool = true): Resolved =
+  ## Resolve path rules via sandwall and preserve host rules (`allow`, `deny`,
+  ## and `ask`) in policy order so last-match-wins holds across `%`, wildcards,
+  ## and exact hostnames.
+  result = sandwall.resolve(rules, includeBaseline = includeBaseline)
+  result.hosts.setLen(0)
+  for r in rules:
+    if r.kind == rkHost and r.access in {akWritable, akDeny, akAsk}:
+      result.hosts.add r
 
 proc defaultPolicyText*(): string =
   ## The shipped default policy, held in `threecode/defaults` as one
@@ -283,8 +303,8 @@ proc defaultPolicyFilePath*(projectDir: string): string =
 # proxies are both wasteful and wrong - see sandwall wall/proxy.nim).
 
 var
-  wallProxy: sandwallWall.WallProxy
-    ## .sock == nil means not running.
+  wallProxy: wp.WallProxy
+    ## .port == 0 means not running.
   wallProxyBoundDir: string = ""
     ## The dir the running proxy's policy file lives in. On POSIX the
     ## unix listener is rebound when the bash tmp dir changes; Windows
@@ -299,6 +319,11 @@ proc wallProxyNeeded*(pol: Policy): bool =
   ## Fencing is off until the effective policy names its first host.
   pol.resolve().hosts.len > 0
 
+proc checkRawHostAccess*(host: string; port: uint16): AccessKind =
+  ## Effective host access (`akWritable`, `akDeny`, or `akAsk`) under the
+  ## current policy. Matches what the wall proxy enforces per connection.
+  wp.toHostList(current.resolve().hosts).checkHost(host, port)
+
 proc checkRawHost*(host: string; port: uint16): bool =
   ## The in-process half of the network fence, for tool calls that run
   ## in the parent and so never pass through the wall proxy (web_fetch).
@@ -306,7 +331,7 @@ proc checkRawHost*(host: string; port: uint16): bool =
   ## request, so both halves of a fenced session decide identically.
   ## Unfenced (no host rules / sandbox off) is the caller's business:
   ## this proc says allow and is only consulted when wallProxyNeeded.
-  sandwallWall.toHostList(current.resolve().hosts).allows(host, port)
+  checkRawHostAccess(host, port) == akWritable
 
 when defined(posix):
 
@@ -326,9 +351,9 @@ when defined(posix):
 
 proc wallPolicyText*(projectDir: string): string =
   ## The effective policy text the proxy enforces: the active policy
-  ## file's contents, matching loadPolicy.
-  let f = activePolicyPath(projectDir)
-  (if fileExists(f): readFile(f) else: "") & "\n"
+  ## file's contents, or the built-in default when no file exists yet,
+  ## matching loadPolicy.
+  readPolicyText(projectDir) & "\n"
 
 proc wallProxyPolicyDir(): string =
   ## Temp dir holding the proxy's merged policy file.
@@ -346,12 +371,21 @@ proc ensureWallProxy*(projectDir: string): bool =
       wallProxyDir = wallProxyPolicyDir()
       createDir(wallProxyDir)
     if wallProxy.port != 0 and wallProxyBoundDir == wallProxyDir:
-      return true
+      let sockOk = when defined(linux):
+        var st: Stat
+        let sp = proxySockPath()
+        sp.len == 0 or stat(sp.cstring, st) == 0
+      else:
+        true
+      if sockOk:
+        wp.updatePolicy(wallProxy, current)
+        return true
   else:
     if wallProxy.port != 0:
+      wp.updatePolicy(wallProxy, current)
       return true
   if wallProxy.port != 0:
-    sandwallWall.stopWallProxy(wallProxy)
+    wp.stopWallProxy(wallProxy)
     wallProxy.port = 0
   let dir = when defined(posix): wallProxyDir else: wallProxyPolicyDir()
   createDir(dir)
@@ -362,11 +396,12 @@ proc ensureWallProxy*(projectDir: string): bool =
   let root = activePolicyRoot(projectDir)
   try:
     when defined(posix):
-      wallProxy = sandwallWall.startWallProxy(polFile, root,
+      wallProxy = wp.startWallProxy(polFile, root,
         port = 0, unixSockPath = proxySockPath())
     else:
       # port = 0 picks a free port in the WFP fence range on Windows
-      wallProxy = sandwallWall.startWallProxy(polFile, root)
+      wallProxy = wp.startWallProxy(polFile, root)
+    wp.updatePolicy(wallProxy, current)
     wallProxyBoundDir = dir
   except CatchableError as e:
     raise newException(IOError, "wall proxy: " & e.msg)
@@ -377,21 +412,36 @@ proc wallProxyPort*(): uint16 =
   wallProxy.port
 
 proc syncWallProxyPolicy*(projectDir: string) =
-  ## Rewrite the proxy's policy file after a reload; the proxy
-  ## hot-reloads on mtime. The bound dir is a per-run bash tmp dir that
-  ## runStreamingBash's finally deletes; once it is gone the proxy is
-  ## stale by construction and the next fenced launch rebinds it with
-  ## fresh policy text anyway, so the write is skipped instead of
-  ## raising out of the caller (the sandbox-ask grant retries a fenced
-  ## command exactly in this window and used to die with "cannot open").
-  if wallProxy.port == 0 or wallProxyBoundDir.len == 0: return
-  if not dirExists(wallProxyBoundDir): return
-  writeFile(wallProxyBoundDir / "policy", wallPolicyText(projectDir))
+  ## Push the reloaded policy into the running wall proxy immediately (no
+  ## mtime-granularity race on fast retries) and rewrite its policy file
+  ## when the bound dir is still alive.
+  if wallProxy.port == 0: return
+  wp.updatePolicy(wallProxy, current)
+  if wallProxyBoundDir.len == 0 or not dirExists(wallProxyBoundDir): return
+  try:
+    writeFile(wallProxyBoundDir / "policy", wallPolicyText(projectDir))
+  except CatchableError:
+    discard
+
+proc beginHostDenyCapture*() =
+  ## Arm wall-proxy host-denial capture before launching a fenced bash child.
+  if wallProxy.port != 0:
+    wp.beginCapture(wallProxy)
+
+proc endHostDenyCapture*(): tuple[events: seq[HostConnectEvent],
+                                  allowedCount: int] =
+  ## Collect host denials and allowed-connect count observed during the command.
+  if wallProxy.port != 0:
+    return wp.endCapture(wallProxy)
+
+proc cancelHostDenyCapture*() =
+  if wallProxy.port != 0:
+    wp.cancelCapture(wallProxy)
 
 proc stopWall*() =
   ## Proxy + temp dir teardown, called from 3code's cleanup exit proc.
   if wallProxy.port != 0:
-    sandwallWall.stopWallProxy(wallProxy)
+    wp.stopWallProxy(wallProxy)
     wallProxy.port = 0
     wallProxyBoundDir = ""
   when defined(posix):
@@ -805,8 +855,8 @@ proc loadPolicy*(projectDir: string): Policy =
   let p = activePolicyPath(projectDir)
   lastPolicyPath = p
   lastMtime = mtimeOf(p)
-  result = sandwall.parsePolicy(readPolicyText(projectDir),
-                                activePolicyRoot(projectDir))
+  result = parsePolicy(readPolicyText(projectDir),
+                       activePolicyRoot(projectDir))
   result.add hiddenRules
 
 proc reloadIfChanged*(projectDir: string): bool =
@@ -820,8 +870,7 @@ proc reloadIfChanged*(projectDir: string): bool =
   let now = mtimeOf(p)
   if p == lastPolicyPath and now == lastMtime: return false
   current = loadPolicy(projectDir)
-  when defined(posix):
-    syncWallProxyPolicy(projectDir)
+  syncWallProxyPolicy(projectDir)
   true
 
 proc arm*(projectDir: string) =
@@ -1117,8 +1166,8 @@ proc targetKey(target: string; projectDir: string): string =
     "\x01" & pathRuleKey(pathKey)
   else:
     try:
-      let (h, p) = parseHost(target)
-      "\x00" & h & ":" & $p
+      let (h, p) = parseHostTarget(target)
+      "\x00" & h.toLowerAscii & ":" & $p
     except ValueError:
       "\x00\x01" & target  # unparseable: can never match a rule line
 
@@ -1240,6 +1289,13 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
   var t = argPath
   if t.len > 0 and classifyTarget(t) == rkPath:
     t = contractPolicyPath(normalizePolicyPath(t, getCurrentDir()))
+  elif t.len > 0 and classifyTarget(t) == rkHost:
+    try:
+      let (h, p) = parseHostTarget(t)
+      if h == AllHostsTarget:
+        t = if p == 0: AllHostsTarget else: AllHostsTarget & ":" & $p
+    except ValueError:
+      discard
   try:
     let text = if fileExists(sandboxFile): readFile(sandboxFile) else: ""
     let newText =
@@ -1250,8 +1306,7 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
     return false
   noteRuleChange(before, policyLinesOf(sandboxFile))
   current = loadPolicy(getCurrentDir())
-  when defined(posix):
-    syncWallProxyPolicy(getCurrentDir())
+  syncWallProxyPolicy(getCurrentDir())
   true
 
 proc removeRule*(sandboxFile, argPath: string): bool =
@@ -1295,8 +1350,7 @@ proc removeRule*(sandboxFile, argPath: string): bool =
     return false
   noteRuleChange(removed, @[])
   current = loadPolicy(cwd)
-  when defined(posix):
-    syncWallProxyPolicy(cwd)
+  syncWallProxyPolicy(cwd)
   true
 
 # ------------------------------------------------------------- ask gate
@@ -1362,6 +1416,10 @@ proc noteAskRequested*(rawPath: string) =
   lastAskDisplay = askPathDisplay(rawPath)
   lastAskTarget = askCanonical(rawPath)
 
+proc noteAskHostRequested*(display: string) =
+  lastAskDisplay = display
+  lastAskTarget = display
+
 proc lastAskDisplayPath*(): string = lastAskDisplay
 
 proc lastAskTargetPath*(): string = lastAskTarget
@@ -1376,6 +1434,110 @@ proc dirComponent*(p: string): string =
   if dirExists(p): return p
   let d = parentDir(p)
   if d.len == 0: "." else: d
+
+const MultiLabelPublicSuffixes = [
+  # Country-code second-level domains
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
+  "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
+  "com.au", "net.au", "org.au", "edu.au", "gov.au",
+  "co.nz", "net.nz", "org.nz",
+  "com.br", "net.br", "org.br", "gov.br",
+  "com.cn", "net.cn", "org.cn", "gov.cn",
+  "com.tw", "com.hk", "com.sg",
+  "co.kr", "or.kr", "co.in", "net.in", "org.in",
+  "co.za", "co.il", "com.mx", "com.ar", "com.tr", "com.ua",
+  "com.pl", "com.es", "com.ru", "co.id", "com.my", "com.ph",
+  "com.vn", "co.th", "com.ng", "com.eg", "com.sa", "com.ae",
+  # Shared multi-tenant hosting suffixes (widening would allow every tenant)
+  "github.io", "gitlab.io", "pages.dev", "workers.dev",
+  "netlify.app", "vercel.app", "herokuapp.com", "appspot.com",
+  "cloudfront.net", "amazonaws.com", "azurewebsites.net",
+  "googleusercontent.com", "githubusercontent.com",
+  "fastly.net", "akamaized.net"
+]
+
+func isIpLiteralHost(h: string): bool =
+  if h.len == 0: return false
+  if ':' in h: return true
+  if h.allCharsInSet({'0'..'9', '.'}):
+    let parts = h.split('.')
+    return parts.len == 4
+  false
+
+func hostDomainComponent*(target: string): string =
+  ## `:allow-dir` (`:f` / `Ctrl-O`) widening for a hostname target:
+  ## maps a subdomain like `foo.example.org` (or `a.b.example.org`) to
+  ## `*.example.org` (which in wallproxy matches both `example.org` and
+  ## `*.example.org`). Preserves an explicit `:port` suffix when present.
+  ## Apex domains (`google.com`, `example.co.uk`), IP literals, single-label
+  ## hostnames (`localhost`), `%`, and existing wildcards return unchanged.
+  let t = target.strip()
+  if t.len == 0: return t
+  var host: string
+  var port: uint16
+  try:
+    (host, port) = parseHostTarget(t)
+  except ValueError:
+    return t
+  let h = host.toLowerAscii.strip(leading = false, chars = {'.'})
+  if h.len == 0 or isAllHosts(h) or h.startsWith("*.") or isIpLiteralHost(h):
+    return t
+  let labels = h.split('.')
+  if labels.len <= 2:
+    return t
+  let lastTwo = labels[^2] & "." & labels[^1]
+  let baseDomain =
+    if lastTwo in MultiLabelPublicSuffixes:
+      if labels.len <= 3: return t
+      labels[^3] & "." & lastTwo
+    else:
+      lastTwo
+  result = "*." & baseDomain
+  if port != 0:
+    result.add ":" & $port
+
+proc expandScopeTarget*(target: string): string =
+  ## `:f` / `:allow-dir` target expansion: parent directory for paths,
+  ## complete domain (`*.example.org`) for subdomains.
+  if classifyTarget(target) == rkPath:
+    dirComponent(target)
+  else:
+    hostDomainComponent(target)
+
+proc formatHostTarget*(host: string; port: uint16): string =
+  ## Canonical policy spelling of a host (with optional `:port`).
+  let h =
+    if isAllHosts(host): AllHostsTarget
+    else: host.toLowerAscii.strip(leading = false, chars = {'.'})
+  if port == 0:
+    h
+  elif ':' in h and not h.startsWith("["):
+    "[" & h & "]:" & $port
+  else:
+    h & ":" & $port
+
+proc askCoveredHost*(host: string; port: uint16): bool =
+  ## Whether `host:port`'s effective access is `ask` (not allowed and not
+  ## hard-denied).
+  if not active or not sandboxEnabled: return false
+  wallProxyNeeded(current) and checkRawHostAccess(host, port) == akAsk
+
+proc askHostRule*(host: string; port: uint16):
+    tuple[found: bool, host: string, port: uint16] =
+  ## The last `ask` host rule covering `host:port` when its effective access
+  ## is `akAsk`.
+  if not active or not sandboxEnabled: return
+  wp.coveringAskHostRule(current, host, port)
+
+proc askHostTarget*(host: string; port: uint16): string =
+  ## The rule target an ask for `host:port` offers: bare host when the
+  ## covering `ask` rule has no port (e.g. `ask %`, `ask *.example.org`),
+  ## or `host:port` when the covering rule restricted a specific port.
+  let rule = askHostRule(host, port)
+  if rule.found and rule.port != 0:
+    formatHostTarget(host, port)
+  else:
+    formatHostTarget(host, 0'u16)
 
 
 proc pathLike(s: string): bool =
@@ -1420,12 +1582,14 @@ const ShimDenyMarker* = "3code sandbox deny: "
 
 type
   DenyOpKind* = enum
-    doMeta, doRead, doWrite, doExec
+    doMeta, doRead, doWrite, doExec, doConnect
 
   DenyEvent* = object
     op*: DenyOpKind
     call*: string
     path*: string
+    host*: string
+    port*: uint16
     err*: string
 
   AskVerdictKind* = enum
@@ -1433,7 +1597,10 @@ type
 
   AskVerdict* = object
     kind*: AskVerdictKind
+    isHost*: bool
     path*: string
+    host*: string
+    port*: uint16
     hardDenied*: bool
       ## True when a real denial hit a hard-deny or readonly rule: no
       ## ask can redeem it.
@@ -1525,6 +1692,7 @@ proc parseSeatbeltDenyLine*(line: string): tuple[ok: bool, ev: DenyEvent] =
   if path.len == 0 or path[0] != '/': return
   for noise in ["/System/", "/Library/Preferences/", "/private/var/db/", "/dev/"]:
     if path.startsWith(noise): return
+  if "/Library/Preferences/.GlobalPreferences" in path: return
   ev.err = "Operation not permitted"
   (true, ev)
 
@@ -2108,9 +2276,22 @@ proc hardDeniedEvent*(e: DenyEvent): bool =
   let access = canonicalRules(current).checkPath(r)
   access == akDeny or (access == akReadOnly and e.op in {doWrite, doExec})
 
-const opRank: array[DenyOpKind, int] = [0, 1, 2, 2]
-  ## Within one tier a write/exec outranks a read, which outranks a
+const opRank: array[DenyOpKind, int] = [0, 1, 2, 2, 2]
+  ## Within one tier a write/exec/connect outranks a read, which outranks a
   ## metadata probe.
+
+func hostMentionedIn*(host, text: string): bool =
+  ## Whether `text` (command or output) names `host` (case-insensitively),
+  ## or names its base domain when `host` is a subdomain (e.g. `google.com`
+  ## in `curl -L https://google.com` redirecting to `www.google.com`).
+  if host.len == 0 or text.len == 0: return false
+  let loText = text.toLowerAscii
+  let loHost = host.toLowerAscii.strip(leading = false, chars = {'.'})
+  if loHost in loText: return true
+  let dom = hostDomainComponent(loHost)
+  if dom.startsWith("*.") and dom[2 .. ^1] in loText:
+    return true
+  false
 
 proc resolvedMutationPath(cmd: string): string =
   ## Canonical mutation target of `cmd`, resolved against the statement's
@@ -2123,33 +2304,46 @@ proc resolvedMutationPath(cmd: string): string =
   ""
 
 proc detectAskNecessity*(cmd, rawOut: string; code: int;
-    events: openArray[DenyEvent]; semanticExit = false): AskVerdict =
+    events: openArray[DenyEvent]; semanticExit = false;
+    allowedConnects = 0): AskVerdict =
   ## Whether a finished sandboxed bash command needs the user's ask
-  ## to proceed, and for which path. Structured deny events (the shim's
-  ## log, Seatbelt's log) are ranked into tiers by how well the command
-  ## corroborates them:
+  ## to proceed, and for which path or host. Structured deny events (the
+  ## shim's log, Seatbelt's log, and the wall proxy's capture) are ranked
+  ## into tiers by how well the command corroborates them:
   ## 1. the path appears in the output (a stderr line named it);
   ## 2. the path appears in the command, or is its parsed mutation
   ##    target;
   ## 3. a write or exec was denied (the command could not have been
   ##    trying to do nothing);
   ## 4. a read of an existing ask-covered file, uncorroborated (on macOS
-  ## the traversal probe of the ask-coverage DIRECTORY stands in for it:
-  ## Seatbelt denies the metadata lookup before the read is attempted).
+  ##    the traversal probe of the ask-coverage DIRECTORY stands in for it:
+  ##    Seatbelt denies the metadata lookup before the read is attempted).
   ## Phantom probes of nonexistent paths are dropped first, and a
   ## denial that hit a hard rule instead of an ask is reported as
   ## `hardDenied` for the policy hint.
   ##
-  ## A failing command asks for its best tier. A successful one (exit
-  ## 0, or a failure the caller classified as semantic, like ripgrep's
-  ## no-match) only asks when the denial is visible (tiers 1 and 2, or
-  ## denial wording); an uncorroborated read becomes a non-blocking
-  ## `avOptionalNotice`, never a prompt. With no events, denial wording
-  ## and strerror-less open failures are scraped as a fallback.
+  ## Host denials (`doConnect`) from the wall proxy are explicit network
+  ## connection attempts: on a failing command (or when zero connections
+  ## succeeded, e.g. plain-HTTP 403 where `curl` exits 0), an ask-covered
+  ## host asks immediately (outranking uncorroborated file probes like
+  ## `~/.curlrc`); on a succeeding command that already connected
+  ## elsewhere, an uncorroborated background host (like Windows OCSP)
+  ## becomes an `avOptionalNotice` instead of a prompt.
   if not active or not sandboxEnabled: return
   var hardDenied = false
+  var hardDeniedHost = false
   var askEvents: seq[DenyEvent]
+  var askHostEvents: seq[DenyEvent]
   for e in events:
+    if e.op == doConnect:
+      if e.host.len == 0: continue
+      let acc = checkRawHostAccess(e.host, e.port)
+      if acc == akAsk:
+        askHostEvents.add e
+      elif acc == akDeny:
+        hardDenied = true
+        hardDeniedHost = true
+      continue
     if e.path.len == 0: continue
     # Device nodes are the fence's own business (a shell probing
     # /dev/tty is not a path the user could meaningfully grant).
@@ -2174,6 +2368,19 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
         (code != 0 or pathMentionedIn(e.path, rawOut) or
          pathMentionedIn(e.path, cmd)):
       hardDenied = true
+
+  var corrHostEv: DenyEvent
+  var hasCorrHost = false
+  var anyHostEv: DenyEvent
+  var hasAnyHost = false
+  for e in askHostEvents:
+    if not hasAnyHost:
+      anyHostEv = e
+      hasAnyHost = true
+    if not hasCorrHost and
+        (hostMentionedIn(e.host, cmd) or hostMentionedIn(e.host, rawOut)):
+      corrHostEv = e
+      hasCorrHost = true
 
   when defined(macosx):
     var metaProbe = ""
@@ -2215,9 +2422,15 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   template askPath(e: DenyEvent): AskVerdict =
     AskVerdict(kind: avAsk, path: e.path, hardDenied: hardDenied)
 
+  template askHost(e: DenyEvent): AskVerdict =
+    AskVerdict(kind: avAsk, isHost: true, host: e.host, port: e.port,
+               hardDenied: hardDenied)
+
   if code == 0 or semanticExit:
     if hasTier[1]: return askPath(best[1])
+    if hasCorrHost: return askHost(corrHostEv)
     if hasTier[2]: return askPath(best[2])
+    if hasAnyHost and allowedConnects == 0: return askHost(anyHostEv)
     if denialShaped(rawOut):
       let p = deniedAskPath(cmd, rawOut)
       if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
@@ -2227,6 +2440,10 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
       if eisdir.askPath.len > 0:
         return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
       if eisdir.hardDenied: hardDenied = true
+    if hasAnyHost:
+      return AskVerdict(kind: avOptionalNotice, isHost: true,
+                        host: anyHostEv.host, port: anyHostEv.port,
+                        hardDenied: hardDenied)
     if hasTier[4]:
       return AskVerdict(kind: avOptionalNotice, path: best[4].path,
                         hardDenied: hardDenied)
@@ -2236,7 +2453,16 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
                           hardDenied: hardDenied)
     return AskVerdict(hardDenied: hardDenied)
 
-  for tier in 1 .. 4:
+  if hasTier[1]: return askPath(best[1])
+  if hasCorrHost: return askHost(corrHostEv)
+  if hasTier[2]: return askPath(best[2])
+  if hasAnyHost: return askHost(anyHostEv)
+  if hardDeniedHost:
+    # A network connection hit an explicit hard-deny host rule: don't fall
+    # through to uncorroborated startup file probes (e.g. libcurl probing
+    # ~/.ssh/known_hosts or ~/.curlrc).
+    return AskVerdict(hardDenied: true)
+  for tier in 3 .. 4:
     if hasTier[tier]: return askPath(best[tier])
   if denialShaped(rawOut):
     let p = deniedAskPath(cmd, rawOut)
@@ -2347,8 +2573,37 @@ proc grantAskAccess*(target: string; access: AccessKind;
     lastGrantDisplay = askPathDisplay(if exact: target else: grantPath)
     noteRuleChange(before, policyLinesOf(f))
     current = loadPolicy(cwd)
-    when defined(posix):
-      syncWallProxyPolicy(cwd)
+    syncWallProxyPolicy(cwd)
+
+proc grantAskHostAccess*(target: string; access: AccessKind;
+    host: string; port: uint16): bool =
+  ## Persist `<verb> <target>` for a hostname ask into the current
+  ## directory's policy file, reload, and push to the wall proxy. Flips
+  ## an exact covering `ask` rule in-place (e.g. `ask foo.example.org` or
+  ## `ask *.example.org` when granting `*.example.org`); appends at the
+  ## end when covered by a broader rule (`ask %` or `ask *.example.org`
+  ## when granting a single subdomain).
+  let cwd = getCurrentDir()
+  let f = repoPolicyPath(cwd)
+  if not fileExists(f):
+    if not ensureRepoPolicy(cwd): return false
+  let rule = askHostRule(host, port)
+  let ruleTarget =
+    if rule.found: formatHostTarget(rule.host, rule.port) else: ""
+  let inPlace = rule.found and not isAllHosts(rule.host) and
+    targetKey(target, cwd) == targetKey(ruleTarget, cwd)
+  let before = policyLinesOf(f)
+  result =
+    if inPlace: appendRule(f, target, access)
+    else: appendRule(f, target, access, atEnd = true)
+  if result:
+    lastGrantDisplay = target
+    noteRuleChange(before, policyLinesOf(f))
+    current = loadPolicy(cwd)
+    syncWallProxyPolicy(cwd)
+
+proc grantAskAllowHost*(target, host: string; port: uint16): bool =
+  grantAskHostAccess(target, akWritable, host, port)
 
 proc grantAskAllow*(target: string; widenMissing = false): bool =
   ## `grantAskAccess` for the allow answer: the denied path (or its
@@ -2386,8 +2641,7 @@ proc editPolicy*(sandboxFile: string): string =
   if code != 0:
     return "error: editor exited with status " & $code
   current = loadPolicy(getCurrentDir())
-  when defined(posix):
-    syncWallProxyPolicy(getCurrentDir())
+  syncWallProxyPolicy(getCurrentDir())
   noteRuleChange(before, policyLinesOf(sandboxFile))
   "sandbox updated: edited " & sandboxFile
 
@@ -2476,8 +2730,7 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
       # still have written the file, so reload: the active policy and the
       # disk never disagree, whatever the caller reports.
       current = loadPolicy(getCurrentDir())
-      when defined(posix):
-        syncWallProxyPolicy(getCurrentDir())
+      syncWallProxyPolicy(getCurrentDir())
       return SandboxApply(error: status)
     let after = ruleKeys(sf)
     result.ok = true
@@ -2488,9 +2741,9 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
     return
   let (rok, target, rerr) = resolveSandboxArg(cmd.arg, askShown)
   if not rok: return SandboxApply(error: rerr)
-  # The argument is resolved first, then the directory conversion applies:
-  # `:f @^` names the ask path's directory, never the parent of a token.
-  let path = if cmd.dir: dirComponent(target) else: target
+  # The argument is resolved first, then scope widening applies:
+  # `:f @^` names the ask path's directory or the ask host's entire domain.
+  let path = if cmd.dir: expandScopeTarget(target) else: target
   if cmd.verb == svClear:
     if not removeRule(sf, path):
       return SandboxApply(error: "no sandbox rule for " & path & " in " & sf)

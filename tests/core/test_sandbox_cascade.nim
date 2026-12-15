@@ -80,17 +80,23 @@ suite "single active policy file":
       check s.checkPath(getHomeDir() / "AppData" / "Local" / "Temp") == akWritable
       # The WFP fence blocks every non-loopback connect for the
       # sandbox user, so the wall proxy is the only egress and it
-      # only runs when the policy names a host: the wildcard rule is
-      # what makes the built-in Windows policy mean "open network".
+      # only runs when the policy names a host: `ask %` arms the proxy
+      # and prompts interactively on first connect.
       check s.resolve().hosts.len == 1
+      check s.resolve().hosts[0].access == akAsk
+      check s.resolve().hosts[0].host == AllHostsTarget
+      check toHostList(s.resolve().hosts).checkHost("google.com", 443) == akAsk
     else:
       # bash needs /tmp for heredocs (and the model drops scratch files
       # there by the system prompt) are writable out of the box.
       check s.checkPath(resolveRawPath("/tmp")) == akWritable
       check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
-      # Open network: the wildcard host rule passes all traffic
-      # through the wall proxy.
+      # Default host floor: `ask %` routes through the wall proxy and
+      # prompts interactively on first connect.
       check s.resolve().hosts.len == 1
+      check s.resolve().hosts[0].access == akAsk
+      check s.resolve().hosts[0].host == AllHostsTarget
+      check toHostList(s.resolve().hosts).checkHost("google.com", 443) == akAsk
 
   test "default text keeps development working":
     # The dev-home rules exist because the tools are fatal without

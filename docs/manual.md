@@ -1964,7 +1964,7 @@ Word            Meaning
 ``readonly``    read and execute, for paths only
 ``allow``       read and write a path, or connect to a host
 ``ask``         deny, plus a one-key approval offer when a call
-                lands on it (paths only)
+                lands on it (paths and hosts)
 ==============  ==============================================
 
 The target type is determined by its first character:
@@ -2083,7 +2083,7 @@ readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 ```
 
 On macOS, the built-in policy is:
@@ -2120,7 +2120,7 @@ readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 ```
 
 This lets the model write in the project, temporary directories, and
@@ -2135,7 +2135,12 @@ policy file) settles it for good. Under `~/.ssh` only `config` and
 `known_hosts` are readable, so `ssh` keeps resolving hosts and identities;
 private keys stay under `ask /`. The version-control config lines exist
 because git and mercurial abort when their user config exists but is
-unreadable. `allow *` leaves the network open.
+unreadable. `ask %` floors every network host at interactive ask (`%` means
+all hostnames, following SQL/MySQL host-ACL precedent so it never reads like
+a file glob; bare `*` stays accepted as a deprecated alias): on the first
+connection to a host, 3code asks whether to allow that host (or, for a
+subdomain like `foo.example.org`, the entire domain `*.example.org`) and
+retries on approval.
 
 On Windows, the built-in policy is:
 
@@ -2148,14 +2153,14 @@ allow ~\AppData\Local\Temp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
-allow *
+ask %
 ```
 
 Windows rides the same wall proxy, and its kernel fence blocks every
-non-loopback connect for the sandbox user, so the trailing `allow *` is not
-decoration: without a host rule the proxy never runs and the fenced child
-has no network at all. The same all-drives floor (``ask *:\``) and
-``~\.ssh`` rules apply; Windows OpenSSH keeps its keys in ``~\.ssh`` too.
+non-loopback connect for the sandbox user, so the trailing `ask %` arms the
+wall proxy and prompts on first connection just like POSIX. The same
+all-drives floor (``ask *:\``) and ``~\.ssh`` rules apply; Windows OpenSSH
+keeps its keys in ``~\.ssh`` too.
 
 When no policy file exists, the built-in default is materialized into a
 per-run temporary file for the Bash sandbox; nothing is written into the
@@ -2327,11 +2332,17 @@ one, allow it for that project, for that session, and revoke it.
 
 ### Network rules
 
-With no host rules, every host is allowed. `allow *` says the same thing
-explicitly. To close the network completely, use:
+`%` matches all hostnames (following SQL/MySQL host-ACL precedent; bare `*`
+is still accepted as a deprecated alias). The built-in default ends with
+`ask %`, which prompts on first connection to any host and lets you approve
+either that host (`Ctrl-G` / `:a`) or, for a subdomain such as
+`foo.example.org`, the entire domain `*.example.org` (`Ctrl-O` / `:f`).
+
+With no host rules, every host is allowed. `allow %` says the same thing
+explicitly. To close the network completely without prompting, use:
 
 ```
-deny *
+deny %
 ```
 
 Host targets may be domains or IP addresses. A single `allow` rule turns the

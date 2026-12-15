@@ -9,8 +9,8 @@ discard """
   # each test chdirs into its fixture project and restores cwd on
   # teardown, like test_sandbox_traversal.
 """
-import std/[unittest, os, strutils, json, sequtils]
-import threecode/[sandbox, toolstream]
+import std/[unittest, os, strutils, json, sequtils, net]
+import threecode/[sandbox, sandboxcmd, toolstream, wallproxy]
 import threecode/util
 import threecode/dirsettings
 import threecode/[ui, minline, session, types, display, turns, engine]
@@ -860,6 +860,8 @@ suite "seatbelt deny line":
       compactPrefix & "Sandbox: x(1) deny(1) file-read-data /System/Library/foo")[0]
     check not sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: x(1) deny(1) file-read-data /private/var/db/x")[0]
+    check not sandbox.parseSeatbeltDenyLine(
+      compactPrefix & "Sandbox: curl(1) deny(1) file-read-data /Users/u/Library/Preferences/.GlobalPreferences_m.plist")[0]
     check not sandbox.parseSeatbeltDenyLine(
       compactPrefix & "Sandbox: x(1) deny(1) file-read-data relative/x")[0]
     check not sandbox.parseSeatbeltDenyLine(
@@ -1750,3 +1752,209 @@ suite "sandbox ask viewport":
         "  Ctrl-O   :f       yes, with parent directory",
         "  ESC      :d       no", ""]
       check rows[8].startsWith("  no in ")
+
+suite "host ask rules and % all-hosts":
+  test "% is canonical all-hosts and deprecated * aliases to %":
+    let (base, proj) = newFixture("host_pct")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\nask %\n")
+    withPolicy(proj):
+      check sandbox.askCoveredHost("google.com", 443)
+      check sandbox.askCoveredHost("foo.example.org", 80)
+      check not sandbox.checkRawHost("google.com", 443)
+      check "ask       %\n" in sandbox.renderSandbox(sandbox.current)
+    # Deprecated `*` parses identically and normalizes to `%`.
+    writeFile(proj / ".sandbox", "ask /\nallow ./\nask *\n")
+    withPolicy(proj):
+      check sandbox.askCoveredHost("google.com", 443)
+      check "ask       %\n" in sandbox.renderSandbox(sandbox.current)
+      # `:sandbox allow *` replaces `ask *` in-place and writes `%`.
+      check sandbox.appendRule(proj / ".sandbox", "*", akWritable)
+      let text = readFile(proj / ".sandbox")
+      check "allow %\n" in text
+      check "ask *" notin text
+      check sandbox.checkRawHost("google.com", 443)
+
+  test "host rule precedence and wildcard apex+subdomain matching":
+    let (base, proj) = newFixture("host_prec")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox",
+      "ask /\nallow ./\nask %\nallow *.example.org\ndeny evil.example.org\n")
+    withPolicy(proj):
+      check sandbox.checkRawHostAccess("example.org", 443) == akWritable
+      check sandbox.checkRawHostAccess("foo.example.org", 443) == akWritable
+      check sandbox.checkRawHostAccess("a.b.example.org", 443) == akWritable
+      check sandbox.checkRawHostAccess("evil.example.org", 443) == akDeny
+      check sandbox.checkRawHostAccess("notexample.org", 443) == akAsk
+      check sandbox.checkRawHostAccess("google.com", 443) == akAsk
+    # Later `%` rule overrides an earlier allow (last-match-wins).
+    writeFile(proj / ".sandbox",
+      "ask /\nallow ./\nask %\nallow google.com\ndeny %\n")
+    withPolicy(proj):
+      check sandbox.checkRawHostAccess("google.com", 443) == akDeny
+
+  test "hostDomainComponent widens subdomains and protects apexes and IPs":
+    check sandbox.hostDomainComponent("foo.example.org") == "*.example.org"
+    check sandbox.hostDomainComponent("a.b.example.org") == "*.example.org"
+    check sandbox.hostDomainComponent("foo.example.org:443") == "*.example.org:443"
+    check sandbox.hostDomainComponent("sub.example.co.uk") == "*.example.co.uk"
+    check sandbox.hostDomainComponent("a.b.foo.github.io") == "*.foo.github.io"
+    # Apex domains, multi-label public-suffix apexes, single-label hosts, IPs:
+    check sandbox.hostDomainComponent("google.com") == "google.com"
+    check sandbox.hostDomainComponent("example.org") == "example.org"
+    check sandbox.hostDomainComponent("example.co.uk") == "example.co.uk"
+    check sandbox.hostDomainComponent("foo.github.io") == "foo.github.io"
+    check sandbox.hostDomainComponent("localhost") == "localhost"
+    check sandbox.hostDomainComponent("127.0.0.1") == "127.0.0.1"
+    check sandbox.hostDomainComponent("::1") == "::1"
+    check sandbox.hostDomainComponent("%") == "%"
+    check sandbox.hostDomainComponent("*.example.org") == "*.example.org"
+
+  test "grantAskAllowHost appends under ask % and flips exact rules in place":
+    let (base, proj) = newFixture("host_grant")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\nask %\n")
+    withPolicy(proj):
+      check sandbox.grantAskAllowHost("google.com", "google.com", 443)
+      check readFile(proj / ".sandbox").endsWith("ask %\nallow google.com\n")
+      check sandbox.checkRawHost("google.com", 443)
+      check sandbox.askCoveredHost("foo.example.org", 443)
+      # Entire-domain grant allows both apex and subdomains.
+      check sandbox.grantAskAllowHost("*.example.org", "foo.example.org", 443)
+      check sandbox.checkRawHost("example.org", 443)
+      check sandbox.checkRawHost("foo.example.org", 443)
+      check sandbox.checkRawHost("bar.example.org", 443)
+    # Exact covering ask rule flips in place.
+    writeFile(proj / ".sandbox", "ask /\nallow ./\nask foo.example.org\ndeny bar.example.org\n")
+    withPolicy(proj):
+      check sandbox.grantAskAllowHost("foo.example.org", "foo.example.org", 443)
+      check readFile(proj / ".sandbox") ==
+        "ask /\nallow ./\nallow foo.example.org\ndeny bar.example.org\n"
+
+  test ":f on a subdomain target widens to *.domain":
+    let (base, proj) = newFixture("host_cmd_f")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\nask %\n")
+    withPolicy(proj):
+      sandbox.noteAskHostRequested("foo.example.org")
+      let res = sandbox.applySandboxCmd(parseSandboxCmd(":f @^"))
+      check res.ok
+      check res.changed
+      check res.addedAllow
+      check "allow *.example.org" in readFile(proj / ".sandbox")
+      check sandbox.checkRawHost("example.org", 443)
+      check sandbox.checkRawHost("bar.example.org", 443)
+
+  test "detectAskNecessity handles doConnect asks, hard denies, and optional notices":
+    let (base, proj) = newFixture("host_detect")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\nask %\ndeny blocked.example\n")
+    withPolicy(proj):
+      # Failing command with host ask beats uncorroborated file read probe.
+      let v1 = sandbox.detectAskNecessity("curl https://foo.example.org",
+        "curl: (56) CONNECT tunnel failed, response 403\n", 56,
+        @[
+          DenyEvent(op: doRead, call: "openat", path: proj / "vault" / "k.txt", err: "Permission denied"),
+          DenyEvent(op: doConnect, call: "connect", host: "foo.example.org", port: 443, err: "403 Forbidden")
+        ])
+      check v1.kind == avAsk
+      check v1.isHost
+      check v1.host == "foo.example.org"
+      check v1.port == 443'u16
+      # Plain HTTP 403 where curl exits 0 still asks.
+      let v2 = sandbox.detectAskNecessity("curl http://google.com",
+        "", 0,
+        @[DenyEvent(op: doConnect, call: "http", host: "google.com", port: 80, err: "403 Forbidden")],
+        allowedConnects = 0)
+      check v2.kind == avAsk
+      check v2.isHost
+      check v2.host == "google.com"
+      # Succeeding command that already connected elsewhere: uncorroborated
+      # background connect (e.g. OCSP) is an optional notice, not a prompt.
+      let v3 = sandbox.detectAskNecessity("curl https://google.com",
+        "<html>ok</html>\n", 0,
+        @[DenyEvent(op: doConnect, call: "http", host: "ocsp.pki.goog", port: 80, err: "403 Forbidden")],
+        allowedConnects = 1)
+      check v3.kind == avOptionalNotice
+      check v3.isHost
+      check v3.host == "ocsp.pki.goog"
+      # Hard-denied host sets hardDenied and never asks.
+      let v4 = sandbox.detectAskNecessity("curl https://blocked.example",
+        "curl: (56) CONNECT tunnel failed, response 403\n", 56,
+        @[DenyEvent(op: doConnect, call: "connect", host: "blocked.example", port: 443, err: "403 Forbidden")])
+      check v4.kind == avNone
+      check v4.hardDenied
+
+  test "host ask card shows entire-domain option for subdomains only":
+    let (base, proj) = newFixture("host_card")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\nask %\n")
+    withPolicy(proj):
+      var subLines: seq[string]
+      discard turns.runAskHostGate("foo.example.org", 443'u16, "",
+        proc(line: string) = subLines.add(line),
+        proc(line: string) =
+          if subLines.len > 0: subLines[^1] = line,
+        proc(): tuple[output: string, code: int, diff: string] = ("", 0, ""),
+        "command")
+      let subText = subLines.join("\n")
+      check "allow foo.example.org?" in subText
+      check ":a" in subText
+      check "yes" in subText
+      check ":f" in subText
+      check "yes, entire domain" in subText
+      check ":d" in subText
+      var apexLines: seq[string]
+      discard turns.runAskHostGate("google.com", 443'u16, "",
+        proc(line: string) = apexLines.add(line),
+        proc(line: string) =
+          if apexLines.len > 0: apexLines[^1] = line,
+        proc(): tuple[output: string, code: int, diff: string] = ("", 0, ""),
+        "command")
+      let apexText = apexLines.join("\n")
+      check "allow google.com?" in apexText
+      check ":a" in apexText
+      check "yes, entire domain" notin apexText
+      check ":d" in apexText
+
+  test "wallproxy captures ask denials and honors immediate updatePolicy":
+    let (base, proj) = newFixture("host_proxy")
+    defer: removeDir(base)
+    let polFile = proj / ".sandbox"
+    writeFile(polFile, "ask /\nallow ./\nask %\n")
+    # Local upstream echo target on loopback
+    let srv = newSocket(buffered = false)
+    srv.setSockOpt(OptReuseAddr, true)
+    srv.bindAddr(Port(0), "127.0.0.1")
+    srv.listen()
+    defer: srv.close()
+    let srvPort = uint16(srv.getLocalAddr()[1])
+    var proxy = wallproxy.startWallProxy(polFile, proj, port = 0)
+    defer: wallproxy.stopWallProxy(proxy)
+    # 1. Under `ask %`, CONNECT returns 403 and records an akAsk event.
+    wallproxy.beginCapture(proxy)
+    let c1 = newSocket()
+    c1.connect("127.0.0.1", Port(proxy.port))
+    c1.send("CONNECT 127.0.0.1:" & $srvPort & " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    let r1 = c1.recvLine(timeout = 3000)
+    c1.close()
+    check "403" in r1
+    let cap1 = wallproxy.endCapture(proxy)
+    check cap1.allowedCount == 0
+    check cap1.events.len == 1
+    check cap1.events[0].host == "127.0.0.1"
+    check cap1.events[0].port == srvPort
+    check cap1.events[0].access == akAsk
+    # 2. Push `allow 127.0.0.1` immediately via updatePolicy (no mtime wait).
+    let updated = sandbox.parsePolicy("ask /\nallow ./\nask %\nallow 127.0.0.1\n", proj)
+    wallproxy.updatePolicy(proxy, updated)
+    wallproxy.beginCapture(proxy)
+    let c2 = newSocket()
+    c2.connect("127.0.0.1", Port(proxy.port))
+    c2.send("CONNECT 127.0.0.1:" & $srvPort & " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    let r2 = c2.recvLine(timeout = 3000)
+    c2.close()
+    check "200" in r2
+    let cap2 = wallproxy.endCapture(proxy)
+    check cap2.allowedCount == 1
+    check cap2.events.len == 0
