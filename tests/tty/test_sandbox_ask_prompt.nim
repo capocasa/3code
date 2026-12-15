@@ -589,11 +589,10 @@ suite "sandbox ask prompt":
         # the scrollback, so a prefix match would return before the card
         # paints and `:a @^` would land ahead of the armed gate.
         if not tty.waitForText("b.txt?", 30_000):
-          stderr.writeLine "DBG exited=" & $tty.exited
-          stderr.writeLine "DBG policy=" & policyLines(root).join("|")
+          echo "DBG exited=", tty.exited
+          echo "DBG policy=", policyLines(root).join("|")
           let raw = tty.cleanRaw()
-          stderr.writeLine "DBG raw=" & raw[max(0, raw.len - 1800) .. ^1]
-          stderr.flushFile()
+          echo "DBG raw=", raw[max(0, raw.len - 1800) .. ^1]
           doAssert false, "DBG card never showed"
         tty.answerAsk ":a @^"
         tty.expectInHistory "+allow ", 30_000
