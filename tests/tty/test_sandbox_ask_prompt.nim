@@ -568,7 +568,7 @@ suite "sandbox ask prompt":
         let tty = startAskSession(root, 20_000)
         defer: tty.close()
 
-        tty.expect "\u276f"
+        tty.expectIdleCaret(30_000)
         # Explicit `:sandbox readonly @^` at a readonly ask card grants and
         # retries the read command (leaving the file read-only).
         runShellCmd(tty, "cat " & quoteShell(extDir / "a.txt"))
@@ -577,7 +577,11 @@ suite "sandbox ask prompt":
         tty.expectInHistory "+readonly ", 30_000
         tty.expectInHistory "command rerun", 30_000
         tty.expectInHistory "alpha", 30_000
-        tty.expect "\u276f"
+        # Let the grant-retry turn finish before typing the next `:!`: a
+        # keystroke that lands while the app is still committing the retry
+        # is dropped, and a command that loses its `:!` prefix goes to the
+        # model as a prompt instead of running.
+        tty.expectIdleCaret(30_000)
         var sawRoA = false
         for line in policyLines(root):
           if line.startsWith("readonly ") and line.endsWith("/ext/a.txt"):
