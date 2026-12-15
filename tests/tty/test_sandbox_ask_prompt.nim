@@ -585,7 +585,10 @@ suite "sandbox ask prompt":
         check sawRoA
         # Explicit `:a @^` at a readonly ask card still upgrades to `allow`.
         runShellCmd(tty, "cat " & quoteShell(extDir / "b.txt"))
-        tty.expectInHistory "▤ readonly ", 30_000
+        # Wait for THIS card: the earlier `▤ readonly ` row is already in
+        # the scrollback, so a prefix match would return before the card
+        # paints and `:a @^` would land ahead of the armed gate.
+        tty.expectInHistory "b.txt?", 30_000
         tty.answerAsk ":a @^"
         tty.expectInHistory "+allow ", 30_000
         tty.expectInHistory "command rerun", 30_000
