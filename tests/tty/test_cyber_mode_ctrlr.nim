@@ -165,7 +165,7 @@ suite "cybernetic mode 4-phase loop (interactive)":
     tty.expect "\u276f"
     tty.send ":cyber Build alpha, beta, and gamma files\n"
     # Cybernetic diamond icon leads harness prompts
-    tty.expectInHistory "◈ Plan: Build alpha, beta, and gamma files"
+    tty.expectInHistory "◈ Build alpha, beta, and gamma files"
     tty.expectInHistory "add beta.txt task"
     tty.expectInHistory "══════════"
     tty.expectInHistory "◈ Task 1/2: Create alpha.txt"
@@ -207,7 +207,7 @@ suite "cybernetic mode 4-phase loop (interactive)":
                              env = stubEnv(root, root / "run" / "stub_responses.json"))
     defer: tty2.close()
     tty2.expectInHistory "══════════"
-    tty2.expectInHistory "◈ Plan: Build alpha, beta, and gamma files"
+    tty2.expectInHistory "◈ Build alpha, beta, and gamma files"
     tty2.expectInHistory "◈ Task 3/3: Create gamma.txt"
     tty2.expectAlive()
 
@@ -230,7 +230,7 @@ suite "cybernetic mode 4-phase loop (interactive)":
 
     tty.expect "\u276f"
     tty.send ":cyber fix one typo\n"
-    tty.expectInHistory "◈ Plan: fix one typo"
+    tty.expectInHistory "◈ fix one typo"
     tty.expectInHistory "Plan blocked: trivial one-file edit"
     tty.drain(300)
     check not fileExists(root / "run" / ".3code" / "cyber")

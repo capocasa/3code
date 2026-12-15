@@ -248,7 +248,7 @@ VERDICT: ADD_TASKS:
   test "cyberDisplayText formats harness prompts concisely with diamond marker":
     let planMsg = cyberPlanningPrompt("Build a compiler", ".3code/cyber")
     check agentPromptMarker(planMsg) == CyberPromptMarker
-    check cyberDisplayText(planMsg{"content"}.getStr) == "Plan: Build a compiler"
+    check cyberDisplayText(planMsg{"content"}.getStr) == "Build a compiler"
 
     let doc = parseCyberPlan(SamplePlan)
     let taskMsg = cyberTaskKickoffPrompt(doc, 1, ".3code/cyber")

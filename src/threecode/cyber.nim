@@ -579,14 +579,14 @@ proc cyberUpdaterPrompt*(planPath: string; taskIdx, totalTasks: int;
 proc cyberDisplayText*(content: string): string =
   ## Scrollback body for a `◈` cybernetic harness prompt (shared by live
   ## commit and `.3log` replay so both render identically).
-  ## Planning kickoffs show `Plan: <user prompt>`; task kickoffs show
+  ## Planning kickoffs show `<user prompt>`; task kickoffs show
   ## `Task N/M: <task>` (without dumping the entire plan file into scrollback
   ## on every task); feedback and updater prompts show their concise message.
   let c = content.strip
   if c.startsWith(CyberPlanLead):
     let parts = c.split("\n\n")
     if parts.len >= 2:
-      return "Plan: " & parts[1].strip
+      return parts[1].strip
     return c
   if c.startsWith(CyberTaskLead):
     let firstLine = c.splitLines[0].strip
