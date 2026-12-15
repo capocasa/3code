@@ -588,7 +588,14 @@ suite "sandbox ask prompt":
         # Wait for THIS card: the earlier `▤ readonly ` row is already in
         # the scrollback, so a prefix match would return before the card
         # paints and `:a @^` would land ahead of the armed gate.
-        tty.expectInHistory "b.txt?", 30_000
+        try:
+          tty.expectInHistory "b.txt?", 30_000
+        except AssertionDefect:
+          echo "DBG exited=", tty.exited
+          echo "DBG policy=", policyLines(root).join("|")
+          let raw = tty.cleanRaw()
+          echo "DBG raw=", raw[max(0, raw.len - 1500) .. ^1]
+          raise
         tty.answerAsk ":a @^"
         tty.expectInHistory "+allow ", 30_000
         tty.expectInHistory "command rerun", 30_000
