@@ -618,7 +618,7 @@ type
 
 proc askGateDecide(askTarget: AskTarget; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
-    retryNoun: string; clearCard: proc() = nil):
+    retryNoun: string; clearCard: proc() = nil; readOnly = false):
     tuple[fired, granted: bool, pendingDiff: SandboxDiff] =
   ## The interactive half of the sandbox ask gate: render the key card
   ## (`Ctrl-G` allows the path/host, `Ctrl-O` its directory or entire
@@ -627,19 +627,21 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
   ## wait for the decision. A bare answer arrives as a submission (a key
   ## press, or the command the input hook parsed) and this - the waiting
   ## owner - is the one that applies it: allow persists a grant via
-  ## sandbox.grantAskAllow / sandbox.grantAskAllowHost, flipping an ask
-  ## rule that names the target exactly in place; deny (explicit or the
-  ## timeout) changes no rule at all, so the ask rule keeps its meaning
-  ## and the command is simply not retried.
+  ## `sandbox.grantAskReadOnly` (when `readOnly` is true) or
+  ## `sandbox.grantAskAllow` / `sandbox.grantAskAllowHost`, flipping an
+  ## ask rule that names the target exactly in place; deny (explicit or
+  ## the timeout) changes no rule at all, so the ask rule keeps its
+  ## meaning and the command is simply not retried.
   ##
   ## A policy operation typed at the card (`:sandbox readonly P`, `:d @^`,
   ## `:sandbox edit`, ...) is applied here too, through the same executor
   ## the idle prompt uses. Any real rule change ends the question - even
-  ## for an unrelated target - and a change that adds an allow makes this
-  ## card a grant, so the caller retries the original operation once under
-  ## the new policy. A failed or no-op edit leaves the question open and
-  ## the countdown resumes where it stood: the card is only ever consumed
-  ## by a terminal decision.
+  ## for an unrelated target - and a change that adds an allow (or a
+  ## readonly rule when `readOnly` is true) makes this card a grant, so
+  ## the caller retries the original operation once under the new policy.
+  ## A failed or no-op edit leaves the question open and the countdown
+  ## resumes where it stood: the card is only ever consumed by a terminal
+  ## decision.
   ##
   ## No retry runs here: callers that have something to rerun use
   ## runAskGate, callers that ask pre-emptively (apply_patch, web_fetch)
@@ -680,7 +682,9 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
   if cmd.len > 0:
     renderLine(BrightWhiteFg & "$ " & cmd & Reset)
     renderLine("")
-  renderLine(display.sandboxAskRow(display.SandboxChangeIcon & " allow " & shown & "?"))
+  let askVerb = if readOnly: "readonly" else: "allow"
+  renderLine(display.sandboxAskRow(
+    display.SandboxChangeIcon & " " & askVerb & " " & shown & "?"))
   proc askLine(remainS: int): string =
     display.sandboxAskRow("  no in " & $remainS & "s")
   # The card leads with the classic keys, each answering exactly the
@@ -738,7 +742,7 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
     changeMade = true
     changeDiff = res.diff
     changeReceipt = res.receipt
-    granted = res.addedAllow
+    granted = res.addedAllow or (readOnly and res.addedReadOnly)
     false
   let outcome =
     if armed:
@@ -756,6 +760,8 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
               if askTarget.isHost:
                 granted = sandbox.grantAskAllowHost(allowTarget,
                   askTarget.host, askTarget.port)
+              elif readOnly:
+                granted = sandbox.grantAskReadOnly(allowTarget)
               else:
                 granted = sandbox.grantAskAllow(allowTarget,
                   widenMissing = retryNoun in ["command", "launch"])
@@ -807,19 +813,20 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
 
 proc askGateDecide(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
-    retryNoun: string; clearCard: proc() = nil):
+    retryNoun: string; clearCard: proc() = nil; readOnly = false):
     tuple[fired, granted: bool, pendingDiff: SandboxDiff] =
   askGateDecide(AskTarget(isHost: false, path: deniedPath), cmd,
-                renderLine, updateLine, retryNoun, clearCard)
+                renderLine, updateLine, retryNoun, clearCard,
+                readOnly = readOnly)
 
 proc runAskGate(askTarget: AskTarget; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retry: proc(): tuple[output: string, code: int, diff: string];
-    retryNoun: string; clearCard: proc() = nil):
+    retryNoun: string; clearCard: proc() = nil; readOnly = false):
     tuple[fired: bool, granted: bool,
     result: tuple[output: string, code: int, diff: string]] =
   let decide = askGateDecide(askTarget, cmd, renderLine, updateLine,
-                             retryNoun, clearCard)
+                             retryNoun, clearCard, readOnly = readOnly)
   if not decide.fired: return
   var retried: tuple[output: string, code: int, diff: string]
   let rerun = decide.granted and not isInterrupted()
@@ -831,7 +838,7 @@ proc runAskGate(askTarget: AskTarget; cmd: string;
 proc runAskGate*(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retry: proc(): tuple[output: string, code: int, diff: string];
-    retryNoun: string; clearCard: proc() = nil):
+    retryNoun: string; clearCard: proc() = nil; readOnly = false):
     tuple[fired: bool, granted: bool,
     result: tuple[output: string, code: int, diff: string]] =
   ## askGateDecide plus the one retry: shared by the bash viewport and
@@ -839,7 +846,8 @@ proc runAskGate*(deniedPath: string; cmd: string;
   ## (an ask-covered denied path); on anything but a grant the original
   ## denial stands and the caller's unretried result is the verdict.
   runAskGate(AskTarget(isHost: false, path: deniedPath), cmd,
-             renderLine, updateLine, retry, retryNoun, clearCard)
+             renderLine, updateLine, retry, retryNoun, clearCard,
+             readOnly = readOnly)
 
 proc runAskHostGate*(deniedHost: string; port: uint16; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
@@ -986,8 +994,8 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
       result = runAction(act, cache, vision, visionDir)
   else:
     discard askGateDecide(act.path, "", renderLine, updateLine,
-      "tool", clearCard)
-    result = runAction(act, cache, vision, visionDir)
+      "tool", clearCard, readOnly = act.kind == akRead)
+  result = runAction(act, cache, vision, visionDir)
   if result.output.len > 0 and not result.output.endsWith("\n"):
     result.output.add "\n"
 
@@ -1172,7 +1180,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
                                unclippedOut = addr fullOut,
                                timeoutNote = timeoutNote,
                                allowedConnects = addr allowedConns),
-          "command", clearCard)
+          "command", clearCard, readOnly = verdict.readOnly)
         if not gate.fired: break
         if gate.granted: result = gate.result
         else: break

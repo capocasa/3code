@@ -229,13 +229,16 @@ proc sessionLogText*(root: string): string =
     try: result.add readFile(f)
     except CatchableError: discard
 
+proc hasAskCardText(s: string): bool =
+  "▤ allow " in s or "▤ readonly " in s
+
 proc cardAllowRow*(history, raw: string): string =
-  ## The card's allow row, verbatim, so the report can show which path
-  ## the question actually named. The row usually lands in scrollback;
+  ## The card's allow/readonly row, verbatim, so the report can show which
+  ## path the question actually named. The row usually lands in scrollback;
   ## a card that only ever painted (asked and answered between two
   ## history commits) is still in the raw byte log.
   for line in (history & "\n" & raw).splitLines:
-    if "▤ allow " in line:
+    if hasAskCardText(line):
       return line.strip
 
 proc waitFor*(tty: TtySession; root: string; needle: string;
@@ -254,7 +257,13 @@ proc waitFor*(tty: TtySession; root: string; needle: string;
   false
 
 proc waitCard*(tty: TtySession; root: string; timeoutMs = CardWaitMs): bool =
-  waitFor(tty, root, "▤ allow ", timeoutMs, sessions = false)
+  let deadline = epochTime() + timeoutMs.float / 1000.0
+  while epochTime() < deadline:
+    tty.drain(0)
+    if hasAskCardText(tty.historyText()) or hasAskCardText(tty.cleanRaw()):
+      return true
+    sleep(20)
+  false
 
 proc waitPromptIdle*(tty: TtySession; timeoutMs = 8_000): bool =
   ## A quiet prompt row: the turn ended. Used to settle no-ask cases
@@ -347,8 +356,8 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
     # late card would still be caught.
     discard waitFor(tty, root, "done", CardWaitMs)
     tty.drain(150)
-    result.cardSeen = "▤ allow " in tty.historyText() or
-                      "▤ allow " in tty.cleanRaw()
+    result.cardSeen = hasAskCardText(tty.historyText()) or
+                      hasAskCardText(tty.cleanRaw())
     if result.cardSeen:
       result.cardLine = cardAllowRow(tty.historyText(), tty.cleanRaw())
       result.problems.add "asked when it should not have: " & result.cardLine
@@ -377,7 +386,7 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
   # error, a grant as the retried call's result.
   let log = sessionLogText(root)
   const gateHints = ["[sandbox ask", "policy update failed",
-    "; not retried", "▤ allow ", "no in "]
+    "; not retried", "▤ allow ", "▤ readonly ", "no in "]
   for hint in gateHints:
     if hint in log:
       result.hintHits.add hint
@@ -575,10 +584,12 @@ proc askCases*(): seq[AskCase] =
   # --- read: the pre-emptive question, path known exactly.
   result.add askCase("read-allow", "read",
     toolCall("read", %*{"path": "./vault/k.txt"}),
-    allow("./vault/k.txt"), note = "read asks before it reads")
+    allow("readonly ./vault/k.txt",
+          policy = @["deny /", "allow ./", "readonly ./vault", "deny ./locked"]),
+    note = "read asks readonly before it reads")
   result.add askCase("read-deny", "read",
     toolCall("read", %*{"path": "./vault/k.txt"}),
-    deny("./vault/k.txt",
+    deny("readonly ./vault/k.txt",
          policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked"]),
     note = "declined read keeps the denial")
 
