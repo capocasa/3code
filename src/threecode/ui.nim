@@ -3211,13 +3211,23 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
       # identity, name, and cumulative usage; pre-clear history is archived
       # inside the same session so resume replays it with the clear divider.
       armClearFollow = arg
+      var hadContent = false
+      if messages != nil and messages.kind == JArray:
+        for msg in messages:
+          if msg.kind == JObject and msg{"role"}.getStr != "system":
+            hadContent = true
+            break
       archiveAndClearContext(session, messages, buildSystemPrompt(prof))
       emitFatPromptEvent clearPendingHintEvent()
       emitFatPromptEvent clearBarEvent()
       # Same as akClear: the wiped conversation's resting label must not
       # outlive it into a later usage-less turn end.
       emitFatPromptEvent setRestingLabelEvent("")
-      if session.savePath != "":
+      # Save the archived history only when there is something to keep; a
+      # fresh session cleared before any turn must not materialize an empty
+      # transcript.
+      if session.savePath != "" and
+          (hadContent or hasSavedSession(session.savePath)):
         try: saveSession(session, messages)
         except SessionSaveError: discard
       resp ClearDividerLine

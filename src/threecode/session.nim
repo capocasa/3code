@@ -307,7 +307,7 @@ proc pendingDraftPathFor*(cwd: string): string =
   ## overwritten as the user edits.
   pendingDraftDir() / (mangleCwd(cwd) & ".prompt")
 
-proc hasSavedSession(path: string): bool =
+proc hasSavedSession*(path: string): bool =
   path.len > 0 and fileExists(path) and getFileSize(path) > 0
 
 proc currentDraftPath*(session: Session): string =
