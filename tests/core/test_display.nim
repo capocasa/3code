@@ -16,6 +16,21 @@ suite "display: assistant rendering":
     let rendered = renderAssistantContentBytes("before **bold** after")
     check "\x1b[22m" & AssistantTextStyle & " after" in rendered
 
+suite "display: reasoning item":
+  test "reasoning item leads with the marker and indents continuations":
+    let rendered = renderReasoningBytes("first line\nsecond line")
+    check rendered == GreyFg & ReasoningIcon & " first line" & Reset & "\r\n" &
+      GreyFg & "  second line" & Reset
+
+  test "reasoning item drops edge blanks and coalesces interior ones":
+    let rendered = renderReasoningBytes("\n\nalpha\n\n\nbeta\n\n")
+    check rendered == GreyFg & ReasoningIcon & " alpha" & Reset & "\r\n\r\n" &
+      GreyFg & "  beta" & Reset
+
+  test "blank reasoning renders nothing":
+    check renderReasoningBytes("") == ""
+    check renderReasoningBytes("  \n\t\n") == ""
+
 import std/[json]
 import threecode/[goal, session, types]
 

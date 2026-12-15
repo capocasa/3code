@@ -237,6 +237,62 @@ suite "config: [settings] browserfetch":
     writeConfigFile(tmp, "test.model-a", @[])
     check readFile(tmp).find("browserfetch") < 0
 
+suite "config: [settings] show_reasoning":
+  var tmp = ""
+
+  setup:
+    tmp = getTempDir() / "3code-test-show-reasoning.ini"
+    showReasoningEnabled = false
+
+  teardown:
+    removeFile(tmp)
+    showReasoningEnabled = false
+
+  test "compiled default is off":
+    check not showReasoningEnabled
+    writeFile(tmp, "[settings]\n\n")
+    discard parseConfigFile(tmp)
+    check not showReasoningEnabled
+
+  test "parse accepts on, off and the hyphen alias":
+    writeFile(tmp, "[settings]\nshow_reasoning = on\n")
+    discard parseConfigFile(tmp)
+    check showReasoningEnabled
+    writeFile(tmp, "[settings]\nshow_reasoning = \"off\"\n")
+    discard parseConfigFile(tmp)
+    check not showReasoningEnabled
+    writeFile(tmp, "[settings]\nshow-reasoning = yes\n")
+    discard parseConfigFile(tmp)
+    check showReasoningEnabled
+
+  test "the schema rejects a bad value":
+    let m = validateConfig(tmp, @[("settings", "show_reasoning", "maybe", 3)])
+    check m == tmp & ":3: bad value 'maybe' for 'show_reasoning' " &
+           "(expected on/off/true/false/yes/no/1/0)"
+
+  test "writer persists on, omits the default off, and round-trips":
+    showReasoningEnabled = true
+    writeConfigFile(tmp, "test.model-a", @[])
+    check readFile(tmp).find("show_reasoning = \"on\"") >= 0
+    showReasoningEnabled = false
+    discard parseConfigFile(tmp)
+    check showReasoningEnabled
+    removeFile(tmp)
+    showReasoningEnabled = false
+    writeConfigFile(tmp, "test.model-a", @[])
+    check readFile(tmp).find("show_reasoning") < 0
+
+  test "the mid-write re-parse keeps the in-memory value":
+    # writeConfigFile re-parses the disk file to merge foreign edits; the
+    # on-disk copy carries no show_reasoning line, so an unsnapshotted
+    # global would fall back to the default off before the buffer is
+    # serialized and the user line would never be written.
+    writeFile(tmp, "[settings]\n")
+    showReasoningEnabled = true
+    writeConfigFile(tmp, "test.model-a", @[])
+    check showReasoningEnabled
+    check readFile(tmp).find("show_reasoning = \"on\"") >= 0
+
 suite "config: [settings] allow-empty-prompt":
   var tmp = ""
 

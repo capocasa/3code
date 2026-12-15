@@ -71,6 +71,13 @@ var streamingEnabled*: bool = true
   ## the reliable fallback when a provider's SSE transport is flaky (empty
   ## 200 replies, ticker dying mid-response — the streamhttp TLS-read race).
   ## Toggled at runtime via `:streaming on/off`, persisted in `[settings]`.
+var showReasoningEnabled*: bool = false
+  ## When true, model reasoning ("thinking") content streams into scrollback
+  ## as its own reasoning item instead of being scrubbed across the ticker
+  ## row. Default off: reasoning stays out of the transcript. `[settings]
+  ## show_reasoning`, read at process start — there is no in-session toggle,
+  ## so a change takes effect on the next session (past reasoning appears by
+  ## replaying the session log on resume).
 const computerUseBuild* = defined(computerUse)
   ## Temporary release kill-switch: computer use only compiles in with
   ## `-d:computerUse`. Without it the config line and `:computer on` are

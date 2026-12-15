@@ -424,6 +424,7 @@ func canonicalSettingsKey*(key: string): string =
   of "system_command_prefixes": "system-command-prefixes"
   of "user-agent": "user_agent"
   of "limit-providers", "limit_providers": "limitproviders"
+  of "show-reasoning": "show_reasoning"
   of "mode": "tone"
   else: key
 
@@ -465,6 +466,15 @@ proc applySettingsValue*(key, raw: string) =
     case v.toLowerAscii
     of "on", "true", "yes", "1": streamingEnabled = true
     of "off", "false", "no", "0": streamingEnabled = false
+    else: discard
+  of "show_reasoning", "show-reasoning":
+    # Same boolean dialect. Default off (types.nim): an explicit `on`
+    # streams model reasoning into scrollback as a reasoning item instead
+    # of scrubbing it across the ticker row. Read at process start — no
+    # in-session toggle, so it takes effect on the next session.
+    case v.toLowerAscii
+    of "on", "true", "yes", "1": showReasoningEnabled = true
+    of "off", "false", "no", "0": showReasoningEnabled = false
     else: discard
   of "verifier":
     # Explicit enable/disable of the selected verifier model. Absent
@@ -599,6 +609,7 @@ const
                   "force_timeout", "force-timeout",
                   "banner_lines", "banner-lines",
                   "browserfetch",
+                  "show_reasoning", "show-reasoning",
                   "tone", "mode", "bash_path", "bash-path",
                   "bash", "auto-update", "tab-title",
                   "allow-empty-prompt", "allow_empty_prompt",
@@ -687,7 +698,8 @@ proc validateConfig*(path: string; entries: seq[RawEntry]): string =
         return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
                "(expected on/off/true/false/yes/no/1/0)"
     of "settings":
-      if ent.key in ["notify", "streaming", "sandbox", "sandbox_enabled",
+      if ent.key in ["notify", "streaming", "show_reasoning",
+          "show-reasoning", "sandbox", "sandbox_enabled",
                       "patient_retry", "patient-retry",
           "sandbox_wall_warn", "auto-update", "tab-title", "verifier",
           "allow-empty-prompt", "allow_empty_prompt"] and
@@ -1127,12 +1139,14 @@ proc mergeForeignEdits(path: string; current: var string,
   # restore them — otherwise a toggle this instance changed in memory
   # (e.g. `:streaming off`) would be reverted by the stale disk value
   # right before the buffer serializes it.
-  let (savedNotify, savedStreaming, savedSandbox, savedPatient,
+  let (savedNotify, savedStreaming, savedShowReasoning, savedSandbox,
+       savedPatient,
        savedWallWarn, savedMaxTimeout, savedForceTimeout, savedColorMode,
        savedBash, savedBashSrc, savedTabTitle, savedVerifierOn,
        savedVerifierSpec, savedUserAgent, savedBannerLines,
        savedDirConfig, savedCommandPrefixes, savedWhitelist) =
-    (notifyEnabled, streamingEnabled, sandboxEnabled, patientRetryEnabled,
+    (notifyEnabled, streamingEnabled, showReasoningEnabled, sandboxEnabled,
+     patientRetryEnabled,
      sandboxWallWarn, maxTimeoutSetting, forceTimeoutSetting, colorModePref,
      bashPathOverride, bashSourcePref, tabTitleEnabled, verifierEnabled,
      verifierModelSpec, userAgentTemplate, bannerLinesSetting,
@@ -1148,6 +1162,7 @@ proc mergeForeignEdits(path: string; current: var string,
       return false
   notifyEnabled = savedNotify
   streamingEnabled = savedStreaming
+  showReasoningEnabled = savedShowReasoning
   sandboxEnabled = savedSandbox
   patientRetryEnabled = savedPatient
   sandboxWallWarn = savedWallWarn
@@ -1377,6 +1392,8 @@ proc writeConfigFile*(path: string, current: string,
   when browserFetchBuild:
     if userSettingBool("browserfetch", browserFetchEnabled, false):
       buf.add "browserfetch = \"on\"\n"
+  if userSettingBool("show_reasoning", showReasoningEnabled, false):
+    buf.add "show_reasoning = \"on\"\n"
   if not effWallWarn:
     buf.add "sandbox_wall_warn = \"off\"\n"
   # The store location is a user-config decision; persist it whenever it

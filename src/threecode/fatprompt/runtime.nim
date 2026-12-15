@@ -49,6 +49,15 @@ var contentStreamedLive*: bool = false
   ## `runTurns` so the same content isn't redrawn a second time at the end
   ## of the turn.
 
+var reasoningStreamedLive*: bool = false
+  ## The reasoning counterpart: set once the live reasoning stream has
+  ## committed rows of this call's reasoning to scrollback, read (and reset)
+  ## by `runTurns` so the finished message's `reasoning_content` isn't
+  ## committed as a second reasoning item. False on the paths where no live
+  ## stream ran (a `streaming = off` call, or a provider that reports its
+  ## reasoning only on the finished message), which is where the turn loop
+  ## commits the item itself.
+
 var followupStartsAfterReceipt*: bool = false
 var receiptTouchesNextResponse*: bool = false
 
@@ -2102,8 +2111,14 @@ proc captureMd(s: var LiveMarkdownStream, line: string,
   close(f)
   result = readFile(path)
 
-proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
-  if s.started: return
+proc startLiveContent(started: var bool) =
+  ## Tear the volatile footer chrome down for the first live row of a
+  ## streamed item and restart the spinner so it keeps twirling through the
+  ## streaming phase. Shared by the reply stream and the reasoning stream:
+  ## reasoning opens a live stream before any reply content does, and both
+  ## must enter from the same painted-footer state or the second start walks
+  ## up the wrong geometry.
+  if started: return
   let hadSpinnerFrame = spinnerFramePainted.load(moRelaxed)
   let oldFooter =
     if hadSpinnerFrame:
@@ -2129,7 +2144,7 @@ proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
     oldFooter,
     hadBufferedSubmit,
     flush = false)
-  s.started = true
+  started = true
   # Restart the spinner so it keeps twirling through the streaming phase.
   # The guiLoop's amSpinner paint path paints the tracked live-content rows
   # + the animated footer as one composite (repaintLiveContent), so it can
@@ -2137,6 +2152,9 @@ proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
   # closes the mid-stream-stall gap: a provider that pauses between chunks
   # still shows a rotating spinner, instead of a frozen static bar.
   startSpinner("")
+
+proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
+  startLiveContent(s.started)
 
 proc advanceLiveCol(s: var LiveMarkdownStream, text: string) =
   let termW = max(1, try: termui.terminalWidth() except CatchableError: 80)
@@ -2409,6 +2427,171 @@ proc finishContent*(s: var LiveMarkdownStream, slurpedNow: int) =
     termengine.clearLiveContent()
     s.partialActive = false
 
+type LiveReasoningStream* = object
+  ## Incremental renderer for the model's reasoning ("thinking") while the
+  ## `show_reasoning` setting is on: a scrollback item streamed the way a
+  ## reply is, instead of the default ticker scrub. Reasoning is scratch
+  ## prose that routinely carries unbalanced fences and tables, so - unlike
+  ## `LiveMarkdownStream` - it gets no markdown walk: each source line is
+  ## wrapped plain and committed in the muted tier under `ReasoningIcon`.
+  ## The commit shape is the one `renderReasoningBytes` reproduces, so a
+  ## resumed replay of the session log's `reasoning` record is byte-identical
+  ## to how it streamed live.
+  baseLabel: string
+  started: bool
+  ## Bytes of the accumulated text already folded in. The provider hook hands
+  ## over the WHOLE accumulated reasoning on every delta (`api.nim` appends
+  ## before firing), so the new tail is the suffix past this.
+  seenLen: int
+  ## The source line still growing. It paints as volatile chrome until a line
+  ## break commits it, the same split `feedContent` keeps between its
+  ## `pendingLine` and the scrollback commit.
+  line: string
+  utf8Pending: string
+  ## A `\r` ended the previous line: swallow the `\n` of a `\r\n` pair so it
+  ## cannot read as an extra blank line. `splitLines` treats the pair as one
+  ## break, and the replay walk must see the same lines.
+  skipLf: bool
+  ## Interior blank source lines coalesce here and flush as the item's
+  ## separator on the next committed line; trailing ones are dropped at
+  ## `finishReasoning`.
+  pendingBlank: bool
+  ## True when the previous commit owns the row above, so this line joins it
+  ## flush (a line break inside one item is not a paragraph break). Clearing
+  ## it arms the separator a deferred blank asked for.
+  committedLine: bool
+  ## True once any row of this item reached scrollback.
+  committedAny: bool
+  partialActive: bool
+
+var apiReasoningStream: LiveReasoningStream
+  ## The live reasoning item for the call in flight: reset by `apiBeforeCall`,
+  ## fed the accumulated text by `apiReasoningDelta`, closed by
+  ## `finishReasoning` when the reasoning ends or the call returns.
+
+proc initLiveReasoningStream*(baseLabel: string): LiveReasoningStream =
+  LiveReasoningStream(baseLabel: baseLabel)
+
+proc reasoningBodyW(): int =
+  ## The wrap budget `renderReasoningBytes` uses. Deliberately the same
+  ## expression rather than `currentTermW`: a width probe that fails must fall
+  ## back identically on both surfaces or the live rows and the replayed rows
+  ## wrap differently.
+  let termW = try: termui.terminalWidth() except CatchableError: 80
+  max(20, termW - 2)
+
+proc reasoningRows(s: LiveReasoningStream; line: string): seq[string] =
+  ## The rows one source line renders as: wrapped plain at the item's budget,
+  ## the marker on the item's very first row and the two-space continuation
+  ## indent on every later one, each muted. Mirrors the row walk in
+  ## `renderReasoningBytes` row for row, which is what makes the commit and
+  ## the replay agree.
+  var firstRow = not s.committedAny
+  for chunk in wrapAnsi(line, reasoningBodyW()):
+    let prefix = if firstRow: ReasoningIcon & " " else: "  "
+    firstRow = false
+    result.add GreyFg & prefix & chunk & Reset
+
+proc commitReasoningLine(s: var LiveReasoningStream) =
+  ## Commit the completed `line` to real scrollback. A deferred paragraph
+  ## break is realized by joining this line to a fresh separator
+  ## (`committedLine` cleared) rather than by committing a blank row of its
+  ## own: the row the engine writes between two items is empty and unstyled,
+  ## which is exactly the blank row `renderReasoningBytes` emits.
+  if s.pendingBlank:
+    s.pendingBlank = false
+    s.committedLine = false
+  let line = s.line
+  s.line = ""
+  let rendered = s.reasoningRows(line).join("\r\n")
+  # A line can commit without the volatile partial ever having painted (every
+  # chunk boundary fell on a line break). The item HAS started streaming, so
+  # the footer teardown has to happen here too.
+  startLiveContent(s.started)
+  commitTranscriptBytes(rendered, flushWithPrevious = s.committedLine)
+  s.committedLine = true
+  s.committedAny = true
+  reasoningStreamedLive = true
+  termengine.clearLiveContent()
+  s.partialActive = false
+
+proc renderReasoningPartial(s: var LiveReasoningStream, slurpedNow: int) =
+  ## Paint the growing line as volatile live content so reasoning flows as
+  ## fast as its deltas arrive. These are the rows `commitReasoningLine` will
+  ## write (same wrap, same marker, same style), so nothing shifts when the
+  ## line break lands. A line with no visible text bails before
+  ## `startLiveContent`: tearing the footer down for rows that would paint
+  ## nothing leaves the engine's gap bookkeeping desynced from the screen.
+  if s.line.strip.len == 0: return
+  startLiveContent(s.started)
+  emitFatPromptEvent setBarEvent(liveLabel(s.baseLabel, slurpedNow))
+  termengine.renderLiveContent(s.reasoningRows(s.line),
+    currentFrameFromModel(), inputThreadRunning, inputEditor,
+    currentTermW())
+  s.partialActive = true
+
+proc feedReasoning*(s: var LiveReasoningStream, reasoning: string;
+                    slurpedNow: int) =
+  ## Fold newly arrived reasoning into the live scrollback item. Complete
+  ## source lines commit; the line still growing stays volatile chrome, the
+  ## same way `feedContent` streams a reply.
+  if reasoning.len <= s.seenLen: return
+  let delta = reasoning[s.seenLen .. ^1]
+  s.seenLen = reasoning.len
+  termui.withTerminalWriteLock:
+    var data = s.utf8Pending & delta
+    s.utf8Pending = ""
+    var i = 0
+    while i < data.len:
+      let ch = data[i]
+      if s.skipLf:
+        s.skipLf = false
+        if ch == '\n':
+          inc i
+          continue
+      if ch == '\n' or ch == '\r':
+        if s.line.strip.len == 0:
+          # A blank source line is a paragraph break once the item has rows
+          # of its own; before that it is leading padding and falls.
+          if s.committedAny: s.pendingBlank = true
+          s.line = ""
+        else:
+          s.commitReasoningLine()
+        s.skipLf = ch == '\r'
+        inc i
+      else:
+        let charLen = utf8LenAt(data, i)
+        if i + charLen > data.len:
+          # Multi-byte character split across deltas: hold the tail until the
+          # next delta completes it, so a truncated sequence never reaches the
+          # wrapper.
+          s.utf8Pending = data[i .. ^1]
+          break
+        s.line.add data[i ..< i + charLen]
+        i += charLen
+    if s.line.len > 0:
+      s.renderReasoningPartial(slurpedNow)
+    stdout.flushFile()
+
+proc finishReasoning*(s: var LiveReasoningStream) =
+  ## Close the live reasoning item: the model started its reply or the call
+  ## returned, so the line still growing commits as the item's last row. A
+  ## deferred paragraph break is dropped - it only meant anything if more
+  ## reasoning followed, and committing it would leave a blank row the next
+  ## item's separator would then double.
+  if s.utf8Pending.len > 0:
+    s.line.add s.utf8Pending
+    s.utf8Pending = ""
+  if s.line.len > 0:
+    if s.line.strip.len == 0:
+      s.line = ""
+    else:
+      s.commitReasoningLine()
+  s.pendingBlank = false
+  if s.partialActive:
+    termengine.clearLiveContent()
+    s.partialActive = false
+
 when defined(posix):
   var
     cancelWatcherStop: Atomic[bool]
@@ -2523,7 +2706,9 @@ proc apiBeforeCall*(lastPromptTokens, window: int): string =
   let baseLabel = contextLabel(lastPromptTokens, window)
   result = baseLabel
   apiLiveStream = initLiveMarkdownStream(baseLabel)
+  apiReasoningStream = initLiveReasoningStream(baseLabel)
   contentStreamedLive = false
+  reasoningStreamedLive = false
   # A turn can end without `finishContent` clearing the volatile live-content
   # rows (interrupt before any content, a thrown error). Reset the engine's
   # tracker so a leftover from the previous turn can't corrupt this turn's
@@ -2544,6 +2729,10 @@ proc apiBeforeCall*(lastPromptTokens, window: int): string =
     startCancelWatcher()
 
 proc apiAfterCall*() =
+  # A tool-only turn (or an interrupted one) ends with the reasoning item still
+  # open: close it here so its last growing line reaches scrollback before the
+  # receipt paints over the volatile rows.
+  apiReasoningStream.finishReasoning()
   stopQuietWatch()
   if apiCancelWatcherStarted:
     stopCancelWatcher()
@@ -2560,6 +2749,18 @@ proc apiProviderActivity*() =
 
 proc apiReasoningDelta*(reasoning, baseLabel: string; slurped: int;
                         contentStarted: bool) =
+  if showReasoningEnabled:
+    # Reasoning is a scrollback item of its own, streamed the way a reply is.
+    # That replaces the ticker scrub outright: the ticker row is never written
+    # from reasoning in this mode (it stays reserved for retry countdowns and
+    # live notices). The reply starting closes the item so its own stream owns
+    # the volatile live-content rows next.
+    if contentStarted:
+      apiReasoningStream.finishReasoning()
+    else:
+      apiReasoningStream.feedReasoning(reasoning, slurped)
+    requestTestSpinnerFrame()
+    return
   let termW = try: termui.terminalWidth() except CatchableError: 80
   let budget = max(20, termW - 6)
   let tail =
@@ -2572,11 +2773,16 @@ proc apiReasoningDelta*(reasoning, baseLabel: string; slurped: int;
   requestTestSpinnerFrame()
 
 proc apiContentDelta*(chunk, baseLabel: string; slurped: int): bool =
+  # The reply beginning ends the reasoning item: `renderLiveContent` replaces
+  # the engine's live rows wholesale, so an uncommitted reasoning line would
+  # vanish under the first reply chunk.
+  apiReasoningStream.finishReasoning()
   apiLiveStream.feedContent(chunk, slurped)
   requestTestSpinnerFrame()
   apiLiveStream.started
 
 proc apiContentFinished*(fullContent, baseLabel: string; slurped: int): bool =
+  apiReasoningStream.finishReasoning()
   apiLiveStream.finishContent(slurped)
   if apiLiveStream.started:
     contentStreamedLive = true

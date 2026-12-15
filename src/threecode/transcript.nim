@@ -15,6 +15,7 @@ type
   TranscriptKind* = enum
     tiUserPrompt,
     tiAgentPrompt,
+    tiReasoning,
     tiAssistant,
     tiTool
 
@@ -76,6 +77,13 @@ proc agentPromptMarker*(m: JsonNode): string =
       return GoalPromptMarker
   AgentPromptMarker
 
+proc reasoningItem*(content: string): TranscriptItem =
+  ## The model's reasoning ("thinking") block: a first-class scrollback item
+  ## emitted immediately before the assistant item it led to, plain text in
+  ## the muted tier under `ReasoningIcon` (`renderReasoningBytes`).
+  TranscriptItem(kind: tiReasoning, marker: ReasoningIcon, body: content,
+                 attachSeparator: true)
+
 proc assistantItem*(content: string): TranscriptItem =
   TranscriptItem(kind: tiAssistant, marker: "●", body: content,
                  attachSeparator: true)
@@ -132,6 +140,8 @@ proc formatItem*(item: TranscriptItem): string =
     result = formatUserPromptItem(item.body)
   of tiAgentPrompt:
     result = formatAgentPromptItem(item.body, item.marker)
+  of tiReasoning:
+    result = renderReasoningBytes(item.body)
   of tiAssistant:
     if item.body.strip.len == 0:
       result = emptyAssistantBytes(false)
@@ -172,6 +182,18 @@ proc btwQuestionBytes*(question: string): string =
 proc clearDividerBytes*(): string =
   ## The scrollback item for an in-session context clear, matching live `:clear`.
   plainCommandBodyBytes(ClearDividerLine & "\n")
+
+proc reasoningReplayBytes(m: JsonNode): string =
+  ## The reasoning item an assistant message replays as, or "" when there is
+  ## nothing to show: gated on `show_reasoning` at REPLAY time, which is what
+  ## makes the setting take effect on the next session (past reasoning becomes
+  ## visible on resume, never retroactively on a live screen). The body is the
+  ## raw `reasoning_content` the session log round-trips, so the rows match the
+  ## live reasoning stream byte-for-byte.
+  if not showReasoningEnabled: return ""
+  let r = m{"reasoning_content"}.getStr("")
+  if r.strip.len == 0: return ""
+  formatItem(reasoningItem(r))
 
 proc replayOneSegment(messages: JsonNode, toolLog: seq[ToolRecord],
                       window: int, family: string,
@@ -324,6 +346,12 @@ proc replayOneSegment(messages: JsonNode, toolLog: seq[ToolRecord],
         messages[i + 1].kind == JObject and
         messages[i + 1]{"role"}.getStr == "user" and
         messages[i + 1]{"agentSent"}.getBool(false)
+      # The reasoning preceded the reply live (and the `reasoning` record
+      # precedes the `assistant` record in the session log), so it replays
+      # as its own item ahead of the assistant item — even when the reply
+      # itself renders nothing (tool-only turn).
+      let rBytes = reasoningReplayBytes(m)
+      if rBytes.len > 0: emitItem(rBytes)
       if c.len > 0 or (not hasTools and not steerFollows):
         var bytes = formatItem(assistantItem(c))
         if receiptCap:
@@ -625,6 +653,10 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
         messages[i + 1].kind == JObject and
         messages[i + 1]{"role"}.getStr == "user" and
         messages[i + 1]{"agentSent"}.getBool(false)
+      # Same reasoning item `replayOneSegment` emits (this walk is its
+      # duplicate, not a delegate), so a resize rebreak keeps the rows.
+      let rBytes = reasoningReplayBytes(m)
+      if rBytes.len > 0: emit anchor, rBytes
       if c.len > 0 or (not hasTools and not steerFollows):
         var bytes = formatItem(assistantItem(c))
         if receiptCap:

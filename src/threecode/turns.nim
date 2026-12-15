@@ -2100,6 +2100,18 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session): bool =
     let content = msg{"content"}.getStr("")
     let streamedLive = contentStreamedLive
     contentStreamedLive = false
+    # Reasoning that reached no live stream — a `streaming = off` call, or a
+    # provider that reports it only on the finished message — commits here as
+    # its own item ahead of any assistant content, the position the replay
+    # walk gives it after the session log's `reasoning` record. When the live
+    # stream did paint it, the item is already in scrollback and committing
+    # again would duplicate it.
+    let reasoningLive = reasoningStreamedLive
+    reasoningStreamedLive = false
+    if showReasoningEnabled and not reasoningLive:
+      let reasoning = msg{"reasoning_content"}.getStr("")
+      if reasoning.strip.len > 0:
+        commitTranscriptBytes(formatItem(reasoningItem(reasoning)), true)
     let tcNode = msg{"tool_calls"}
     let toolCalls =
       if tcNode != nil and tcNode.kind == JArray: tcNode

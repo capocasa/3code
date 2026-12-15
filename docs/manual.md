@@ -880,6 +880,7 @@ Each conversation event gets a one-character marker or banner icon:
 | --- | --- |
 | `❯` | your prompt, echoed as submitted (with a trailing `⧖` while queued behind a running turn) |
 | `●` | assistant message, rendered as markdown (headings, code fences, tables fitted to the terminal width, `[text](url)` links as clickable OSC 8 hyperlinks with the target kept visible) |
+| `✻` | model reasoning, muted plain text (only with `show_reasoning = on`, see [the thinking ticker](#the-thinking-ticker)) |
 | `»` | a harness-autosend: a note 3code itself sent to the model (empty-reply steer, loop nudges), with the exact text shown |
 | `⚑` | goal-mode kickoff or continuation; `✓` (green), `✗` (red), and `⊘` (dim) mark satisfied, unmet/blocked, and cancelled goal verdicts |
 | `?` / `!` | `:btw` side question and its dim async answer |
@@ -971,15 +972,25 @@ visible from across the room. Its color is configurable
 
 ### The thinking ticker
 
-The row above the token bar is a one-line ticker. While a reasoning model
-thinks, its planning text scrolls through it like a stock ticker, then the
-row goes quiet when the answer starts. It is an activity indicator and a
-quick-glance channel: enough to see the model is reasoning about the right
-files, not a panel to read. Nothing on it enters the transcript or the
-session; reasoning text is replayed to the provider only when the model's
-family needs it (the `think-back` parameter, see
+The row above the token bar is a one-line ticker. By default, while a
+reasoning model thinks, its planning text scrolls through it like a stock
+ticker, then the row goes quiet when the answer starts. It is an activity
+indicator and a quick-glance channel: enough to see the model is reasoning
+about the right files, not a panel to read. In this mode nothing on it
+enters the transcript. Reasoning text is replayed to the provider only
+when the model's family needs it (the `think-back` parameter, see
 [params in the reference](reference.html#params)). The same row doubles
 as the notice row for retry countdowns and live warnings.
+
+`show_reasoning = on` in `[settings]` (default off, no `:command`) trades
+the ticker for the transcript: reasoning streams into the scrollback as a
+`✻` item of plain muted text — no markdown, wrapped to the terminal width,
+with a two-space continuation indent — committed line by line the same way
+a reply streams, and replayed from the session log on resume. The ticker
+row goes off so no reasoning is scrubbed through it; it keeps serving
+retry countdowns and live notices. The setting only affects tokens going
+forward: reasoning from earlier turns appears after you exit and resume
+the session (`3code -r`).
 
 ### Receipts and conversation cost
 
@@ -1301,8 +1312,10 @@ field for it. A level missing from the list is a level the model does
 not have.
 
 When a provider streams reasoning text, 3code keeps it moving through a
-one-line ticker above the interactive prompt. It is not added to the
-transcript.
+one-line ticker above the interactive prompt; it is not added to the
+transcript. `show_reasoning = on` in `[settings]` streams it into the
+scrollback as a `✻` item instead (see
+[the thinking ticker](#the-thinking-ticker)).
 
 ## Web research
 
