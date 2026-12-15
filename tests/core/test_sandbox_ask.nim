@@ -981,6 +981,100 @@ suite "ask necessity":
       let v = sandbox.detectAskNecessity("cat vault/k.txt > vault/out.txt", "", 1, @[ev])
       check v.kind == avAsk
       check v.path == ev.path
+      check not v.readOnly
+
+  test "readonly ask detection classifies reads, execs, writes, and fallbacks":
+    let (base, proj) = newFixture("ro_detect")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let k = proj / "vault" / "k.txt"
+      let outFile = proj / "vault" / "out.txt"
+      # Structured read, exec, and metadata denials ask readonly.
+      let vRead = sandbox.detectAskNecessity("cat vault/k.txt", "", 1,
+        @[sandbox.DenyEvent(op: doRead, call: "open", path: k)])
+      check vRead.kind == avAsk and vRead.readOnly
+      let vExec = sandbox.detectAskNecessity("./vault/k.txt", "", 126,
+        @[sandbox.DenyEvent(op: doExec, call: "execve", path: k)])
+      check vExec.kind == avAsk and vExec.readOnly
+      let vMeta = sandbox.detectAskNecessity("stat vault/k.txt", "", 1,
+        @[sandbox.DenyEvent(op: doMeta, call: "stat", path: k)])
+      check vMeta.kind == avAsk and vMeta.readOnly
+      # Redirecting output outside the ask scope keeps the read ask readonly.
+      let vOutOther = sandbox.detectAskNecessity(
+        "cat vault/k.txt > other.txt", "", 1,
+        @[sandbox.DenyEvent(op: doRead, call: "open", path: k)])
+      check vOutOther.kind == avAsk and vOutOther.readOnly
+      # A write event, or a read paired with a write in the same ask scope
+      # (e.g. `sed -i` reading before writing), asks writable `allow`.
+      let vWrite = sandbox.detectAskNecessity("echo x > vault/out.txt", "", 1,
+        @[sandbox.DenyEvent(op: doWrite, call: "open", path: outFile)])
+      check vWrite.kind == avAsk and not vWrite.readOnly
+      let vMixed = sandbox.detectAskNecessity("myprog vault/k.txt", "", 1,
+        @[sandbox.DenyEvent(op: doRead, call: "open", path: k),
+          sandbox.DenyEvent(op: doWrite, call: "open", path: outFile)])
+      check vMixed.kind == avAsk and not vMixed.readOnly
+      let vSed = sandbox.detectAskNecessity("sed -i 's/a/b/' vault/k.txt", "", 1,
+        @[sandbox.DenyEvent(op: doRead, call: "open", path: k)])
+      check vSed.kind == avAsk and not vSed.readOnly
+      # Stderr-only fallback: known read-only probes ask readonly, while
+      # unknown/scripted commands stay conservatively writable (`allow`).
+      let vCat = sandbox.detectAskNecessity("cat vault/k.txt",
+        "cat: ./vault/k.txt: Permission denied\n", 1, @[])
+      check vCat.kind == avAsk and vCat.readOnly
+      let vWhich = sandbox.detectAskNecessity("which ls",
+        "which: ./vault/k.txt: Permission denied\n", 1, @[])
+      check vWhich.kind == avAsk and vWhich.readOnly
+      let vScripted = sandbox.detectAskNecessity(
+        "sh -c \"echo ./vault/out.txt: Permission denied; exit 13\"",
+        "./vault/out.txt: Permission denied\n", 13, @[])
+      check vScripted.kind == avAsk and not vScripted.readOnly
+      let vNim = sandbox.detectAskNecessity("nim r t.nim",
+        "cannot open: ./vault/k.txt [IOError]\n", 1, @[])
+      check vNim.kind == avAsk and not vNim.readOnly
+
+  test "hardDeniedEvent treats readonly exec as allowed and readonly write as hard-denied":
+    let (base, proj) = newFixture("hard_ro_exec")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "deny /\nallow ./\nreadonly ./vault\n")
+    withPolicy(proj):
+      let k = proj / "vault" / "k.txt"
+      check not sandbox.hardDeniedEvent(
+        sandbox.DenyEvent(op: doExec, call: "execve", path: k))
+      check sandbox.hardDeniedEvent(
+        sandbox.DenyEvent(op: doWrite, call: "openat", path: k))
+
+  test "grantAskReadOnly flips directory ask in place and keeps ask / exact":
+    let (base, proj) = newFixture("grant_ro")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox",
+      "deny /\nallow ./\nask ./vault\ndeny ./vault/secret.txt\n")
+    withPolicy(proj):
+      check sandbox.grantAskReadOnly(proj / "vault" / "k.txt")
+      check sandbox.lastGrantDisplayPath() == "./vault"
+      check readFile(proj / ".sandbox") ==
+        "deny /\nallow ./\nreadonly ./vault\ndeny ./vault/secret.txt\n"
+    let outside = base / "outside"
+    createDir(outside)
+    let extFile = outside / "info.txt"
+    writeFile(extFile, "info\n")
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      check sandbox.grantAskReadOnly(extFile)
+      let shown = sandbox.askPathDisplay(extFile)
+      check sandbox.lastGrantDisplayPath() == shown
+      check ("readonly " & shown & "\n") in readFile(proj / ".sandbox")
+      check "readonly /\n" notin readFile(proj / ".sandbox")
+      check sandbox.checkRawPath(extFile, needsWrite = false).allowed
+      check not sandbox.checkRawPath(extFile, needsWrite = true).allowed
+
+  test "addedReadOnlyRule tracks readonly additions in applySandboxCmd":
+    let (base, proj) = newFixture("added_ro")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let r = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox readonly ./vault"))
+      check r.ok and r.changed and r.addedReadOnly and not r.addedAllow
+      let rAllow = sandbox.applySandboxCmd(parseSandboxCmd(":sandbox allow ./vault"))
+      check rAllow.ok and rAllow.changed and rAllow.addedAllow and not rAllow.addedReadOnly
 
   when defined(macosx):
     test "an uncorroborated probe of an ask-covered directory is a notice":
@@ -1765,6 +1859,18 @@ suite "the ask gate without a terminal":
           check row.startsWith(util.MagentaFg)
       check sawAllowRow
       check rows.anyIt("denied" in it and "not retried" in it)
+      var roRows: seq[string]
+      let roGate = turns.runAskGate(proj / "vault" / "k.txt", "",
+        proc(line: string) = roRows.add(line),
+        proc(line: string) =
+          if roRows.len > 0: roRows[^1] = line,
+        proc(): tuple[output: string, code: int, diff: string] =
+          ("retried", 0, ""),
+        "tool", readOnly = true)
+      check roGate.fired and not roGate.granted
+      check roRows.anyIt(
+        ("▤ readonly " & relVault & relSep & "k.txt?") in it and
+        it.startsWith(util.MagentaFg))
 
 proc captureStdout(body: proc()): string =
   ## Swap the `stdout` var for a temp file around the call (same pattern

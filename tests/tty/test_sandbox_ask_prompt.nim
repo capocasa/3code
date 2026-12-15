@@ -167,7 +167,8 @@ proc cardStaysOff(s: TtySession; timeoutMs = 2_000): bool =
   let deadline = epochTime() + timeoutMs.float / 1000.0
   while epochTime() < deadline:
     s.drain(20)
-    if "▤ allow " in s.screenText(): return false
+    let scr = s.screenText()
+    if "▤ allow " in scr or "▤ readonly " in scr: return false
     sleep(20)
   true
 
@@ -534,19 +535,68 @@ suite "sandbox ask prompt":
         tty.expect "\u276f"
         runShellCmd(tty, "cat vault/k.txt 2>/dev/null")
 
-        tty.expectInHistory "▤ allow ./vault/k.txt?", 30_000
+        tty.expectInHistory "▤ readonly ./vault/k.txt?", 30_000
         tty.answerAsk ":a"
-        tty.expectInHistory np("+allow ./vault"), 30_000
+        tty.expectInHistory np("+readonly ./vault"), 30_000
         # The retry is announced: a bash command a grant re-ran gets one
         # sandbox-icon note before its output.
         tty.expectInHistory "command rerun",
           30_000
         tty.expectInHistory "secret", 30_000
         check policyLines(root) ==
-          @["deny /", "allow ./", "allow ./vault", "deny ./locked"]
+          @["deny /", "allow ./", "readonly ./vault", "deny ./locked"]
         tty.expect "\u276f"
-        echo "  PASS: silent read denial asks through the deny log"
+        echo "  PASS: silent read denial asks readonly through the deny log"
 
+      else:
+        skip()
+    else:
+      skip()
+
+  test "readonly card retries on :sandbox readonly @^ and upgrades on :a @^":
+    when (defined(linux) and not defined(android)) or defined(macosx):
+      if bashSandboxWorks():
+        let root = newFixture("ro_rulecmd")
+        defer: removeDir(root)
+        let extDir = root / "ext"
+        createDir(extDir)
+        writeFile(extDir / "a.txt", "alpha\n")
+        writeFile(extDir / "b.txt", "beta\n")
+        writeFile(root / "run" / ".sandbox",
+          nativePolText("ask /\nallow ./\n"))
+        writeConfiguredProvider(root)
+        let tty = startAskSession(root, 20_000)
+        defer: tty.close()
+
+        tty.expect "\u276f"
+        # Explicit `:sandbox readonly @^` at a readonly ask card grants and
+        # retries the read command (leaving the file read-only).
+        runShellCmd(tty, "cat " & quoteShell(extDir / "a.txt"))
+        tty.expectInHistory "▤ readonly ", 30_000
+        tty.answerAsk ":sandbox readonly @^"
+        tty.expectInHistory "+readonly ", 30_000
+        tty.expectInHistory "command rerun", 30_000
+        tty.expectInHistory "alpha", 30_000
+        tty.expect "\u276f"
+        var sawRoA = false
+        for line in policyLines(root):
+          if line.startsWith("readonly ") and line.endsWith("/ext/a.txt"):
+            sawRoA = true
+        check sawRoA
+        # Explicit `:a @^` at a readonly ask card still upgrades to `allow`.
+        runShellCmd(tty, "cat " & quoteShell(extDir / "b.txt"))
+        tty.expectInHistory "▤ readonly ", 30_000
+        tty.answerAsk ":a @^"
+        tty.expectInHistory "+allow ", 30_000
+        tty.expectInHistory "command rerun", 30_000
+        tty.expectInHistory "beta", 30_000
+        tty.expect "\u276f"
+        var sawAllowB = false
+        for line in policyLines(root):
+          if line.startsWith("allow ") and line.endsWith("/ext/b.txt"):
+            sawAllowB = true
+        check sawAllowB
+        echo "  PASS: readonly card retries on :sandbox readonly @^ and :a @^"
       else:
         skip()
     else:
@@ -572,19 +622,19 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "cat vault/k.txt && cat vault2/k2.txt")
 
-      tty.expectInHistory np("▤ allow ./vault/k.txt?"), 30_000
+      tty.expectInHistory np("▤ readonly ./vault/k.txt?"), 30_000
       tty.answerAsk ":a"
-      tty.expectInHistory np("+allow ./vault"), 30_000
-      tty.expectInHistory np("▤ allow ./vault2/k2.txt?"), 60_000
+      tty.expectInHistory np("+readonly ./vault"), 30_000
+      tty.expectInHistory np("▤ readonly ./vault2/k2.txt?"), 60_000
       tty.answerAsk ":a"
-      tty.expectInHistory np("+allow ./vault2"), 30_000
+      tty.expectInHistory np("+readonly ./vault2"), 30_000
       tty.expectInHistory "two", 60_000
       # Each grant flips its own `ask` rule in the line that rule already
       # occupies, so the second one lands above `deny ./locked` instead of
       # being re-stacked after it (the paths are disjoint, so the order
       # changes no decision - it pins the in-place rewrite).
       check policyLines(root) ==
-        nativePolSeq(["deny /", "allow ./", "allow ./vault", "allow ./vault2",
+        nativePolSeq(["deny /", "allow ./", "readonly ./vault", "readonly ./vault2",
           "deny ./locked"])
       tty.expect "\u276f"
       echo "  PASS: two ask paths ask sequentially"
@@ -1203,16 +1253,50 @@ suite "sandbox ask prompt":
 
     tty.expect "\u276f"
     tty.send "show it\n"
-    tty.expectInHistory np("▤ allow ./vault/ro.txt?"), 30_000
+    tty.expectInHistory np("▤ readonly ./vault/ro.txt?"), 30_000
     tty.answerAsk ":a"
     check waitForSessionText(tty, root, "readable")
     check policyLines(root) ==
-      nativePolSeq(["deny /", "allow ./", "allow ./vault", "deny ./locked"])
+      nativePolSeq(["deny /", "allow ./", "readonly ./vault", "deny ./locked"])
     tty.expectInHistory "done"
     tty.drain(200)
     check "re-executed" notin sessionText(root)
     tty.expect "\u276f"
-    echo "  PASS: read tool :a grants the read"
+    echo "  PASS: read tool :a grants readonly"
+
+  test "model read tool accepts :sandbox readonly @^ at the card":
+    let root = newFixture("tool_read_rocmd")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    writeFile(root / "run" / ".sandbox",
+      nativePolText("ask /\nallow ./\n"))
+    let extDir = root / "ext"
+    createDir(extDir)
+    writeFile(extDir / "ro.txt", "ext-readable\n")
+    writeFile(root / "run" / "stub_responses.json", $(%*[
+      {"content": "", "tool_calls": [{
+        "id": "call_1", "type": "function",
+        "function": {"name": "read",
+                     "arguments": $(%*{"path": extDir / "ro.txt"})}}]},
+      {"content": "done"}
+    ]))
+    let tty = startAskSession(root, 20_000,
+                              responses = root / "run" / "stub_responses.json")
+    defer: tty.close()
+
+    tty.expect "\u276f"
+    tty.send "show ext\n"
+    tty.expectInHistory "▤ readonly ", 30_000
+    tty.answerAsk ":sandbox readonly @^"
+    check waitForSessionText(tty, root, "ext-readable")
+    var sawRo = false
+    for line in policyLines(root):
+      if line.startsWith("readonly ") and line.replace('\\', '/').endsWith("/ext/ro.txt"):
+        sawRo = true
+    check sawRo
+    tty.expectInHistory "done"
+    tty.expect "\u276f"
+    echo "  PASS: read tool accepts :sandbox readonly @^"
 
   test "model write tool asks; :d keeps the denial":
     let root = newFixture("tool_deny")
@@ -1330,6 +1414,7 @@ suite "sandbox ask prompt":
                            else: "Permission denied"
       tty.expectInHistory hardDenyText
       tty.expectNo "▤ allow "
+      tty.expectNo "▤ readonly "
       tty.drain(300)
       check not fileExists(root / "run" / "locked" / "out.txt")
       tty.expect "\u276f"
@@ -1480,7 +1565,7 @@ suite "sandbox ask prompt":
           # it can settle the question. The quiet notice for an
           # uncorroborated directory probe is pinned in
           # tests/core/test_sandbox_ask.nim.
-          tty.expectInHistory "▤ allow ./vault?", 30_000
+          tty.expectInHistory "▤ readonly ./vault?", 30_000
           tty.answerAsk ":d"
           tty.expectInHistory "denied; not retried", 30_000
           echo "  PASS: optional read probe asks on macOS (corroborated cd error)"

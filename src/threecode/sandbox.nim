@@ -1417,6 +1417,9 @@ type
   AskVerdict* = object
     kind*: AskVerdictKind
     path*: string
+    readOnly*: bool
+      ## True when the denied access only needs read/execute (`readonly`),
+      ## not write (`allow`).
     hardDenied*: bool
       ## True when a real denial hit a hard-deny or readonly rule: no
       ## ask can redeem it.
@@ -2083,17 +2086,31 @@ proc pathExistsOnHost*(path: string): bool =
   r.len > 0 and (fileExists(r) or dirExists(r))
 
 proc hardDeniedEvent*(e: DenyEvent): bool =
-  ## Whether `e` hit a rule no grant can lift: a write or exec on a
-  ## hard-deny or read-only path, a read on a hard-deny path.
+  ## Whether `e` hit a rule no grant can lift: a write on a
+  ## hard-deny or read-only path, or a read/exec on a hard-deny path.
   if e.op == doMeta: return false
   let r = resolveRawPath(e.path)
   if r.len == 0: return false
   let access = canonicalRules(current).checkPath(r)
-  access == akDeny or (access == akReadOnly and e.op in {doWrite, doExec})
+  access == akDeny or (access == akReadOnly and e.op == doWrite)
 
 const opRank: array[DenyOpKind, int] = [0, 1, 2, 2]
   ## Within one tier a write/exec outranks a read, which outranks a
   ## metadata probe.
+
+const readOnlyProbeCmds = [
+  "cat", "head", "tail", "wc", "ls", "dir", "stat", "file", "readlink",
+  "realpath", "which", "where", "whereis", "type", "grep", "egrep", "fgrep",
+  "rg", "diff", "cmp", "comm", "md5sum", "sha1sum", "sha256sum", "sha512sum",
+  "shasum", "cksum", "sum", "b2sum", "xxd", "hexdump", "od", "strings", "nm",
+  "objdump", "readelf", "ldd", "otool", "size", "tree", "du", "test", "[",
+  "[[", "nl", "cut", "uniq", "bat"
+]
+  ## Commands that never write to file/directory arguments on their own
+  ## (absent a shell output redirection): used only on the stderr-scraping
+  ## fallback path where no structured deny events exist (Windows, static
+  ## Linux binaries). Unknown or multi-purpose commands stay conservatively
+  ## writable so a wrong guess never dead-ends into a readonly hard deny.
 
 proc resolvedMutationPath(cmd: string): string =
   ## Canonical mutation target of `cmd`, resolved against the statement's
@@ -2104,6 +2121,97 @@ proc resolvedMutationPath(cmd: string): string =
     if mut.len > 0:
       return resolveRawPath(mut, st.dir)
   ""
+
+proc pathSharesAskScope(candidateCanon, targetCanon, targetRoot: string): bool =
+  ## Whether `candidateCanon` lands on the same path or covering ask subtree
+  ## as `targetCanon` (so a write to `candidateCanon` means granting
+  ## `readonly` on `targetCanon` would block that write).
+  if candidateCanon.len == 0 or targetCanon.len == 0:
+    return false
+  if pathRuleKey(candidateCanon) == pathRuleKey(targetCanon):
+    return true
+  if targetRoot.len > 0 and not isFilesystemRoot(targetRoot) and
+      isPathUnder(candidateCanon, targetRoot):
+    return true
+  dirExists(targetCanon) and isPathUnder(candidateCanon, targetCanon)
+
+proc targetHasMutation(stmts: openArray[ShellStmt];
+    targetCanon, targetRoot: string): bool =
+  ## Whether any statement in `stmts` mutates `targetCanon` or its ask scope.
+  for st in stmts:
+    let mut = bashMutationInStmt(st.tokens)
+    if mut.len > 0:
+      let mutCanon = resolveRawPath(mut, st.dir)
+      if pathSharesAskScope(mutCanon, targetCanon, targetRoot):
+        return true
+  false
+
+proc stmtRefsTarget(st: ShellStmt; targetCanon: string): bool =
+  ## Whether any non-flag argument of `st` resolves to `targetCanon` or an
+  ## ancestor directory of `targetCanon`.
+  if targetCanon.len == 0:
+    return false
+  let startIdx = skipCmdPrefixes(st.tokens) + 1
+  let wantKey = pathRuleKey(targetCanon)
+  for i in startIdx ..< st.tokens.len:
+    let raw = stripRedirectPrefix(st.tokens[i])
+    if raw.len > 0 and not raw.startsWith("-"):
+      let resolved = resolveRawPath(raw, st.dir)
+      if resolved.len > 0 and (pathRuleKey(resolved) == wantKey or
+          isPathUnder(targetCanon, resolved)):
+        return true
+  false
+
+proc eventAskIsReadOnly(e: DenyEvent; askEvents: openArray[DenyEvent];
+    cmd: string): bool =
+  ## Whether a structured-event ask only requires `readonly` access: the
+  ## winning event is not a write, no other ask-covered event for the same
+  ## target/root is a write, and no parsed shell mutation targets it (e.g.
+  ## `sed -i` reads before writing).
+  if e.op == doWrite:
+    return false
+  let targetCanon = resolveRawPath(e.path)
+  let targetRoot = askRuleRoot(e.path)
+  for ev in askEvents:
+    if ev.op == doWrite:
+      let evCanon = resolveRawPath(ev.path)
+      if pathSharesAskScope(evCanon, targetCanon, targetRoot):
+        return false
+  let stmts = collectShellStmts(cmd, resolveRawPath(getCurrentDir()))
+  not targetHasMutation(stmts, targetCanon, targetRoot)
+
+proc fallbackAskIsReadOnly(cmd, targetPath: string): bool =
+  ## Whether a stderr-scraped ask (no structured deny events) clearly came
+  ## from a pure read-only probe command with no mutation on `targetPath`.
+  ## Conservative: unknown commands return false (`allow`).
+  let targetCanon = resolveRawPath(targetPath)
+  if targetCanon.len == 0:
+    return false
+  let targetRoot = askRuleRoot(targetCanon)
+  let stmts = collectShellStmts(cmd, resolveRawPath(getCurrentDir()))
+  if targetHasMutation(stmts, targetCanon, targetRoot):
+    return false
+  var candidateHeads: seq[string]
+  var allHeads: seq[string]
+  var sawDirChange = false
+  for st in stmts:
+    if unwrapShellInvocation(st.tokens).script.len == 0:
+      if isDirChangeCmd(st.tokens):
+        sawDirChange = true
+      else:
+        let idx = skipCmdPrefixes(st.tokens)
+        if idx < st.tokens.len:
+          let head = shellCmdBaseName(st.tokens[idx])
+          allHeads.add head
+          if stmtRefsTarget(st, targetCanon):
+            candidateHeads.add head
+  let heads = if candidateHeads.len > 0: candidateHeads else: allHeads
+  if heads.len == 0:
+    return sawDirChange
+  for head in heads:
+    if head notin readOnlyProbeCmds:
+      return false
+  true
 
 func isSystemRuntimePath(path: string): bool =
   ## OS runtime / IPC trees (`/run`, `/var/run`) where libc, NSS,
@@ -2245,14 +2353,21 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
       hasTier[tier] = true
 
   template askPath(e: DenyEvent): AskVerdict =
-    AskVerdict(kind: avAsk, path: e.path, hardDenied: hardDenied)
+    AskVerdict(kind: avAsk, path: e.path,
+               readOnly: eventAskIsReadOnly(e, askEvents, cmd),
+               hardDenied: hardDenied)
+
+  template fallbackAsk(p: string): AskVerdict =
+    AskVerdict(kind: avAsk, path: p,
+               readOnly: fallbackAskIsReadOnly(cmd, p),
+               hardDenied: hardDenied)
 
   if code == 0 or semanticExit:
     if hasTier[1]: return askPath(best[1])
     if hasTier[2]: return askPath(best[2])
     if denialShaped(rawOut):
       let p = deniedAskPath(cmd, rawOut)
-      if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
+      if p.len > 0: return fallbackAsk(p)
       hardDenied = true
     when defined(windows):
       let eisdir = extractWindowsEisdirPath(rawOut, cmd)
@@ -2275,7 +2390,7 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if hasTier[tier]: return askPath(best[tier])
   if denialShaped(rawOut):
     let p = deniedAskPath(cmd, rawOut)
-    if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
+    if p.len > 0: return fallbackAsk(p)
     return AskVerdict(hardDenied: true)
   when defined(windows):
     let eisdir = extractWindowsEisdirPath(rawOut, cmd)
@@ -2283,7 +2398,7 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
       return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
     if eisdir.hardDenied: return AskVerdict(hardDenied: true)
   let p = extractNoStrerrorAskPath(rawOut, cmd)
-  if p.len > 0: return AskVerdict(kind: avAsk, path: p, hardDenied: hardDenied)
+  if p.len > 0: return fallbackAsk(p)
   if passiveProbe.len > 0 and not hardDenied:
     return AskVerdict(kind: avOptionalNotice, path: passiveProbe)
   AskVerdict(hardDenied: hardDenied)
@@ -2339,19 +2454,19 @@ proc grantAskAccess*(target: string; access: AccessKind;
   let resolved = resolveRawPath(target)
   let root = if resolved.len > 0: askRuleRoot(resolved) else: ""
   let exact = resolved.len > 0 and pathRuleKey(root) == pathRuleKey(resolved)
-  # An allow grant under a directory ask rule must land on the root
-  # itself: on Linux the ask DIRECTORY is enforced with a mount mask over
-  # the whole subtree and no subpath rule pierces it, so the narrowed
-  # grant persists but the retry is denied anyway - permission chosen,
-  # access still denied. The root is the narrowest grant that lifts the
-  # fence, so a grant whose target sits strictly inside the ask root
-  # widens to the root (the deny answer keeps its file scope: a hard
+  # An allow or readonly grant under a directory ask rule must land on
+  # the root itself: on Linux the ask DIRECTORY is enforced with a mount
+  # mask over the whole subtree and no subpath rule pierces it, so the
+  # narrowed grant persists but the retry is denied anyway - permission
+  # chosen, access still denied. The root is the narrowest grant that
+  # lifts the fence, so a grant whose target sits strictly inside the ask
+  # root widens to the root (the deny answer keeps its file scope: a hard
   # file deny needs no fence to lift). A filesystem root (`ask /`,
   # `ask *:\`, `ask C:\`, `ask \\host\share`) is exempt: widening to it
   # would grant the whole drive or machine.
   var grantPath = target
-  if not exact and access == akWritable and not isFilesystemRoot(root) and
-      dirExists(root):
+  if not exact and access in {akWritable, akReadOnly} and
+      not isFilesystemRoot(root) and dirExists(root):
     grantPath = root
   elif widenMissing and not exact and access == akWritable and
       resolved.len > 0 and not nodeExistsOnHost(resolved):
@@ -2393,6 +2508,11 @@ proc grantAskAllow*(target: string; widenMissing = false): bool =
   ## when `widenMissing` is set for an OS-level bash write of a
   ## not-yet-existing path) becomes writable.
   grantAskAccess(target, akWritable, widenMissing = widenMissing)
+
+proc grantAskReadOnly*(target: string): bool =
+  ## `grantAskAccess` for a read-only ask: the denied path (or its
+  ## covering non-root directory ask root) becomes read-only.
+  grantAskAccess(target, akReadOnly)
 
 proc grantAskDeny*(target: string): bool =
   ## `grantAskAccess` for the deny answer: an explicit `deny` rule for
@@ -2445,6 +2565,7 @@ type
     diff*: tuple[removed, added: seq[string]]
     changed*: bool       ## the reloaded policy differs from the snapshot
     addedAllow*: bool    ## the change added at least one allow rule
+    addedReadOnly*: bool ## the change added at least one readonly rule
 
 proc ruleKeys*(f: string): seq[string] =
   ## The policy's rules as ordered identities: verb plus the canonical
@@ -2462,21 +2583,30 @@ proc ruleKeys*(f: string): seq[string] =
     let target = if sp < 0: "" else: line[sp+1 .. ^1].strip
     result.add verb & "\x00" & targetKey(target, dir)
 
+func addedRuleWithPrefix(before, after: seq[string]; prefix: string): bool =
+  ## Whether `after` holds more rules starting with `prefix` than `before`,
+  ## matched by identity and multiplicity.
+  for i in 0 ..< after.len:
+    if after[i].startsWith(prefix):
+      var had = 0
+      for b in before:
+        if b == after[i]: inc had
+      var now = 0
+      for j in 0 .. i:
+        if after[j] == after[i]: inc now
+      if now > had: return true
+  false
+
 proc addedAllowRule*(before, after: seq[string]): bool =
   ## Whether `after` holds more `allow` rules than `before`, matched by
   ## identity and multiplicity: an allow added next to other edits counts,
   ## removing a deny alone does not.
-  const AllowPrefix = "allow\x00"
-  for i in 0 ..< after.len:
-    if not after[i].startsWith(AllowPrefix): continue
-    var had = 0
-    for b in before:
-      if b == after[i]: inc had
-    var now = 0
-    for j in 0 .. i:
-      if after[j] == after[i]: inc now
-    if now > had: return true
-  false
+  addedRuleWithPrefix(before, after, "allow\x00")
+
+proc addedReadOnlyRule*(before, after: seq[string]): bool =
+  ## Whether `after` holds more `readonly` rules than `before`, matched by
+  ## identity and multiplicity.
+  addedRuleWithPrefix(before, after, "readonly\x00")
 
 proc resolveSandboxArg*(arg: string; askShown: string):
     tuple[ok: bool, path, error: string] =
@@ -2522,6 +2652,7 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
     result.diff = lastRuleDiff
     result.changed = before != after
     result.addedAllow = addedAllowRule(before, after)
+    result.addedReadOnly = addedReadOnlyRule(before, after)
     return
   let (rok, target, rerr) = resolveSandboxArg(cmd.arg, askShown)
   if not rok: return SandboxApply(error: rerr)
@@ -2555,4 +2686,5 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
   result.diff = lastRuleDiff
   result.changed = before != after
   result.addedAllow = addedAllowRule(before, after)
+  result.addedReadOnly = addedReadOnlyRule(before, after)
   result.message = "sandbox " & $cmd.verb & " " & path
