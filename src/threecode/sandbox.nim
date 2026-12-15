@@ -256,17 +256,13 @@ proc activePolicyPath*(projectDir: string): string =
 
 proc activePolicyRoot*(projectDir: string): string =
   ## The directory the active policy file belongs to: policy `./`
-  ## targets resolve against it. A store file at `<dir>/.3code/sandbox`
-  ## belongs to `<dir>` (the store's parent), a legacy `.sandbox` to its
-  ## parent, and the user config file stays anchored to the session cwd
-  ## like it always was.
-  let f = activePolicyPath(projectDir)
-  if f == systemPolicyPath(): return projectDir
-  let dir = f.parentDir
-  if dir.splitFile.name == StoreDirName:
-    return dir.parentDir
-  if f.extractFilename == PolicyFile:
-    return dir
+  ## targets resolve against it. A store file (whether `<dir>/.3code/sandbox`
+  ## or its `dirconfig = "user"` twin under the config root) or a legacy
+  ## `<dir>/.sandbox` belongs to `<dir>`, and the user config file stays
+  ## anchored to the session cwd like it always was.
+  for d in dirsettings.ancestorsNearestFirst(projectDir):
+    if fileExists(storePolicyPath(d)) or fileExists(d / PolicyFile):
+      return d
   projectDir
 
 proc readPolicyText*(projectDir: string): string =
@@ -2462,6 +2458,10 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   ## 4. a read of an existing ask-covered file, uncorroborated (on macOS
   ##    the traversal probe of the ask-coverage DIRECTORY stands in for it:
   ##    Seatbelt denies the metadata lookup before the read is attempted).
+  ## Passive read probes (uncorroborated directory enumerations such as
+  ## `opendir`, and uncorroborated reads under OS runtime trees like
+  ## `/run`) are held aside from tier 4 so an unrelated non-zero exit
+  ## never blames them with an ask card.
   ## Phantom probes of nonexistent paths are dropped first, and a
   ## denial that hit a hard rule instead of an ask is reported as
   ## `hardDenied` for the policy hint.

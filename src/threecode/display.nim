@@ -495,7 +495,7 @@ proc sandboxChangeBytes*(diff: tuple[removed, added: seq[string]];
   for l in rows[1 .. ^1]:
     result.add "  " & l & "\r\n"
   if rerun:
-    result.add "\r\n" & BrightWhiteFg & "  command rerun" & Reset & "\r\n"
+    result.add "\r\n" & OffWhiteFg & "  command rerun" & Reset & "\r\n"
     when defined(windows):
       result.add "  Applying sandbox rule. This may take a while...\r\n"
 

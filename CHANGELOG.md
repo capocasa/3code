@@ -13,6 +13,10 @@ Unreleased
   appears after you exit and resume, replayed from the `reasoning` record
   the session log has always kept next to its assistant message. No
   `:command`; `show-reasoning` spelling accepted.
+- **`:resume` plays the session history.** `:resume <id>` inside a
+  running REPL now replays the loaded conversation into scrollback, the
+  same `❯`/`●`/tool rows a startup `-r` paints, committed below the
+  command's own output and above the live footer.
 
 0.9.0  sandbox ask gate, Windows 32-slot isolation and OS baselines in default
        rules, goal mode and snapshots, :btw side questions, ACP and --rpc,

@@ -1372,7 +1372,8 @@ proc main() =
           # painted and in the model.
           commitQueuedEchoSend(ev.text & imageAttachEcho())
         clearDraft(session)
-        discard runTurnsInteractive(prof, messages, session)
+        discard runTurnsInteractive(prof, messages, session,
+                                    pendingMessage = true)
         # keep draining: anything queued during that turn runs next
 
   # Run one turn + its post-turn cleanup under a single safety net.
