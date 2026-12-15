@@ -321,6 +321,11 @@ proc bashSandboxWorks(): bool =
   bashBackendCache == 1
 
 proc runShellCmd(s: TtySession; cmd: string) =
+  # Send-safety: the previous command's commit and prompt repaint can still
+  # be in flight after its last output row, and keys typed into that window
+  # are dropped. A `:!` that loses its two-char prefix goes to the model as
+  # a prompt instead of running (seen on CI right after a grant retry).
+  s.waitForQuiet(quietMs = 250, capMs = 10_000)
   s.typeText ":! " & cmd
   s.send "\n"
   s.drain(200)
