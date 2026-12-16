@@ -8,6 +8,7 @@ discard """
 ## including its own pid and names it cannot parse.
 import std/[os, osproc, strtabs, unittest]
 import threecode/display
+import threecode/sandbox
 import threecode/streamexec
 
 suite "stale bash wrapper dir sweep":
@@ -88,3 +89,48 @@ suite "stale tool-output dump dir sweep":
     check dirExists(liveDir)
     check dirExists(ownDir)
     check dirExists(junkDir)
+
+suite "stale mask scratch sweep":
+  # sandwall's maskDenied scratches a file or dir per denied path into
+  # temp (`sandwall-mask-file-<pid>-<hash>` / `sandwall-mask-<pid>-<hash>`).
+  # A live owner keeps its scratch; a dead owner's is removed.
+  test "dead owner removed; live, own, and unparseable kept":
+    let root = getCurrentDir() / "tests/testdata/output/core" /
+        ("sweep_mask_" & $getCurrentProcessId())
+    if dirExists(root): removeDir(root)
+    createDir(root)
+    defer: removeDir(root)
+
+    let gone = startProcess("/bin/sh", args = ["-c", "exit 0"],
+                            options = {})
+    let deadPid = gone.processID
+    discard waitForExit(gone)
+    close(gone)
+
+    let live = startProcess("/bin/sleep", args = ["30"], options = {})
+    let livePid = live.processID
+    defer:
+      kill(live)
+      discard waitForExit(live)
+      close(live)
+
+    let deadFile = root / ("sandwall-mask-file-" & $deadPid & "--111")
+    let deadDir = root / ("sandwall-mask-" & $deadPid & "-222")
+    let liveFile = root / ("sandwall-mask-file-" & $livePid & "-333")
+    let ownFile = root / ("sandwall-mask-file-" &
+        $getCurrentProcessId() & "-444")
+    let junkFile = root / "sandwall-mask-file-notalnum-555"
+    writeFile(deadFile, "")
+    createDir(deadDir)
+    writeFile(liveFile, "")
+    writeFile(ownFile, "")
+    writeFile(junkFile, "")
+
+    putEnv("TMPDIR", root)
+    sandbox.sweepStaleMaskScratch()
+
+    check not fileExists(deadFile)
+    check not dirExists(deadDir)
+    check fileExists(liveFile)
+    check fileExists(ownFile)
+    check fileExists(junkFile)

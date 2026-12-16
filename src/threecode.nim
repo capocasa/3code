@@ -576,6 +576,7 @@ proc main() =
     sandbox.sweepStaleWallDirs()
   streamexec.sweepStaleBashDirs()
   display.sweepStaleToolOutDirs()
+  sandbox.sweepStaleMaskScratch()
   # Internal flag for the detached background worker. Run silently and
   # exit before any other startup work (skill extraction, config load).
   let cl = commandLineParams()

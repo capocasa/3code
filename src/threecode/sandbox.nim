@@ -572,6 +572,34 @@ when defined(posix):
       try: removeDir(path)
       except CatchableError: discard
 
+proc sweepStaleMaskScratch*() =
+  ## Best-effort removal of sandwall's deny-mask scratch entries
+  ## (`sandwall-mask-file-<pid>-<hash>`, `sandwall-mask-<pid>-<hash>`)
+  ## left behind by dead 3code processes. sandwall unlinks each scratch
+  ## once its bind is in place, so only a box killed in between (or a
+  ## binary built against an older sandwall that never unlinked) leaves
+  ## one; without the sweep every denied path ever masked stays in temp
+  ## for good. Runs at startup. A live pid's scratch is kept: that box
+  ## may still be about to bind it.
+  let tmp = tempDir()
+  const prefix = "sandwall-mask-"
+  for kind, path in walkDir(tmp):
+    if kind notin {pcFile, pcDir}: continue
+    let name = path.lastPathPart
+    if not name.startsWith(prefix): continue
+    var i = prefix.len
+    if name.len > i + 4 and name[i ..< i + 5] == "file-": i += 5
+    let digitsStart = i
+    while i < name.len and name[i] in Digits: inc i
+    if i == digitsStart or i >= name.len or name[i] != '-': continue
+    let pid = try: parseInt(name[digitsStart ..< i])
+              except ValueError: continue
+    if pid <= 0 or pid == getCurrentProcessId(): continue
+    if pidAlive(pid): continue
+    try:
+      if kind == pcDir: removeDir(path) else: removeFile(path)
+    except CatchableError: discard
+
 proc findProcbox*(): string =
   ## The sandwall CLI is built into 3code as the `box` subcommand, so the
   ## "sandbox binary" the bash tool re-execs is just this process. Return
