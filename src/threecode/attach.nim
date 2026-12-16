@@ -15,10 +15,12 @@
 ##     viewer and `execv`s `3code --resume=<sid> --promoted` in-place inside
 ##     this terminal, becoming the new direct interactive session.
 
-import std/[atomics, locks, options, os, strformat, strutils, times, uri]
+import std/[atomics, locks, options, os, strformat, strutils, terminal, times,
+            unicode, uri]
 when defined(posix):
   import std/posix except SocketHandle
 import util, types, rpcclient, detach, session
+import threecode/unicodewidth
 
 type
   SharedStr = object
@@ -131,12 +133,107 @@ proc printSessionList(sessions: openArray[LocalSession]; numbered = false) =
 
 # ---------- Rendering & background event poller ----------
 
+when defined(posix):
+  var viewerSigint: Atomic[bool]
+
+  proc attachSigintHandler(sig: cint) {.noconv.} =
+    viewerSigint.store(true, moRelaxed)
+
+proc lineCellWidth(s: string): int =
+  for r in s.runes:
+    result += max(1, runeCellWidth(r))
+
+proc splitCells(word: string; limit: int): seq[string] =
+  let lim = max(1, limit)
+  var chunk = ""
+  var cw = 0
+  for r in word.runes:
+    let w = max(1, runeCellWidth(r))
+    if cw + w > lim and chunk.len > 0:
+      result.add chunk
+      chunk = ""
+      cw = 0
+    chunk.add $r
+    cw += w
+  if chunk.len > 0:
+    result.add chunk
+
+proc wrapOneLine(line: string; width: int): seq[string] =
+  var indent = ""
+  while indent.len < line.len and line[indent.len] == ' ':
+    indent.add ' '
+  let rest = line[indent.len .. ^1]
+  if lineCellWidth(line) <= width or rest.len == 0:
+    return @[line]
+  var cur = indent
+  var curW = indent.len
+  var first = true
+  var i = 0
+  while i < rest.len:
+    var sep = ""
+    while i < rest.len and rest[i] == ' ':
+      sep.add rest[i]
+      inc i
+    if i >= rest.len:
+      if not first: cur.add sep
+      break
+    var j = i
+    while j < rest.len and rest[j] != ' ':
+      inc j
+    let word = rest[i ..< j]
+    i = j
+    let wordW = lineCellWidth(word)
+    if first:
+      if indent.len + wordW > width:
+        let pieces = splitCells(word, width - indent.len)
+        for k in 0 ..< pieces.len - 1:
+          result.add indent & pieces[k]
+        cur = indent & pieces[^1]
+        curW = lineCellWidth(cur)
+      else:
+        cur.add word
+        curW += wordW
+        first = false
+      continue
+    if curW + sep.len + wordW <= width:
+      cur.add sep
+      cur.add word
+      curW += sep.len + wordW
+    else:
+      result.add cur
+      if indent.len + wordW > width:
+        let pieces = splitCells(word, width - indent.len)
+        for k in 0 ..< pieces.len - 1:
+          result.add indent & pieces[k]
+        cur = indent & pieces[^1]
+        curW = lineCellWidth(cur)
+      else:
+        cur = indent & word
+        curW = indent.len + wordW
+  result.add cur
+
+proc wrapForTerminal*(text: string; width: int): string =
+  ## Hard-wrap `text` to the viewer's terminal width, preserving existing
+  ## newlines and preferring the last space before the limit. Continuation
+  ## rows keep the line's leading indentation.
+  let w = if width > 0: width else: 80
+  var outLines: seq[string]
+  for line in text.splitLines():
+    outLines.add wrapOneLine(line, w)
+  outLines.join("\n")
+
+proc viewerTerminalWidth(): int =
+  try: terminalWidth()
+  except CatchableError: 80
+
 proc renderScrollback(rows: openArray[RpcScrollRow]) =
+  let w = viewerTerminalWidth()
   for r in rows:
+    let body = wrapForTerminal(r.text, max(10, w - 2))
     if r.role == "user":
-      stdout.writeLine "\n❯ " & r.text
+      stdout.writeLine "\n❯ " & body
     elif r.role == "assistant":
-      stdout.writeLine "\n" & r.text
+      stdout.writeLine "\n" & body
   stdout.flushFile()
 
 proc tryReconnect(st: ptr AttachState; oldPid: int): bool {.gcsafe.} =
@@ -382,9 +479,24 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
   var poller: Thread[ptr AttachState]
   createThread(poller, pollThreadProc, addr st)
 
+  when defined(posix):
+    viewerSigint.store(false, moRelease)
+    let oldSigint = signal(SIGINT, attachSigintHandler)
   try:
     var line = ""
     while not st.stop.load(moAcquire):
+      var baseUrl, token: string
+      withLock st.gate:
+        baseUrl = getSS(st.baseUrl)
+        token = getSS(st.token)
+      # Ctrl-C during a turn cancels the remote turn instead of killing the
+      # viewer, so the user keeps watching its winding-down output.
+      when defined(posix):
+        if viewerSigint.exchange(false, moAcquire):
+          stdout.writeLine "\n● cancel requested"
+          stdout.flushFile()
+          discard rpcPostCancel(baseUrl, token)
+          continue
       # Check promotion/disconnect before blocking on stdin (on POSIX use poll
       # so promotion interrupts stdin wait promptly without needing Enter!).
       when defined(posix):
@@ -401,16 +513,18 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
             (pfd.revents and POLLIN) == 0:
           break
       if not stdin.readLine(line):
+        when defined(posix):
+          if viewerSigint.exchange(false, moAcquire):
+            stdout.writeLine "\n● cancel requested"
+            stdout.flushFile()
+            discard rpcPostCancel(baseUrl, token)
+            continue
         break
       if st.stop.load(moAcquire):
         break
       let trimmed = line.strip
       if trimmed in [":q", ":quit", ":exit", ":detach", ":d!"]:
         break
-      var baseUrl, token: string
-      withLock st.gate:
-        baseUrl = getSS(st.baseUrl)
-        token = getSS(st.token)
       if trimmed == ":cancel":
         discard rpcPostCancel(baseUrl, token)
         continue
@@ -429,6 +543,8 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
       elif r.code != 200:
         stderr.writeLine "3code attach: " & r.body.strip
   finally:
+    when defined(posix):
+      discard signal(SIGINT, oldSigint)
     let wasPromoted = st.promoted.load(moAcquire)
     st.stop.store(true, moRelease)
     var baseUrl, token, finalCid, finalCwd, finalSid: string
@@ -446,6 +562,16 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
       execPromoteSelf(finalCwd, finalSid)
       return 1
   0
+
+proc parsePickerChoice*(choice: string; count: int): int =
+  ## Parse a 1-based picker selection into a 0-based index; -1 when invalid.
+  try:
+    let n = parseInt(choice.strip)
+    if n >= 1 and n <= count:
+      return n - 1
+  except ValueError:
+    discard
+  -1
 
 proc attachUsage(): string =
   "usage: 3code attach [target] [-l|--list] [--no-replay]\n" &
@@ -493,10 +619,8 @@ proc attachMain*(args: seq[string]): int =
     var choice = ""
     if not stdin.readLine(choice):
       return 0
-    let idx =
-      try: parseInt(choice.strip) - 1
-      except ValueError: -1
-    if idx < 0 or idx >= m.matches.len:
+    let idx = parsePickerChoice(choice, m.matches.len)
+    if idx < 0:
       stderr.writeLine "3code attach: invalid selection"
       return 1
     return runAttachViewer(m.matches[idx], replayScrollback = not noReplay)

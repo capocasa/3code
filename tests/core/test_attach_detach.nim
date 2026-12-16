@@ -6,9 +6,11 @@ discard """
 ## `3code detach` (`3code d`), handoff sidecar persistence, and interactive
 ## embedded RPC mirroring.
 import std/[httpclient, json, options, os, osproc, streams, strscans, strtabs,
-            strutils, unittest]
+            strutils, times, unittest]
+when defined(posix):
+  import std/posix
 import stub_helpers
-import threecode/[rpcclient, detach]
+import threecode/[attach, rpcclient, detach]
 
 proc newFixture(name: string): string =
   result = getTempDir() / (name & "_" & $getCurrentProcessId())
@@ -131,3 +133,120 @@ suite "attach and detach without orchestrator":
     det.close()
     check "detached " & sid in detOut
     check p.waitForExit(timeout = 10000) == 0
+
+  test "viewer helpers wrap at terminal width and parse picker choices":
+    let wrapped = wrapForTerminal("alpha beta gamma delta", 10)
+    check wrapped == "alpha beta\ngamma\ndelta"
+    let indented = wrapForTerminal("  one two three four", 10)
+    check indented == "  one two\n  three\n  four"
+    check wrapForTerminal("short", 10) == "short"
+    check parsePickerChoice("2\n", 3) == 1
+    check parsePickerChoice(" 1 ", 3) == 0
+    check parsePickerChoice("0", 3) == -1
+    check parsePickerChoice("4", 3) == -1
+    check parsePickerChoice("x", 3) == -1
+
+  when defined(posix):
+    test "Ctrl-C in the viewer cancels the remote turn without exiting":
+      let root = newFixture("attach_cancel")
+      defer: removeDir(root)
+      let responses = root / "run" / "slow.json"
+      writeFile(responses, $(%*[
+        {"role": "assistant", "content": "slow reply",
+         "contentChunks": ["s", "l", "o", "w", " ", "r", "e", "p", "l", "y"],
+         "contentChunkDelayMs": 250,
+         "usage": {"promptTokens": 8, "completionTokens": 4,
+                   "totalTokens": 12, "cachedTokens": 0}}]))
+      let env = makeEnv(root, responses)
+      let p = startProcess(stub, workingDir = root / "proj", args = ["--rpc=0"],
+                           env = env, options = {})
+      defer:
+        try: p.terminate()
+        except CatchableError: discard
+        try: discard p.waitForExit(timeout = 5000)
+        except CatchableError: discard
+        try: p.close()
+        except CatchableError: discard
+      var port = 0
+      let line = p.outputStream.readLine()
+      check line.scanf("3code rpc listening on 127.0.0.1:$i", port)
+      let reg = waitRegEntry(root, p.processID)
+      check reg.isSome
+      let sid = reg.get.sessionId
+      let baseUrl = "http://127.0.0.1:" & $port
+
+      let prefix = sid[0 ..< min(8, sid.len)]
+      let att = startProcess(stub, workingDir = root / "proj",
+                             args = ["a", prefix], env = env,
+                             options = {poStdErrToStdOut})
+      att.inputStream.writeLine("slow prompt")
+      att.inputStream.flush()
+      sleep 500
+      discard posix.kill(Pid(att.processID), SIGINT)
+      # The viewer must survive Ctrl-C and keep streaming the rest of the turn.
+      var cancelled = false
+      for _ in 0 ..< 60:
+        let idOpt = rpcGetId(baseUrl, reg.get.token)
+        if idOpt.isSome and not idOpt.get.busy:
+          cancelled = true
+          break
+        sleep 100
+      check cancelled
+      check running(att)
+      att.inputStream.writeLine(":q")
+      att.inputStream.flush()
+      let attOut = att.outputStream.readAll()
+      check att.waitForExit(timeout = 10000) == 0
+      att.close()
+      check "cancel requested" in attOut
+
+    test "viewer picker resolves multiple sessions without a query":
+      let root = newFixture("attach_picker")
+      defer: removeDir(root)
+      createDir(root / "projB")
+      createDir(root / "viewer")
+      let responses = root / "run" / "pick.json"
+      writeFile(responses, $(%*[
+        {"role": "assistant", "content": "one",
+         "usage": {"promptTokens": 4, "completionTokens": 2,
+                   "totalTokens": 6, "cachedTokens": 0}},
+        {"role": "assistant", "content": "two",
+         "usage": {"promptTokens": 4, "completionTokens": 2,
+                   "totalTokens": 6, "cachedTokens": 0}}]))
+      let env = makeEnv(root, responses)
+      let pA = startProcess(stub, workingDir = root / "proj", args = ["--rpc=0"],
+                            env = env, options = {})
+      let pB = startProcess(stub, workingDir = root / "projB", args = ["--rpc=0"],
+                            env = env, options = {})
+      defer:
+        for p in [pA, pB]:
+          try: p.terminate()
+          except CatchableError: discard
+          try: discard p.waitForExit(timeout = 5000)
+          except CatchableError: discard
+          try: p.close()
+          except CatchableError: discard
+      var portA = 0
+      var portB = 0
+      check pA.outputStream.readLine().scanf(
+        "3code rpc listening on 127.0.0.1:$i", portA)
+      check pB.outputStream.readLine().scanf(
+        "3code rpc listening on 127.0.0.1:$i", portB)
+      check waitRegEntry(root, pA.processID).isSome
+      check waitRegEntry(root, pB.processID).isSome
+
+      let att = startProcess(stub, workingDir = root / "viewer",
+                             args = ["a"], env = env,
+                             options = {poStdErrToStdOut})
+      att.inputStream.writeLine("2")
+      att.inputStream.flush()
+      sleep 700
+      att.inputStream.writeLine(":q")
+      att.inputStream.flush()
+      let pickOut = att.outputStream.readAll()
+      check att.waitForExit(timeout = 10000) == 0
+      att.close()
+      check "[1]" in pickOut
+      check "[2]" in pickOut
+      check "select [1..2]:" in pickOut
+      check "attached to " in pickOut
