@@ -9,6 +9,11 @@ Changelog
   verdict for the actual access asked for.
 - **Quieter ask gate.** Uncorroborated directory enumerations and `/run`
   read probes stay skipped notices instead of popping ask cards.
+- **macOS directory probes ask for the file:** Seatbelt denies the
+  metadata lookup of the parent directory before the read inside it, so
+  a `cat ext/b.txt` could raise a card for `ext` (a grant that wide would
+  cover the whole directory). The question now names the path the command
+  asked for, the one the shell's denial line names.
 - **Sandbox cascade reload:** reloading a cascade policy now resolves the
   owning directory the way `loadPolicy` does, including a
   `dirconfig = "user"` store under the config root, so `./` targets land
@@ -26,6 +31,10 @@ Changelog
   CLIs, tools, and libraries as black boxes (use their `--help`, read their
   source only to edit or debug), and bound searches to the task's
   directory.
+- **DeepSeek V4.1 Flash `-1214` catalog rows:** the `-1214` snapshot is now
+  selectable on sference, engy, cortecs, and entrim (plus the uncensored
+  variant on entrim); the `-1017` rows stay for pinned configs and are
+  marked deprecated.
 - **Test fixes:** the `-r` value-form probe waits for the dir lock's owner
   record rather than the bare file, killing a race that showed up as an
   empty session id.

@@ -1095,6 +1095,25 @@ suite "ask necessity":
         check v.path == proj / "vault"
         check not v.hardDenied
 
+  test "a directory metadata probe retargets to the file the output named":
+    # Seatbelt denies the traversal metadata lookup of the parent
+    # directory before the read of the file inside it is attempted, so a
+    # `cat ext/b.txt` can report only a metadata event on `ext`. The ask
+    # belongs to the file the command named (which the shell's denial
+    # line repeats), not to the whole directory.
+    let (base, proj) = newFixture("diretarget")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let ext = proj / "vault" / "ext"
+      createDir(ext)
+      writeFile(ext / "b.txt", "beta")
+      let v = sandbox.detectAskNecessity("cat " & ext / "b.txt",
+        "cat: " & ext / "b.txt" & ": Operation not permitted\n", 1,
+        @[sandbox.DenyEvent(op: doMeta, call: "file-read-metadata", path: ext)])
+      check v.kind == avAsk
+      check v.path == ext / "b.txt"
+      check v.readOnly
+
   test "uncorroborated metadata probe alone asks nothing":
     let (base, proj) = newFixture("meta")
     defer: removeDir(base)

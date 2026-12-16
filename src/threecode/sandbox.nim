@@ -2323,6 +2323,23 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
       if line.startsWith("no such identity: ") and
           line.endsWith(": No such file or directory"): continue
       evidence.add line & "\n"
+  # Seatbelt denies the traversal metadata lookup of the parent directory
+  # before the read of the file inside it is attempted, so `cat
+  # ext/b.txt` can report a metadata event for `ext` and nothing for the
+  # file. The ask belongs to the path the command named (the shell's
+  # denial line repeats it), not to the whole directory: retarget such an
+  # event when the output names an ask-covered path under it.
+  block:
+    let named = deniedAskPath(cmd, rawOut)
+    if named.len > 0:
+      let r = resolveRawPath(named)
+      for i in 0 ..< askEvents.len:
+        let e = askEvents[i]
+        if e.op != doMeta: continue
+        let d = resolveRawPath(e.path)
+        if d.len == 0 or d == r or not dirExists(d): continue
+        if isPathUnder(r, d):
+          askEvents[i].path = named
   for e in askEvents:
     let tier = if pathMentionedIn(e.path, evidence): 1
       elif pathMentionedIn(e.path, cmd) or
