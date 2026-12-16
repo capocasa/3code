@@ -1034,7 +1034,7 @@ proc main() =
   var prof = resolveSessionProfile(wantedProfile, session.profileName)
   if prof.name.len > 0:
     bumpProviderUsage(prof.name)
-  var editor = welcome(prof)
+  var editor = welcome(prof, quiet = promoted)
   startupTrace("welcome")
   # Terminal, session lock, and thread cleanup all funnel through a single
   # exit proc so every exit path restores the same state. SIGTERM/SIGHUP get

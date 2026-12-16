@@ -552,8 +552,7 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
       finalCid = getSS(st.clientId)
       finalCwd = getSS(st.cwd)
       finalSid = getSS(st.sessionId)
-    if not wasPromoted:
-      rpcUnregisterClient(baseUrl, token, finalCid)
+    rpcUnregisterClient(baseUrl, token, finalCid)
     # Give poller a moment to notice stop (it may be inside a long poll; on
     # promotion or clean disconnect we don't block 25s waiting for poll timeout).
     if wasPromoted:

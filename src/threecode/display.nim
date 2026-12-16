@@ -1283,22 +1283,26 @@ proc installEditorTweaks*() =
   CommandProcs["clear"] = wrapClear
   CommandProcsAll["clear"] = wrapClear
 
-proc welcome*(p: Profile): minline.LineEditor =
+proc welcome*(p: Profile; quiet = false): minline.LineEditor =
+  ## `quiet` skips the banner and profile rows: an attached viewer promoted
+  ## in place already has the conversation on screen and only needs the
+  ## editor initialized.
   termui.ensureOutputProcessing()
   termui.setSteadyCursor()
   addExitProc(termui.restoreCursorStyle)
-  stdout.write "\n"
-  stdout.styledWriteLine fgCyan, styleBright, "  ╭─╮"
-  stdout.styledWrite fgCyan, styleBright, "   ─┤  ", resetStyle, styleBright, "3code ", resetStyle, fgCyan, styleBright, "v" & Version, resetStyle
-  subtleWriteLn(stdout, "   the economical coding agent")
-  stdout.styledWriteLine fgCyan, styleBright, "  ╰─╯"
-  stdout.write "\n"
-  if p.name != "":
-    showProfile(p, bold = true)
+  if not quiet:
     stdout.write "\n"
-    stdout.styledWrite fgCyan, styleBright, "  type a prompt. ", resetStyle
-    subtleWriteLn(stdout, ":help for commands. :q or Ctrl-D to exit.")
-  stdout.flushFile
+    stdout.styledWriteLine fgCyan, styleBright, "  ╭─╮"
+    stdout.styledWrite fgCyan, styleBright, "   ─┤  ", resetStyle, styleBright, "3code ", resetStyle, fgCyan, styleBright, "v" & Version, resetStyle
+    subtleWriteLn(stdout, "   the economical coding agent")
+    stdout.styledWriteLine fgCyan, styleBright, "  ╰─╯"
+    stdout.write "\n"
+    if p.name != "":
+      showProfile(p, bold = true)
+      stdout.write "\n"
+      stdout.styledWrite fgCyan, styleBright, "  type a prompt. ", resetStyle
+      subtleWriteLn(stdout, ":help for commands. :q or Ctrl-D to exit.")
+    stdout.flushFile
   installEditorTweaks()
   result = minline.initEditor(historyFile = historyFile())
 
