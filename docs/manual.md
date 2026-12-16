@@ -1547,6 +1547,43 @@ but two releases cannot be made fully mutually exclusive through
 advisory locking alone. Don't run mixed old/new 3code versions against
 the same session or directory.
 
+## Attach, detach, and the orchestrator
+
+A running interactive session can be observed and driven from another
+terminal without tmux or mpx:
+
+```
+3code attach -l          # list live sessions
+3code a <prefix>         # attach to one (a bare `3code a` picks among several)
+```
+
+The viewer mirrors scrollback and live output, sends prompts back to the
+session, and leaves with `:q` or Ctrl-D without affecting the session.
+Ctrl-C cancels the remote turn instead of killing the viewer. `:detach` hands
+the session off and exits the direct process: on POSIX a connected local
+viewer is promoted in place into the new direct session (same terminal and
+PID), while any other viewers reconnect to it; with no local viewer a
+detached headless `3code --rpc --resume` keeps the work alive. `3code detach`
+does the same from a script.
+
+The optional orchestrator adds a fleet layer and survives reboots:
+
+```
+3code o install          # systemd --user / launchd unit
+3code o status
+3code o new ~/proj       # spawn a managed durable session
+3code o pair             # URI + ASCII QR to pair another machine
+3code o join '3code://pair?...'
+3code o peers
+```
+
+Stopping or crashing the orchestrator never affects running sessions. Each
+interactive session also exposes the hardened loopback RPC by default; opt
+out with `--no-rpc` or `[settings] rpc = off`. Tokens are written `0600`
+under a `0700` directory, and requests with browser `Origin` headers or
+non-loopback `Host` headers are refused. See the reference manual for the
+full endpoint list and security model.
+
 ## Notifications and auto-update
 
 When a turn ends, 3code can fire a desktop notification, useful when you
