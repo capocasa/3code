@@ -568,6 +568,10 @@ proc handleBridgeCommon(b: ptr SharedBridge; req: Request; path: string;
         setBuf(b[].handoffMode, mode)
       b[].handoffForce.store(force, moRelease)
       b[].handoffRequested.store(true, moRelease)
+      if force and b[].isInteractive and b[].busy.load(moAcquire):
+        # Forced handoff interrupts the running turn now; the controller
+        # sees the pending handoff once the turn unwinds.
+        requestTurnInterrupt("rpc-handoff")
       await textResp(req, Http200, "ok\n")
       return true
     return false
@@ -759,6 +763,21 @@ proc interactiveRpcPopPrompt*(text: var string; isContinue: var bool): bool =
   if not interactiveBridgeInited or not interactiveBridge.active.load(moAcquire):
     return false
   bridgePopPrompt(addr interactiveBridge, text, isContinue)
+
+proc interactiveRpcRequestHandoff*(force: bool; mode = "") =
+  ## Ask the interactive controller to detach (from a typed `:detach` or the
+  ## command hook). Safe to call from the input thread: atomics + locked
+  ## shared buffer only.
+  if not interactiveBridgeInited or not interactiveBridge.active.load(moAcquire):
+    return
+  withLock interactiveBridge.gate:
+    setBuf(interactiveBridge.handoffMode, mode)
+  interactiveBridge.handoffForce.store(force, moRelease)
+  interactiveBridge.handoffRequested.store(true, moRelease)
+
+proc interactiveRpcHandoffPending*(): bool =
+  if not interactiveBridgeInited: return false
+  interactiveBridge.handoffRequested.load(moAcquire)
 
 proc interactiveRpcConsumeHandoff*(force: var bool; mode: var string): bool =
   if not interactiveBridgeInited or not interactiveBridge.active.load(moAcquire):

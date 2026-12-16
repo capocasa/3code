@@ -1142,6 +1142,25 @@ proc main() =
             fatprompt.postAskRule(sc, gen)
           dropQueuedCommand(cmd)
           return
+      let cStripped = cmd.strip
+      if cStripped.startsWith(":"):
+        let sp = cStripped.find({' ', '\t', '\n'})
+        var nm = if sp < 0: cStripped else: cStripped[0 ..< sp]
+        let arg = if sp < 0: "" else: cStripped[sp + 1 .. ^1].strip.toLowerAscii
+        let forced = nm.len > 1 and nm.endsWith("!")
+        if forced: nm = nm[0 ..< ^1]
+        let (canon, ambig) = canonicalCommandName(nm)
+        if ambig.len == 0 and canon == ":detach":
+          # Mid-turn detach: graceful yields at the next step boundary,
+          # forced interrupts the running turn now. Either way the main
+          # loop picks the pending handoff up once the turn unwinds.
+          let headless = arg in ["headless", "--headless", "-h"]
+          interactiveRpcRequestHandoff(forced,
+            if headless: "headless" else: "")
+          if forced:
+            requestTurnInterrupt("detach-command")
+          dropQueuedCommand(cmd)
+          return
       let kind = classifyCommand(cmd)
       case kind
       of ckSafeImmediate:
@@ -1322,6 +1341,7 @@ proc main() =
         # and not only in the repl loop's rest spin.
         flushSettingConfig()
         if not interrupted and turnYieldedToQueue and
+            not interactiveRpcHandoffPending() and
             yieldedToolResultsPending(messages):
           # The turn yielded at a tool boundary for the command(s) that
           # just ran (a queued prompt ran its own turn above and cleared
@@ -1591,8 +1611,14 @@ proc main() =
     if restoredDraft.len > 0:
       editor.prefillText = restoredDraft
     let handoffResume = loadAndClearHandoffSidecar(session.savePath)
-    if handoffResume.isSome and handoffResume.get.continueTurn:
-      continueOnStart = true
+    if handoffResume.isSome:
+      let hs = handoffResume.get
+      if hs.continueTurn:
+        continueOnStart = true
+      if hs.rateLimitUntil > 0:
+        api.restoreRateLimitDeadline(hs.rateLimitUntil)
+      for g in hs.grants:
+        discard sandbox.applySessionGrantRule(g)
     if resume and not promoted:
       stdout.write "\n"
       stdout.styledWriteLine styleDim, &"● resumed {sessionIdFromPath(session.savePath)}", resetStyle
@@ -1723,11 +1749,18 @@ proc main() =
               line = pText
             return true
           false
+        turns.detachYieldHook = proc(): bool {.closure, gcsafe.} =
+          interactiveRpcHandoffPending()
+        api.handoffWaitHook = proc(): bool {.closure, gcsafe.} =
+          interactiveRpcHandoffPending()
 
     proc performInteractiveDetach(force, preferHeadless, contTurn: bool) =
       let sid = sessionIdFromPath(session.savePath)
       let cwdNow = session.cwd
-      let modelNow = prof.model
+      let modelNow =
+        if activeCurrent.len > 0: activeCurrent
+        elif prof.name.len > 0: prof.name & "." & prof.model
+        else: prof.model
       when defined(posix):
         let localViewer =
           if not preferHeadless: interactiveRpcPickLocalTtyClient()
@@ -1736,7 +1769,9 @@ proc main() =
         let localViewer = ""
       saveHandoffSidecar(session.savePath, HandoffState(
         continueTurn: contTurn,
+        rateLimitUntil: api.currentRateLimitUntil(),
         promotedFromPid: getCurrentProcessId(),
+        grants: sandbox.sessionGrantsSnapshot(),
       ))
       interactiveRpcEmitHandoff(sid, promoteClientId = localViewer)
       sleep 180
@@ -1978,8 +2013,17 @@ proc main() =
       var hForce = false
       var hMode = ""
       if interactiveRpcConsumeHandoff(hForce, hMode):
-        performInteractiveDetach(hForce, hMode == "headless", contTurn = true)
+        let contTurn = not hForce and
+          (turnYieldedToQueue or
+           api.currentRateLimitUntil() > int64(epochTime()))
+        performInteractiveDetach(hForce, hMode == "headless", contTurn = contTurn)
       if turnEnded: break
+    if session.savePath.len > 0:
+      let sp = handoffSidecarPath(session.savePath)
+      if fileExists(sp):
+        try: removeFile(sp)
+        except OSError: discard
+    sandbox.clearSessionGrants()
     stopInteractiveRpc()
     pluginsShutdown()
 

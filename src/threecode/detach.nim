@@ -23,6 +23,7 @@ type
     continueTurn*: bool
     rateLimitUntil*: int64
     promotedFromPid*: int
+    grants*: seq[string]
 
   LocalOrchInfo* = object
     endpoint*: string
@@ -38,10 +39,12 @@ proc saveHandoffSidecar*(sessionPath: string; state: HandoffState) =
   if sessionPath.len == 0: return
   let path = handoffSidecarPath(sessionPath)
   createDir(path.parentDir)
-  let body =
+  var body =
     &"continue_turn={(if state.continueTurn: 1 else: 0)}\n" &
     &"rate_limit_until={state.rateLimitUntil}\n" &
     &"promoted_from={state.promotedFromPid}\n"
+  for g in state.grants:
+    body.add "grant=" & escTsv(g) & "\n"
   writeFile(path, body)
   chmodOwnerOnlyFile(path)
 
@@ -65,6 +68,8 @@ proc loadAndClearHandoffSidecar*(sessionPath: string): Option[HandoffState] =
       of "promoted_from":
         try: st.promotedFromPid = parseInt(v)
         except ValueError: discard
+      of "grant":
+        if v.len > 0: st.grants.add unescTsv(v)
       else: discard
   except CatchableError:
     return none(HandoffState)
@@ -128,7 +133,10 @@ proc spawnDetachedHeadless*(cwd, sessionId, model: string;
     args.add "--resume=" & sessionId
   if cwd.len > 0:
     args.add "--cwd=" & cwd
-  if model.len > 0:
+  # Resume restores the saved provider profile; only pass a model when it
+  # is a qualified `provider.model` spec (a bare model name cannot resolve
+  # without its provider and used to leave the successor sessionless).
+  if model.len > 0 and (sessionId.len == 0 or '.' in model):
     args.add "--model=" & model
   if doContinue:
     args.add "--continue"
@@ -151,12 +159,9 @@ proc spawnDetachedHeadless*(cwd, sessionId, model: string;
         discard dup2(devNull, 2)
         if devNull > 2:
           discard posix.close(devNull)
-      var argv = newSeq[cstring](args.len + 2)
-      argv[0] = exe.cstring
-      for i, a in args:
-        argv[i + 1] = a.cstring
-      argv[args.len + 1] = nil
-      discard execv(exe.cstring, cast[cstringArray](addr argv[0]))
+      let argv = allocCStringArray(@[exe] & args)
+      discard execv(exe.cstring, argv)
+      deallocCStringArray(argv)
       posix.exitnow(127)
     return int(pid)
   else:

@@ -2682,6 +2682,54 @@ proc nearestExistingParentDir(resolved: string): string =
     cur = next
   ""
 
+var sessionGrantRules*: seq[string]
+  ## Rule lines (`allow /path`, `deny host:port`) granted during this session.
+  ## Carried across a detach/promote handoff in the sidecar so the new owner
+  ## sees the same session-scoped grants; cleared when the session ends.
+
+proc sessionGrantsSnapshot*(): seq[string] = sessionGrantRules
+
+proc clearSessionGrants*() = sessionGrantRules.setLen 0
+
+proc noteSessionGrant(rule: string) =
+  let line = rule.strip
+  if line.len > 0 and line notin sessionGrantRules:
+    sessionGrantRules.add line
+
+proc grantAskAccess*(target: string; access: AccessKind;
+    widenMissing = false): bool
+
+proc applySessionGrantRule*(ruleLine: string): bool =
+  ## Re-apply one sidecar grant line (`allow /p`, `readonly /p`, `deny /p`,
+  ## `ask /p`, or host forms) into the current directory's policy.
+  let line = ruleLine.strip
+  if line.len == 0: return false
+  let sp = line.find(' ')
+  let word = if sp < 0: line else: line[0 ..< sp]
+  let target = if sp < 0: "" else: line[sp + 1 .. ^1].strip
+  if target.len == 0: return false
+  let access =
+    case word
+    of "allow": akWritable
+    of "readonly": akReadOnly
+    of "deny": akDeny
+    of "ask": akAsk
+    else: return false
+  let ok = grantAskAccess(target, access)
+  if ok: noteSessionGrant(line)
+  ok
+
+proc grantRuleLine(f, cwd: string; word, target: string): string =
+  ## The exact rule line `appendRule` landed for `target`, for sidecar
+  ## capture.
+  for raw in policyLinesOf(f):
+    let line = raw.strip
+    if line.startsWith(word & " "):
+      let rest = line[word.len + 1 .. ^1].strip
+      if targetKey(rest, cwd) == targetKey(target, cwd):
+        return line
+  ""
+
 proc grantAskAccess*(target: string; access: AccessKind;
     widenMissing = false): bool =
   ## Persist `<verb> <target>` into the current directory's policy file
@@ -2752,6 +2800,13 @@ proc grantAskAccess*(target: string; access: AccessKind;
     # answer's literal target.
     lastGrantDisplay = askPathDisplay(if exact: target else: grantPath)
     noteRuleChange(before, policyLinesOf(f))
+    let word = case access
+      of akDeny: "deny"
+      of akReadOnly: "readonly"
+      of akWritable: "allow"
+      of akAsk: "ask"
+    let landed = grantRuleLine(f, cwd, word, grantPath)
+    if landed.len > 0: noteSessionGrant(landed)
     current = loadPolicy(cwd)
     syncWallProxyPolicy(cwd)
 
@@ -2779,6 +2834,13 @@ proc grantAskHostAccess*(target: string; access: AccessKind;
   if result:
     lastGrantDisplay = target
     noteRuleChange(before, policyLinesOf(f))
+    let word = case access
+      of akDeny: "deny"
+      of akReadOnly: "readonly"
+      of akWritable: "allow"
+      of akAsk: "ask"
+    let landed = grantRuleLine(f, cwd, word, target)
+    if landed.len > 0: noteSessionGrant(landed)
     current = loadPolicy(cwd)
     syncWallProxyPolicy(cwd)
 

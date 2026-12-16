@@ -1832,6 +1832,11 @@ proc revertHistory*(messages: var JsonNode, checkpoint: int): bool =
 
 var pluginTurnCount = 0
 
+var detachYieldHook*: proc(): bool {.closure, gcsafe.}
+  ## Interactive RPC handoff probe: true when a graceful handoff is pending,
+  ## so the turn yields at the next tool-batch step boundary (after the
+  ## batch commits) instead of running to completion.
+
 var turnYieldedToQueue* = false
   ## Set when a turn returns mid-loop because the user queued input (a
   ## prompt or a deferred system command) at a tool boundary: that batch's
@@ -2655,6 +2660,10 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
           # pairing stays faithful to what the model requested, then return
           # before the model-initiated follow-up call. The interactive loop
           # drains the queued user text and starts the next user turn.
+          queuedUser = true
+        if not queuedUser and detachYieldHook != nil and detachYieldHook():
+          # Graceful detach: the step just committed its tool results, so
+          # yield here; the drain hands off with continueTurn = true.
           queuedUser = true
         if act.kind == akDMail:
           # Model-initiated context pruning: pair the tool_call, then

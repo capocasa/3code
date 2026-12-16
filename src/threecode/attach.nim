@@ -428,11 +428,9 @@ proc execPromoteSelf(cwd, sessionId: string) =
       try: setCurrentDir(cwd)
       except OSError: discard
     let args = @[exe, "--resume=" & sessionId, "--promoted"]
-    var argv = newSeq[cstring](args.len + 1)
-    for i, a in args:
-      argv[i] = a.cstring
-    argv[args.len] = nil
-    discard execv(exe.cstring, cast[cstringArray](addr argv[0]))
+    let argv = allocCStringArray(args)
+    discard execv(exe.cstring, argv)
+    deallocCStringArray(argv)
     stderr.writeLine "3code attach: execv promotion failed"
 
 proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
