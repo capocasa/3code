@@ -63,10 +63,6 @@ type
     text: SharedBuf
     isContinue: bool
 
-  SharedReplySlot = object
-    askId: SharedBuf
-    answer: SharedBuf
-
   SharedEventRing = object
     slots: array[EventKeep, SharedEventSlot]
     head: int
@@ -104,9 +100,6 @@ type
     prompts: array[PromptQueueCap, SharedPromptSlot]
     promptHead: int
     promptCount: int
-    replies: array[PromptQueueCap, SharedReplySlot]
-    replyHead: int
-    replyCount: int
 
   RpcJob = object
     stPtr: ptr RpcStateObj
@@ -392,29 +385,6 @@ proc bridgePopPrompt(b: ptr SharedBridge; text: var string; isContinue: var bool
     dec b[].promptCount
     result = true
 
-proc bridgePushReply(b: ptr SharedBridge; askId, answer: string): bool {.gcsafe.} =
-  withLock b[].gate:
-    if b[].replyCount >= PromptQueueCap:
-      return false
-    let pos = (b[].replyHead + b[].replyCount) mod PromptQueueCap
-    setBuf(b[].replies[pos].askId, askId)
-    setBuf(b[].replies[pos].answer, answer)
-    inc b[].replyCount
-    result = true
-
-proc bridgePopReply(b: ptr SharedBridge; askId, answer: var string): bool {.gcsafe.} =
-  withLock b[].gate:
-    if b[].replyCount <= 0:
-      return false
-    let pos = b[].replyHead
-    askId = getBuf(b[].replies[pos].askId)
-    answer = getBuf(b[].replies[pos].answer)
-    freeBuf(b[].replies[pos].askId)
-    freeBuf(b[].replies[pos].answer)
-    b[].replyHead = (b[].replyHead + 1) mod PromptQueueCap
-    dec b[].replyCount
-    result = true
-
 # ---------- registry ----------
 
 proc rpcDir*(): string = userDataRoot() / "rpc"
@@ -583,12 +553,7 @@ proc handleBridgeCommon(b: ptr SharedBridge; req: Request; path: string;
       if ans.len == 0:
         await textResp(req, Http400, "error: empty reply\n")
         return true
-      var delivered = deliverSandboxReply(ans)
-      if not delivered:
-        # Also allow answering custom/pending RPC asks queued on the bridge.
-        if b[].waitingAsk.load(moAcquire):
-          discard bridgePushReply(b, askId, ans)
-          delivered = true
+      let delivered = deliverSandboxReply(ans)
       if delivered:
         bridgePushEvent(b, "ask_resolved", askId & "\t" & ans)
         b[].waitingAsk.store(false, moRelease)
@@ -1164,7 +1129,19 @@ proc rpcMain*(args: seq[string]): int =
         break
       try:
         if server.shouldAcceptRequest():
-          await server.acceptRequest(cb)
+          # Accept without blocking past a pending handoff: the accept
+          # future keeps running on the event loop while we poll the flag,
+          # so an idle listener still exits promptly with no new request.
+          let f = server.acceptRequest(cb)
+          while not f.finished:
+            if headlessBridge.handoffRequested.load(moAcquire) and
+                not headlessBridge.busy.load(moAcquire):
+              break
+            await sleepAsync(25)
+          if headlessBridge.handoffRequested.load(moAcquire) and
+              not headlessBridge.busy.load(moAcquire):
+            break
+          await f
         else:
           await sleepAsync(25)
       except CatchableError:
