@@ -577,7 +577,7 @@ The daily keys:
 | Ctrl+R / Ctrl+S | search history as you type |
 | Ctrl+G | retry now while the retry countdown shows: cuts the backoff short (`retry`); with no countdown Ctrl+G is the ask's allow key |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command) |
-| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`; Ctrl+O is the elision row's spelling and yields to the ask card's `allow-dir` while a card waits) |
+| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs, and a toggle there - the next press collapses the follow back to the capped tail (`show-last`; Ctrl+O is the elision row's spelling and yields to the ask card's `allow-dir` while a card waits) |
 | Alt+E or Ctrl+X e | edit the whole draft in $VISUAL/$EDITOR and return with it, unsent |
 | Ctrl+C | interrupt the running request (a typed draft survives and returns prefilled) |
 | Esc | answer a sandbox ask with a denial; otherwise clear the input, or cancel when it is empty |
@@ -773,10 +773,13 @@ an expanded tail a bit less than the terminal height; with a follow
 streaming.
 `show-last` does the same on Ctrl+6: `:show` as a key, the latest tool
 call printed in full (followed live while it still runs), and a draft in
-the editor goes to history first (Up recalls it). Ctrl+O is the same key
-(the elision row names it, since every terminal delivers that byte);
-while a sandbox ask card waits, Ctrl+O answers the card (`allow-dir`)
-and `show-last` stands down, exactly as Ctrl+G splits retry and allow.
+the editor goes to history first (Up recalls it). While a call runs the
+key is a toggle: the press follows the call live, the next one collapses
+that follow back to the capped viewport (`:unshow`), so the follow's own
+stop hint names Ctrl-O. Ctrl+O is the same key (the elision row names it,
+since every terminal delivers that byte); while a sandbox ask card waits,
+Ctrl+O answers the card (`allow-dir`) and `show-last` stands down,
+exactly as Ctrl+G splits retry and allow.
 
 The sandbox ask card's answers have keys too, one key per card:
 `allow` (Ctrl+G) grants the requested path, `allow-dir` (Ctrl+O) grants
@@ -905,20 +908,22 @@ of the session. A multiline bash command shows its first line(s) in the
 banner (`banner_lines` in the config widens that, default 1) and collapses
 the rest into a linked `… +N lines · T7.cmd ↗` tail row; `:cmd N` prints
 the whole command, `:cmd N edit` opens it in `$VISUAL`/`$EDITOR`. While tool call N is still running, the same `:show N`
-(or a Ctrl-8 press, rebindable as `expand-shell`) follows its output
+(or a Ctrl-O press, rebindable as `show-last`) follows its output
 live: the held lines flush into scrollback and every new line lands as
-it arrives; `:unshow` returns to the capped viewport, and the fold pins
-only the banner plus the dump link. Ctrl-8 without an active follow
+it arrives; `:unshow` - or Ctrl-O again, the key is a toggle - returns
+to the capped viewport, and the fold pins only the banner plus the dump
+link. Ctrl-8 without an active follow
 toggles the running viewport between its capped tail and an expanded
 near-full-terminal tail instead; a second press collapses it. Ctrl-6
 (`show-last`) is the same `:show` as a key, at idle and mid-turn: the
 latest call printed in full and followed live, with the draft stashed to
-history first (Up recalls it). Ctrl-O is that same key, and the elision
-row names it because every terminal delivers that byte; while a sandbox
-ask card waits, Ctrl-O answers the card (`allow-dir`) instead. The row
-needs no mouse, then: `:show N` prints the captures it elided, and
-Ctrl-O expands the latest call from the prompt you are already typing
-in. Diffs are painted green/red, and every
+history first (Up recalls it). While a call runs it is the toggle above:
+one press follows the call, the next collapses it. Ctrl-O is that same
+key, and the elision row names it because every terminal delivers that
+byte; while a sandbox ask card waits, Ctrl-O answers the card
+(`allow-dir`) instead. The row needs no mouse, then: `:show N` prints the
+captures it elided, and Ctrl-O expands the latest call from the prompt
+you are already typing in. Diffs are painted green/red, and every
 painted row is itself a hyperlink into the edited file at that row's line
 (`file://path:line`: the line is the number after the last colon, so a
 `file:` handler that understands `path:line` (a `$VISUAL` wrapper, an IDE)

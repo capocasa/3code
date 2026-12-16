@@ -2937,12 +2937,15 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     pushInputEvent(InputEvent(kind: ieLine, text: line, echoRows: rows))
 
 proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
-  ## Ctrl+6: `:show` as a key. Mid-turn the command hook runs it inline
-  ## (the running call is followed live), at idle the command rides the
-  ## typed-line path, so the echo names what ran. A draft in the editor
-  ## goes to history first (Up recalls it): the submit clears the editor
-  ## either way, and a stashed prefill would only resurface at the next
-  ## prompt reset.
+  ## Ctrl-O / Ctrl+6: `:show` as a key, and a toggle while a call runs.
+  ## Mid-turn the command hook runs it inline: the running call is
+  ## followed live, and a press while that follow is already on collapses
+  ## it back (`:unshow`) - so the one key expands and collapses, which is
+  ## the stop hint the follow prints. At idle it rides the typed-line
+  ## path, so the echo names what ran. A draft in the editor goes to
+  ## history first (Up recalls it): the submit clears the editor either
+  ## way, and a stashed prefill would only resurface at the next prompt
+  ## reset.
   {.cast(gcsafe).}:
     if ed.line.text.len > 0:
       ed.historyAdd()
@@ -2952,7 +2955,8 @@ proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
       minline.fullRedraw(ed)
     if inputTurnActive.load(moAcquire):
       if activeCommandHook != nil:
-        activeCommandHook(":show")
+        activeCommandHook(
+          if followIdx.load(moAcquire) > 0: ":unshow" else: ":show")
       return
     ed.line.text = ":show"
     ed.line.position = ed.line.text.len

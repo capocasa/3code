@@ -3220,9 +3220,11 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           # what the capped viewport holds and follow the rest live.
           let (fidx, fok, fnote) = startFollowRunning()
           if fok:
-            let stopKey =
-              if ctrlDigitReported(): "Ctrl-8" else: "Ctrl-X 8"
-            resp &"following T{fidx} live · :unshow or " & stopKey & " to stop"
+            # Ctrl-O toggles the follow off again (the same key that
+            # started it), and every terminal delivers that byte: the
+            # stop hint names it, not a Ctrl+digit chord the terminal may
+            # never report.
+            resp &"following T{fidx} live · :unshow or Ctrl-O to stop"
           elif n > 0 and n <= session.toolLog.len:
             body.add showToolS($n, session.toolLog)  # finished meanwhile
           else:
