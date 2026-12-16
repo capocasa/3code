@@ -400,11 +400,13 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("relace", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     # sference serves the same dated snapshots under the same ids; see
     # the sference block in the glm section for the catalog notes. The
-    # -1017 builder snapshot stays unmarked even though sference's own
-    # /v1/models declares image_input for it: dated snapshots wait for a
-    # live image probe (see the vision notes in the manual), and
-    # `[params] vision = on` opts one in once probed.
+    # dated snapshots stay unmarked even though sference's own /v1/models
+    # declares image_input for them: they wait for a live image probe
+    # (see the vision notes in the manual), and `[params] vision = on`
+    # opts one in once probed. The -1214 snapshot (2026-12-14) is the
+    # successor to -1017, which stays for configs already pinned to it.
     ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
+    ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
     ("sference", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
 
     # gemini (Google first-party; bare model ids on the native
@@ -1515,6 +1517,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("engy", "glm-5.3", "glm", "5", "3", "high", 0.2, 32768, tbAllTurns, false, 327_680, false, false),
     ("engy", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 32768, tbAllTurns, false, 327_680, false, false),
     ("engy", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
+    ("engy", "deepseek-v4.1-flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
 
     # aihubmix: Chinese aggregator (aihubmix.com/v1, `sk-gateway-...`
     # keys). The draw is the *-free coding tier: one-time $1 top-up
@@ -1537,6 +1540,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("cortecs", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_048_576, false, false),
     ("cortecs", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_048_576, false, false),
     ("cortecs", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
+    ("cortecs", "deepseek-v4.1-flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
 
     # jarvislabs: Jarvislabs' Token Factory (models.jarvislabs.net/v1),
     # the per-token API of their India GPU cloud. Open weights served on
@@ -1557,16 +1561,19 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # their own data center, OpenAI-compatible chat/completions, prepaid
     # credits, no training on API data. `GET /v1/models` is the whole
     # catalog and it is short: the GLM-5.3 pair, the DeepSeek V4.1 Flash
-    # snapshot, and Qwen3.8-27B (its embedding sibling has no family and
+    # snapshots, and Qwen3.8-27B (its embedding sibling has no family and
     # stays experimental). Ids are namespaced catalog ids, so persisted
-    # config repairs back through the generic wire table. Qwen3.8-27B is
-    # on /v1/models as deprecated, retiring 2026-12-21, so the row stays
-    # only to keep existing configs running. No live image probe yet, so
-    # every row starts vision-off (`[params] vision = "on"` opts in
-    # after you have probed it).
+    # config repairs back through the generic wire table. The -1214
+    # snapshot is live (beta) and the -1017 pair is marked deprecated,
+    # retiring 2026-12-28, so the -1017 rows stay only to keep existing
+    # configs running. Qwen3.8-27B is on /v1/models as deprecated,
+    # retiring 2026-12-21, same deal. No live image probe yet, so every
+    # row starts vision-off (`[params] vision = "on"` opts in after you
+    # have probed it).
     ("entrim", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("entrim", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("entrim", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     # Abliterated ("Uncensored") builds of the same three weights, on
     # their own stable ids: same family, so the same prompt and tool
@@ -1575,6 +1582,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("entrim", "zai-org/GLM-5.3-Uncensored", "glm", "5", "3-uncensored", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("entrim", "zai-org/GLM-5.3-Flash-Uncensored", "glm", "5", "3-flash-uncensored", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017-Uncensored", "deepseek", "4.1", "flash-1017-uncensored", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214-Uncensored", "deepseek", "4.1", "flash-1214-uncensored", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
 
     # inceptron (api.inceptron.io/v1): another EU host (Sweden) on its
     # own GPUs, same shape as entrim. The DeepSeek V4 Flash row lives in

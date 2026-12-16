@@ -1388,7 +1388,8 @@ cheaperinference, Together, and DeepInfra), Kimi K3 / K3.1 Pro, MiniMax-M4,
 Qwen4-Max, Tencent Hy4, and Mistral Large 4. Two exceptions stay off:
 nebius, whose proxy rejects image parts outright, and the claude line,
 whose Anthropic Messages wire path has no image translation yet. Gemma 4
-and dated DeepSeek `-1017` snapshots stay unmarked until probed.
+and dated DeepSeek snapshots (`-1017`, `-1214`) stay unmarked until
+probed.
 
 DeepSeek V4/V3 text ids (`deepseek-v4-flash`, `deepseek-v4-pro`, `v3.2`,
 `deepseek-chat`) are text-only weights; `[params] vision = "on"` opts an
