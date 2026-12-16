@@ -11,7 +11,12 @@ discard """
 import std/[json, options, os, osproc, streams, strscans, strtabs, strutils,
             unittest]
 import stub_helpers
-import threecode/rpcclient
+import threecode/[peers, rpcclient]
+
+proc localOrchInfo(root: string): tuple[endpoint, token: string] =
+  let lf = root / "xdg" / "3code" / "orchestrator" / "local"
+  let cells = readFile(lf).strip(chars = {'\r', '\n'}).split('\t')
+  (unescTsv(cells[0]), unescTsv(cells[1]))
 
 type
   OrchProc = ref object
@@ -248,3 +253,55 @@ suite "orchestrator and fleet auto-introduction":
     check peersCAfter.code == 0
     check "cloud" notin peersCAfter.outp
     check "home" in peersCAfter.outp
+
+  test "hot-reload join, peers_changed events, fleet guard, and pair QR":
+    let base = getTempDir() / ("orch_hot_" & $getCurrentProcessId())
+    if dirExists(base): removeDir(base)
+    createDir(base)
+    defer:
+      killAllLocalRpc(base / "hotA")
+      killAllLocalRpc(base / "hotB")
+      removeDir(base)
+    let resp = base / "resp.json"
+    writeFile(resp, $(%*[
+      {"role": "assistant", "content": "ok",
+       "usage": {"promptTokens": 1, "completionTokens": 1,
+                 "totalTokens": 2, "cachedTokens": 0}}]))
+    let (rootA, envA) = makeNodeFixture(base, "hotA", resp)
+    let (rootB, envB) = makeNodeFixture(base, "hotB", resp)
+    let oA = startOrch(stub, rootA, "home", envA)
+    defer: killOrchOnly(oA)
+    let oB = startOrch(stub, rootB, "cloud", envB)
+    defer: killOrchOnly(oB)
+
+    let pairA = runCmd(stub, rootA / "proj", envA, ["o", "pair", "--no-qr"])
+    check pairA.code == 0
+    let uriA = pairA.outp.strip
+    check uriA.startsWith("3code://pair?")
+    check "##" notin pairA.outp
+    let pairQr = runCmd(stub, rootA / "proj", envA, ["o", "pair", "--qr"])
+    check pairQr.code == 0
+    check pairQr.outp.strip.splitLines()[0].startsWith("3code://pair?")
+    check "##" in pairQr.outp
+
+    # Joining while B is already running hot-reloads fleet key and peers.
+    let joinB = runCmd(stub, rootB / "proj", envB, ["o", "join", uriA])
+    check joinB.code == 0
+    let peersB = runCmd(stub, rootB / "proj", envB, ["o", "peers"])
+    check peersB.code == 0
+    check "home" in peersB.outp
+    let (bEndpoint, bToken) = localOrchInfo(rootB)
+    let evB = rpcRequest(bEndpoint, bToken, "GET", "/events?after=0")
+    check evB.ok and evB.code == 200
+    check "peers_changed" in evB.body
+
+    # Fleet boundary: a foreign device token is rejected, and a payload
+    # claiming another fleet_id is refused even with the local admin token.
+    let (aEndpoint, aToken) = localOrchInfo(rootA)
+    let foreignTok = deriveDeviceToken("foreign-key", "foreign-fleet", "dev1")
+    let badAuth = rpcRequest(aEndpoint, foreignTok, "POST", "/peers/sync",
+                             body = "fleet_id=foreign-fleet\n")
+    check badAuth.ok and badAuth.code == 401
+    let badFleet = rpcRequest(aEndpoint, aToken, "POST", "/peers/sync",
+                              body = "fleet_id=foreign-fleet\n")
+    check badFleet.ok and badFleet.code == 403

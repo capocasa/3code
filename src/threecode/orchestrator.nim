@@ -19,7 +19,7 @@ import std/[asynchttpserver, asyncdispatch, atomics, httpclient, httpcore,
             uri]
 when defined(posix):
   import std/posix except SocketHandle
-import util, types, buildversion, subcmd, rpc, rpcclient, detach, peers, orchservice
+import util, types, buildversion, subcmd, rpc, rpcclient, detach, peers, orchservice, qr
 
 const
   DefaultOrchBind* = "127.0.0.1:7337"
@@ -51,6 +51,8 @@ type
     desired: seq[DesiredSession]
     nonces: seq[PairNonce]
     respawnCooldown: Table[string, int64]
+    events: seq[string]
+    nextEventSeq: int64
 
   OrchState = ref OrchStateObj
 
@@ -131,7 +133,9 @@ proc removeLocalOrchFile(dir: string) =
 proc selfDeviceToken(st: OrchState): string =
   deriveDeviceToken(st.fleet.fleetKey, st.fleet.fleetId, st.fleet.machineId)
 
-proc ensureSelfPeerEntry(st: OrchState) =
+proc ensureSelfPeerEntry(st: OrchState): seq[PeerEntry] =
+  ## Keep our own peer row current (fresh endpoint/name on restart); returns
+  ## the changed row so startup can push the endpoint update once to peers.
   for i in 0 ..< st.peers.len:
     if st.peers[i].machineId == st.fleet.machineId:
       if st.peers[i].endpoint != st.fleet.endpoint or
@@ -140,49 +144,92 @@ proc ensureSelfPeerEntry(st: OrchState) =
         st.peers[i].endpoint = st.fleet.endpoint
         st.peers[i].name = st.fleet.machineName
         st.peers[i].status = "active"
-        inc st.peers[i].rev
+        st.peers[i].rev = maxPeersRev(st.peers) + 1
         savePeers(st.dataDir, st.peers)
+        result.add st.peers[i]
       return
-  st.peers.add PeerEntry(
+  let added = PeerEntry(
     machineId: st.fleet.machineId,
     name: st.fleet.machineName,
     endpoint: st.fleet.endpoint,
-    rev: 1,
+    rev: maxPeersRev(st.peers) + 1,
     status: "active",
   )
+  st.peers.add added
   savePeers(st.dataDir, st.peers)
+  result.add added
 
 proc encodeSyncPayload(peers: openArray[PeerEntry];
-                       revoked: openArray[RevokedEntry]): string =
-  result = formatPeersTsv(peers)
+                       revoked: openArray[RevokedEntry];
+                       fleetId = ""): string =
+  result = ""
+  if fleetId.len > 0:
+    result.add "fleet_id=" & fleetId & "\n"
+  result.add formatPeersTsv(peers)
   if revoked.len > 0:
     result.add "---REVOKED---\n"
     result.add formatRevokedTsv(revoked)
 
-proc decodeSyncPayload(body: string): tuple[peers: seq[PeerEntry], revoked: seq[RevokedEntry]] =
+proc decodeSyncPayload(body: string):
+    tuple[fleetId: string, peers: seq[PeerEntry], revoked: seq[RevokedEntry]] =
+  var b = body
+  var fleetId = ""
+  if b.startsWith("fleet_id="):
+    let nl = b.find('\n')
+    if nl > 0:
+      fleetId = b[9 ..< nl].strip
+      b = b[nl + 1 .. ^1]
+    else:
+      fleetId = b[9 .. ^1].strip
+      b = ""
   let sep = "---REVOKED---"
-  let idx = body.find(sep)
+  let idx = b.find(sep)
   if idx < 0:
-    return (parsePeersTsv(body), @[])
-  let pPart = body[0 ..< idx]
-  let rPart = body[idx + sep.len .. ^1]
-  (parsePeersTsv(pPart), parseRevokedTsv(rPart))
+    return (fleetId, parsePeersTsv(b), @[])
+  let pPart = b[0 ..< idx]
+  let rPart = b[idx + sep.len .. ^1]
+  (fleetId, parsePeersTsv(pPart), parseRevokedTsv(rPart))
 
-proc pushPeerDelta(st: OrchState; peerDelta: openArray[PeerEntry];
-                   revDelta: openArray[RevokedEntry];
-                   skipMachineId = "") =
+proc emitOrchEvent(st: OrchState; kind, text: string) =
+  inc st.nextEventSeq
+  st.events.add &"{st.nextEventSeq}\t{escTsv(kind)}\t{escTsv(text)}"
+  if st.events.len > 200:
+    st.events.delete(0)
+
+proc postSyncAsync(base, token, payload: string): Future[void] {.async.} =
+  let client = newAsyncHttpClient()
+  try:
+    let url = base.strip(leading = false, trailing = true, {'/'}) & "/peers/sync"
+    let f = client.request(url, httpMethod = HttpPost, body = payload,
+      headers = newHttpHeaders({"Content-Type": "text/plain; charset=utf-8",
+                                "Authorization": "Bearer " & token}))
+    if await withTimeout(f, 2500):
+      discard await f
+  except CatchableError:
+    discard
+  finally:
+    try: client.close()
+    except CatchableError: discard
+
+proc pushPeerDelta(st: OrchState; peerDelta: seq[PeerEntry];
+                   revDelta: seq[RevokedEntry];
+                   skipMachineId = ""): Future[void] {.async, gcsafe.} =
   ## Push ONLY the changed delta once to active peers (loop-free on-change sync).
+  ## Async so a peer syncing back into this orchestrator never deadlocks the
+  ## single-threaded accept loop.
   if peerDelta.len == 0 and revDelta.len == 0:
     return
-  let payload = encodeSyncPayload(peerDelta, revDelta)
+  let payload = encodeSyncPayload(peerDelta, revDelta, st.fleet.fleetId)
   let tok = selfDeviceToken(st)
+  var futs: seq[Future[void]]
   for p in st.peers:
     if p.status != "active" or p.machineId == st.fleet.machineId or
         (skipMachineId.len > 0 and p.machineId == skipMachineId) or
         p.endpoint.len == 0:
       continue
-    discard rpcRequest(p.endpoint, tok, "POST", "/peers/sync",
-                       body = payload, timeoutMs = 2500)
+    futs.add postSyncAsync(p.endpoint, tok, payload)
+  if futs.len > 0:
+    await all(futs)
 
 proc findActivePeerByName(st: OrchState; nameOrId: string): Option[PeerEntry] =
   for p in st.peers:
@@ -268,18 +315,31 @@ proc formatLocalSessionRows(machinePrefix = ""): string =
       &"{escTsv(s.id.mode)}\t{s.id.clients}\t{escTsv(proxyPath)}\n"
 
 proc proxyToTarget(req: Request; targetBase, targetToken, subPath: string): Future[void] {.async, gcsafe.} =
+  ## Async upstream proxy: a long-poll `/events` forward must not block this
+  ## orchestrator's accept loop (a synchronous client froze every other route
+  ## until the poll returned).
   let cleanBase = targetBase.strip(leading = false, trailing = true, {'/'})
   let fullPath =
     if req.url.query.len > 0: subPath & "?" & req.url.query
     else: subPath
   let isEvents = subPath.toLowerAscii.startsWith("/events")
   let timeout = if isEvents: 29000 else: 10000
-  let r = rpcRequest(cleanBase, targetToken, $req.reqMethod, fullPath,
-                     body = req.body, timeoutMs = timeout)
-  if not r.ok:
-    await textAns(req, Http502, "error: upstream unreachable: " & r.err & "\n")
-  else:
-    await textAns(req, HttpCode(r.code), r.body)
+  let client = newAsyncHttpClient()
+  try:
+    let f = client.request(cleanBase & fullPath, httpMethod = req.reqMethod,
+      body = req.body,
+      headers = newHttpHeaders({"Content-Type": "text/plain; charset=utf-8",
+                                "Authorization": "Bearer " & targetToken}))
+    if await withTimeout(f, timeout):
+      let resp = await f
+      await textAns(req, resp.code, await resp.body)
+    else:
+      await textAns(req, Http502, "error: upstream timeout\n")
+  except CatchableError as e:
+    await textAns(req, Http502, "error: upstream unreachable: " & e.msg & "\n")
+  finally:
+    try: client.close()
+    except CatchableError: discard
 
 proc waitForSpawnedSession(pid: int; timeoutMs = 4000): Option[LocalSession] =
   var waited = 0
@@ -339,8 +399,9 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
       let delta = mergePeers(st.peers, @[newPeer])
       if delta.len > 0:
         savePeers(st.dataDir, st.peers)
+        emitOrchEvent(st, "peers_changed", "added " & newPeer.name)
         {.cast(gcsafe).}:
-          pushPeerDelta(st, delta, @[], skipMachineId = joinMachineId)
+          await pushPeerDelta(st, delta, @[], skipMachineId = joinMachineId)
     let bundle =
       &"fleet_id={st.fleet.fleetId}\n" &
       &"fleet_key={st.fleet.fleetKey}\n" &
@@ -354,7 +415,8 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
     return
 
   # Admin-only local routes
-  let isAdminRoute = path in ["/admin/stop", "/admin/pair", "/peers/remove"]
+  let isAdminRoute = path in ["/admin/stop", "/admin/pair", "/admin/reload-fleet",
+                              "/peers/remove"]
   let auth = authOrchestrator(st, req, localOnly = isAdminRoute)
   if not auth.ok:
     await textAns(req, auth.code, auth.msg)
@@ -379,6 +441,33 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
     await textAns(req, Http200, uri & "\n")
     return
 
+  if req.reqMethod == HttpPost and path == "/admin/reload-fleet":
+    let fOpt = loadFleet(st.dataDir)
+    if fOpt.isSome:
+      st.fleet = fOpt.get
+      st.peers = loadPeers(st.dataDir)
+      st.revoked = loadRevoked(st.dataDir)
+      discard ensureSelfPeerEntry(st)
+      emitOrchEvent(st, "peers_changed", "fleet reloaded")
+      await textAns(req, Http200, "reloaded\n")
+    else:
+      await textAns(req, Http404, "error: no fleet config\n")
+    return
+
+  if req.reqMethod == HttpGet and path == "/events":
+    let after = try: parseBiggestInt(q.getOrDefault("after", "0"))
+                except ValueError: 0'i64
+    var outText = ""
+    for row in st.events:
+      let tab = row.find('\t')
+      if tab <= 0: continue
+      let seq = try: parseBiggestInt(row[0 ..< tab])
+                except ValueError: 0'i64
+      if seq > after:
+        outText.add row & "\n"
+    await textAns(req, Http200, outText)
+    return
+
   if req.reqMethod == HttpGet and path == "/peers":
     await textAns(req, Http200, formatPeersTsv(st.peers))
     return
@@ -388,14 +477,18 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
     return
 
   if req.reqMethod == HttpPost and path == "/peers/sync":
-    let (incPeers, incRev) = decodeSyncPayload(req.body)
+    let (syncFleet, incPeers, incRev) = decodeSyncPayload(req.body)
+    if syncFleet.len > 0 and syncFleet != st.fleet.fleetId:
+      await textAns(req, Http403, "forbidden: fleet mismatch\n")
+      return
     let pDelta = mergePeers(st.peers, incPeers)
     let rDelta = mergeRevoked(st.revoked, incRev)
     if pDelta.len > 0: savePeers(st.dataDir, st.peers)
     if rDelta.len > 0: saveRevoked(st.dataDir, st.revoked)
     if pDelta.len > 0 or rDelta.len > 0:
+      emitOrchEvent(st, "peers_changed", &"merged {pDelta.len + rDelta.len}")
       {.cast(gcsafe).}:
-        pushPeerDelta(st, pDelta, rDelta, skipMachineId = auth.deviceId)
+        asyncCheck pushPeerDelta(st, pDelta, rDelta, skipMachineId = auth.deviceId)
     await textAns(req, Http200, &"merged={pDelta.len + rDelta.len}\n")
     return
 
@@ -412,8 +505,9 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
       await textAns(req, Http404, "error: peer not found\n")
       return
     savePeers(st.dataDir, st.peers)
+    emitOrchEvent(st, "peers_changed", "removed " & target)
     {.cast(gcsafe).}:
-      pushPeerDelta(st, delta, @[])
+      asyncCheck pushPeerDelta(st, delta, @[])
     await textAns(req, Http200, "removed\n")
     return
 
@@ -589,7 +683,7 @@ proc runOrchStart(args: seq[string]): int =
     respawnCooldown: initTable[string, int64](),
   )
   st.shutdown.store(false, moRelease)
-  ensureSelfPeerEntry(st)
+  let bootDelta = ensureSelfPeerEntry(st)
   writeLocalOrchFile(dir, localUrl, st.localToken)
 
   # Reconcile immediately on boot / daemon restart.
@@ -601,6 +695,11 @@ proc runOrchStart(args: seq[string]): int =
 
   proc cb(req: Request) {.async, gcsafe.} = await handleOrchRequest(st, req)
   proc loop() {.async, gcsafe.} =
+    if bootDelta.len > 0:
+      # One-shot endpoint announcement after a restart (a changed listen
+      # port); peers update our row through the normal rev-merge path.
+      {.cast(gcsafe).}:
+        await pushPeerDelta(st, bootDelta, @[])
     var lastRec = toUnix(getTime())
     while not st.shutdown.load(moAcquire):
       let nowSec = toUnix(getTime())
@@ -610,7 +709,14 @@ proc runOrchStart(args: seq[string]): int =
           reconcileOnce(st)
       try:
         if server.shouldAcceptRequest():
-          await server.acceptRequest(cb)
+          # Poll the shutdown flag while waiting on accept so `/admin/stop`
+          # exits even when no further request arrives.
+          let f = server.acceptRequest(cb)
+          while not f.finished:
+            if st.shutdown.load(moAcquire): break
+            await sleepAsync(25)
+          if st.shutdown.load(moAcquire): break
+          await f
         else:
           await sleepAsync(25)
       except CatchableError:
@@ -696,11 +802,11 @@ proc runOrchJoin(args: seq[string]): int =
   savePeers(dir, localPeers)
   saveRevoked(dir, localRev)
 
-  # If our local orchestrator is already running, push the merged peers to it too.
+  # If our local orchestrator is already running, hot-reload the new fleet
+  # key + peers into it so joining needs no restart.
   if localOrch.isSome:
-    let payload = encodeSyncPayload(localPeers, localRev)
     discard rpcRequest(localOrch.get.endpoint, localOrch.get.token, "POST",
-                       "/peers/sync", body = payload, timeoutMs = 3000)
+                       "/admin/reload-fleet", timeoutMs = 3000)
 
   echo &"joined fleet {fleetId} ({localPeers.len} peer(s) known)"
   0
@@ -714,7 +820,7 @@ proc orchestratorUsage(): string =
   new [dir] [--model M] [--no-auto-resume]
   install [--bind HOST:PORT]
   uninstall
-  pair
+  pair [--no-qr | --qr]
   join <3code://pair?...>
   peers [ls | rm <name|id>]
 Short form: `3code o <subcommand>` (unambiguous prefixes supported)."""
@@ -838,6 +944,14 @@ proc orchestratorMain*(args: seq[string]): int =
     echo msg
     return if ok: 0 else: 1
   of "pair":
+    var qrMode = 0  # 0 = auto (tty), 1 = force, -1 = off
+    for a in rest:
+      case a
+      of "--no-qr": qrMode = -1
+      of "--qr": qrMode = 1
+      else:
+        stderr.writeLine "3code orchestrator pair: unknown option: " & a
+        return ExitUsage
     let orchOpt = readLocalOrchestrator()
     if orchOpt.isNone:
       stderr.writeLine "3code orchestrator pair: orchestrator is not running"
@@ -846,7 +960,19 @@ proc orchestratorMain*(args: seq[string]): int =
     if not r.ok or r.code != 200:
       stderr.writeLine "3code orchestrator pair: failed"
       return 1
-    echo r.body.strip
+    let uri = r.body.strip
+    echo uri
+    let isTty =
+      when defined(posix): isatty(1.cint) != 0
+      else: false
+    let showQr = case qrMode
+      of 1: true
+      of -1: false
+      else: isTty
+    if showQr:
+      let art = qrAscii(uri)
+      if art.len > 0:
+        stdout.write art
     return 0
   of "join":
     return runOrchJoin(rest)
@@ -879,7 +1005,8 @@ proc orchestratorMain*(args: seq[string]): int =
       if r.ok and r.code == 200:
         echo "removed " & rest[1]
         return 0
-      stderr.writeLine "3code orchestrator peers rm: " & r.body.strip
+      stderr.writeLine "3code orchestrator peers rm: " &
+        (if r.body.strip.len > 0: r.body.strip else: r.err)
       return 1
     else:
       stderr.writeLine "usage: 3code orchestrator peers [ls | rm <name|id>]"
