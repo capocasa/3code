@@ -1172,7 +1172,10 @@ suite "sandbox ask prompt":
       let tty = startAskSession(root, 20_000)
       defer: tty.close()
 
-      const denyText = when defined(macosx): "Operation not permitted"
+      # zsh, the macOS login shell, words a denial `operation not
+      # permitted: <path>` while bash spells it `<path>: Operation not
+      # permitted`; the shared word proves the fence held under either.
+      const denyText = when defined(macosx): "permitted"
                        else: "Permission denied"
       tty.expect "\u276f"
       runShellCmd(tty, "echo x > ../outside/armed.txt")
@@ -1422,7 +1425,7 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       runShellCmd(tty, "echo x > locked/out.txt")
 
-      const hardDenyText = when defined(macosx): "Operation not permitted"
+      const hardDenyText = when defined(macosx): "permitted"
                            else: "Permission denied"
       tty.expectInHistory hardDenyText
       tty.expectNo "▤ allow "
