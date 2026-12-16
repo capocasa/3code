@@ -368,7 +368,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   ○1%  ↑130  ↓18  0s
 ❯ █
@@ -396,7 +396,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -428,7 +428,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -462,7 +462,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -496,7 +496,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -532,7 +532,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -568,7 +568,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -606,7 +606,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -644,7 +644,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -689,7 +689,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -735,7 +735,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -782,7 +782,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -830,7 +830,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -878,7 +878,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -926,7 +926,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -974,7 +974,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1017,7 +1017,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1061,7 +1061,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1105,7 +1105,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1150,7 +1150,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1195,7 +1195,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1241,7 +1241,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1287,7 +1287,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1334,7 +1334,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1382,7 +1382,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1430,7 +1430,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1478,7 +1478,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1527,7 +1527,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1575,7 +1575,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1624,7 +1624,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1673,7 +1673,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1722,7 +1722,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1771,7 +1771,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1820,7 +1820,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1855,7 +1855,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1902,7 +1902,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1946,7 +1946,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -1994,7 +1994,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2043,7 +2043,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2091,7 +2091,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2140,7 +2140,7 @@ $ printf 'ok-one\nok-two\n'
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2188,7 +2188,7 @@ $ echo ml-one
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2236,7 +2236,7 @@ $ echo ml-one
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2284,7 +2284,7 @@ $ echo ml-one
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2332,7 +2332,7 @@ $ echo ml-one
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2379,7 +2379,7 @@ $ echo ml-one
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2428,7 +2428,7 @@ $ echo ml-one
   bad-two
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2476,7 +2476,7 @@ $ echo ml-one
 ===== frame 73 =====
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 
@@ -2525,7 +2525,7 @@ $ echo ml-one
 ===== frame 74 =====
   bad-three
 
-following T3 live · :unshow or ctrl+5 to stop
+following T3 live · :unshow or Ctrl-O to stop
 
   scroll-1
 

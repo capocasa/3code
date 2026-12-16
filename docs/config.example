@@ -100,8 +100,10 @@ current = "ollama.qwen3-coder:480b"
 ; viewport between its capped tail and an expanded tail a bit less than
 ; the terminal height; inert when nothing streams. `show-last` (default
 ; Ctrl6, also CtrlO) is `:show` as a key: the latest tool call printed in
-; full inline (CtrlO is the elision row's key; while a sandbox ask card
-; waits it answers the card instead). `clear`
+; full inline, followed live while it still runs, and a toggle there -
+; the next press collapses the follow back to the capped viewport (CtrlO
+; is the elision row's key; while a sandbox ask card waits it answers the
+; card instead). `clear`
 ; also adds the discarded text to history. While a request runs,
 ; cancel keys interrupt it even with a typed draft; the draft comes
 ; back prefilled on the next prompt. Key tokens beyond
