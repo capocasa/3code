@@ -13,10 +13,36 @@ Unreleased
   appears after you exit and resume, replayed from the `reasoning` record
   the session log has always kept next to its assistant message. No
   `:command`; `show-reasoning` spelling accepted.
+
+0.9.1  readonly sandbox grants, :resume replay, and sandbox/prompt fixes
+
+- **Read-only asks grant `readonly`.** An ask card raised by a read-only
+  access (listing a directory, `cat`, a pure read probe) now grants
+  `readonly` on the target (or on its covering ask root), so a later write
+  still asks instead of riding a writable rule; the answer card shows the
+  verdict for the actual access asked for.
+- **Quieter ask gate.** Uncorroborated directory enumerations and `/run`
+  read probes stay skipped notices instead of popping ask cards.
+- **Sandbox cascade reload:** reloading a cascade policy now resolves the
+  owning directory the way `loadPolicy` does, including a
+  `dirconfig = "user"` store under the config root, so `./` targets land
+  on the right ancestor. Store guards now cover every loadable policy slot
+  in both the cwd cascade and the policy owner's cascade.
 - **`:resume` plays the session history.** `:resume <id>` inside a
   running REPL now replays the loaded conversation into scrollback, the
   same `❯`/`●`/tool rows a startup `-r` paints, committed below the
   command's own output and above the live footer.
+- **Ask card and cancel:** `Ctrl-D` quits at the ask card, and `ESC` cancel
+  flushes every queued prompt instead of dropping the rest of the queue
+  while a repeated press is ignored.
+- **Polish:** the command rerun hint renders off-white, not bright white.
+- **DeepSeek prompt:** orient only until the next concrete action, treat
+  CLIs, tools, and libraries as black boxes (use their `--help`, read their
+  source only to edit or debug), and bound searches to the task's
+  directory.
+- **Test fixes:** the `-r` value-form probe waits for the dir lock's owner
+  record rather than the bare file, killing a race that showed up as an
+  empty session id.
 
 0.9.0  sandbox ask gate, Windows 32-slot isolation and OS baselines in default
        rules, goal mode and snapshots, :btw side questions, ACP and --rpc,
