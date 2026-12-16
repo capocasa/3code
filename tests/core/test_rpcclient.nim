@@ -79,3 +79,17 @@ suite "rpcclient parsing and matching":
     check mMach.kind == smkOne and mMach.session.id.pid == 300
     let mMach2 = matchSession(all, "home:gamma", "/tmp")
     check mMach2.kind == smkOne and mMach2.session.id.pid == 300
+
+  test "matchSession treats duplicate PID across machines as ambiguous":
+    let a = LocalSession(
+      id: RpcIdentity(pid: 1234, cwd: "/srv/a", sessionId: "20261216-1111"),
+      machine: "home",
+    )
+    let b = LocalSession(
+      id: RpcIdentity(pid: 1234, cwd: "/srv/b", sessionId: "20261216-2222"),
+      machine: "cloud",
+    )
+    let m = matchSession(@[a, b], "1234", "/tmp")
+    check m.kind == smkMultiple and m.matches.len == 2
+    let mScoped = matchSession(@[a, b], "cloud:1234", "/tmp")
+    check mScoped.kind == smkOne and mScoped.session.id.sessionId == "20261216-2222"

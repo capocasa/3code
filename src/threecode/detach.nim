@@ -13,9 +13,11 @@
 ##     the local orchestrator (if running) or directly spawns a detached
 ##     `3code --rpc --resume=<sid>` process.
 
-import std/[options, os, osproc, strformat, strutils, times, uri]
+import std/[options, os, strformat, strutils, uri]
 when defined(posix):
   import std/posix except SocketHandle
+else:
+  import std/osproc
 import util, types, rpc, rpcclient
 
 type

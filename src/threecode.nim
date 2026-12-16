@@ -437,6 +437,8 @@ when defined(tcNativeGui):
 proc main() =
   startupTrace("main-enter")
   turns.onAskNotification = proc(shown: string) {.gcsafe.} =
+    if shown.len > 0:
+      interactiveRpcPushEvent("ask", $fatprompt.askGateGeneration() & "\tallow " & shown & "?")
     if notifyEnabled:
       notifyDesktop("Permission needed", shown)
   when defined(tcNativeGui):
@@ -1144,7 +1146,7 @@ proc main() =
             fatprompt.postAskRule(sc, gen)
           dropQueuedCommand(cmd)
           return
-      let cStripped = cmd.strip
+      let cStripped = colonForm(cmd).strip
       if cStripped.startsWith(":"):
         let sp = cStripped.find({' ', '\t', '\n'})
         var nm = if sp < 0: cStripped else: cStripped[0 ..< sp]
@@ -1213,6 +1215,8 @@ proc main() =
         dropQueuedCommand(cmd)
   )
 
+  proc performInteractiveDetach(force, preferHeadless, contTurn: bool)
+
   proc runModeKickoff(m: ModeDesc; armText = ""): bool
     ## Forward: defined after runTurnWithSafetyNet, used by the command
     ## paths below (runDeferredCommand, the idle loop) and the startup
@@ -1266,6 +1270,8 @@ proc main() =
       # themselves inside their output commit.
       commitTranscriptBytes("", restoreEditor = true, reserveFooter = false)
     var res = handleCommandResult(cmd, messages, session, prof, editor)
+    if res.recognized and res.detachRequested:
+      performInteractiveDetach(res.detachForce, res.detachHeadless, contTurn = false)
     if not res.recognized:
       res = CommandResult(recognized: true, ok: false, name: "command",
                           body: "unknown command: " & cmd.strip &
@@ -1319,6 +1325,47 @@ proc main() =
       saveSession(session, messages)
     except SessionSaveError as e:
       commitTranscriptBytes(errLnS(e.msg), true)
+
+  proc performInteractiveDetach(force, preferHeadless, contTurn: bool) =
+    let sid = sessionIdFromPath(session.savePath)
+    let cwdNow = session.cwd
+    let modelNow =
+      if activeCurrent.len > 0: activeCurrent
+      elif prof.name.len > 0: prof.name & "." & prof.model
+      else: prof.model
+    when defined(posix):
+      let localViewer =
+        if not preferHeadless: interactiveRpcPickLocalTtyClient()
+        else: ""
+    else:
+      let localViewer = ""
+    saveSessionReporting(session, messages)
+    saveHandoffSidecar(session.savePath, HandoffState(
+      continueTurn: contTurn,
+      rateLimitUntil: api.currentRateLimitUntil(),
+      promotedFromPid: getCurrentProcessId(),
+      grants: sandbox.sessionGrantsSnapshot(),
+    ))
+    interactiveRpcEmitHandoff(sid, promoteClientId = localViewer)
+    sleep 220
+    stopInteractiveRpc()
+    releaseActiveSessionLock()
+    releaseActiveDirLock()
+    emitFatPromptEvent clearPendingHintEvent()
+    emitFatPromptEvent clearBarEvent()
+    termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
+                            addr editor)
+    if localViewer.len > 0:
+      stdout.writeLine &"● detached {sid} (promoted local viewer)"
+    else:
+      if not notifyOrchestratorAdopt(cwdNow, sid, modelNow, doContinue = contTurn):
+        let pid = spawnDetachedHeadless(cwdNow, sid, modelNow, doContinue = contTurn)
+        if pid <= 0:
+          stderr.writeLine "3code: failed to spawn detached headless session"
+          quit(1)
+      stdout.writeLine &"● detached {sid} (headless)"
+    stdout.flushFile()
+    quit(0)
 
   proc handleBufferedAfterTurn(interrupted: bool): bool =
     ## Drain the queue in order once the turn yields: each queued prompt
@@ -1732,7 +1779,6 @@ proc main() =
             &"prompt={usage.promptTokens} completion={usage.completionTokens} window={w} elapsed={elapsed}")
         fatprompt.mirrorAskArmed = proc(gen: int) {.gcsafe.} =
           interactiveRpcSetWaitingAsk(true)
-          interactiveRpcPushEvent("ask", $gen & "\tsandbox permission requested")
         fatprompt.mirrorAskResolved = proc(gen: int) {.gcsafe.} =
           interactiveRpcAskResolved(gen)
         ui.remoteInputPollHook = proc(line: var string; emptySubmit: var bool;
@@ -1755,47 +1801,6 @@ proc main() =
           interactiveRpcHandoffPending()
         api.handoffWaitHook = proc(): bool {.closure, gcsafe.} =
           interactiveRpcHandoffPending()
-
-    proc performInteractiveDetach(force, preferHeadless, contTurn: bool) =
-      let sid = sessionIdFromPath(session.savePath)
-      let cwdNow = session.cwd
-      let modelNow =
-        if activeCurrent.len > 0: activeCurrent
-        elif prof.name.len > 0: prof.name & "." & prof.model
-        else: prof.model
-      when defined(posix):
-        let localViewer =
-          if not preferHeadless: interactiveRpcPickLocalTtyClient()
-          else: ""
-      else:
-        let localViewer = ""
-      saveHandoffSidecar(session.savePath, HandoffState(
-        continueTurn: contTurn,
-        rateLimitUntil: api.currentRateLimitUntil(),
-        promotedFromPid: getCurrentProcessId(),
-        grants: sandbox.sessionGrantsSnapshot(),
-      ))
-      interactiveRpcEmitHandoff(sid, promoteClientId = localViewer)
-      sleep 180
-      stopInteractiveRpc()
-      saveSessionReporting(session, messages)
-      releaseActiveSessionLock()
-      releaseActiveDirLock()
-      emitFatPromptEvent clearPendingHintEvent()
-      emitFatPromptEvent clearBarEvent()
-      termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
-                              addr editor)
-      if localViewer.len > 0:
-        stdout.writeLine &"● detached {sid} (promoted local viewer)"
-      else:
-        if not notifyOrchestratorAdopt(cwdNow, sid, modelNow, doContinue = contTurn):
-          let pid = spawnDetachedHeadless(cwdNow, sid, modelNow, doContinue = contTurn)
-          if pid <= 0:
-            stderr.writeLine "3code: failed to spawn detached headless session"
-            quit(1)
-        stdout.writeLine &"● detached {sid} (headless)"
-      stdout.flushFile()
-      quit(0)
 
     if continueOnStart and prof.name != "" and messages.len > 1:
       if runTurnWithSafetyNet():

@@ -147,7 +147,11 @@ proc uninstallService*(): tuple[ok: bool, msg: string] =
   elif defined(macosx):
     let path = launchdPlistPath()
     if findExe("launchctl").len > 0 and fileExists(path):
-      discard execCmdEx("launchctl unload -w " & quoteShell(path))
+      let uid = getEnv("UID")
+      let dom = if uid.len > 0: "gui/" & uid else: "gui/$(id -u)"
+      let r = execCmdEx("launchctl bootout " & dom & " " & quoteShell(path))
+      if r.exitCode != 0:
+        discard execCmdEx("launchctl unload -w " & quoteShell(path))
     if fileExists(path):
       try: removeFile(path)
       except OSError as e:
