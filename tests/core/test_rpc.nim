@@ -2,26 +2,26 @@ discard """
   action: run
   disabled: "win"
 """
-## `3code --rpc` speaks the plain-text REST surface over loopback. These
-## tests drive the real binary end to end against the stub provider (no
-## external network): identity, prompt turns, and — the lifecycle
-## contract — a failed session replacement that must leave the frontend
-## sessionless and truthful, with a subsequent valid open succeeding.
-import std/[httpclient, json, os, osproc, streams, strscans, strtabs,
-            strutils, unittest]
+## `3code --rpc` speaks the hardened plain-text REST surface over loopback.
+## Tests end to end against the stub provider:
+##   - per-instance 0600 bearer token auth, 401 on missing/bad token,
+##     403 on Origin header or non-loopback Host
+##   - identity (legacy 7 cols + extended state/mode/clients), prompt turns,
+##     failed session replacement recovery
+##   - client registration & unregistration
+##   - `--resume=<id> --continue` and `POST /handoff`
+import std/[httpclient, httpcore, json, options, os, osproc, streams, strscans,
+            strtabs, strutils, unittest]
 import stub_helpers
-import threecode/session
+import threecode/[session, rpcclient]
 
 type
   RpcProc = ref object
     p: Process
     port: int
+    token: string
 
 proc newFixture(name: string): string =
-  # Outside the checkout: the spawned binary discovers project-local
-  # `.3code/config` by walking up from its cwd, and a developer's own
-  # pin (this repo or any parent checkout) must never leak into the
-  # config stack under test.
   result = getTempDir() / (name & "_" & $getCurrentProcessId())
   if dirExists(result): removeDir(result)
   createDir(result); createDir(result / "data"); createDir(result / "run")
@@ -42,7 +42,18 @@ family = "glm"
 models = "stub-model"
 """)
 
-proc spawnRpc(bin, root, workDir: string; responses: string): RpcProc =
+proc readRegToken(root: string; pid: int): string =
+  let regPath = root / "xdg" / "3code" / "rpc" / $pid
+  for _ in 0 ..< 50:
+    if fileExists(regPath):
+      let parsed = parseRegistryLine(readFile(regPath), regPath)
+      if parsed.isSome and parsed.get.token.len > 0:
+        return parsed.get.token
+    sleep 20
+  ""
+
+proc spawnRpc(bin, root, workDir, responses: string;
+              extraArgs: seq[string] = @[]): RpcProc =
   let env = newStringTable()
   env["XDG_DATA_HOME"] = root / "xdg"
   env["XDG_CONFIG_HOME"] = root / "xdg"
@@ -52,62 +63,91 @@ proc spawnRpc(bin, root, workDir: string; responses: string): RpcProc =
   env["PATH"] = getEnv("PATH")
   mergeChildConf(childConfigFile(env), test = [("stub_responses", responses)])
   new(result)
-  result.p = startProcess(bin, workingDir = workDir, args = ["--rpc=0"],
+  var args = @["--rpc=0"]
+  args.add extraArgs
+  result.p = startProcess(bin, workingDir = workDir, args = args,
                           env = env, options = {})
-  # The single stdout line names the bound port.
   let line = result.p.outputStream.readLine()
   if not line.scanf("3code rpc listening on 127.0.0.1:$i", result.port):
     result.port = 0
+  result.token = readRegToken(root, result.p.processID)
 
 proc stopRpc(s: RpcProc) =
-  s.p.terminate()
-  discard s.p.waitForExit(timeout = 10000)
-  s.p.close()
+  if s.p != nil:
+    try: s.p.terminate()
+    except CatchableError: discard
+    try: discard s.p.waitForExit(timeout = 10000)
+    except CatchableError: discard
+    try: s.p.close()
+    except CatchableError: discard
 
-proc req(port: int; meth, path: string;
-         body = ""): tuple[code: int, body: string] =
-  ## One loopback request. The wire is plain text; the status code is
-  ## part of the contract (200 ok, 409 busy, 500 sessionless error).
+proc req(port: int; token, meth, path: string;
+         body = ""; extraHdrs: seq[(string, string)] = @[]): tuple[code: int, body: string] =
   let client = newHttpClient(timeout = 30000)
   try:
+    var hdrs = newHttpHeaders({"Content-Type": "text/plain; charset=utf-8"})
+    if token.len > 0:
+      hdrs["Authorization"] = "Bearer " & token
+    for (k, v) in extraHdrs:
+      hdrs[k] = v
     let r = client.request("http://127.0.0.1:" & $port & path,
-                           httpMethod = meth, body = body)
+                           httpMethod = meth, body = body, headers = hdrs)
     result.code = r.code.int
     result.body = r.body
   finally:
     client.close()
 
-proc idRow(port: int): seq[string] =
-  ## GET /id as TSV cells: pid cwd model busy version sessionid error.
-  ## Line-split, not strip: the trailing error cell is often empty and
-  ## its tab must survive, or the row loses a field.
-  let r = req(port, $HttpGet, "/id")
+proc idRow(s: RpcProc): seq[string] =
+  let r = req(s.port, s.token, $HttpGet, "/id")
   check r.code == 200
   result = r.body.splitLines()[0].split('\t')
 
-proc waitEvent(port: int; kind: string;
+proc waitEvent(s: RpcProc; kind: string;
                timeoutMs = 20000): tuple[seqNum: int64, text: string] =
-  ## Poll /events until a row of `kind` arrives (or timeout).
   result = (0, "")
   var after: int64 = 0
   var waited = 0
   while waited < timeoutMs:
-    let rows = req(port, $HttpGet, "/events?after=" & $after).body
+    let rows = req(s.port, s.token, $HttpGet, "/events?after=" & $after).body
     for line in rows.strip.splitLines:
       if line.len == 0: continue
       let cells = line.split('\t')
       if cells.len >= 3:
         after = cells[0].parseBiggestInt
         if cells[1] == kind:
-          return (after, cells[2].multiReplace(("\\n", "\n"), ("\\t", "\t")))
+          return (after, unescTsv(cells[2]))
     sleep 50
     inc waited, 50
-  check false  # surfaces the timeout with context in the test output
+  check false
 
 suite "rpc frontend":
   let stub = ensureStubBinary()
 
-  test "open, prompt, end_turn, identity":
+  test "security: requires bearer token and rejects Origin / bad Host":
+    let root = newFixture("rpc_sec")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let responses = root / "run" / "plain.json"
+    writeFile(responses, "[]")
+    let s = spawnRpc(stub, root, root / "proj", responses)
+    defer: stopRpc(s)
+    check s.port > 0
+    check s.token.len == 64
+
+    # Missing token -> 401
+    check req(s.port, "", $HttpGet, "/id").code == 401
+    # Wrong token -> 401
+    check req(s.port, "0".repeat(64), $HttpGet, "/id").code == 401
+    # Origin header -> 403 even with valid token
+    check req(s.port, s.token, $HttpGet, "/id",
+              extraHdrs = @[("Origin", "https://evil.example")]).code == 403
+    # Non-loopback Host -> 403 even with valid token
+    check req(s.port, s.token, $HttpGet, "/id",
+              extraHdrs = @[("Host", "evil.example:1234")]).code == 403
+    # Valid token -> 200
+    check req(s.port, s.token, $HttpGet, "/id").code == 200
+
+  test "open, prompt, end_turn, identity, and client registration":
     let root = newFixture("rpc_plain")
     defer: removeDir(root)
     writeConfiguredProvider(root)
@@ -121,27 +161,77 @@ suite "rpc frontend":
     defer: stopRpc(s)
     check s.port > 0
 
-    let row = idRow(s.port)
-    check row[3] == "0"          # busy
-    check row[5].len > 0         # session id present at startup
-    check row[6].len == 0        # no error: the session is live
+    let row = idRow(s)
+    check row.len >= 10
+    check row[3] == "0"
+    check row[5].len > 0
+    check row[6].len == 0
+    check row[7] == "idle"
+    check row[8] == "headless"
+    check row[9] == "0"
+
+    let reg = req(s.port, s.token, $HttpPost, "/clients/register", body = "local-tty")
+    check reg.code == 200
+    let cid = reg.body.strip
+    check cid.startsWith("c")
+    check idRow(s)[9] == "1"
+
+    let del = req(s.port, s.token, $HttpDelete, "/clients/" & cid)
+    check del.code == 200
+    check idRow(s)[9] == "0"
 
     let dir = root / "proj"
-    let newResp = req(s.port, $HttpPost, "/session/new?dir=" & dir)
+    let newResp = req(s.port, s.token, $HttpPost, "/session/new?dir=" & dir)
     check newResp.code == 200
     let sid = newResp.body.strip
     check sid.len > 0
-    check idRow(s.port)[5] == sid
+    check idRow(s)[5] == sid
 
-    check req(s.port, $HttpPost, "/prompt", body = "say hello").body.strip ==
+    check req(s.port, s.token, $HttpPost, "/prompt", body = "say hello").body.strip ==
       "started"
-    check waitEvent(s.port, "user").text == "say hello"
-    check waitEvent(s.port, "delta").text.len > 0
-    check waitEvent(s.port, "end").text == "end_turn"
-    check idRow(s.port)[3] == "0"
-    let scroll = req(s.port, $HttpGet, "/scrollback")
+    check waitEvent(s, "user").text == "say hello"
+    check waitEvent(s, "delta").text.len > 0
+    check waitEvent(s, "end").text == "end_turn"
+    check idRow(s)[3] == "0"
+    let scroll = req(s.port, s.token, $HttpGet, "/scrollback")
     check scroll.code == 200
     check "say hello" in scroll.body
+
+  test "handoff exits cleanly and --resume --continue picks back up":
+    let root = newFixture("rpc_resume")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let responses = root / "run" / "resume.json"
+    writeFile(responses, $(%*[
+      {"role": "assistant", "content": "First reply.",
+       "usage": {"promptTokens": 10, "completionTokens": 5,
+                 "totalTokens": 15, "cachedTokens": 0}},
+      {"role": "assistant", "content": "Continued reply.",
+       "usage": {"promptTokens": 12, "completionTokens": 6,
+                 "totalTokens": 18, "cachedTokens": 0}}]))
+    let s1 = spawnRpc(stub, root, root / "proj", responses)
+    check s1.port > 0
+    let sid = idRow(s1)[5]
+    check req(s1.port, s1.token, $HttpPost, "/prompt", body = "step one").body.strip == "started"
+    check waitEvent(s1, "end").text == "end_turn"
+
+    # Graceful handoff releases lock and exits cleanly.
+    check req(s1.port, s1.token, $HttpPost, "/handoff").code == 200
+    check s1.p.waitForExit(timeout = 10000) == 0
+    s1.p.close()
+    s1.p = nil
+
+    # Resume the same session with --continue.
+    let s2 = spawnRpc(stub, root, root / "proj", responses,
+                      extraArgs = @["--resume=" & sid, "--continue"])
+    defer: stopRpc(s2)
+    check s2.port > 0
+    check idRow(s2)[5] == sid
+    check waitEvent(s2, "end").text == "end_turn"
+    let scroll = req(s2.port, s2.token, $HttpGet, "/scrollback")
+    check scroll.code == 200
+    check "step one" in scroll.body
+    check "First reply." in scroll.body
 
   test "failed replacement leaves a sessionless, truthful frontend":
     let root = newFixture("rpc_switchfail")
@@ -155,8 +245,6 @@ suite "rpc frontend":
       {"role": "assistant", "content": "second reply",
        "usage": {"promptTokens": 10, "completionTokens": 5,
                  "totalTokens": 15, "cachedTokens": 0}}]))
-    # The replacement target is locked by THIS test process, so the
-    # instance's init there must fail (same TMPDIR as the child).
     putEnv("TMPDIR", root / "tmp")
     let lockedDir = root / "switchfail"
     createDir(lockedDir)
@@ -165,60 +253,48 @@ suite "rpc frontend":
     let s = spawnRpc(stub, root, root / "proj", responses)
     defer: stopRpc(s)
     check s.port > 0
-    let oldSid = idRow(s.port)[5]
+    let oldSid = idRow(s)[5]
     check oldSid.len > 0
-    let oldCwd = idRow(s.port)[1]
-    # The child reports its cwd as getcwd() sees it, and getcwd resolves
-    # symlinks: macOS TMPDIR is /var/..., which is /private/var/... to
-    # the kernel. Canonicalize the expectation (the failed-switch checks
-    # below compare the verbatim request parameter, not a getcwd).
+    let oldCwd = idRow(s)[1]
     check oldCwd == expandFilename(root / "proj")
 
-    let failResp = req(s.port, $HttpPost, "/session/new?dir=" & lockedDir)
+    let failResp = req(s.port, s.token, $HttpPost, "/session/new?dir=" & lockedDir)
     check failResp.code == 500
     check failResp.body.startsWith("error:")
 
-    # Identity is truthful about the failed, sessionless state.
-    let row = idRow(s.port)
-    check row[5].len == 0                    # no session id
-    check row[6].len > 0                     # initError surfaces
-    check row[3] == "0"                      # not busy
-    check row[1] == lockedDir                # cwd names the attempt
+    let row = idRow(s)
+    check row[5].len == 0
+    check row[6].len > 0
+    check row[3] == "0"
+    check row[1] == lockedDir
+    check row[7] == "error"
 
-    # The registry row moved with the attempt, not the stale cwd. The
-    # fixture's registry dir holds exactly one row: the child's.
     var regRow = ""
     for f in walkFiles(root / "xdg" / "3code" / "rpc" / "*"):
       regRow = readFile(f)
     check regRow.len > 0
     check regRow.split('\t')[2] == lockedDir
 
-    # No usable old session: prompts are refused, scrollback is empty —
-    # the transcript must not serve under the failed identity.
-    let promptResp = req(s.port, $HttpPost, "/prompt", body = "again")
+    let promptResp = req(s.port, s.token, $HttpPost, "/prompt", body = "again")
     check promptResp.code == 500
     check promptResp.body.startsWith("error:")
-    let scroll = req(s.port, $HttpGet, "/scrollback")
+    let scroll = req(s.port, s.token, $HttpGet, "/scrollback")
     check scroll.code == 200
     check scroll.body.strip.len == 0
 
-    # The switch itself released the old session's locks before the
-    # failing init: the old directory is free.
     check probeDirLockHeld(oldCwd) == ""
-
     releaseDirLock(lockedDir)
 
-    # A subsequent valid open succeeds and serves the new session.
     let proj2 = root / "proj2"
     createDir(proj2)
-    let ok = req(s.port, $HttpPost, "/session/new?dir=" & proj2)
+    let ok = req(s.port, s.token, $HttpPost, "/session/new?dir=" & proj2)
     check ok.code == 200
     let newSid = ok.body.strip
     check newSid.len > 0 and newSid != oldSid
-    check idRow(s.port)[5] == newSid
-    check idRow(s.port)[6].len == 0
-    check req(s.port, $HttpPost, "/prompt", body = "go").body.strip == "started"
-    check waitEvent(s.port, "end").text == "end_turn"
-    let scroll2 = req(s.port, $HttpGet, "/scrollback")
+    check idRow(s)[5] == newSid
+    check idRow(s)[6].len == 0
+    check req(s.port, s.token, $HttpPost, "/prompt", body = "go").body.strip == "started"
+    check waitEvent(s, "end").text == "end_turn"
+    let scroll2 = req(s.port, s.token, $HttpGet, "/scrollback")
     check scroll2.code == 200
     check "go" in scroll2.body

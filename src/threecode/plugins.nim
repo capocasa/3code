@@ -143,11 +143,11 @@ const HookSyms: array[HookId, string] = [
 # so `3code <word>` keeps meaning exactly one thing.
 const BuiltinCliCommandNames* = [
   "good", "provider", "sandbox", "sb", "box", "wall", "stdio-relay",
-  "setup", "unsetup"]
+  "setup", "unsetup", "attach", "detach", "orchestrator"]
 const BuiltinLongOptNames* = [
   "model", "config", "resume", "session", "interactive", "list", "all",
   "find", "page", "good", "experimental", "private", "computer",
-  "no-sandbox", "debug", "version", "help", "acp"]
+  "no-sandbox", "no-rpc", "promoted", "continue", "debug", "version", "help", "acp"]
 const BuiltinShortOptChars* = {'m', 's', 'c', 'r', 'i', 'l', 'a', 'f', 'p',
                                'g', 'x', 'D', 'v', 'h'}
 

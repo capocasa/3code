@@ -70,6 +70,11 @@ type
       ## A `:resume` swapped the session in place. The controller replays
       ## the loaded conversation into scrollback after the command's own
       ## echo/body commit, through the footer-preserving transcript path.
+    detachRequested*: bool
+      ## `:detach` / `:detach!`: hand off this interactive session to a local
+      ## attached viewer (promotion) or a detached headless `--rpc` process.
+    detachForce*: bool
+    detachHeadless*: bool
     preNewlineRows*: int
       ## Volatile rows the modal greeting newline opened above the cursor
       ## (written before a modal dispatch). A command converted to a
@@ -166,7 +171,7 @@ proc classifyCommand*(cmd: string): CommandKind =
     # Bare `:rename` shows the current name; any text (or `off`) writes the
     # session file, so it queues behind a running turn like other writes.
     if parts.len == 0: ckSafeImmediate else: ckMutating
-  of ":clear", ":resume", ":summarize":
+  of ":clear", ":resume", ":summarize", ":detach":
     ckMutating
   of ":btw":
     # A side question is orthogonal to a running turn: it reads the
@@ -2541,6 +2546,16 @@ proc installAsideTicks*() =
   setNetPollTickHook(deliverFinishedBtw)
   setToolWaitTickHook(deliverFinishedBtw)
 
+type
+  RemoteInputPollHook* = proc(line: var string; emptySubmit: var bool;
+                              isDetach: var bool; detachForce: var bool;
+                              detachMode: var string): bool {.closure.}
+
+var remoteInputPollHook*: RemoteInputPollHook
+  ## Optional hook polled during `readInput` so an embedded interactive RPC
+  ## server can deliver remote prompts or handoff/detach triggers cleanly on
+  ## the main controller thread.
+
 proc readInput*(editor: var minline.LineEditor, done: var bool,
                  emptySubmit: var bool): string =
   ## Read a line submitted by the persistent input thread. The same
@@ -2615,6 +2630,23 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
       # runs on the owning thread instead of dying with the tty raw.
       done = true
       return ""
+    if remoteInputPollHook != nil:
+      var rLine = ""
+      var rEmpty = false
+      var rDetach = false
+      var rForce = false
+      var rMode = ""
+      if remoteInputPollHook(rLine, rEmpty, rDetach, rForce, rMode):
+        navigatedUp = false
+        editor.echoRows = 0
+        if rDetach:
+          var cmd = if rForce: ":detach!" else: ":detach"
+          if rMode == "headless": cmd.add " headless"
+          return cmd
+        if rEmpty:
+          emptySubmit = true
+          return ""
+        return rLine
     sleep 5
 
 # ---------- Command dispatcher ----------
@@ -3122,6 +3154,8 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
   var btwQuestion = ""
   var armClearFollow = ""
   var replayHistory = false
+  var detachReq = false
+  var detachHeadless = false
   template resp(b: string) = body.add cmdResponseS(b)
   template respErr(b: string) = body.add cmdErrorS(b)
   block dispatch:
@@ -3192,6 +3226,9 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
         armText = r.armText
       elif r.line.len > 0:
         resp r.line
+    of ":detach":
+      detachReq = true
+      detachHeadless = arg.strip.toLowerAscii in ["headless", "--headless", "-h"]
     of ":help", ":?":
       body.add renderHelpS()
     of ":tokens":
@@ -3565,4 +3602,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
                 armText: armText,
                 btwQuestion: btwQuestion,
                 followPrompt: armClearFollow,
-                replayHistory: replayHistory)
+                replayHistory: replayHistory,
+                detachRequested: detachReq,
+                detachForce: forced,
+                detachHeadless: detachHeadless)

@@ -24,7 +24,7 @@ const CommandNames* = @[":help", ":tokens", ":clear", ":goal", ":cyber",
                       ":verifier",
                       ":show", ":s", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
                       ":version", ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir",
-                      ":deny", ":retry", ":private",
+                      ":deny", ":detach", ":retry", ":private",
                       ":quit", ":exit"] & ComputerCommandNames
 
 proc canonicalCommandName*(name: string): tuple[canon, ambig: string] =

@@ -180,7 +180,7 @@ proc requireIdle(s: AgentSession) =
 # a multi-byte UTF-8 sequence never contains a 0x1b byte, so a byte scan
 # can't split a codepoint.
 
-proc stripAnsi(s: string): string =
+proc stripAnsi*(s: string): string =
   result = newStringOfCap(s.len)
   var i = 0
   while i < s.len:

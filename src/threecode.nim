@@ -25,7 +25,7 @@
 ##     ├── types        shared types + globals
 ##     └── minline      readline-style input
 
-import std/[json, locks, os, parseopt, strformat, strutils, tables, terminal, times]
+import std/[json, locks, options, os, parseopt, strformat, strutils, tables, terminal, times]
 when not defined(windows):
   import std/atomics
 import std/exitprocs
@@ -43,6 +43,10 @@ import threecode/headless
 import threecode/pluginagent
 import threecode/rpc
 import threecode/signals
+import threecode/subcmd
+import threecode/attach
+import threecode/detach
+import threecode/orchestrator
 when not defined(android) and not defined(noNotify):
   import tinotify
 else:
@@ -464,19 +468,23 @@ proc main() =
   # layer. Runs before every dispatch so the provider subcommand,
   # headless, rpc and acp all see it; a `-C` skips the walk entirely.
   projectLayer = discoverProjectConfig(safeCwd())
+  let leadSub = scanLeadingSubcommand(rawParams, TopSubcommands, TopAliases)
+  let leadCmd = if leadSub.found and leadSub.match.kind == smMatch:
+                  leadSub.match.canonical
+                else: ""
   # All the early-dispatch subcommands below run with redirected or
   # piped stdio (box children, the stdio relay, elevated setup); their
   # exit procs must not splice terminal-restore escapes into the stream.
-  if rawParams.len > 0 and rawParams[0] in
-      ["sandbox", "sb", "box", "wall", "stdio-relay", "setup", "unsetup"]:
+  if (rawParams.len > 0 and rawParams[0] == "stdio-relay") or
+      leadCmd in ["sandbox", "wall", "setup", "unsetup", "orchestrator"]:
     minline.terminalRestoreSuppressed = true
-  if rawParams.len > 0 and rawParams[0] in ["sandbox", "sb", "box"]:
-    quit(boxMain(rawParams[1 .. ^1]))
+  if leadCmd == "sandbox":
+    quit(boxMain(leadSub.rest))
   # `wall` is the network half of sandwall, same early-dispatch
   # rationale: proxy/connect children skip all of 3code's startup.
   # Internal: the user-facing names are `3code setup` / `3code unsetup`.
-  if rawParams.len > 0 and rawParams[0] == "wall":
-    quit(wallMain(rawParams[1 .. ^1]))
+  if leadCmd == "wall":
+    quit(wallMain(leadSub.rest))
   # The CPLW stdio relay hop: sandwall's Windows backend prefixes the
   # sandboxed command with `<self> stdio-relay --`. Must dispatch before
   # anything interactive or the relay child would hang in the TUI.
@@ -486,10 +494,22 @@ proc main() =
       quit(wallMain(rawParams))
   # One-time elevated sandbox setup / teardown (see wall.nim). The
   # commands exist on every platform; POSIX reports "Windows only".
-  if rawParams.len > 0 and rawParams[0] == "setup":
-    quit(setupMain(rawParams[1 .. ^1]))
-  if rawParams.len > 0 and rawParams[0] == "unsetup":
-    quit(unsetupMain(rawParams[1 .. ^1]))
+  if leadCmd == "setup":
+    quit(setupMain(leadSub.rest))
+  if leadCmd == "unsetup":
+    quit(unsetupMain(leadSub.rest))
+  # Opt-in session orchestrator (`3code orchestrator` / `3code o`): early
+  # dispatch before TLS/model-catalog/plugin startup so idle RSS stays low.
+  if leadCmd == "orchestrator":
+    quit(orchestratorMain(leadSub.rest))
+  # Local/fleet attach viewer (`3code attach` / `3code a`) and detach CLI
+  # (`3code detach` / `3code d`). Work with or without an orchestrator.
+  if leadCmd == "attach":
+    minline.terminalRestoreSuppressed = true
+    quit(attachMain(leadSub.rest))
+  if leadCmd == "detach":
+    minline.terminalRestoreSuppressed = true
+    quit(detachMain(leadSub.rest))
   # ACP frontend: `3code --acp` speaks Agent Client Protocol v1 over
   # stdio (editors, custom clients). Early dispatch like the subcommands
   # above: piped stdio, no terminal setup may run.
@@ -535,37 +555,28 @@ proc main() =
   # the other early subcommands so its own flags (--key, --models) never
   # hit the main option parser. `-c/-x` may precede the subcommand; they
   # are picked out here and the rest goes to providerMain verbatim.
-  block:
-    var rest: seq[string]
-    var isProvider = false
-    var sawBare = false
+  if leadCmd == "provider":
+    var provRest: seq[string]
     var i = 0
-    while i < rawParams.len:
-      case rawParams[i]
+    while i < leadSub.rest.len:
+      case leadSub.rest[i]
       of "-c", "--config":
-        # Already applied to the stack by applyConfigFlags; skip the
-        # pair so the operand never reaches providerMain as a word.
-        if i + 1 >= rawParams.len:
-          if rawParams[0] == "provider":
-            die("option " & rawParams[i] & " requires a value", ExitUsage)
-          break
+        if i + 1 >= leadSub.rest.len:
+          die("option " & leadSub.rest[i] & " requires a value", ExitUsage)
         inc i
       of "-x", "--experimental":
         experimentalEnabled = true
       else:
-        # Only a LEADING bare `provider` dispatches (after any -c/-x);
-        # a prompt word like `3code add a provider for x` must not.
-        if not sawBare and not rawParams[i].startsWith("-"):
-          sawBare = true
-          if rawParams[i] == "provider":
-            isProvider = true
-        else:
-          rest.add rawParams[i]
+        if not leadSub.rest[i].startsWith("--config=") and
+            not leadSub.rest[i].startsWith("-c="):
+          provRest.add leadSub.rest[i]
       inc i
-    if isProvider:
-      var colorKeys: Table[string, string]
-      (activeCurrent, activeProviders, colorKeys) = loadStackOrEmpty()
-      quit(providerMain(rest))
+    for tok in rawParams:
+      if tok in ["-x", "--experimental"]:
+        experimentalEnabled = true
+    var colorKeys: Table[string, string]
+    (activeCurrent, activeProviders, colorKeys) = loadStackOrEmpty()
+    quit(providerMain(provRest))
 
   startupTrace("early-dispatch-done")
   setupTlsEnv()
@@ -598,11 +609,19 @@ proc main() =
   var pageOpt = ""
   var page = 1
   var interactive = false
+  var noRpc = false
+  var promoted = false
+  var continueOnStart = false
   var pluginOptVals: seq[(string, string)]  # plugin option name -> value
   var p = initOptParser(expandAttachedValues(commandLineParams()))
   for kind, k, v in p.getopt():
     case kind
     of cmdShortOption, cmdLongOption:
+      if kind == cmdLongOption and k == "":
+        # `--` terminates options and subcommands; remaining tokens are prompt.
+        for rem in p.remainingArgs():
+          args.add rem
+        break
       case k
       of "v", "version": echo Version; return
       of "h", "help": usage()
@@ -612,6 +631,9 @@ proc main() =
       of "computer":
         if computerUseBuild: computerUseEnabled = true
       of "no-sandbox": sandboxEnabled = false
+      of "no-rpc": noRpc = true
+      of "promoted": promoted = true
+      of "continue": continueOnStart = true
       of "D", "debug": debugEnabled = true
       of "i", "interactive": interactive = true
       of "m", "model":
@@ -1389,9 +1411,14 @@ proc main() =
   # printer instead of the sanitized one-liner.
   proc runTurnWithSafetyNet(): bool =
     ui.publishGoalEditSnapshot(messages, session.goalSteps)
+    let sidNow = sessionIdFromPath(session.savePath)
+    interactiveRpcUpdateMeta(session.cwd, prof.model, sidNow,
+                             busy = true, waitingAsk = false, retrying = false)
     let turnStart = epochTime()
+    var turnInterrupted = false
     try:
       let interrupted = runTurnsInteractive(prof, messages, session)
+      turnInterrupted = interrupted
       exitIfPendingTermSignal()
       when defined(macosx):
         debugOut "safetyNet: turn returned interrupted=" & $interrupted &
@@ -1420,6 +1447,13 @@ proc main() =
         result = true
       else:
         raise
+    finally:
+      interactiveRpcPushEvent("end", if turnInterrupted: "cancelled" else: "end_turn")
+      interactiveRpcUpdateMeta(session.cwd, prof.model,
+                               sessionIdFromPath(session.savePath),
+                               busy = false, waitingAsk = false, retrying = false,
+                               scrollbackTsv = formatScrollbackTsv(messages),
+                               updateScrollback = true)
 
   # A mode was just armed (`:goal TEXT`, `:cyber ...`) or detected at
   # startup: append the harness-autosent kickoff prompt and run the
@@ -1556,7 +1590,10 @@ proc main() =
     # bar+prompt are always visible.
     if restoredDraft.len > 0:
       editor.prefillText = restoredDraft
-    if resume:
+    let handoffResume = loadAndClearHandoffSidecar(session.savePath)
+    if handoffResume.isSome and handoffResume.get.continueTurn:
+      continueOnStart = true
+    if resume and not promoted:
       stdout.write "\n"
       stdout.styledWriteLine styleDim, &"● resumed {sessionIdFromPath(session.savePath)}", resetStyle
       let window = contextWindowFor(prof)
@@ -1585,6 +1622,9 @@ proc main() =
       else:
         paintInitialPrompt(prof)
     else:
+      if promoted:
+        stdout.write "\n"
+        stdout.styledWriteLine styleDim, &"● promoted {sessionIdFromPath(session.savePath)}", resetStyle
       paintInitialPrompt(prof)
     # Plugins registered their CLI surface before argv was parsed; for
     # a run that got this far the load itself already happened there, so
@@ -1633,6 +1673,93 @@ proc main() =
       termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
                               addr editor)
       quit(0)
+
+    # Interactive local RPC host (on by default, opt-out via `--no-rpc` or
+    # `[settings] rpc = off`). Exposes hardened loopback RPC with real-time
+    # mirroring so `3code attach` and mobile/orchestrator can observe, prompt,
+    # and trigger promotion/headless detach.
+    let rpcSettingOff = runtime.get("rpc").toLowerAscii in ["off", "false", "0", "no"]
+    if not noRpc and not rpcSettingOff:
+      let sid0 = sessionIdFromPath(session.savePath)
+      let rpcPort = startInteractiveRpc(session.cwd, prof.model, sid0,
+                                        formatScrollbackTsv(messages))
+      if rpcPort > 0:
+        termengine.mirrorTranscriptHook = proc(bytes: string) {.gcsafe.} =
+          let plain = stripAnsi(bytes).replace("\r\n", "\n").replace('\r', '\n').strip
+          if plain.len == 0 or plain.startsWith("● ") or plain.startsWith("❯ "):
+            return
+          if plain.startsWith("» ") or plain.startsWith("⚑ "):
+            interactiveRpcPushEvent("notice", plain)
+          else:
+            interactiveRpcPushEvent("tool", plain)
+        fatprompt.mirrorContentDelta = proc(chunk: string) {.gcsafe.} =
+          interactiveRpcPushEvent("delta", chunk)
+        fatprompt.mirrorReasoningDelta = proc(text: string) {.gcsafe.} =
+          interactiveRpcPushEvent("reasoning", text)
+        fatprompt.mirrorRetryNotice = proc(msg: string) {.gcsafe.} =
+          interactiveRpcPushEvent("retry", msg)
+        fatprompt.mirrorFinalUsage = proc(usage: Usage; window, elapsed: int) {.gcsafe.} =
+          let w = if window > 0: $window else: "-"
+          interactiveRpcPushEvent("usage",
+            &"prompt={usage.promptTokens} completion={usage.completionTokens} window={w} elapsed={elapsed}")
+        fatprompt.mirrorAskArmed = proc(gen: int) {.gcsafe.} =
+          interactiveRpcPushEvent("ask", $gen & "\tsandbox permission requested")
+        ui.remoteInputPollHook = proc(line: var string; emptySubmit: var bool;
+                                      isDetach: var bool; detachForce: var bool;
+                                      detachMode: var string): bool =
+          if interactiveRpcConsumeHandoff(detachForce, detachMode):
+            isDetach = true
+            return true
+          var pText = ""
+          var isCont = false
+          if interactiveRpcPopPrompt(pText, isCont):
+            if isCont:
+              emptySubmit = true
+              line = ""
+            else:
+              line = pText
+            return true
+          false
+
+    proc performInteractiveDetach(force, preferHeadless, contTurn: bool) =
+      let sid = sessionIdFromPath(session.savePath)
+      let cwdNow = session.cwd
+      let modelNow = prof.model
+      when defined(posix):
+        let localViewer =
+          if not preferHeadless: interactiveRpcPickLocalTtyClient()
+          else: ""
+      else:
+        let localViewer = ""
+      saveHandoffSidecar(session.savePath, HandoffState(
+        continueTurn: contTurn,
+        promotedFromPid: getCurrentProcessId(),
+      ))
+      interactiveRpcEmitHandoff(sid, promoteClientId = localViewer)
+      sleep 180
+      stopInteractiveRpc()
+      saveSessionReporting(session, messages)
+      releaseActiveSessionLock()
+      releaseActiveDirLock()
+      emitFatPromptEvent clearPendingHintEvent()
+      emitFatPromptEvent clearBarEvent()
+      termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
+                              addr editor)
+      if localViewer.len > 0:
+        stdout.writeLine &"● detached {sid} (promoted local viewer)"
+      else:
+        if not notifyOrchestratorAdopt(cwdNow, sid, modelNow, doContinue = contTurn):
+          let pid = spawnDetachedHeadless(cwdNow, sid, modelNow, doContinue = contTurn)
+          if pid <= 0:
+            stderr.writeLine "3code: failed to spawn detached headless session"
+            quit(1)
+        stdout.writeLine &"● detached {sid} (headless)"
+      stdout.flushFile()
+      quit(0)
+
+    if continueOnStart and prof.name != "" and messages.len > 1:
+      if runTurnWithSafetyNet():
+        quit(0)
     # Rebreak window source: on a width change the committed transcript
     # tail is re-rendered at the new width above the volatile block
     # (breaks on word boundaries instead of the terminal's mid-word
@@ -1719,6 +1846,10 @@ proc main() =
           line = followText
       let commandResult = handleCommandResult(line, messages, session, prof, editor)
       if commandResult.recognized:
+        if commandResult.detachRequested:
+          performInteractiveDetach(commandResult.detachForce,
+                                   commandResult.detachHeadless,
+                                   contTurn = false)
         if commandResult.disposition == cdModal:
           # The modal wizard runs on the input thread via
           # `wizardReadLine` (see `src/threecode/fatprompt/runtime.nim`).
@@ -1835,11 +1966,18 @@ proc main() =
       # on the row directly after the last echo line, where callModel's
       # leading `\n` will set up the new spinner-footer scratch row.
       emitUserSubmit(line & imageAttachEcho())
+      interactiveRpcPushEvent("user", rawLine)
       resetEditorRowModel(addr editor)
       # The prompt is now a committed user turn: drop the draft sidecar so a
       # clean exit doesn't restore text the user already sent.
       clearDraft(session)
-      if runTurnWithSafetyNet(): break
+      let turnEnded = runTurnWithSafetyNet()
+      var hForce = false
+      var hMode = ""
+      if interactiveRpcConsumeHandoff(hForce, hMode):
+        performInteractiveDetach(hForce, hMode == "headless", contTurn = true)
+      if turnEnded: break
+    stopInteractiveRpc()
     pluginsShutdown()
 
   except IOError as e:

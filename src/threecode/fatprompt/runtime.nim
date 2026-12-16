@@ -389,6 +389,13 @@ proc askGateAvailable*(): bool =
   else:
     false
 
+var
+  mirrorContentDelta*: proc(chunk: string) {.closure, gcsafe.}
+  mirrorReasoningDelta*: proc(text: string) {.closure, gcsafe.}
+  mirrorRetryNotice*: proc(msg: string) {.closure, gcsafe.}
+  mirrorFinalUsage*: proc(usage: Usage; window, elapsed: int) {.closure, gcsafe.}
+  mirrorAskArmed*: proc(gen: int) {.closure, gcsafe.}
+
 proc armAskGate*(): bool =
   ## Arm the ask gate: an answer now arrives as a submission from the
   ## command hook or an answer key, and none of it reaches the editor
@@ -408,8 +415,10 @@ proc armAskGate*(): bool =
     askSubmitSlot = AskSubmit(kind: askNone)
     release(askSubmitLock)
   askGateCancelled.store(false, moRelease)
-  discard askGateArmGen.fetchAdd(1, moRelease)
+  let g = askGateArmGen.fetchAdd(1, moRelease) + 1
   askGatePending.store(true, moRelease)
+  if mirrorAskArmed != nil:
+    mirrorAskArmed(g)
   true
 
 func acceptsAnswer*(answered: bool; answerGen, waitGen: int;
@@ -2749,6 +2758,8 @@ proc apiProviderActivity*() =
 
 proc apiReasoningDelta*(reasoning, baseLabel: string; slurped: int;
                         contentStarted: bool) =
+  if mirrorReasoningDelta != nil and reasoning.len > 0 and not contentStarted:
+    mirrorReasoningDelta(reasoning)
   if showReasoningEnabled:
     # Reasoning is a scrollback item of its own, streamed the way a reply is.
     # That replaces the ticker scrub outright: the ticker row is never written
@@ -2773,6 +2784,8 @@ proc apiReasoningDelta*(reasoning, baseLabel: string; slurped: int;
   requestTestSpinnerFrame()
 
 proc apiContentDelta*(chunk, baseLabel: string; slurped: int): bool =
+  if mirrorContentDelta != nil and chunk.len > 0:
+    mirrorContentDelta(chunk)
   # The reply beginning ends the reasoning item: `renderLiveContent` replaces
   # the engine's live rows wholesale, so an uncommitted reasoning line would
   # vanish under the first reply chunk.
@@ -2806,6 +2819,8 @@ proc apiAfterLiveContent*(baseLabel: string; slurped: int) =
 
 proc apiFinalUsage*(usage: Usage; window, elapsed: int;
                     assistantContent: string; streamedLive: bool) =
+  if mirrorFinalUsage != nil:
+    mirrorFinalUsage(usage, window, elapsed)
   let label = tokenLineLabel(usage, window, elapsed)
   let hadTicker = fatPromptState.footer.ticker.len > 0
   setSpinTicker("")
@@ -2866,6 +2881,8 @@ proc apiNoUsage*(elapsed: int) =
   commitTurnEndNotice(&"  · {elapsed}s\r\n")
 
 proc apiRetryNotice*(msg: string) =
+  if mirrorRetryNotice != nil and msg.len > 0:
+    mirrorRetryNotice(msg)
   ## Retry notices no longer commit to scrollback: the message is printed
   ## once on the live notice row (the ticker row above the token bar) and
   ## dynamically replaced with the latest message. The `retryWait` hook
