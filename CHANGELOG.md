@@ -2,6 +2,13 @@ Changelog
 
 Unreleased
 
+- **Ctrl-O toggles the live follow.** Pressing Ctrl-O while a tool call runs
+  expanded it to the live follow and then named Ctrl-8 (a Ctrl+digit chord
+  half the terminals never report) as the way out. The same key now
+  collapses what it expanded: Ctrl-O follows the running call, and the next
+  press returns to the capped viewport (`:unshow`), so the follow's stop
+  hint names Ctrl-O. `:show N` / `:unshow` are unchanged.
+
 - **Reasoning in the scrollback (`show_reasoning`).** Model reasoning used
   to appear only as a one-line ticker scrub above the prompt, off the
   record. With `show_reasoning = on` in `[settings]` (off by default)
