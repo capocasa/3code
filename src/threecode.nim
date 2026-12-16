@@ -1666,93 +1666,12 @@ proc main() =
         api.restoreRateLimitDeadline(hs.rateLimitUntil)
       for g in hs.grants:
         discard sandbox.applySessionGrantRule(g)
-    if resume and not promoted:
-      stdout.write "\n"
-      stdout.styledWriteLine styleDim, &"● resumed {sessionIdFromPath(session.savePath)}", resetStyle
-      let window = contextWindowFor(prof)
-      let lastUsage = replaySessionTail(messages, session.toolLog,
-                                        window, prof.family,
-                                        session.goalSteps,
-                                        btwAsides = session.btwAsides,
-                                        clearedSegments = session.clearedSegments)
-      if lastUsage.totalTokens > 0:
-        # Same shape as `endTurn`: gap row + bar+prompt in typing-ready
-        # state, carrying the last response's usage so
-        # the bar replaces what would otherwise be the last receipt.
-        # `pendingHint` is primed so the next user submit converts this
-        # bar into the receipt for that response. Painted through the
-        # fat-prompt runtime so the chrome's height is registered in the
-        # engine: a raw paint leaves `paintedFooterRows` at 0, and every
-        # keystroke repaint then under-walks and stacks a duplicate
-        # gap+bar pair per keypress.
-        stdout.write "\n"
-        let label = tokenLineLabel(lastUsage, window)
-        emitFatPromptEvent setBarEvent(label, hasGap = true)
-        emitFatPromptEvent setPendingHintEvent(lastUsage, window, -1)
-        emitFatPromptEvent setRestingLabelEvent(
-          contextLabel(lastUsage.promptTokens, window))
-        paintResumedBarPrompt(label)
-      else:
-        paintInitialPrompt(prof)
-    else:
-      if promoted:
-        stdout.write "\n"
-        stdout.styledWriteLine styleDim, &"● promoted {sessionIdFromPath(session.savePath)}", resetStyle
-      paintInitialPrompt(prof)
-    # Plugins registered their CLI surface before argv was parsed; for
-    # a run that got this far the load itself already happened there, so
-    # this is usually a no-op (embedding and odd entry points still hit
-    # it). The session event fires with the final profile and session
-    # path. Messages > 1 means a resumed session, not a fresh
-    # system-only one.
-    pluginsDiscoverAndLoad()
-    pluginOnSessionStart(session.savePath, session.cwd, prof.name,
-                         prof.model, messages.len > 1, messages.len)
-    # The startup paint is a render boundary the tty harness synchronizes
-    # on: without the frame event the first captured frame can predate the
-    # chrome (or miss it entirely when the PTY burst is coalesced).
-    tabtitle.setTabTitleLabel(safeCwd())
-    tabtitle.paintTabTitleIdle()
-    emitTestFrameEvent()
-    startupTrace("first-prompt-painted")
-    # A mode that is already armed when the session opens is just as
-    # live as one armed by its verb mid-session: a trigger file on
-    # disk (whoever wrote it meant work to happen) or, for goal mode,
-    # the conversation's own unretired kickoff - a resumed session
-    # picks the mode back up from the .3log. Kick the mode's work off
-    # now - the same kickoff path `:goal TEXT` takes - instead of
-    # waiting for the first prompt to hit a turn-end boundary - unless
-    # the goal's work is not owed (a cancelled turn, a satisfied goal).
-    # `modeWorkOwedOnLaunch` is that rule; a kickoff stanza already in
-    # the conversation is no reason to idle, so a resumed session with an
-    # open goal starts work. Session cwd, not process cwd: same
-    # authority as the turn-end check in turns.nim.
-    let mode = activeMode(session.cwd, messages, session.goalSteps)
-    if modeWorkOwedOnLaunch(mode, session, messages):
-      if runModeKickoff(mode):
-        quit(0)
-    if prompt != "" and runInitialPrompt(prompt):
-      # quit, not return: unwinding `editor` while the input thread still
-      # holds it is the Windows oneshot SIGSEGV (illegal storage access).
-      quit(0)
-    # Oneshot: a prompt given on the command line runs once and exits. Only
-    # -i/--interactive keeps the REPL open afterward (and no prompt at all
-    # means a fresh interactive session). The idle prompt painted by endTurn
-    # is transient chrome; clear it so the process ends on the last reply
-    # line rather than a dangling caret.
-    if prompt != "" and not interactive:
-      emitFatPromptEvent clearPendingHintEvent()
-      emitFatPromptEvent clearBarEvent()
-      termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
-                              addr editor)
-      quit(0)
-
     # Interactive local RPC host (on by default, opt-out via `--no-rpc` or
     # `[settings] rpc = off`). Exposes hardened loopback RPC with real-time
     # mirroring so `3code attach` and mobile/orchestrator can observe, prompt,
     # and trigger promotion/headless detach.
     let rpcSettingOff = runtime.get("rpc").toLowerAscii in ["off", "false", "0", "no"]
-    if not noRpc and not rpcSettingOff:
+    if (prompt == "" or interactive) and not noRpc and not rpcSettingOff:
       let sid0 = sessionIdFromPath(session.savePath)
       let rpcPort = startInteractiveRpc(session.cwd, prof.model, sid0,
                                         formatScrollbackTsv(messages))
@@ -1799,6 +1718,89 @@ proc main() =
           interactiveRpcHandoffPending()
         api.handoffWaitHook = proc(): bool {.closure, gcsafe.} =
           interactiveRpcHandoffPending()
+
+    if resume and not promoted:
+      stdout.write "\n"
+      stdout.styledWriteLine styleDim, &"● resumed {sessionIdFromPath(session.savePath)}", resetStyle
+      let window = contextWindowFor(prof)
+      let lastUsage = replaySessionTail(messages, session.toolLog,
+                                        window, prof.family,
+                                        session.goalSteps,
+                                        btwAsides = session.btwAsides,
+                                        clearedSegments = session.clearedSegments)
+      if lastUsage.totalTokens > 0:
+        # Same shape as `endTurn`: gap row + bar+prompt in typing-ready
+        # state, carrying the last response's usage so
+        # the bar replaces what would otherwise be the last receipt.
+        # `pendingHint` is primed so the next user submit converts this
+        # bar into the receipt for that response. Painted through the
+        # fat-prompt runtime so the chrome's height is registered in the
+        # engine: a raw paint leaves `paintedFooterRows` at 0, and every
+        # keystroke repaint then under-walks and stacks a duplicate
+        # gap+bar pair per keypress.
+        stdout.write "\n"
+        let label = tokenLineLabel(lastUsage, window)
+        emitFatPromptEvent setBarEvent(label, hasGap = true)
+        emitFatPromptEvent setPendingHintEvent(lastUsage, window, -1)
+        emitFatPromptEvent setRestingLabelEvent(
+          contextLabel(lastUsage.promptTokens, window))
+        paintResumedBarPrompt(label)
+      else:
+        paintInitialPrompt(prof)
+    else:
+      if promoted:
+        stdout.write "\n"
+        stdout.styledWriteLine styleDim, &"● promoted {sessionIdFromPath(session.savePath)}", resetStyle
+      paintInitialPrompt(prof)
+    # Plugins registered their CLI surface before argv was parsed; for
+    # a run that got this far the load itself already happened there, so
+    # this is usually a no-op (embedding and odd entry points still hit
+    # it). The session event fires with the final profile and session
+    # path. Messages > 1 means a resumed session, not a fresh
+    # system-only one.
+    pluginsDiscoverAndLoad()
+    pluginOnSessionStart(session.savePath, session.cwd, prof.name,
+                         prof.model, messages.len > 1, messages.len)
+
+    # The startup paint is a render boundary the tty harness synchronizes
+    # on: without the frame event the first captured frame can predate the
+    # chrome (or miss it entirely when the PTY burst is coalesced).
+    tabtitle.setTabTitleLabel(safeCwd())
+    tabtitle.paintTabTitleIdle()
+    emitTestFrameEvent()
+    startupTrace("first-prompt-painted")
+    # A mode that is already armed when the session opens is just as
+    # live as one armed by its verb mid-session: a trigger file on
+    # disk (whoever wrote it meant work to happen) or, for goal mode,
+    # the conversation's own unretired kickoff - a resumed session
+    # picks the mode back up from the .3log. Kick the mode's work off
+    # now - the same kickoff path `:goal TEXT` takes - instead of
+    # waiting for the first prompt to hit a turn-end boundary - unless
+    # the goal's work is not owed (a cancelled turn, a satisfied goal).
+    # `modeWorkOwedOnLaunch` is that rule; a kickoff stanza already in
+    # the conversation is no reason to idle, so a resumed session with an
+    # open goal starts work. Session cwd, not process cwd: same
+    # authority as the turn-end check in turns.nim.
+    let mode = activeMode(session.cwd, messages, session.goalSteps)
+    if modeWorkOwedOnLaunch(mode, session, messages):
+      if runModeKickoff(mode):
+        quit(0)
+    if prompt != "" and runInitialPrompt(prompt):
+      # quit, not return: unwinding `editor` while the input thread still
+      # holds it is the Windows oneshot SIGSEGV (illegal storage access).
+      quit(0)
+    # Oneshot: a prompt given on the command line runs once and exits. Only
+    # -i/--interactive keeps the REPL open afterward (and no prompt at all
+    # means a fresh interactive session). The idle prompt painted by endTurn
+    # is transient chrome; clear it so the process ends on the last reply
+    # line rather than a dangling caret.
+    if prompt != "" and not interactive:
+      emitFatPromptEvent clearPendingHintEvent()
+      emitFatPromptEvent clearBarEvent()
+      termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
+                              addr editor)
+      quit(0)
+
 
     if continueOnStart and prof.name != "" and messages.len > 1:
       if runTurnWithSafetyNet():
