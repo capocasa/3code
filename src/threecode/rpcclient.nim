@@ -5,7 +5,7 @@
 ## direct local `127.0.0.1:<port>` endpoints and remote orchestrator
 ## session proxy URLs (`http://<host>:<port>/sessions/<sid>`).
 
-import std/[httpclient, httpcore, options, os, strutils, times, uri]
+import std/[httpclient, httpcore, options, os, strutils, uri]
 import util
 
 type
@@ -177,6 +177,15 @@ proc parseIdRow*(body: string): Option[RpcIdentity] =
 proc rpcRequest*(baseUrl, token, meth, path: string;
                  body = ""; timeoutMs = 5000): RpcResponse =
   ## Execute one authenticated HTTP/TSV call against `baseUrl & path`.
+  let httpMeth =
+    case meth.toUpperAscii
+    of "GET": HttpGet
+    of "POST": HttpPost
+    of "DELETE": HttpDelete
+    of "PUT": HttpPut
+    of "HEAD": HttpHead
+    of "PATCH": HttpPatch
+    else: HttpGet
   let client = newHttpClient(timeout = timeoutMs)
   try:
     var hdrs = newHttpHeaders({"Content-Type": "text/plain; charset=utf-8"})
@@ -184,7 +193,7 @@ proc rpcRequest*(baseUrl, token, meth, path: string;
       hdrs["Authorization"] = "Bearer " & token
     let cleanBase = baseUrl.strip(leading = false, trailing = true, {'/'})
     let fullUrl = cleanBase & path
-    let r = client.request(fullUrl, httpMethod = meth, body = body, headers = hdrs)
+    let r = client.request(fullUrl, httpMethod = httpMeth, body = body, headers = hdrs)
     result = RpcResponse(ok: true, code: r.code.int, body: r.body)
   except CatchableError as e:
     result = RpcResponse(ok: false, code: 0, err: e.msg)
@@ -333,9 +342,14 @@ proc matchSession*(sessions: openArray[LocalSession];
     return SessionMatch(kind: smkMultiple, matches: pool)
 
   # 1. Exact sessionId or PID
+  var exactHits: seq[LocalSession]
   for s in pool:
     if s.id.sessionId == q or $s.id.pid == q:
-      return SessionMatch(kind: smkOne, session: s)
+      exactHits.add s
+  if exactHits.len == 1:
+    return SessionMatch(kind: smkOne, session: exactHits[0])
+  if exactHits.len > 1:
+    return SessionMatch(kind: smkMultiple, matches: exactHits)
   # 2. SessionId prefix
   var prefixHits: seq[LocalSession]
   for s in pool:

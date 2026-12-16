@@ -32,8 +32,8 @@ import std/[asynchttpserver, asyncdispatch, atomics, exitprocs, httpcore, json,
             times]
 when defined(posix):
   import std/posix except SocketHandle
-import types, util, prompts, session, display, config, library, buildversion,
-       api, fatprompt, sandboxcmd
+import types, util, session, display, config, library, buildversion,
+       api, fatprompt, sandboxcmd, sandbox
 
 const
   EventKeep = 2000
@@ -466,7 +466,7 @@ proc deliverSandboxReply(answerStr: string): bool {.gcsafe.} =
   of "allow", "a", "yes", "y":
     postAskAnswer(saAllow)
     true
-  of "allow-dir", "allowdir", "dir", "ad":
+  of "allow-dir", "allowdir", "dir", "ad", "f":
     postAskAnswer(saAllowDir)
     true
   of "deny", "d", "no", "n":
@@ -650,7 +650,12 @@ proc interactiveServerThread(b: ptr SharedBridge) {.thread.} =
       while not b[].shutdown.load(moAcquire):
         try:
           if server.shouldAcceptRequest():
-            await server.acceptRequest(handleInteractive)
+            let f = server.acceptRequest(handleInteractive)
+            while not f.finished:
+              if b[].shutdown.load(moAcquire): break
+              await sleepAsync(25)
+            if b[].shutdown.load(moAcquire): break
+            await f
           else:
             await sleepAsync(25)
         except CatchableError:
@@ -715,6 +720,10 @@ proc startInteractiveRpc*(cwd, model, sessionId: string;
 proc stopInteractiveRpc*() =
   if not interactiveBridgeInited: return
   interactiveBridge.shutdown.store(true, moRelease)
+  if interactiveThreadStarted:
+    try: joinThread(interactiveThread)
+    except CatchableError: discard
+    interactiveThreadStarted = false
   removeRegistry()
 
 proc interactiveRpcPort*(): int =
@@ -1125,6 +1134,53 @@ proc rpcMain*(args: seq[string]): int =
   if st.cwd.len == 0:
     st.cwd = safeCwd()
     syncHeadlessMeta(st)
+  if st.s != nil and st.s.state.savePath.len > 0:
+    let sidecarPath = st.s.state.savePath & ".handoff"
+    if fileExists(sidecarPath):
+      var scContinue = false
+      var scRateUntil = 0'i64
+      var scGrants: seq[string]
+      try:
+        for line in readFile(sidecarPath).splitLines():
+          let eq = line.find('=')
+          if eq <= 0: continue
+          let k = line[0 ..< eq].strip
+          let v = line[eq + 1 .. ^1].strip
+          case k
+          of "continue_turn": scContinue = v in ["1", "true"]
+          of "rate_limit_until":
+            try: scRateUntil = parseBiggestInt(v)
+            except ValueError: discard
+          of "grant":
+            if v.len > 0:
+              var dec = newStringOfCap(v.len)
+              var i = 0
+              while i < v.len:
+                if v[i] == '\\' and i + 1 < v.len:
+                  case v[i + 1]
+                  of '\\': dec.add '\\'
+                  of 't': dec.add '\t'
+                  of 'r': dec.add '\r'
+                  of 'n': dec.add '\n'
+                  else:
+                    dec.add '\\'
+                    dec.add v[i + 1]
+                  inc i, 2
+                else:
+                  dec.add v[i]
+                  inc i
+              scGrants.add dec
+          else: discard
+      except CatchableError: discard
+      finally:
+        try: removeFile(sidecarPath)
+        except OSError: discard
+      if scContinue:
+        doContinue = true
+      if scRateUntil > 0:
+        api.restoreRateLimitDeadline(scRateUntil)
+      for g in scGrants:
+        discard sandbox.applySessionGrantRule(g)
 
   sweepStaleRpcEntries()
   let server = newAsyncHttpServer()
@@ -1150,14 +1206,19 @@ proc rpcMain*(args: seq[string]): int =
 
   proc cb(req: Request) {.async, gcsafe.} = await handleHeadless(st, req)
   proc acceptLoop() {.async, gcsafe.} =
+    var handoffDeadline = 0.0
+    var handoffEmitted = false
     while true:
       if headlessBridge.handoffRequested.load(moAcquire) and
           not headlessBridge.busy.load(moAcquire):
-        bridgePushEvent(addr headlessBridge, "handoff", st.sessionId)
-        await sleepAsync(150)
-        try: server.close()
-        except CatchableError: discard
-        break
+        if not handoffEmitted:
+          bridgePushEvent(addr headlessBridge, "handoff", st.sessionId)
+          handoffEmitted = true
+          handoffDeadline = epochTime() + 0.25
+        elif epochTime() >= handoffDeadline:
+          try: server.close()
+          except CatchableError: discard
+          break
       try:
         if server.shouldAcceptRequest():
           # Accept without blocking past a pending handoff: the accept
@@ -1165,12 +1226,18 @@ proc rpcMain*(args: seq[string]): int =
           # so an idle listener still exits promptly with no new request.
           let f = server.acceptRequest(cb)
           while not f.finished:
-            if headlessBridge.handoffRequested.load(moAcquire) and
-                not headlessBridge.busy.load(moAcquire):
+            if handoffEmitted and epochTime() >= handoffDeadline:
               break
+            if not handoffEmitted and
+                headlessBridge.handoffRequested.load(moAcquire) and
+                not headlessBridge.busy.load(moAcquire):
+              bridgePushEvent(addr headlessBridge, "handoff", st.sessionId)
+              handoffEmitted = true
+              handoffDeadline = epochTime() + 0.25
             await sleepAsync(25)
-          if headlessBridge.handoffRequested.load(moAcquire) and
-              not headlessBridge.busy.load(moAcquire):
+          if handoffEmitted and epochTime() >= handoffDeadline:
+            try: server.close()
+            except CatchableError: discard
             break
           await f
         else:

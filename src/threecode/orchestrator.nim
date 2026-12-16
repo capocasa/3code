@@ -15,8 +15,7 @@
 ##     increasing `rev` numbers for guaranteed loop-free termination.
 
 import std/[asynchttpserver, asyncdispatch, atomics, httpclient, httpcore,
-            locks, options, os, parseopt, strformat, strutils, tables, times,
-            uri]
+            options, os, strformat, strutils, tables, times, uri]
 when defined(posix):
   import std/posix except SocketHandle
 import util, types, buildversion, subcmd, rpc, rpcclient, detach, peers, orchservice, qr
@@ -275,10 +274,23 @@ proc headerVal(hdrs: HttpHeaders; key: string): tuple[found: bool, val: string] 
     if k.toLowerAscii == low: return (true, v)
   (false, "")
 
+func isLoopbackHostHeader(hostVal: string): bool =
+  let h = hostVal.strip.toLowerAscii
+  if h.len == 0: return true
+  if h.startsWith("[::1]"):
+    return h == "[::1]" or h.startsWith("[::1]:")
+  let colon = h.rfind(':')
+  let name = if colon >= 0: h[0 ..< colon] else: h
+  name in ["127.0.0.1", "localhost"]
+
 proc authOrchestrator(st: OrchState; req: Request;
                       localOnly = false): tuple[ok: bool, isLocal: bool, deviceId: string, code: HttpCode, msg: string] =
   if headerVal(req.headers, "origin").found:
     return (false, false, "", Http403, "forbidden: origin header\n")
+  if localOnly:
+    let hostHdr = headerVal(req.headers, "host")
+    if hostHdr.found and not isLoopbackHostHeader(hostHdr.val):
+      return (false, false, "", Http403, "forbidden: non-loopback host\n")
   let auth = headerVal(req.headers, "authorization")
   if not auth.found or not auth.val.strip.startsWith("Bearer "):
     return (false, false, "", Http401, "unauthorized\n")
@@ -341,15 +353,49 @@ proc proxyToTarget(req: Request; targetBase, targetToken, subPath: string): Futu
     try: client.close()
     except CatchableError: discard
 
-proc waitForSpawnedSession(pid: int; timeoutMs = 4000): Option[LocalSession] =
+proc waitForSpawnedSessionAsync(pid: int; timeoutMs = 4000): Future[Option[LocalSession]] {.async, gcsafe.} =
   var waited = 0
   while waited < timeoutMs:
-    for s in probeLocalSessions(sweepStale = false):
-      if s.id.pid == pid and s.id.sessionId.len > 0:
-        return some(s)
-    sleep 60
+    var found = none(LocalSession)
+    {.cast(gcsafe).}:
+      for s in probeLocalSessions(sweepStale = false):
+        if s.id.pid == pid and s.id.sessionId.len > 0:
+          found = some(s)
+          break
+    if found.isSome:
+      return found
+    await sleepAsync(60)
     inc waited, 60
   none(LocalSession)
+
+proc fetchPeerSessionsAsync(peerName, endpoint, tok: string): Future[string] {.async, gcsafe.} =
+  let client = newAsyncHttpClient()
+  try:
+    let url = endpoint.strip(leading = false, trailing = true, {'/'}) & "/sessions"
+    let f = client.request(url, httpMethod = HttpGet,
+      headers = newHttpHeaders({"Authorization": "Bearer " & tok}))
+    if not await withTimeout(f, 2500):
+      return ""
+    let r = await f
+    if r.code != Http200:
+      return ""
+    let body = await r.body
+    var rows = ""
+    for line in body.splitLines():
+      if line.len == 0: continue
+      let c = line.split('\t')
+      if c.len < 9: continue
+      let sid = unescTsv(c[1])
+      let proxyPath = "/peers/" & encodeUrl(peerName, usePlus = false) &
+        "/sessions/" & encodeUrl(sid, usePlus = false)
+      rows.add &"{escTsv(peerName)}\t{c[1]}\t{c[2]}\t{c[3]}\t{c[4]}\t" &
+        &"{c[5]}\t{c[6]}\t{c[7]}\t{escTsv(proxyPath)}\n"
+    return rows
+  except CatchableError:
+    return ""
+  finally:
+    try: client.close()
+    except CatchableError: discard
 
 proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsafe.} =
   let rawPath = req.url.path
@@ -375,9 +421,14 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
       of "endpoint": joinEndpoint = v
       else: discard
     let nowSec = toUnix(getTime())
+    var kept: seq[PairNonce]
+    for n in st.nonces:
+      if n.expiresAt >= nowSec:
+        kept.add n
+    st.nonces = kept
     var matchedIdx = -1
     for i in 0 ..< st.nonces.len:
-      if constTimeEq(st.nonces[i].nonce, nonce) and st.nonces[i].expiresAt >= nowSec:
+      if constTimeEq(st.nonces[i].nonce, nonce):
         matchedIdx = i
         break
     if matchedIdx < 0:
@@ -435,8 +486,14 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
     return
 
   if req.reqMethod == HttpPost and path == "/admin/pair":
+    let nowSec = toUnix(getTime())
+    var kept: seq[PairNonce]
+    for n in st.nonces:
+      if n.expiresAt >= nowSec:
+        kept.add n
+    st.nonces = kept
     let nonce = generateHexToken(16)
-    st.nonces.add PairNonce(nonce: nonce, expiresAt: toUnix(getTime()) + PairNonceTtlSecs)
+    st.nonces.add PairNonce(nonce: nonce, expiresAt: nowSec + PairNonceTtlSecs)
     let uri = encodePairUri(st.endpoint, nonce, st.fleet.machineName)
     await textAns(req, Http200, uri & "\n")
     return
@@ -495,19 +552,31 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
   if req.reqMethod == HttpPost and path == "/peers/remove":
     let target = q.getOrDefault("target", "").strip
     var delta: seq[PeerEntry]
+    var revInc: seq[RevokedEntry]
+    var maxRevRev = 0'i64
+    for r in st.revoked:
+      if r.rev > maxRevRev: maxRevRev = r.rev
     for i in 0 ..< st.peers.len:
       if (st.peers[i].name == target or st.peers[i].machineId == target) and
           st.peers[i].machineId != st.fleet.machineId:
         st.peers[i].status = "removed"
         st.peers[i].rev = maxPeersRev(st.peers) + 1
         delta.add st.peers[i]
+        inc maxRevRev
+        revInc.add RevokedEntry(
+          deviceId: st.peers[i].machineId,
+          rev: maxRevRev,
+        )
     if delta.len == 0:
       await textAns(req, Http404, "error: peer not found\n")
       return
+    let rDelta = mergeRevoked(st.revoked, revInc)
     savePeers(st.dataDir, st.peers)
+    if rDelta.len > 0:
+      saveRevoked(st.dataDir, st.revoked)
     emitOrchEvent(st, "peers_changed", "removed " & target)
     {.cast(gcsafe).}:
-      asyncCheck pushPeerDelta(st, delta, @[])
+      asyncCheck pushPeerDelta(st, delta, rDelta)
     await textAns(req, Http200, "removed\n")
     return
 
@@ -517,21 +586,16 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
       rows = formatLocalSessionRows("")
     if q.getOrDefault("all", "") in ["1", "true"]:
       let tok = selfDeviceToken(st)
+      var futs: seq[Future[string]]
       for p in st.peers:
         if p.status != "active" or p.machineId == st.fleet.machineId or
             p.endpoint.len == 0:
           continue
-        let pr = rpcRequest(p.endpoint, tok, "GET", "/sessions", timeoutMs = 2500)
-        if pr.ok and pr.code == 200:
-          for line in pr.body.splitLines():
-            if line.len == 0: continue
-            let c = line.split('\t')
-            if c.len < 9: continue
-            let sid = unescTsv(c[1])
-            let proxyPath = "/peers/" & encodeUrl(p.name, usePlus = false) &
-              "/sessions/" & encodeUrl(sid, usePlus = false)
-            rows.add &"{escTsv(p.name)}\t{c[1]}\t{c[2]}\t{c[3]}\t{c[4]}\t" &
-              &"{c[5]}\t{c[6]}\t{c[7]}\t{escTsv(proxyPath)}\n"
+        futs.add fetchPeerSessionsAsync(p.name, p.endpoint, tok)
+      if futs.len > 0:
+        let results = await all(futs)
+        for chunk in results:
+          rows.add chunk
     await textAns(req, Http200, rows)
     return
 
@@ -543,7 +607,7 @@ proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsaf
     if pid <= 0:
       await textAns(req, Http500, "error: failed to spawn session\n")
       return
-    let spawned = waitForSpawnedSession(pid)
+    let spawned = await waitForSpawnedSessionAsync(pid)
     if spawned.isNone:
       await textAns(req, Http500, "error: spawned session did not register\n")
       return
@@ -748,8 +812,8 @@ proc runOrchJoin(args: seq[string]): int =
   let myMachineId = if existing.isSome: existing.get.machineId else: generateHexToken(8)
   let myName = if existing.isSome: existing.get.machineName else: defaultMachineName()
   let myEndpoint =
-    if localOrch.isSome: localOrch.get.endpoint
-    elif existing.isSome: existing.get.endpoint
+    if existing.isSome and existing.get.endpoint.len > 0: existing.get.endpoint
+    elif localOrch.isSome: localOrch.get.endpoint
     else: ""
 
   let reqBody =
@@ -790,8 +854,9 @@ proc runOrchJoin(args: seq[string]): int =
   )
   saveFleet(dir, newFleet)
 
-  var localPeers = loadPeers(dir)
-  var localRev = loadRevoked(dir)
+  let sameFleet = existing.isSome and existing.get.fleetId == fleetId
+  var localPeers = if sameFleet: loadPeers(dir) else: @[]
+  var localRev = if sameFleet: loadRevoked(dir) else: @[]
   if pIdx >= 0:
     let pEnd = if rIdx > pIdx: rIdx else: r.body.len
     let incPeers = parsePeersTsv(r.body[pIdx + pSep.len ..< pEnd])

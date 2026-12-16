@@ -298,3 +298,25 @@ suite "rpc frontend":
     let scroll2 = req(s.port, s.token, $HttpGet, "/scrollback")
     check scroll2.code == 200
     check "go" in scroll2.body
+
+  test "idle POST /handoff delivers handoff event to polling viewer before exiting":
+    let root = newFixture("rpc_handoff_ev")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    let responses = root / "run" / "plain.json"
+    writeFile(responses, $(%*[
+      {"role": "assistant", "content": "ok",
+       "usage": {"promptTokens": 1, "completionTokens": 1,
+                 "totalTokens": 2, "cachedTokens": 0}}]))
+    let s = spawnRpc(stub, root, root / "proj", responses)
+    defer: stopRpc(s)
+    check s.port > 0
+    let sid = idRow(s)[5]
+    check sid.len > 0
+
+    let h = req(s.port, s.token, $HttpPost, "/handoff")
+    check h.code == 200
+    let ev = req(s.port, s.token, $HttpGet, "/events?after=0")
+    check ev.code == 200
+    check ("\thandoff\t" & sid) in ev.body
+    check s.p.waitForExit(timeout = 5000) == 0

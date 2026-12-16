@@ -15,7 +15,9 @@
 ##   - Fleet boundary guard: `verifyDeviceToken` rejects tokens from any other
 ##     `fleetId`, so foreign orchestrators never auto-merge peers.
 
-import std/[options, os, strformat, strutils, times, uri]
+import std/[options, os, strformat, strutils, uri]
+when defined(posix):
+  import std/posix
 import libsha/sha256
 import rpc, rpcclient
 
@@ -213,7 +215,15 @@ proc maxPeersRev*(peers: openArray[PeerEntry]): int64 =
 proc defaultMachineName*(): string =
   let envName = getEnv("HOSTNAME")
   if envName.len > 0: return envName
+  when defined(windows):
+    let comp = getEnv("COMPUTERNAME")
+    if comp.len > 0: return comp
   when defined(posix):
+    var buf: array[256, char]
+    if gethostname(cast[cstring](addr buf[0]), cint(buf.len - 1)) == 0:
+      buf[buf.len - 1] = '\0'
+      let h = ($cast[cstring](addr buf[0])).strip
+      if h.len > 0: return h
     try:
       if fileExists("/etc/hostname"):
         let h = readFile("/etc/hostname").strip

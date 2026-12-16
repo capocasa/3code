@@ -4016,8 +4016,10 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
         activeRateLimitUntil = 0
         raise newException(ApiError,
           InterruptedByUserMsg & " during retry backoff")
-      if not handedOff:
-        activeRateLimitUntil = 0
+      if handedOff:
+        raise newException(ApiError,
+          InterruptedByUserMsg & " for handoff during retry backoff")
+      activeRateLimitUntil = 0
   var attempt = 0
   # Retry-decision state, hoisted out of the loop body so the
   # `NetworkHealthError` handler can set it and fall through into the

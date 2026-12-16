@@ -34,6 +34,7 @@ type
     disconnected: Atomic[bool]
     busy: Atomic[bool]
     waitingAsk: Atomic[bool]
+    ownerPid: Atomic[int]
     isRemote: bool
     baseUrl: SharedStr
     token: SharedStr
@@ -257,6 +258,7 @@ proc tryReconnect(st: ptr AttachState; oldPid: int): bool {.gcsafe.} =
           setSS(st[].token, ns.token)
           setSS(st[].clientId, newCid)
           setSS(st[].cwd, ns.id.cwd)
+        st[].ownerPid.store(ns.id.pid, moRelease)
         st[].lastSeq.store(0, moRelease)
         return true
     elif orchUrl.len > 0:
@@ -297,7 +299,7 @@ proc pollThreadProc(st: ptr AttachState) {.thread.} =
             inDelta = false
           stdout.writeLine "● reconnecting..."
           stdout.flushFile()
-          if tryReconnect(st, 0):
+          if tryReconnect(st, st[].ownerPid.load(moAcquire)):
             consecutiveFails = 0
             stdout.writeLine "● reconnected"
             stdout.flushFile()
@@ -318,7 +320,7 @@ proc pollThreadProc(st: ptr AttachState) {.thread.} =
             stdout.write "\n"
             inDelta = false
           st[].busy.store(true, moRelease)
-          stdout.writeLine "\n❯ " & ev.text
+          stdout.writeLine "\n❯ " & wrapForTerminal(ev.text, max(10, viewerTerminalWidth() - 2))
           stdout.flushFile()
         of "delta":
           st[].busy.store(true, moRelease)
@@ -331,13 +333,13 @@ proc pollThreadProc(st: ptr AttachState) {.thread.} =
           if inDelta:
             stdout.write "\n"
             inDelta = false
-          stdout.writeLine "  " & ev.text
+          stdout.writeLine "  " & wrapForTerminal(ev.text, max(10, viewerTerminalWidth() - 2))
           stdout.flushFile()
         of "notice", "retry":
           if inDelta:
             stdout.write "\n"
             inDelta = false
-          stdout.writeLine "● " & ev.text
+          stdout.writeLine "● " & wrapForTerminal(ev.text, max(10, viewerTerminalWidth() - 2))
           stdout.flushFile()
         of "error":
           if inDelta:
@@ -361,7 +363,7 @@ proc pollThreadProc(st: ptr AttachState) {.thread.} =
           withLock st[].gate:
             setSS(st[].pendingAskId, askId)
           st[].waitingAsk.store(true, moRelease)
-          stdout.writeLine "\n? " & askText & "  (:a allow | :ad dir | :d deny | :c cancel)"
+          stdout.writeLine "\n? " & askText & "  (:a allow | :f dir | :d deny | :c cancel)"
           stdout.flushFile()
         of "ask_resolved":
           st[].waitingAsk.store(false, moRelease)
@@ -401,7 +403,7 @@ proc pollThreadProc(st: ptr AttachState) {.thread.} =
           stdout.writeLine "● session handing off, reconnecting..."
           stdout.flushFile()
           sleep 200
-          if tryReconnect(st, 0):
+          if tryReconnect(st, st[].ownerPid.load(moAcquire)):
             stdout.writeLine "● reconnected"
             stdout.flushFile()
           else:
@@ -440,24 +442,27 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
     stderr.writeLine "3code attach: failed to connect to " & sessionLabel(target)
     return 1
 
-  var st: AttachState
-  initLock(st.gate)
-  st.stop.store(false, moRelease)
-  st.promoted.store(false, moRelease)
-  st.disconnected.store(false, moRelease)
-  st.busy.store(target.id.busy, moRelease)
-  st.waitingAsk.store(target.id.state == "waiting_ask", moRelease)
-  st.isRemote = target.machine.len > 0
-  setSS(st.baseUrl, target.baseUrl)
-  setSS(st.token, target.token)
-  setSS(st.clientId, cid)
-  setSS(st.sessionId, target.id.sessionId)
-  setSS(st.cwd, target.id.cwd)
-  setSS(st.machine, target.machine)
+  # Allocate AttachState on the shared heap so returning from `runAttachViewer`
+  # before a blocked long-poll thread exits never triggers a stack use-after-free.
+  let st = cast[ptr AttachState](allocShared0(sizeof(AttachState)))
+  initLock(st[].gate)
+  st[].stop.store(false, moRelease)
+  st[].promoted.store(false, moRelease)
+  st[].disconnected.store(false, moRelease)
+  st[].busy.store(target.id.busy, moRelease)
+  st[].waitingAsk.store(target.id.state == "waiting_ask", moRelease)
+  st[].ownerPid.store(target.id.pid, moRelease)
+  st[].isRemote = target.machine.len > 0
+  setSS(st[].baseUrl, target.baseUrl)
+  setSS(st[].token, target.token)
+  setSS(st[].clientId, cid)
+  setSS(st[].sessionId, target.id.sessionId)
+  setSS(st[].cwd, target.id.cwd)
+  setSS(st[].machine, target.machine)
   let orchOpt = readLocalOrchestrator()
   if orchOpt.isSome:
-    setSS(st.orchEndpoint, orchOpt.get.endpoint)
-    setSS(st.orchToken, orchOpt.get.token)
+    setSS(st[].orchEndpoint, orchOpt.get.endpoint)
+    setSS(st[].orchToken, orchOpt.get.token)
 
   stdout.writeLine &"● attached to {sessionLabel(target)} ({target.id.cwd}) — :q/:detach to leave"
   if replayScrollback:
@@ -470,23 +475,25 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
                            "/events?seq=1&cid=" & encodeUrl(cid, usePlus = false),
                            timeoutMs = 2000)
   if seqResp.ok and seqResp.code == 200:
-    try: st.lastSeq.store(parseBiggestInt(seqResp.body.strip), moRelease)
+    try: st[].lastSeq.store(parseBiggestInt(seqResp.body.strip), moRelease)
     except ValueError: discard
+  if target.id.state == "waiting_ask":
+    stdout.writeLine "\n? sandbox permission pending  (:a allow | :f dir | :d deny | :c cancel)"
   stdout.flushFile()
 
   var poller: Thread[ptr AttachState]
-  createThread(poller, pollThreadProc, addr st)
+  createThread(poller, pollThreadProc, st)
 
   when defined(posix):
     viewerSigint.store(false, moRelease)
     let oldSigint = signal(SIGINT, attachSigintHandler)
   try:
     var line = ""
-    while not st.stop.load(moAcquire):
+    while not st[].stop.load(moAcquire):
       var baseUrl, token: string
-      withLock st.gate:
-        baseUrl = getSS(st.baseUrl)
-        token = getSS(st.token)
+      withLock st[].gate:
+        baseUrl = getSS(st[].baseUrl)
+        token = getSS(st[].token)
       # Ctrl-C during a turn cancels the remote turn instead of killing the
       # viewer, so the user keeps watching its winding-down output.
       when defined(posix):
@@ -500,7 +507,7 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
       when defined(posix):
         var pfd = TPollfd(fd: STDIN_FILENO.cint, events: POLLIN)
         let pr = poll(addr pfd, 1.Tnfds, 100.cint)
-        if st.stop.load(moAcquire):
+        if st[].stop.load(moAcquire):
           break
         if pr == 0:
           continue
@@ -518,7 +525,7 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
             discard rpcPostCancel(baseUrl, token)
             continue
         break
-      if st.stop.load(moAcquire):
+      if st[].stop.load(moAcquire):
         break
       let trimmed = line.strip
       if trimmed in [":q", ":quit", ":exit", ":detach", ":d!"]:
@@ -526,12 +533,12 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
       if trimmed == ":cancel":
         discard rpcPostCancel(baseUrl, token)
         continue
-      if st.waitingAsk.load(moAcquire) and trimmed.toLowerAscii in [
-          ":a", ":allow", "allow", ":ad", ":allow-dir", "allow-dir",
+      if st[].waitingAsk.load(moAcquire) and trimmed.toLowerAscii in [
+          ":a", ":allow", "allow", ":ad", ":f", ":allow-dir", "allow-dir",
           ":d", ":deny", "deny", ":c", ":cancel", "cancel"]:
         var askId: string
-        withLock st.gate:
-          askId = getSS(st.pendingAskId)
+        withLock st[].gate:
+          askId = getSS(st[].pendingAskId)
         let ans = trimmed.strip(chars = {':'})
         discard rpcPostReply(baseUrl, token, askId, ans)
         continue
@@ -543,15 +550,15 @@ proc runAttachViewer(target: LocalSession; replayScrollback = true): int =
   finally:
     when defined(posix):
       discard signal(SIGINT, oldSigint)
-    let wasPromoted = st.promoted.load(moAcquire)
-    st.stop.store(true, moRelease)
+    let wasPromoted = st[].promoted.load(moAcquire)
+    st[].stop.store(true, moRelease)
     var baseUrl, token, finalCid, finalCwd, finalSid: string
-    withLock st.gate:
-      baseUrl = getSS(st.baseUrl)
-      token = getSS(st.token)
-      finalCid = getSS(st.clientId)
-      finalCwd = getSS(st.cwd)
-      finalSid = getSS(st.sessionId)
+    withLock st[].gate:
+      baseUrl = getSS(st[].baseUrl)
+      token = getSS(st[].token)
+      finalCid = getSS(st[].clientId)
+      finalCwd = getSS(st[].cwd)
+      finalSid = getSS(st[].sessionId)
     rpcUnregisterClient(baseUrl, token, finalCid)
     # Give poller a moment to notice stop (it may be inside a long poll; on
     # promotion or clean disconnect we don't block 25s waiting for poll timeout).

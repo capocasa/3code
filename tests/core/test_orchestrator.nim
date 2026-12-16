@@ -248,11 +248,22 @@ suite "orchestrator and fleet auto-introduction":
     # Remove `cloud` on A -> verify tombstone propagates to C!
     let rmR = runCmd(stub, rootA / "proj", envA, ["o", "peers", "rm", "cloud"])
     check rmR.code == 0
-    sleep 200
+    sleep 250
     let peersCAfter = runCmd(stub, rootC / "proj", envC, ["o", "peers"])
     check peersCAfter.code == 0
     check "cloud" notin peersCAfter.outp
     check "home" in peersCAfter.outp
+    # Removed peer's device token must now be revoked on both home and work!
+    let cloudFleet = loadFleet(rootB / "xdg" / "3code" / "orchestrator")
+    check cloudFleet.isSome
+    let revokedCloudTok = deriveDeviceToken(cloudFleet.get.fleetKey,
+      cloudFleet.get.fleetId, cloudFleet.get.machineId)
+    let (aEp, _) = localOrchInfo(rootA)
+    let (cEp, _) = localOrchInfo(rootC)
+    let rA = rpcRequest(aEp, revokedCloudTok, "GET", "/sessions")
+    check rA.ok and rA.code == 401
+    let rC = rpcRequest(cEp, revokedCloudTok, "GET", "/sessions")
+    check rC.ok and rC.code == 401
 
   test "hot-reload join, peers_changed events, fleet guard, and pair QR":
     let base = getTempDir() / ("orch_hot_" & $getCurrentProcessId())
