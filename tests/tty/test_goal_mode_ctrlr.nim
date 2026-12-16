@@ -306,7 +306,7 @@ suite "goal mode (interactive)":
     tty.expectInHistory "↑14  ↓5"
     tty.expectAlive()
 
-  test "ctrl-c during the verifier call cancels the goal":
+  test "ctrl-c during verifier pauses goal for user comment; :goal abort stops it":
     let root = newFixture("goal_verify_interrupt")
     writeConfiguredProvider(root)
     writeFile(root / "run" / "stub_responses.json", $(%*[
@@ -317,6 +317,24 @@ suite "goal mode (interactive)":
       {"role": "assistant", "preStreamDelayMs": 8000,
        "content": "never reached\nVERDICT: SATISFIED",
        "contentChunks": ["never reached\nVERDICT: SATISFIED"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}},
+      {"role": "assistant", "preStreamDelayMs": 50,
+       "content": "FOLLOWUP_DONE", "contentChunks": ["FOLLOWUP_DONE"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}},
+      {"role": "assistant", "preStreamDelayMs": 50,
+       "content": "still working\nVERDICT: FEEDBACK: keep going",
+       "contentChunks": ["still working\nVERDICT: FEEDBACK: keep going"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}},
+      {"role": "assistant", "preStreamDelayMs": 50,
+       "content": "SECOND_PASS", "contentChunks": ["SECOND_PASS"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}},
+      {"role": "assistant", "preStreamDelayMs": 8000,
+       "content": "never reached 2\nVERDICT: SATISFIED",
+       "contentChunks": ["never reached 2\nVERDICT: SATISFIED"],
        "usage": {"promptTokens": 5, "completionTokens": 2,
                   "totalTokens": 7, "cachedTokens": 0}}
     ]))
@@ -334,22 +352,33 @@ suite "goal mode (interactive)":
     tty.send "\n"
     tty.drain(100)
     tty.expectInHistory "⚑ work toward it"
-    # The kickoff turn runs on its own and its reply lands; the
-    # turn-end verifier's slow model call (8000ms delay) then runs.
     tty.expectInHistory "GOAL_WORK_DONE"
     tty.expectNeverInHistory "detected implementing"
-    # Ctrl-C while the verifier's slow model call runs: the interrupt
-    # ends the mode itself - the user overrides - with the same ⊘
-    # retirement record a bare `:goal!` writes.
+    # Ctrl-C during the slow verifier call pauses the turn without retiring
+    # the goal, so the user can add a comment and auto-resume.
     tty.drain(400)
     tty.send "\x03"
     tty.expectInHistory "interrupted by user"
-    tty.expectInHistory "goal cancelled"
     tty.drain(300)
-    check sessionLogHas(root, "goal_check verdict=cancelled")
-    # The verb reports no live goal.
     tty.send ":goal"
-    tty.expect ":goal"
+    tty.send "\n"
+    tty.expect "work toward it"
+    # Adding a comment resumes the turn and runs the verifier automatically.
+    tty.send "extra guidance from user"
+    tty.send "\n"
+    tty.expectInHistory "FOLLOWUP_DONE"
+    tty.expectInHistory "keep going"
+    tty.expectInHistory "SECOND_PASS"
+    tty.drain(400)
+    tty.send "\x03"
+    tty.expectInHistory "interrupted by user"
+    tty.drain(300)
+    # Explicit `:goal abort` retires the goal cleanly.
+    tty.send ":goal abort"
+    tty.send "\n"
+    tty.expect "goal cancelled"
+    check sessionLogHas(root, "goal_check verdict=cancelled")
+    tty.send ":goal"
     tty.send "\n"
     tty.expect "no goal active"
     tty.drain(200)

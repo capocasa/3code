@@ -471,13 +471,13 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
               guards.add g
           else:
             guards.add g
-    let pol = parsePolicy(combined, projectDir) & guards
+    let pol = sandbox.parsePolicy(combined, projectDir) & guards
     # Canonicalize path rule roots before last-wins resolution so
     # symlink-equivalent rules (macOS `/tmp/x` vs `/private/tmp/x`, or a
     # symlinked dir and its target) match and supersede each other the
     # same way `sandbox.checkRawPath` and the OS backends see them.
     # Policies are enforced literally: no hidden OS baseline is added.
-    let r = canonicalRules(pol).resolve(includeBaseline = false)
+    let r = sandbox.resolve(canonicalRules(pol), includeBaseline = false)
     writable.add r.writable
     readonly.add r.readonly
     denied.add r.denied
@@ -660,6 +660,27 @@ when defined(linux):
       stderr.writeLine("3code sandbox: mapping the user namespace " &
         "failed; commands run as nobody (uid 65534)")
 
+proc formatExecError*(prog, errMsg: string; hasPolicy: bool): string =
+  ## Format a failed `sandwall.exec` without leaking command arguments or
+  ## internal wrapper script paths. Turns raw trailing errno numbers
+  ## (`failed: 13`) into a readable OS error string and hints at missing
+  ## baseline rules when a policy-driven launch hits EACCES/EPERM.
+  var code = 0
+  const marker = ") failed: "
+  let idx = errMsg.rfind(marker)
+  if idx >= 0:
+    let tail = errMsg[idx + marker.len .. ^1].strip
+    try: code = parseInt(tail)
+    except ValueError: discard
+  let reason =
+    if code != 0: osErrorMsg(OSErrorCode(code))
+    elif errMsg.startsWith("sandwall: exec("): "exec failed"
+    else: errMsg
+  result = "3code sandbox: cannot execute " & prog & ": " & reason
+  when defined(posix):
+    if hasPolicy and (code == int(EACCES) or code == int(EPERM)):
+      result.add " (policy may be missing system paths like /usr, /bin, /lib)"
+
 proc boxRestrict(args: seq[string]): int =
   ## Parse the `box restrict` args and confine-then-exec. Returns the
   ## process exit code.
@@ -787,22 +808,30 @@ proc boxRestrict(args: seq[string]): int =
       # file mask created first would silently drop the loopback-only
       # netns from a fenced run. restrict() retries the enter and
       # reports when it fails; the mask degrades on its own below.
+      var netnsEntered = false
       if fence:
-        try: enterNetns()
-        except OSError: discard
+        try:
+          enterNetns()
+          netnsEntered = true
+        except OSError:
+          discard
       maskRuleFilesReadOnly(maskRo, writable)
       # Device masks ride the namespace the net fence, the rule-file
       # binds, or a narrowed deny already entered; a namespace-free run
       # shows true device owners and skips the honesty mask (see
       # maskUngrantedDevices).
-      if fence or maskRo.len > 0 or denied.len > 0:
+      if netnsEntered or maskRo.len > 0 or denied.len > 0:
         maskUngrantedDevices(writable, readOnly, includeBaseline = useBaseline)
       grantControllingTerminal(writable)
+      # Only hand `bridgeToUnix` a socket path when `enterNetns` succeeded:
+      # without a fresh netns the child shares the host loopback where the
+      # parent's wall proxy already listens on `wallPort`, so bridging onto
+      # `wallPort` would crash with EADDRINUSE.
       restrict(writable, read = readOnly, denied = denied,
                writableSelf = writableSelf, readSelf = readOnlySelf,
                deniedSelf = deniedSelf,
-               fenceNet = fence, proxyPort = wallPort,
-               proxySockPath = wallSock,
+               fenceNet = fence and netnsEntered, proxyPort = wallPort,
+               proxySockPath = if netnsEntered: wallSock else: "",
                includeBaseline = useBaseline)
       repairUsernsIds(idmaps, outerUid, outerGid)
     else:
@@ -822,7 +851,7 @@ proc boxRestrict(args: seq[string]): int =
     try:
       exec(a.cmd)
     except CatchableError as e:
-      stderr.writeLine("3code sandbox: " & e.msg)
+      stderr.writeLine(formatExecError(a.cmd[0], e.msg, a.policies.len > 0))
       return 127
 
 proc boxMain*(args: seq[string]): int =

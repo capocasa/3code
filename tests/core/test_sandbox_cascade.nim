@@ -80,17 +80,23 @@ suite "single active policy file":
       check s.checkPath(getHomeDir() / "AppData" / "Local" / "Temp") == akWritable
       # The WFP fence blocks every non-loopback connect for the
       # sandbox user, so the wall proxy is the only egress and it
-      # only runs when the policy names a host: the wildcard rule is
-      # what makes the built-in Windows policy mean "open network".
+      # only runs when the policy names a host: `ask %` arms the proxy
+      # and prompts interactively on first connect.
       check s.resolve().hosts.len == 1
+      check s.resolve().hosts[0].access == akAsk
+      check s.resolve().hosts[0].host == AllHostsTarget
+      check toHostList(s.resolve().hosts).checkHost("google.com", 443) == akAsk
     else:
       # bash needs /tmp for heredocs (and the model drops scratch files
       # there by the system prompt) are writable out of the box.
       check s.checkPath(resolveRawPath("/tmp")) == akWritable
       check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
-      # Open network: the wildcard host rule passes all traffic
-      # through the wall proxy.
+      # Default host floor: `ask %` routes through the wall proxy and
+      # prompts interactively on first connect.
       check s.resolve().hosts.len == 1
+      check s.resolve().hosts[0].access == akAsk
+      check s.resolve().hosts[0].host == AllHostsTarget
+      check toHostList(s.resolve().hosts).checkHost("google.com", 443) == akAsk
 
   test "default text keeps development working":
     # The dev-home rules exist because the tools are fatal without
@@ -840,6 +846,24 @@ suite "single active policy file":
     check p.checkPath(storeCfg) == akReadOnly
     check p.checkPath(dirsettings.storeFileFor(sub,
       dirsettings.StoreConfigFile)) == akReadOnly
+
+  test "out-of-tree .3code store gets full sandbox access except policy/config":
+    let (home, projDir) = newFixture("userstoreallow")
+    dirsettings.dirConfigLocation = "user"
+    defer:
+      dirsettings.dirConfigLocation = "project"
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    sandbox.hiddenRules = sandbox.guardRules(projDir)
+    defer: sandbox.hiddenRules = @[]
+    let p = parsePolicy(defaultPolicyText(), projDir) & sandbox.hiddenRules
+    let c = canonicalRules(p)
+    let storeDir = resolveRawPath(dirsettings.storeDirFor(projDir))
+    check c.checkPath(storeDir / "cyber") == akWritable
+    check c.checkPath(storeDir / "notes.txt") == akWritable
+    check c.checkPath(storeDir / "sandbox") == akReadOnly
+    check c.checkPath(storeDir / "config") == akReadOnly
+    check policySlotShaped(storeDir / "sandbox")
 
   test "box policy resolution keeps the policy file read-only":
     # The bash subprocess re-loads the policy itself; the hidden guards

@@ -18,17 +18,13 @@ when computerUseBuild:
   const ComputerCommandNames = @[":computer"]
 else:
   const ComputerCommandNames: seq[string] = @[]
-when cyberneticBuild:
-  const CyberCommandNames = @[":cyber"]
-else:
-  const CyberCommandNames: seq[string] = @[]
-const CommandNames* = @[":help", ":tokens", ":clear", ":goal"] & CyberCommandNames &
-                      @[":model",
+const CommandNames* = @[":help", ":tokens", ":clear", ":goal", ":cyber",
+                      ":model",
                       ":provider", ":reasoning", ":streaming", ":notify", ":tab-title", ":prompt",
                       ":verifier",
                       ":show", ":s", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
                       ":version", ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir",
-                      ":deny", ":retry", ":private",
+                      ":deny", ":detach", ":retry", ":private",
                       ":quit", ":exit"] & ComputerCommandNames
 
 proc canonicalCommandName*(name: string): tuple[canon, ambig: string] =

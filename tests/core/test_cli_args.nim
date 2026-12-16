@@ -857,6 +857,29 @@ suite "sandbox subcommand (built-in sandwall)":
     else:
       skip()
 
+  test "sandbox exec failure omits internal wrapper arguments and explains policy denial":
+    when defined(posix):
+      let shExe = findExe("sh")
+      if backendWorks and shExe.len > 0:
+        let proj = boxTmp / "proj_exec_err"
+        createDir(proj)
+        let pol = proj / ".sandbox"
+        # Deny everything except the project dir so exec of the shell fails
+        # with EACCES/EPERM (as happens with a legacy policy missing baseline
+        # system paths).
+        writeFile(pol, "deny /\nallow ./\n")
+        let r = run(["sandbox", "--policy", pol, "restrict", "--", shExe, "-c",
+                     "exec \"/bin/bash\" \"/tmp/3code_bash_secret/cmd.sh\" <\"/tmp/3code_bash_secret/stdin\" 2>&1"])
+        check r.code == 127
+        check ("cannot execute " & shExe) in r.o
+        check "cmd.sh" notin r.o
+        check "3code_bash_secret" notin r.o
+        check "policy may be missing system paths" in r.o
+      else:
+        skip()
+    else:
+      skip()
+
   test "sandbox --policy reloads edits between launches":
     # Two launches, policy tightened in between: the second launch must
     # enforce the new file contents without any parent-side reload.

@@ -19,7 +19,7 @@
 ## interactive step; everything else is pipeable.
 
 import std/[sequtils, strformat, strutils, tables]
-import types, util, config, prompts, display, ui, providerops
+import types, util, config, prompts, display, ui, providerops, subcmd
 
 proc providerUsage(): string =
   result.add "usage: 3code provider list\n"
@@ -72,10 +72,21 @@ proc providerMain*(args: seq[string]): int =
   ## `quit` with it. Config must already be loaded into
   ## `activeCurrent` / `activeProviders` (the CLI entry point does
   ## that before dispatching here).
-  if args.len == 0 or args[0] in ["list", "ls"]:
+  if args.len == 0:
     providerList()
     return 0
-  case args[0]
+  const ProviderSubcmds = ["list", "add", "models", "rm"]
+  const ProviderAliases = [("ls", "list"), ("remove", "rm")]
+  let m = resolveSubcommand(args[0], ProviderSubcmds, ProviderAliases)
+  if m.kind == smAmbiguous:
+    cliErr formatAmbiguous("provider", args[0], m.candidates)
+    stderr.writeLine providerUsage()
+    return ExitUsage
+  let sub = if m.kind == smMatch: m.canonical else: args[0]
+  case sub
+  of "list":
+    providerList()
+    return 0
   of "add":
     var entry = ""
     var keyFlag = ""

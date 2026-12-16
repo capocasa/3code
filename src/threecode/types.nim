@@ -71,16 +71,17 @@ var streamingEnabled*: bool = true
   ## the reliable fallback when a provider's SSE transport is flaky (empty
   ## 200 replies, ticker dying mid-response — the streamhttp TLS-read race).
   ## Toggled at runtime via `:streaming on/off`, persisted in `[settings]`.
+var showReasoningEnabled*: bool = false
+  ## When true, model reasoning ("thinking") content streams into scrollback
+  ## as its own reasoning item instead of being scrubbed across the ticker
+  ## row. Default off: reasoning stays out of the transcript. `[settings]
+  ## show_reasoning`, read at process start — there is no in-session toggle,
+  ## so a change takes effect on the next session (past reasoning appears by
+  ## replaying the session log on resume).
 const computerUseBuild* = defined(computerUse)
   ## Temporary release kill-switch: computer use only compiles in with
   ## `-d:computerUse`. Without it the config line and `:computer on` are
   ## inert (the var stays false), so packaged builds ship without it.
-const cyberneticBuild* = defined(cybernetic)
-  ## Temporary release kill-switch: cybernetic mode (the `cybernetic.md`
-  ## harness mode, verb `:cyber`) only compiles in with `-d:cybernetic`.
-  ## Without it the mode never enters the registry, the verb answers
-  ## "not compiled in", and a `cybernetic.md` on disk stays inert, so
-  ## packaged builds ship without it.
 var computerUseEnabled*: bool = false
   ## Session-scoped: `:computer on` or `[settings] computer = on`
   ## (tests/CLI). Never written back to the config by the toggle —
@@ -265,6 +266,11 @@ proc advertisedBashTimeouts*(): tuple[defaultSecs, ceilingSecs: int] =
   else:
     (defaultBashTimeoutSecs(), maxBashTimeoutSecs())
 
+const
+  ClearDividerLine* = "════════════════════════════════════════"
+    ## Visual separator committed for an in-session context clear (`:clear`,
+    ## cybernetic phase/task resets) and replayed on resume.
+
 type
   PlanItem* = object
     ## One item in a model-emitted `update_plan` / `todo` list.
@@ -274,8 +280,9 @@ type
     gvkNone      ## output carried no contract line; never counts as satisfied
     gvkSatisfied
     gvkFeedback
-    gvkCancelled ## the user ended the mode (`:goal!`); never a model verdict
+    gvkCancelled ## the user ended the mode (`:goal!`/`:goal abort`); never a model verdict
     gvkBlocked   ## a prerequisite outside the agent's control is missing
+    gvkAbort     ## cybernetic task verifier: situation so blocked further work is pointless
   GoalVerdict* = object
     kind*: GoalVerdictKind
     feedback*: string  ## the text after "VERDICT: FEEDBACK:"
@@ -422,6 +429,15 @@ type
       ## Change-log paths with no before-bytes: mutated before arm, or
       ## over the store caps. The render says so instead of fabricating a
       ## before-state — the documented marker floor.
+  ClearedSegment* = object
+    ## One pre-clear conversation segment archived inside the same session so
+    ## `.3log` stays one file across context clears and resume replays the full
+    ## scrollback with clear dividers while keeping wire `messages` clean.
+    messages*: JsonNode
+    toolLog*: seq[ToolRecord]
+    goalSteps*: seq[GoalStepRecord]
+    btwAsides*: seq[BtwAsideRecord]
+    hideDivider*: bool  ## true for `akClear`, whose tool banner already painted the divider
   PromptState* = object
     ## Cache proof for the constructed system prompt: `identity` is the
     ## `profileIdentity` stamp of the profile that built it, `skills` the
@@ -467,6 +483,10 @@ type
                                      ## replayed on resume so the asides
                                      ## survive loading scrollback from
                                      ## disk. Never part of the context.
+    clearedSegments*: seq[ClearedSegment]  ## pre-clear segments kept in the
+                                           ## same `.3log` session for full
+                                           ## scrollback replay on resume;
+                                           ## never sent on the wire.
     modeSnapshot*: string  ## the armed mode's file bytes at this turn's
                            ## start: the update-discipline and delta
                            ## baseline (transient; a resumed session starts

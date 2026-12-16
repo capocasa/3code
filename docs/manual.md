@@ -577,7 +577,7 @@ The daily keys:
 | Ctrl+R / Ctrl+S | search history as you type |
 | Ctrl+G | retry now while the retry countdown shows: cuts the backoff short (`retry`); with no countdown Ctrl+G is the ask's allow key |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command) |
-| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`; Ctrl+O is the elision row's spelling and yields to the ask card's `allow-dir` while a card waits) |
+| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs, and a toggle there - the next press collapses the follow back to the capped tail (`show-last`; Ctrl+O is the elision row's spelling and yields to the ask card's `allow-dir` while a card waits) |
 | Alt+E or Ctrl+X e | edit the whole draft in $VISUAL/$EDITOR and return with it, unsent |
 | Ctrl+C | interrupt the running request (a typed draft survives and returns prefilled) |
 | Esc | answer a sandbox ask with a denial; otherwise clear the input, or cancel when it is empty |
@@ -773,10 +773,13 @@ an expanded tail a bit less than the terminal height; with a follow
 streaming.
 `show-last` does the same on Ctrl+6: `:show` as a key, the latest tool
 call printed in full (followed live while it still runs), and a draft in
-the editor goes to history first (Up recalls it). Ctrl+O is the same key
-(the elision row names it, since every terminal delivers that byte);
-while a sandbox ask card waits, Ctrl+O answers the card (`allow-dir`)
-and `show-last` stands down, exactly as Ctrl+G splits retry and allow.
+the editor goes to history first (Up recalls it). While a call runs the
+key is a toggle: the press follows the call live, the next one collapses
+that follow back to the capped viewport (`:unshow`), so the follow's own
+stop hint names Ctrl-O. Ctrl+O is the same key (the elision row names it,
+since every terminal delivers that byte); while a sandbox ask card waits,
+Ctrl+O answers the card (`allow-dir`) and `show-last` stands down,
+exactly as Ctrl+G splits retry and allow.
 
 The sandbox ask card's answers have keys too, one key per card:
 `allow` (Ctrl+G) grants the requested path, `allow-dir` (Ctrl+O) grants
@@ -880,6 +883,7 @@ Each conversation event gets a one-character marker or banner icon:
 | --- | --- |
 | `❯` | your prompt, echoed as submitted (with a trailing `⧖` while queued behind a running turn) |
 | `●` | assistant message, rendered as markdown (headings, code fences, tables fitted to the terminal width, `[text](url)` links as clickable OSC 8 hyperlinks with the target kept visible) |
+| `✻` | model reasoning, muted plain text (only with `show_reasoning = on`, see [the thinking ticker](#the-thinking-ticker)) |
 | `»` | a harness-autosend: a note 3code itself sent to the model (empty-reply steer, loop nudges), with the exact text shown |
 | `⚑` | goal-mode kickoff or continuation; `✓` (green), `✗` (red), and `⊘` (dim) mark satisfied, unmet/blocked, and cancelled goal verdicts |
 | `?` / `!` | `:btw` side question and its dim async answer |
@@ -905,20 +909,22 @@ of the session. A multiline bash command shows its first line(s) in the
 banner (`banner_lines` in the config widens that, default 1) and collapses
 the rest into a linked `… +N lines · T7.cmd ↗` tail row; `:cmd N` prints
 the whole command, `:cmd N edit` opens it in `$VISUAL`/`$EDITOR`. While tool call N is still running, the same `:show N`
-(or a Ctrl-8 press, rebindable as `expand-shell`) follows its output
+(or a Ctrl-O press, rebindable as `show-last`) follows its output
 live: the held lines flush into scrollback and every new line lands as
-it arrives; `:unshow` returns to the capped viewport, and the fold pins
-only the banner plus the dump link. Ctrl-8 without an active follow
+it arrives; `:unshow` - or Ctrl-O again, the key is a toggle - returns
+to the capped viewport, and the fold pins only the banner plus the dump
+link. Ctrl-8 without an active follow
 toggles the running viewport between its capped tail and an expanded
 near-full-terminal tail instead; a second press collapses it. Ctrl-6
 (`show-last`) is the same `:show` as a key, at idle and mid-turn: the
 latest call printed in full and followed live, with the draft stashed to
-history first (Up recalls it). Ctrl-O is that same key, and the elision
-row names it because every terminal delivers that byte; while a sandbox
-ask card waits, Ctrl-O answers the card (`allow-dir`) instead. The row
-needs no mouse, then: `:show N` prints the captures it elided, and
-Ctrl-O expands the latest call from the prompt you are already typing
-in. Diffs are painted green/red, and every
+history first (Up recalls it). While a call runs it is the toggle above:
+one press follows the call, the next collapses it. Ctrl-O is that same
+key, and the elision row names it because every terminal delivers that
+byte; while a sandbox ask card waits, Ctrl-O answers the card
+(`allow-dir`) instead. The row needs no mouse, then: `:show N` prints the
+captures it elided, and Ctrl-O expands the latest call from the prompt
+you are already typing in. Diffs are painted green/red, and every
 painted row is itself a hyperlink into the edited file at that row's line
 (`file://path:line`: the line is the number after the last colon, so a
 `file:` handler that understands `path:line` (a `$VISUAL` wrapper, an IDE)
@@ -971,15 +977,25 @@ visible from across the room. Its color is configurable
 
 ### The thinking ticker
 
-The row above the token bar is a one-line ticker. While a reasoning model
-thinks, its planning text scrolls through it like a stock ticker, then the
-row goes quiet when the answer starts. It is an activity indicator and a
-quick-glance channel: enough to see the model is reasoning about the right
-files, not a panel to read. Nothing on it enters the transcript or the
-session; reasoning text is replayed to the provider only when the model's
-family needs it (the `think-back` parameter, see
+The row above the token bar is a one-line ticker. By default, while a
+reasoning model thinks, its planning text scrolls through it like a stock
+ticker, then the row goes quiet when the answer starts. It is an activity
+indicator and a quick-glance channel: enough to see the model is reasoning
+about the right files, not a panel to read. In this mode nothing on it
+enters the transcript. Reasoning text is replayed to the provider only
+when the model's family needs it (the `think-back` parameter, see
 [params in the reference](reference.html#params)). The same row doubles
 as the notice row for retry countdowns and live warnings.
+
+`show_reasoning = on` in `[settings]` (default off, no `:command`) trades
+the ticker for the transcript: reasoning streams into the scrollback as a
+`✻` item of plain muted text — no markdown, wrapped to the terminal width,
+with a two-space continuation indent — committed line by line the same way
+a reply streams, and replayed from the session log on resume. The ticker
+row goes off so no reasoning is scrubbed through it; it keeps serving
+retry countdowns and live notices. The setting only affects tokens going
+forward: reasoning from earlier turns appears after you exit and resume
+the session (`3code -r`).
 
 ### Receipts and conversation cost
 
@@ -1301,8 +1317,10 @@ field for it. A level missing from the list is a level the model does
 not have.
 
 When a provider streams reasoning text, 3code keeps it moving through a
-one-line ticker above the interactive prompt. It is not added to the
-transcript.
+one-line ticker above the interactive prompt; it is not added to the
+transcript. `show_reasoning = on` in `[settings]` streams it into the
+scrollback as a `✻` item instead (see
+[the thinking ticker](#the-thinking-ticker)).
 
 ## Web research
 
@@ -1533,6 +1551,43 @@ still refused by a new one via the pid line it wrote, and the reverse —
 but two releases cannot be made fully mutually exclusive through
 advisory locking alone. Don't run mixed old/new 3code versions against
 the same session or directory.
+
+## Attach, detach, and the orchestrator
+
+A running interactive session can be observed and driven from another
+terminal without tmux or mpx:
+
+```
+3code attach -l          # list live sessions
+3code a <prefix>         # attach to one (a bare `3code a` picks among several)
+```
+
+The viewer mirrors scrollback and live output, sends prompts back to the
+session, and leaves with `:q` or Ctrl-D without affecting the session.
+Ctrl-C cancels the remote turn instead of killing the viewer. `:detach` hands
+the session off and exits the direct process: on POSIX a connected local
+viewer is promoted in place into the new direct session (same terminal and
+PID), while any other viewers reconnect to it; with no local viewer a
+detached headless `3code --rpc --resume` keeps the work alive. `3code detach`
+does the same from a script.
+
+The optional orchestrator adds a fleet layer and survives reboots:
+
+```
+3code o install          # systemd --user / launchd unit
+3code o status
+3code o new ~/proj       # spawn a managed durable session
+3code o pair             # URI + ASCII QR to pair another machine
+3code o join '3code://pair?...'
+3code o peers
+```
+
+Stopping or crashing the orchestrator never affects running sessions. Each
+interactive session also exposes the hardened loopback RPC by default; opt
+out with `--no-rpc` or `[settings] rpc = off`. Tokens are written `0600`
+under a `0700` directory, and requests with browser `Origin` headers or
+non-loopback `Host` headers are refused. See the reference manual for the
+full endpoint list and security model.
 
 ## Notifications and auto-update
 
@@ -1965,7 +2020,7 @@ Word            Meaning
 ``readonly``    read and execute, for paths only
 ``allow``       read and write a path, or connect to a host
 ``ask``         deny, plus a one-key approval offer when a call
-                lands on it (paths only)
+                lands on it (paths and hosts)
 ==============  ==============================================
 
 The target type is determined by its first character:
@@ -2084,7 +2139,7 @@ readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 ```
 
 On macOS, the built-in policy is:
@@ -2121,7 +2176,7 @@ readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 ```
 
 This lets the model write in the project, temporary directories, and
@@ -2136,7 +2191,12 @@ policy file) settles it for good. Under `~/.ssh` only `config` and
 `known_hosts` are readable, so `ssh` keeps resolving hosts and identities;
 private keys stay under `ask /`. The version-control config lines exist
 because git and mercurial abort when their user config exists but is
-unreadable. `allow *` leaves the network open.
+unreadable. `ask %` floors every network host at interactive ask (`%` means
+all hostnames, following SQL/MySQL host-ACL precedent so it never reads like
+a file glob; bare `*` stays accepted as a deprecated alias): on the first
+connection to a host, 3code asks whether to allow that host (or, for a
+subdomain like `foo.example.org`, the entire domain `*.example.org`) and
+retries on approval.
 
 On Windows, the built-in policy is:
 
@@ -2149,14 +2209,14 @@ allow ~\AppData\Local\Temp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
-allow *
+ask %
 ```
 
 Windows rides the same wall proxy, and its kernel fence blocks every
-non-loopback connect for the sandbox user, so the trailing `allow *` is not
-decoration: without a host rule the proxy never runs and the fenced child
-has no network at all. The same all-drives floor (``ask *:\``) and
-``~\.ssh`` rules apply; Windows OpenSSH keeps its keys in ``~\.ssh`` too.
+non-loopback connect for the sandbox user, so the trailing `ask %` arms the
+wall proxy and prompts on first connection just like POSIX. The same
+all-drives floor (``ask *:\``) and ``~\.ssh`` rules apply; Windows OpenSSH
+keeps its keys in ``~\.ssh`` too.
 
 When no policy file exists, the built-in default is materialized into a
 per-run temporary file for the Bash sandbox; nothing is written into the
@@ -2328,11 +2388,17 @@ one, allow it for that project, for that session, and revoke it.
 
 ### Network rules
 
-With no host rules, every host is allowed. `allow *` says the same thing
-explicitly. To close the network completely, use:
+`%` matches all hostnames (following SQL/MySQL host-ACL precedent; bare `*`
+is still accepted as a deprecated alias). The built-in default ends with
+`ask %`, which prompts on first connection to any host and lets you approve
+either that host (`Ctrl-G` / `:a`) or, for a subdomain such as
+`foo.example.org`, the entire domain `*.example.org` (`Ctrl-O` / `:f`).
+
+With no host rules, every host is allowed. `allow %` says the same thing
+explicitly. To close the network completely without prompting, use:
 
 ```
-deny *
+deny %
 ```
 
 Host targets may be domains or IP addresses. A single `allow` rule turns the

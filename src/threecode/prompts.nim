@@ -4253,25 +4253,18 @@ const ConfigExample* = """  [settings]
 (values are Nim string literals — always wrap them in double quotes.)
 """
 
-when cyberneticBuild:
-  const CyberHelp* = """  :cyber              show the active plan (cybernetic.md in this directory)
-  :cyber TEXT         write a cybernetic.md plan skeleton and start on
-                      it at once: harness-directed checkboxes and
-                      next-step orientation in every check (retired to
-                      cybernetic-confirmed.md)
-  :cyber new TEXT     same, but bawks when a plan is already active
-  :cyber edit         revise cybernetic.md in $VISUAL/$EDITOR,
-                      creating it when missing
-  :cyber cancel       cancel the active plan (same as :cyber!; retires to
-                      cybernetic-cancelled.md)
-  :cyber! TEXT        replace an active plan and restart toward it
-  (goal and cybernetic modes are mutually exclusive: one mode, one
-  verb)
+const CyberHelp* = """  :cyber              show the active cybernetic plan (.3code/cyber)
+  :cyber TEXT         plan ~10-20 tasks in .3code/cyber, verify the plan,
+                      then execute each task in a fresh context with
+                      goal-mode verification and implementation learnings
+                      updates between tasks
+  :cyber new TEXT     same, but balks when a plan is already active
+  :cyber edit         revise .3code/cyber in $VISUAL/$EDITOR
+  :cyber abort        abort the active cybernetic plan (same as :cyber cancel / :cyber!)
+  :cyber! TEXT        replace an active plan and restart
+  (goal and cybernetic modes are mutually exclusive: one mode, one verb)
 """
-  const CyberAbbrev* = ":cy = :cyber, "
-else:
-  const CyberHelp* = ""
-  const CyberAbbrev* = ""
+const CyberAbbrev* = ":cy = :cyber, "
 
 const HelpText* = """
 3code the economical coding agent
@@ -4328,10 +4321,10 @@ commands:
   :goal edit          revise the goal text in $VISUAL/$EDITOR; the editor
                       opens at once, even while a turn runs (a changed
                       text re-arms and restarts the work at once)
-  :goal cancel        cancel the active goal (same as :goal!)
+  :goal abort         abort the active goal (same as :goal cancel / :goal!)
   :goal! TEXT         replace an active goal and restart toward it
-  :goal!              cancel the active goal; interrupt only skips one
-                      satisfaction check
+  :goal!              abort the active goal; interrupt pauses the turn so
+                      you can add comments and auto-resume
 """ & CyberHelp & """  :prompt             show the active system prompt
   :show [N]           dump tool call N's full output into scrollback (default:
                       the running call, else the last; a negative N counts back
@@ -4363,32 +4356,34 @@ commands:
   :sandbox allow T    add a writable/connectable rule (allow T)
   :sandbox readonly P  add a read-only rule (readonly P)
   :sandbox deny T     add a deny rule (deny T)
-  :sandbox ask P      deny P, but a sandboxed command blocked on P
-                      raises the timed ask card (see input): Ctrl-1 (or
-                      Ctrl-X then 1) or :a allows the path and retries,
-                      Ctrl-2 (Ctrl-X 2) or :f allows its directory,
-                      Ctrl-4 (Ctrl-X 4) or :d (or the countdown) denies
-                      it; a grant persists as a rule, a denial writes none
+  :sandbox ask T      deny T, but a sandboxed command or web_fetch blocked
+                      on T raises the timed ask card (see input): Ctrl-G
+                      or :a allows the path/host and retries, Ctrl-O or
+                      :f allows its parent directory or entire domain,
+                      Esc or :d (or the countdown) denies it; a grant
+                      persists as a rule, a denial writes none
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on
                       quit; typed at a waiting ask, a change to the rules
                       ends the question (an added allow retries it)
-  :a / :allow         answer the waiting ask: allow the asked path
+  :a / :allow         answer the waiting ask: allow the asked path or host
                       (bare `:sandbox allow` is that same answer)
-  :a P                write `allow P` - an ordinary rule write, whether
+  :a T                write `allow T` - an ordinary rule write, whether
                       or not an ask waits
-  :f / :allow-dir     answer it: allow the asked path's directory
-  :f P                write `allow P's directory` (basename shaved when
-                      P names a file)
+  :f / :allow-dir     answer it: allow the asked path's parent directory,
+                      or the asked subdomain's entire domain (`*.domain`)
+  :f T                write `allow` for T's parent directory (paths) or
+                      entire domain (subdomains)
   :d / :deny          answer it: decline this once, and write no rule
                       (the next attempt asks again)
-  :d P                write `deny P` without answering anything - the
+  :d T                write `deny T` without answering anything - the
                       rule is persistent
   (T is a path or a host; P a path. Project paths write as ./foo,
-  home paths as ~/foo; a bare word is a host. Policy words: allow,
-  readonly, deny, ask; see .sandbox. `@^` is the path the ask named -
-  the card's own path while it waits, else the most recent one; `@d` is
+  home paths as ~/foo; a bare word is a host; `%` means all hostnames
+  (`*` is accepted as a deprecated alias). Policy words: allow,
+  readonly, deny, ask; see .sandbox. `@^` is the target the ask named -
+  the card's own target while it waits, else the most recent one; `@d` is
   the old spelling of the same token. Any rule command typed while a
   card waits applies to the new policy and ends the question.)
   :! CMD              run CMD directly through the sandboxed shell

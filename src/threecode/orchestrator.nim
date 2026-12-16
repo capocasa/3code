@@ -1,0 +1,1015 @@
+## Opt-in `3code orchestrator` (`3code o`) daemon and CLI.
+##
+## Single binary, early-dispatched in `src/threecode.nim` before heavy model
+## catalog / prompt / plugin initialization so idle private RSS stays tiny.
+##
+## Key invariants:
+##   - Reconciler, not parent: running `3code` sessions are detached processes
+##     tracked by `session_id` (never PID). Stopping, crashing, or upgrading the
+##     orchestrator never kills any running agent.
+##   - On startup (daemon restart or machine reboot), reconciles `sessions.tsv`:
+##     adopts live local RPC sockets and respawns missing `auto_resume=1`
+##     sessions as detached `3code --rpc --resume=<sid> --continue`.
+##   - Multi-machine auto-introduction: `pair` / `join` / `POST /peers/sync`
+##     propagates peer additions and removals on change only, using strictly
+##     increasing `rev` numbers for guaranteed loop-free termination.
+
+import std/[asynchttpserver, asyncdispatch, atomics, httpclient, httpcore,
+            locks, options, os, parseopt, strformat, strutils, tables, times,
+            uri]
+when defined(posix):
+  import std/posix except SocketHandle
+import util, types, buildversion, subcmd, rpc, rpcclient, detach, peers, orchservice, qr
+
+const
+  DefaultOrchBind* = "127.0.0.1:7337"
+  PairNonceTtlSecs = 120'i64
+  RespawnCooldownSecs = 4'i64
+
+type
+  DesiredSession* = object
+    sessionId*: string
+    cwd*: string
+    model*: string
+    autoResume*: bool
+    lastSeen*: int64
+
+  PairNonce = object
+    nonce: string
+    expiresAt: int64
+
+  OrchStateObj = object
+    dataDir: string
+    localToken: string
+    bindAddr: string
+    endpoint: string
+    startedAt: int64
+    shutdown: Atomic[bool]
+    fleet: FleetConfig
+    peers: seq[PeerEntry]
+    revoked: seq[RevokedEntry]
+    desired: seq[DesiredSession]
+    nonces: seq[PairNonce]
+    respawnCooldown: Table[string, int64]
+    events: seq[string]
+    nextEventSeq: int64
+
+  OrchState = ref OrchStateObj
+
+# ---------- Desired sessions persistence ----------
+
+proc formatDesiredTsv*(rows: openArray[DesiredSession]): string =
+  for r in rows:
+    let ar = if r.autoResume: "1" else: "0"
+    result.add &"{escTsv(r.sessionId)}\t{escTsv(r.cwd)}\t{escTsv(r.model)}\t{ar}\t{r.lastSeen}\n"
+
+proc parseDesiredTsv*(body: string): seq[DesiredSession] =
+  for line in body.splitLines():
+    if line.len == 0: continue
+    let c = line.split('\t')
+    if c.len < 5: continue
+    try:
+      result.add DesiredSession(
+        sessionId: unescTsv(c[0]),
+        cwd: unescTsv(c[1]),
+        model: unescTsv(c[2]),
+        autoResume: c[3] == "1",
+        lastSeen: parseBiggestInt(c[4]),
+      )
+    except ValueError:
+      discard
+
+proc saveDesired(st: OrchState) =
+  let path = st.dataDir / "sessions.tsv"
+  createDir(st.dataDir)
+  chmodOwnerOnlyDir(st.dataDir)
+  let tmp = path & ".tmp." & $getCurrentProcessId()
+  writeFile(tmp, formatDesiredTsv(st.desired))
+  chmodOwnerOnlyFile(tmp)
+  moveFile(tmp, path)
+  chmodOwnerOnlyFile(path)
+
+proc loadDesired(dir: string): seq[DesiredSession] =
+  let path = dir / "sessions.tsv"
+  if not fileExists(path): return @[]
+  try: parseDesiredTsv(readFile(path))
+  except CatchableError: @[]
+
+proc upsertDesired(st: OrchState; sid, cwd, model: string;
+                   autoResume: bool) =
+  let nowSec = toUnix(getTime())
+  for i in 0 ..< st.desired.len:
+    if st.desired[i].sessionId == sid:
+      if cwd.len > 0: st.desired[i].cwd = cwd
+      if model.len > 0: st.desired[i].model = model
+      st.desired[i].autoResume = autoResume
+      st.desired[i].lastSeen = nowSec
+      saveDesired(st)
+      return
+  st.desired.add DesiredSession(
+    sessionId: sid, cwd: cwd, model: model,
+    autoResume: autoResume, lastSeen: nowSec,
+  )
+  saveDesired(st)
+
+proc writeLocalOrchFile(dir, endpoint, token: string) =
+  createDir(dir)
+  chmodOwnerOnlyDir(dir)
+  let dst = dir / "local"
+  let tmp = dst & ".tmp." & $getCurrentProcessId()
+  writeFile(tmp, &"{escTsv(endpoint)}\t{escTsv(token)}\t{getCurrentProcessId()}\n")
+  chmodOwnerOnlyFile(tmp)
+  moveFile(tmp, dst)
+  chmodOwnerOnlyFile(dst)
+
+proc removeLocalOrchFile(dir: string) =
+  let path = dir / "local"
+  if fileExists(path):
+    try: removeFile(path)
+    except OSError: discard
+
+# ---------- Peer helpers & on-change propagation ----------
+
+proc selfDeviceToken(st: OrchState): string =
+  deriveDeviceToken(st.fleet.fleetKey, st.fleet.fleetId, st.fleet.machineId)
+
+proc ensureSelfPeerEntry(st: OrchState): seq[PeerEntry] =
+  ## Keep our own peer row current (fresh endpoint/name on restart); returns
+  ## the changed row so startup can push the endpoint update once to peers.
+  for i in 0 ..< st.peers.len:
+    if st.peers[i].machineId == st.fleet.machineId:
+      if st.peers[i].endpoint != st.fleet.endpoint or
+          st.peers[i].name != st.fleet.machineName or
+          st.peers[i].status != "active":
+        st.peers[i].endpoint = st.fleet.endpoint
+        st.peers[i].name = st.fleet.machineName
+        st.peers[i].status = "active"
+        st.peers[i].rev = maxPeersRev(st.peers) + 1
+        savePeers(st.dataDir, st.peers)
+        result.add st.peers[i]
+      return
+  let added = PeerEntry(
+    machineId: st.fleet.machineId,
+    name: st.fleet.machineName,
+    endpoint: st.fleet.endpoint,
+    rev: maxPeersRev(st.peers) + 1,
+    status: "active",
+  )
+  st.peers.add added
+  savePeers(st.dataDir, st.peers)
+  result.add added
+
+proc encodeSyncPayload(peers: openArray[PeerEntry];
+                       revoked: openArray[RevokedEntry];
+                       fleetId = ""): string =
+  result = ""
+  if fleetId.len > 0:
+    result.add "fleet_id=" & fleetId & "\n"
+  result.add formatPeersTsv(peers)
+  if revoked.len > 0:
+    result.add "---REVOKED---\n"
+    result.add formatRevokedTsv(revoked)
+
+proc decodeSyncPayload(body: string):
+    tuple[fleetId: string, peers: seq[PeerEntry], revoked: seq[RevokedEntry]] =
+  var b = body
+  var fleetId = ""
+  if b.startsWith("fleet_id="):
+    let nl = b.find('\n')
+    if nl > 0:
+      fleetId = b[9 ..< nl].strip
+      b = b[nl + 1 .. ^1]
+    else:
+      fleetId = b[9 .. ^1].strip
+      b = ""
+  let sep = "---REVOKED---"
+  let idx = b.find(sep)
+  if idx < 0:
+    return (fleetId, parsePeersTsv(b), @[])
+  let pPart = b[0 ..< idx]
+  let rPart = b[idx + sep.len .. ^1]
+  (fleetId, parsePeersTsv(pPart), parseRevokedTsv(rPart))
+
+proc emitOrchEvent(st: OrchState; kind, text: string) =
+  inc st.nextEventSeq
+  st.events.add &"{st.nextEventSeq}\t{escTsv(kind)}\t{escTsv(text)}"
+  if st.events.len > 200:
+    st.events.delete(0)
+
+proc postSyncAsync(base, token, payload: string): Future[void] {.async.} =
+  let client = newAsyncHttpClient()
+  try:
+    let url = base.strip(leading = false, trailing = true, {'/'}) & "/peers/sync"
+    let f = client.request(url, httpMethod = HttpPost, body = payload,
+      headers = newHttpHeaders({"Content-Type": "text/plain; charset=utf-8",
+                                "Authorization": "Bearer " & token}))
+    if await withTimeout(f, 2500):
+      discard await f
+  except CatchableError:
+    discard
+  finally:
+    try: client.close()
+    except CatchableError: discard
+
+proc pushPeerDelta(st: OrchState; peerDelta: seq[PeerEntry];
+                   revDelta: seq[RevokedEntry];
+                   skipMachineId = ""): Future[void] {.async, gcsafe.} =
+  ## Push ONLY the changed delta once to active peers (loop-free on-change sync).
+  ## Async so a peer syncing back into this orchestrator never deadlocks the
+  ## single-threaded accept loop.
+  if peerDelta.len == 0 and revDelta.len == 0:
+    return
+  let payload = encodeSyncPayload(peerDelta, revDelta, st.fleet.fleetId)
+  let tok = selfDeviceToken(st)
+  var futs: seq[Future[void]]
+  for p in st.peers:
+    if p.status != "active" or p.machineId == st.fleet.machineId or
+        (skipMachineId.len > 0 and p.machineId == skipMachineId) or
+        p.endpoint.len == 0:
+      continue
+    futs.add postSyncAsync(p.endpoint, tok, payload)
+  if futs.len > 0:
+    await all(futs)
+
+proc findActivePeerByName(st: OrchState; nameOrId: string): Option[PeerEntry] =
+  for p in st.peers:
+    if p.status == "active" and p.machineId != st.fleet.machineId and
+        (p.name == nameOrId or p.machineId == nameOrId):
+      return some(p)
+  none(PeerEntry)
+
+# ---------- Reconciler ----------
+
+proc reconcileOnce(st: OrchState) =
+  let live = probeLocalSessions(sweepStale = true)
+  var liveSids = initTable[string, LocalSession]()
+  for s in live:
+    if s.id.sessionId.len > 0:
+      liveSids[s.id.sessionId] = s
+  let nowSec = toUnix(getTime())
+  var dirty = false
+  for i in 0 ..< st.desired.len:
+    let sid = st.desired[i].sessionId
+    if sid in liveSids:
+      st.desired[i].lastSeen = nowSec
+      dirty = true
+    elif st.desired[i].autoResume:
+      let lastTry = st.respawnCooldown.getOrDefault(sid, 0'i64)
+      if nowSec - lastTry >= RespawnCooldownSecs:
+        st.respawnCooldown[sid] = nowSec
+        let pid = spawnDetachedHeadless(st.desired[i].cwd, sid,
+                                        st.desired[i].model, doContinue = true)
+        if pid > 0:
+          st.desired[i].lastSeen = nowSec
+          dirty = true
+  if dirty:
+    saveDesired(st)
+
+# ---------- HTTP auth & reverse proxy ----------
+
+proc headerVal(hdrs: HttpHeaders; key: string): tuple[found: bool, val: string] =
+  if hdrs == nil: return (false, "")
+  if hdrs.hasKey(key): return (true, $hdrs[key])
+  let low = key.toLowerAscii
+  for k, v in hdrs.pairs:
+    if k.toLowerAscii == low: return (true, v)
+  (false, "")
+
+proc authOrchestrator(st: OrchState; req: Request;
+                      localOnly = false): tuple[ok: bool, isLocal: bool, deviceId: string, code: HttpCode, msg: string] =
+  if headerVal(req.headers, "origin").found:
+    return (false, false, "", Http403, "forbidden: origin header\n")
+  let auth = headerVal(req.headers, "authorization")
+  if not auth.found or not auth.val.strip.startsWith("Bearer "):
+    return (false, false, "", Http401, "unauthorized\n")
+  let tok = auth.val.strip[7 .. ^1].strip
+  if constTimeEq(tok, st.localToken):
+    return (true, true, "local", Http200, "")
+  if localOnly:
+    return (false, false, "", Http403, "forbidden: local admin token required\n")
+  let vr = verifyDeviceToken(st.fleet, tok, st.revoked)
+  if vr.ok:
+    return (true, false, vr.deviceId, Http200, "")
+  (false, false, "", Http401, "unauthorized\n")
+
+proc textAns(req: Request; code: HttpCode; body: string): Future[void] {.async, gcsafe.} =
+  await req.respond(code, body,
+    newHttpHeaders({"Content-Type": "text/plain; charset=utf-8"}))
+
+proc parseQuery(rawQuery: string): Table[string, string] =
+  result = initTable[string, string]()
+  for pair in rawQuery.split('&'):
+    if pair.len == 0: continue
+    let eq = pair.find('=')
+    if eq < 0: result[pair] = ""
+    else: result[decodeUrl(pair[0 ..< eq], decodePlus = false)] =
+      decodeUrl(pair[eq + 1 .. ^1], decodePlus = false)
+
+proc formatLocalSessionRows(machinePrefix = ""): string =
+  for s in probeLocalSessions(sweepStale = true):
+    let sid = s.id.sessionId
+    if sid.len == 0: continue
+    let proxyPath = "/sessions/" & encodeUrl(sid, usePlus = false)
+    result.add &"{escTsv(machinePrefix)}\t{escTsv(sid)}\t{s.id.pid}\t" &
+      &"{escTsv(s.id.cwd)}\t{escTsv(s.id.model)}\t{escTsv(s.id.state)}\t" &
+      &"{escTsv(s.id.mode)}\t{s.id.clients}\t{escTsv(proxyPath)}\n"
+
+proc proxyToTarget(req: Request; targetBase, targetToken, subPath: string): Future[void] {.async, gcsafe.} =
+  ## Async upstream proxy: a long-poll `/events` forward must not block this
+  ## orchestrator's accept loop (a synchronous client froze every other route
+  ## until the poll returned).
+  let cleanBase = targetBase.strip(leading = false, trailing = true, {'/'})
+  let fullPath =
+    if req.url.query.len > 0: subPath & "?" & req.url.query
+    else: subPath
+  let isEvents = subPath.toLowerAscii.startsWith("/events")
+  let timeout = if isEvents: 29000 else: 10000
+  let client = newAsyncHttpClient()
+  try:
+    let f = client.request(cleanBase & fullPath, httpMethod = req.reqMethod,
+      body = req.body,
+      headers = newHttpHeaders({"Content-Type": "text/plain; charset=utf-8",
+                                "Authorization": "Bearer " & targetToken}))
+    if await withTimeout(f, timeout):
+      let resp = await f
+      await textAns(req, resp.code, await resp.body)
+    else:
+      await textAns(req, Http502, "error: upstream timeout\n")
+  except CatchableError as e:
+    await textAns(req, Http502, "error: upstream unreachable: " & e.msg & "\n")
+  finally:
+    try: client.close()
+    except CatchableError: discard
+
+proc waitForSpawnedSession(pid: int; timeoutMs = 4000): Option[LocalSession] =
+  var waited = 0
+  while waited < timeoutMs:
+    for s in probeLocalSessions(sweepStale = false):
+      if s.id.pid == pid and s.id.sessionId.len > 0:
+        return some(s)
+    sleep 60
+    inc waited, 60
+  none(LocalSession)
+
+proc handleOrchRequest(st: OrchState; req: Request): Future[void] {.async, gcsafe.} =
+  let rawPath = req.url.path
+  let path = rawPath.toLowerAscii
+  let q = parseQuery(req.url.query)
+
+  # Pairing exchange authenticates via one-time nonce instead of fleet token.
+  if req.reqMethod == HttpPost and path == "/pair/exchange":
+    if headerVal(req.headers, "origin").found:
+      await textAns(req, Http403, "forbidden: origin header\n")
+      return
+    let lines = req.body.splitLines()
+    var nonce, joinMachineId, joinName, joinEndpoint: string
+    for l in lines:
+      let eq = l.find('=')
+      if eq <= 0: continue
+      let k = l[0 ..< eq].strip
+      let v = l[eq + 1 .. ^1].strip
+      case k
+      of "nonce": nonce = v
+      of "machine_id": joinMachineId = v
+      of "name": joinName = v
+      of "endpoint": joinEndpoint = v
+      else: discard
+    let nowSec = toUnix(getTime())
+    var matchedIdx = -1
+    for i in 0 ..< st.nonces.len:
+      if constTimeEq(st.nonces[i].nonce, nonce) and st.nonces[i].expiresAt >= nowSec:
+        matchedIdx = i
+        break
+    if matchedIdx < 0:
+      await textAns(req, Http401, "error: invalid or expired pair nonce\n")
+      return
+    st.nonces.delete(matchedIdx)
+    if joinMachineId.len == 0:
+      joinMachineId = generateHexToken(8)
+    let devTok = deriveDeviceToken(st.fleet.fleetKey, st.fleet.fleetId, joinMachineId)
+    # Register joining orchestrator (if it supplied an endpoint) and propagate!
+    if joinEndpoint.len > 0:
+      let newPeer = PeerEntry(
+        machineId: joinMachineId,
+        name: if joinName.len > 0: joinName else: joinMachineId,
+        endpoint: joinEndpoint,
+        rev: maxPeersRev(st.peers) + 1,
+        status: "active",
+      )
+      let delta = mergePeers(st.peers, @[newPeer])
+      if delta.len > 0:
+        savePeers(st.dataDir, st.peers)
+        emitOrchEvent(st, "peers_changed", "added " & newPeer.name)
+        {.cast(gcsafe).}:
+          await pushPeerDelta(st, delta, @[], skipMachineId = joinMachineId)
+    let bundle =
+      &"fleet_id={st.fleet.fleetId}\n" &
+      &"fleet_key={st.fleet.fleetKey}\n" &
+      &"device_id={joinMachineId}\n" &
+      &"device_token={devTok}\n" &
+      "---PEERS---\n" &
+      formatPeersTsv(st.peers) &
+      "---REVOKED---\n" &
+      formatRevokedTsv(st.revoked)
+    await textAns(req, Http200, bundle)
+    return
+
+  # Admin-only local routes
+  let isAdminRoute = path in ["/admin/stop", "/admin/pair", "/admin/reload-fleet",
+                              "/peers/remove"]
+  let auth = authOrchestrator(st, req, localOnly = isAdminRoute)
+  if not auth.ok:
+    await textAns(req, auth.code, auth.msg)
+    return
+
+  if req.reqMethod == HttpGet and path == "/health":
+    let uptime = toUnix(getTime()) - st.startedAt
+    await textAns(req, Http200,
+      &"{escTsv(st.fleet.machineId)}\t{escTsv(st.fleet.machineName)}\t" &
+      &"{buildversion.version()}\t{uptime}\t{maxPeersRev(st.peers)}\n")
+    return
+
+  if req.reqMethod == HttpPost and path == "/admin/stop":
+    st.shutdown.store(true, moRelease)
+    await textAns(req, Http200, "stopping\n")
+    return
+
+  if req.reqMethod == HttpPost and path == "/admin/pair":
+    let nonce = generateHexToken(16)
+    st.nonces.add PairNonce(nonce: nonce, expiresAt: toUnix(getTime()) + PairNonceTtlSecs)
+    let uri = encodePairUri(st.endpoint, nonce, st.fleet.machineName)
+    await textAns(req, Http200, uri & "\n")
+    return
+
+  if req.reqMethod == HttpPost and path == "/admin/reload-fleet":
+    let fOpt = loadFleet(st.dataDir)
+    if fOpt.isSome:
+      st.fleet = fOpt.get
+      st.peers = loadPeers(st.dataDir)
+      st.revoked = loadRevoked(st.dataDir)
+      discard ensureSelfPeerEntry(st)
+      emitOrchEvent(st, "peers_changed", "fleet reloaded")
+      await textAns(req, Http200, "reloaded\n")
+    else:
+      await textAns(req, Http404, "error: no fleet config\n")
+    return
+
+  if req.reqMethod == HttpGet and path == "/events":
+    let after = try: parseBiggestInt(q.getOrDefault("after", "0"))
+                except ValueError: 0'i64
+    var outText = ""
+    for row in st.events:
+      let tab = row.find('\t')
+      if tab <= 0: continue
+      let seq = try: parseBiggestInt(row[0 ..< tab])
+                except ValueError: 0'i64
+      if seq > after:
+        outText.add row & "\n"
+    await textAns(req, Http200, outText)
+    return
+
+  if req.reqMethod == HttpGet and path == "/peers":
+    await textAns(req, Http200, formatPeersTsv(st.peers))
+    return
+
+  if req.reqMethod == HttpGet and path == "/revoked":
+    await textAns(req, Http200, formatRevokedTsv(st.revoked))
+    return
+
+  if req.reqMethod == HttpPost and path == "/peers/sync":
+    let (syncFleet, incPeers, incRev) = decodeSyncPayload(req.body)
+    if syncFleet.len > 0 and syncFleet != st.fleet.fleetId:
+      await textAns(req, Http403, "forbidden: fleet mismatch\n")
+      return
+    let pDelta = mergePeers(st.peers, incPeers)
+    let rDelta = mergeRevoked(st.revoked, incRev)
+    if pDelta.len > 0: savePeers(st.dataDir, st.peers)
+    if rDelta.len > 0: saveRevoked(st.dataDir, st.revoked)
+    if pDelta.len > 0 or rDelta.len > 0:
+      emitOrchEvent(st, "peers_changed", &"merged {pDelta.len + rDelta.len}")
+      {.cast(gcsafe).}:
+        asyncCheck pushPeerDelta(st, pDelta, rDelta, skipMachineId = auth.deviceId)
+    await textAns(req, Http200, &"merged={pDelta.len + rDelta.len}\n")
+    return
+
+  if req.reqMethod == HttpPost and path == "/peers/remove":
+    let target = q.getOrDefault("target", "").strip
+    var delta: seq[PeerEntry]
+    for i in 0 ..< st.peers.len:
+      if (st.peers[i].name == target or st.peers[i].machineId == target) and
+          st.peers[i].machineId != st.fleet.machineId:
+        st.peers[i].status = "removed"
+        st.peers[i].rev = maxPeersRev(st.peers) + 1
+        delta.add st.peers[i]
+    if delta.len == 0:
+      await textAns(req, Http404, "error: peer not found\n")
+      return
+    savePeers(st.dataDir, st.peers)
+    emitOrchEvent(st, "peers_changed", "removed " & target)
+    {.cast(gcsafe).}:
+      asyncCheck pushPeerDelta(st, delta, @[])
+    await textAns(req, Http200, "removed\n")
+    return
+
+  if req.reqMethod == HttpGet and path == "/sessions":
+    var rows: string
+    {.cast(gcsafe).}:
+      rows = formatLocalSessionRows("")
+    if q.getOrDefault("all", "") in ["1", "true"]:
+      let tok = selfDeviceToken(st)
+      for p in st.peers:
+        if p.status != "active" or p.machineId == st.fleet.machineId or
+            p.endpoint.len == 0:
+          continue
+        let pr = rpcRequest(p.endpoint, tok, "GET", "/sessions", timeoutMs = 2500)
+        if pr.ok and pr.code == 200:
+          for line in pr.body.splitLines():
+            if line.len == 0: continue
+            let c = line.split('\t')
+            if c.len < 9: continue
+            let sid = unescTsv(c[1])
+            let proxyPath = "/peers/" & encodeUrl(p.name, usePlus = false) &
+              "/sessions/" & encodeUrl(sid, usePlus = false)
+            rows.add &"{escTsv(p.name)}\t{c[1]}\t{c[2]}\t{c[3]}\t{c[4]}\t" &
+              &"{c[5]}\t{c[6]}\t{c[7]}\t{escTsv(proxyPath)}\n"
+    await textAns(req, Http200, rows)
+    return
+
+  if req.reqMethod == HttpPost and path == "/sessions/new":
+    let dir = q.getOrDefault("dir", safeCwd())
+    let model = q.getOrDefault("model", "")
+    let autoRes = q.getOrDefault("auto_resume", "1") != "0"
+    let pid = spawnDetachedHeadless(dir, "", model, doContinue = false)
+    if pid <= 0:
+      await textAns(req, Http500, "error: failed to spawn session\n")
+      return
+    let spawned = waitForSpawnedSession(pid)
+    if spawned.isNone:
+      await textAns(req, Http500, "error: spawned session did not register\n")
+      return
+    let s = spawned.get
+    upsertDesired(st, s.id.sessionId, s.id.cwd, s.id.model, autoRes)
+    await textAns(req, Http200, s.id.sessionId & "\n")
+    return
+
+  # Peer session proxy: /peers/<machine>/sessions/<sid>/<subpath>
+  if rawPath.startsWith("/peers/"):
+    let rest = rawPath[7 .. ^1]
+    let slash1 = rest.find('/')
+    if slash1 > 0:
+      let peerName = decodeUrl(rest[0 ..< slash1], decodePlus = false)
+      let afterPeer = rest[slash1 .. ^1]
+      let pOpt = findActivePeerByName(st, peerName)
+      if pOpt.isNone:
+        await textAns(req, Http404, "error: unknown peer: " & peerName & "\n")
+        return
+      let tok = selfDeviceToken(st)
+      await proxyToTarget(req, pOpt.get.endpoint, tok, afterPeer)
+      return
+
+  # Local session routes: /sessions/<sid>/<action|subpath>
+  if rawPath.startsWith("/sessions/"):
+    let rest = rawPath[10 .. ^1]
+    let slash = rest.find('/')
+    if slash > 0:
+      let sid = decodeUrl(rest[0 ..< slash], decodePlus = false)
+      let sub = rest[slash .. ^1]
+      let subLow = sub.toLowerAscii
+      if req.reqMethod == HttpPost and subLow == "/adopt":
+        let cwd = q.getOrDefault("cwd", "")
+        let model = q.getOrDefault("model", "")
+        let cont = q.getOrDefault("continue", "0") in ["1", "true"]
+        let autoRes = q.getOrDefault("auto_resume", "1") != "0"
+        upsertDesired(st, sid, cwd, model, autoRes)
+        st.respawnCooldown[sid] = toUnix(getTime())
+        let pid = spawnDetachedHeadless(cwd, sid, model, doContinue = cont)
+        if pid <= 0:
+          await textAns(req, Http500, "error: failed to spawn headless session\n")
+          return
+        await textAns(req, Http200, "adopted\n")
+        return
+      if req.reqMethod == HttpPost and subLow == "/stop":
+        for i in 0 ..< st.desired.len:
+          if st.desired[i].sessionId == sid:
+            st.desired[i].autoResume = false
+        saveDesired(st)
+        let found = findLocalBySessionId(sid)
+        if found.isSome:
+          discard rpcPostHandoff(found.get.baseUrl, found.get.token, force = true)
+        await textAns(req, Http200, "stopped\n")
+        return
+      # Reverse-proxy to the live local session matching `sid`.
+      let found = findLocalBySessionId(sid)
+      if found.isNone:
+        await textAns(req, Http404, "error: session not running: " & sid & "\n")
+        return
+      await proxyToTarget(req, found.get.baseUrl, found.get.token, sub)
+      return
+
+  await textAns(req, Http404, "no such endpoint\n")
+
+# ---------- Subcommand handlers ----------
+
+proc parseHostPort(bindAddr: string): tuple[host: string, port: int] =
+  let colon = bindAddr.rfind(':')
+  if colon <= 0:
+    return (bindAddr, 7337)
+  let h = bindAddr[0 ..< colon]
+  let p =
+    try: parseInt(bindAddr[colon + 1 .. ^1])
+    except ValueError: -1
+  (h, p)
+
+proc runOrchStart(args: seq[string]): int =
+  var bindAddr = DefaultOrchBind
+  var machineName = ""
+  var advertisedEndpoint = ""
+  var i = 0
+  while i < args.len:
+    case args[i]
+    of "--bind", "-b":
+      if i + 1 >= args.len:
+        stderr.writeLine "3code orchestrator start: --bind requires HOST:PORT"
+        return ExitUsage
+      bindAddr = args[i + 1]; inc i
+    of "--name", "-n":
+      if i + 1 >= args.len:
+        stderr.writeLine "3code orchestrator start: --name requires VALUE"
+        return ExitUsage
+      machineName = args[i + 1]; inc i
+    of "--endpoint", "-e":
+      if i + 1 >= args.len:
+        stderr.writeLine "3code orchestrator start: --endpoint requires URL"
+        return ExitUsage
+      advertisedEndpoint = args[i + 1]; inc i
+    else:
+      if args[i].startsWith("--bind="): bindAddr = args[i][7 .. ^1]
+      elif args[i].startsWith("--name="): machineName = args[i][7 .. ^1]
+      elif args[i].startsWith("--endpoint="): advertisedEndpoint = args[i][11 .. ^1]
+      else:
+        stderr.writeLine "3code orchestrator start: unknown option: " & args[i]
+        return ExitUsage
+    inc i
+
+  let (host, reqPort) = parseHostPort(bindAddr)
+  if reqPort < 0:
+    stderr.writeLine "3code orchestrator start: bad port in " & bindAddr
+    return ExitUsage
+
+  let server = newAsyncHttpServer()
+  try:
+    server.listen(Port(reqPort), host)
+  except OSError as e:
+    stderr.writeLine &"3code orchestrator: cannot bind {bindAddr}: {e.msg}"
+    return 1
+  let actualPort = server.getPort().int
+  let localUrl = "http://" & (if host in ["0.0.0.0", "::", ""]: "127.0.0.1" else: host) &
+                 ":" & $actualPort
+  let effEndpoint = if advertisedEndpoint.len > 0: advertisedEndpoint else: localUrl
+
+  let dir = orchestratorDataDir()
+  createDir(dir)
+  chmodOwnerOnlyDir(dir)
+  let st = OrchState(
+    dataDir: dir,
+    localToken: generateHexToken(32),
+    bindAddr: &"{host}:{actualPort}",
+    endpoint: effEndpoint,
+    startedAt: toUnix(getTime()),
+    fleet: loadOrCreateFleet(dir, machineName, effEndpoint),
+    peers: loadPeers(dir),
+    revoked: loadRevoked(dir),
+    desired: loadDesired(dir),
+    respawnCooldown: initTable[string, int64](),
+  )
+  st.shutdown.store(false, moRelease)
+  let bootDelta = ensureSelfPeerEntry(st)
+  writeLocalOrchFile(dir, localUrl, st.localToken)
+
+  # Reconcile immediately on boot / daemon restart.
+  reconcileOnce(st)
+
+  echo &"3code orchestrator listening on {localUrl} " &
+       &"machine={st.fleet.machineName} fleet={st.fleet.fleetId}"
+  stdout.flushFile()
+
+  proc cb(req: Request) {.async, gcsafe.} = await handleOrchRequest(st, req)
+  proc loop() {.async, gcsafe.} =
+    if bootDelta.len > 0:
+      # One-shot endpoint announcement after a restart (a changed listen
+      # port); peers update our row through the normal rev-merge path.
+      {.cast(gcsafe).}:
+        await pushPeerDelta(st, bootDelta, @[])
+    var lastRec = toUnix(getTime())
+    while not st.shutdown.load(moAcquire):
+      let nowSec = toUnix(getTime())
+      if nowSec - lastRec >= 3:
+        lastRec = nowSec
+        {.cast(gcsafe).}:
+          reconcileOnce(st)
+      try:
+        if server.shouldAcceptRequest():
+          # Poll the shutdown flag while waiting on accept so `/admin/stop`
+          # exits even when no further request arrives.
+          let f = server.acceptRequest(cb)
+          while not f.finished:
+            if st.shutdown.load(moAcquire): break
+            await sleepAsync(25)
+          if st.shutdown.load(moAcquire): break
+          await f
+        else:
+          await sleepAsync(25)
+      except CatchableError:
+        await sleepAsync(25)
+    try: server.close()
+    except CatchableError: discard
+
+  try:
+    waitFor loop()
+  finally:
+    removeLocalOrchFile(dir)
+  0
+
+proc runOrchJoin(args: seq[string]): int =
+  if args.len < 1:
+    stderr.writeLine "usage: 3code orchestrator join <3code://pair?...>"
+    return ExitUsage
+  let dec = decodePairUri(args[0])
+  if dec.isNone:
+    stderr.writeLine "3code orchestrator join: invalid pair URI"
+    return ExitUsage
+  let (remoteUrl, nonce, _) = dec.get
+  let dir = orchestratorDataDir()
+  createDir(dir)
+  chmodOwnerOnlyDir(dir)
+
+  let localOrch = readLocalOrchestrator()
+  let existing = loadFleet(dir)
+  let myMachineId = if existing.isSome: existing.get.machineId else: generateHexToken(8)
+  let myName = if existing.isSome: existing.get.machineName else: defaultMachineName()
+  let myEndpoint =
+    if localOrch.isSome: localOrch.get.endpoint
+    elif existing.isSome: existing.get.endpoint
+    else: ""
+
+  let reqBody =
+    &"nonce={nonce}\n" &
+    &"machine_id={myMachineId}\n" &
+    &"name={myName}\n" &
+    &"endpoint={myEndpoint}\n"
+  let r = rpcRequest(remoteUrl, "", "POST", "/pair/exchange",
+                     body = reqBody, timeoutMs = 5000)
+  if not r.ok or r.code != 200:
+    stderr.writeLine "3code orchestrator join: failed: " &
+      (if r.err.len > 0: r.err else: r.body.strip)
+    return 1
+
+  let pSep = "---PEERS---\n"
+  let rSep = "---REVOKED---\n"
+  let pIdx = r.body.find(pSep)
+  let rIdx = r.body.find(rSep)
+  let hdrPart = if pIdx >= 0: r.body[0 ..< pIdx] else: r.body
+  var fleetId, fleetKey: string
+  for line in hdrPart.splitLines():
+    let eq = line.find('=')
+    if eq <= 0: continue
+    case line[0 ..< eq].strip
+    of "fleet_id": fleetId = line[eq + 1 .. ^1].strip
+    of "fleet_key": fleetKey = line[eq + 1 .. ^1].strip
+    else: discard
+  if fleetId.len == 0 or fleetKey.len == 0:
+    stderr.writeLine "3code orchestrator join: malformed exchange response"
+    return 1
+
+  let newFleet = FleetConfig(
+    fleetId: fleetId,
+    fleetKey: fleetKey,
+    machineId: myMachineId,
+    machineName: myName,
+    endpoint: myEndpoint,
+  )
+  saveFleet(dir, newFleet)
+
+  var localPeers = loadPeers(dir)
+  var localRev = loadRevoked(dir)
+  if pIdx >= 0:
+    let pEnd = if rIdx > pIdx: rIdx else: r.body.len
+    let incPeers = parsePeersTsv(r.body[pIdx + pSep.len ..< pEnd])
+    discard mergePeers(localPeers, incPeers)
+  if rIdx >= 0:
+    let incRev = parseRevokedTsv(r.body[rIdx + rSep.len .. ^1])
+    discard mergeRevoked(localRev, incRev)
+  savePeers(dir, localPeers)
+  saveRevoked(dir, localRev)
+
+  # If our local orchestrator is already running, hot-reload the new fleet
+  # key + peers into it so joining needs no restart.
+  if localOrch.isSome:
+    discard rpcRequest(localOrch.get.endpoint, localOrch.get.token, "POST",
+                       "/admin/reload-fleet", timeoutMs = 3000)
+
+  echo &"joined fleet {fleetId} ({localPeers.len} peer(s) known)"
+  0
+
+proc orchestratorUsage(): string =
+  """usage: 3code orchestrator <subcommand> [options]
+  start [--bind HOST:PORT] [--name NAME] [--endpoint URL]
+  stop
+  status
+  sessions | ls
+  new [dir] [--model M] [--no-auto-resume]
+  install [--bind HOST:PORT]
+  uninstall
+  pair [--no-qr | --qr]
+  join <3code://pair?...>
+  peers [ls | rm <name|id>]
+Short form: `3code o <subcommand>` (unambiguous prefixes supported)."""
+
+proc orchestratorMain*(args: seq[string]): int =
+  if args.len == 0 or args[0] in ["-h", "--help"]:
+    echo orchestratorUsage()
+    return 0
+  const OrchSubcmds = [
+    "install", "join", "new", "pair", "peers",
+    "sessions", "start", "status", "stop", "uninstall",
+  ]
+  const OrchAliases = [("ls", "sessions")]
+  let m = resolveSubcommand(args[0], OrchSubcmds, OrchAliases)
+  if m.kind == smAmbiguous:
+    stderr.writeLine formatAmbiguous("3code orchestrator", args[0], m.candidates)
+    return ExitUsage
+  if m.kind == smNone:
+    stderr.writeLine "3code orchestrator: unknown subcommand: " & args[0]
+    stderr.writeLine orchestratorUsage()
+    return ExitUsage
+  let rest = if args.len > 1: args[1 .. ^1] else: @[]
+
+  case m.canonical
+  of "start":
+    return runOrchStart(rest)
+  of "stop":
+    let orchOpt = readLocalOrchestrator()
+    if orchOpt.isNone:
+      echo "orchestrator not running"
+      return 0
+    let r = rpcRequest(orchOpt.get.endpoint, orchOpt.get.token, "POST", "/admin/stop")
+    if r.ok and r.code == 200:
+      echo "orchestrator stopped (running sessions untouched)"
+      return 0
+    stderr.writeLine "3code orchestrator stop: failed"
+    return 1
+  of "status":
+    let orchOpt = readLocalOrchestrator()
+    if orchOpt.isNone:
+      echo "orchestrator: stopped"
+      return 1
+    let r = rpcRequest(orchOpt.get.endpoint, orchOpt.get.token, "GET", "/health")
+    if not r.ok or r.code != 200:
+      echo "orchestrator: unreachable"
+      return 1
+    let c = r.body.strip.split('\t')
+    if c.len >= 5:
+      echo &"orchestrator: running  machine={unescTsv(c[1])}  endpoint={orchOpt.get.endpoint}  uptime={c[3]}s  peers_rev={c[4]}"
+    else:
+      echo &"orchestrator: running  endpoint={orchOpt.get.endpoint}"
+    return 0
+  of "sessions":
+    let orchOpt = readLocalOrchestrator()
+    if orchOpt.isNone:
+      let local = probeLocalSessions(sweepStale = true)
+      if local.len == 0: echo "no running sessions"
+      for s in local:
+        echo &"{s.id.sessionId}\t{s.id.mode}\t{s.id.state}\t{s.id.cwd}"
+      return 0
+    let r = rpcRequest(orchOpt.get.endpoint, orchOpt.get.token, "GET", "/sessions?all=1")
+    if not r.ok or r.code != 200:
+      stderr.writeLine "3code orchestrator sessions: failed"
+      return 1
+    if r.body.strip.len == 0:
+      echo "no running sessions"
+    else:
+      for line in r.body.splitLines():
+        if line.len == 0: continue
+        let c = line.split('\t')
+        if c.len < 9: continue
+        let mach = unescTsv(c[0])
+        let prefix = if mach.len > 0: mach & ":" else: ""
+        echo &"{prefix}{unescTsv(c[1])}  {unescTsv(c[6])}  {unescTsv(c[5])}  {unescTsv(c[3])}"
+    return 0
+  of "new":
+    let orchOpt = readLocalOrchestrator()
+    if orchOpt.isNone:
+      stderr.writeLine "3code orchestrator new: orchestrator is not running (run `3code o start`)"
+      return 1
+    var dir = safeCwd()
+    var model = ""
+    var autoRes = true
+    var i = 0
+    while i < rest.len:
+      case rest[i]
+      of "--model", "-m":
+        if i + 1 < rest.len: model = rest[i + 1]; inc i
+      of "--no-auto-resume":
+        autoRes = false
+      else:
+        if not rest[i].startsWith("-"):
+          dir = expandFilename(rest[i])
+      inc i
+    var path = "/sessions/new?dir=" & encodeUrl(dir, usePlus = false) &
+      "&auto_resume=" & (if autoRes: "1" else: "0")
+    if model.len > 0:
+      path.add "&model=" & encodeUrl(model, usePlus = false)
+    let r = rpcRequest(orchOpt.get.endpoint, orchOpt.get.token, "POST", path,
+                       timeoutMs = 10000)
+    if not r.ok or r.code != 200:
+      stderr.writeLine "3code orchestrator new: " &
+        (if r.err.len > 0: r.err else: r.body.strip)
+      return 1
+    echo r.body.strip
+    return 0
+  of "install":
+    var bindAddr = DefaultOrchBind
+    var i = 0
+    while i < rest.len:
+      if rest[i] in ["--bind", "-b"] and i + 1 < rest.len:
+        bindAddr = rest[i + 1]; inc i
+      elif rest[i].startsWith("--bind="):
+        bindAddr = rest[i][7 .. ^1]
+      inc i
+    let (ok, msg) = installService(getAppFilename(), bindAddr)
+    echo msg
+    return if ok: 0 else: 1
+  of "uninstall":
+    let (ok, msg) = uninstallService()
+    echo msg
+    return if ok: 0 else: 1
+  of "pair":
+    var qrMode = 0  # 0 = auto (tty), 1 = force, -1 = off
+    for a in rest:
+      case a
+      of "--no-qr": qrMode = -1
+      of "--qr": qrMode = 1
+      else:
+        stderr.writeLine "3code orchestrator pair: unknown option: " & a
+        return ExitUsage
+    let orchOpt = readLocalOrchestrator()
+    if orchOpt.isNone:
+      stderr.writeLine "3code orchestrator pair: orchestrator is not running"
+      return 1
+    let r = rpcRequest(orchOpt.get.endpoint, orchOpt.get.token, "POST", "/admin/pair")
+    if not r.ok or r.code != 200:
+      stderr.writeLine "3code orchestrator pair: failed"
+      return 1
+    let uri = r.body.strip
+    echo uri
+    let isTty =
+      when defined(posix): isatty(1.cint) != 0
+      else: false
+    let showQr = case qrMode
+      of 1: true
+      of -1: false
+      else: isTty
+    if showQr:
+      let art = qrAscii(uri)
+      if art.len > 0:
+        stdout.write art
+    return 0
+  of "join":
+    return runOrchJoin(rest)
+  of "peers":
+    let sub = if rest.len == 0: "ls" else: rest[0]
+    if sub in ["ls", "list"]:
+      let orchOpt = readLocalOrchestrator()
+      let rows =
+        if orchOpt.isSome:
+          let r = rpcRequest(orchOpt.get.endpoint, orchOpt.get.token, "GET", "/peers")
+          if r.ok and r.code == 200: parsePeersTsv(r.body) else: loadPeers(orchestratorDataDir())
+        else:
+          loadPeers(orchestratorDataDir())
+      if rows.len == 0:
+        echo "no peers configured"
+      for p in rows:
+        if p.status == "active":
+          echo &"{p.name}  {p.endpoint}  id={p.machineId}  rev={p.rev}"
+      return 0
+    elif sub in ["rm", "remove"]:
+      if rest.len < 2:
+        stderr.writeLine "usage: 3code orchestrator peers rm <name|id>"
+        return ExitUsage
+      let orchOpt = readLocalOrchestrator()
+      if orchOpt.isNone:
+        stderr.writeLine "3code orchestrator peers rm: orchestrator is not running"
+        return 1
+      let r = rpcRequest(orchOpt.get.endpoint, orchOpt.get.token, "POST",
+                         "/peers/remove?target=" & encodeUrl(rest[1], usePlus = false))
+      if r.ok and r.code == 200:
+        echo "removed " & rest[1]
+        return 0
+      stderr.writeLine "3code orchestrator peers rm: " &
+        (if r.body.strip.len > 0: r.body.strip else: r.err)
+      return 1
+    else:
+      stderr.writeLine "usage: 3code orchestrator peers [ls | rm <name|id>]"
+      return ExitUsage
+  else:
+    return ExitUsage

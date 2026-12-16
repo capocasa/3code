@@ -28,6 +28,7 @@ current = "ollama.qwen3-coder:480b"
 ; notify = off ; turn off the desktop notification that fires when a turn ends or an ask waits (on by default)
 ; tab-title = off ; keep 3code out of the terminal tab title (on by default: "3code" brand + spinner glyph while a turn runs)
 ; streaming = off ; disable SSE streaming (plain request/response fallback for flaky SSE)
+; show_reasoning = on ; stream the model's reasoning into the scrollback as a plain muted ✻ item instead of scrubbing it through the thinking ticker (off by default: ticker scrub only, reasoning never enters the transcript). The ticker row stays reserved for retry countdowns and live notices. Affects tokens going forward only: earlier reasoning appears after you exit and resume the session
 ; verifier_model = "openrouter.typesafe/jev-latest" ; run goal-mode satisfaction checks on a verification-class model
                                             ; (jev answers typed questions in one request; rides a provider section
                                             ; named openrouter). Not set = the session model checks, the behavior
@@ -99,8 +100,10 @@ current = "ollama.qwen3-coder:480b"
 ; viewport between its capped tail and an expanded tail a bit less than
 ; the terminal height; inert when nothing streams. `show-last` (default
 ; Ctrl6, also CtrlO) is `:show` as a key: the latest tool call printed in
-; full inline (CtrlO is the elision row's key; while a sandbox ask card
-; waits it answers the card instead). `clear`
+; full inline, followed live while it still runs, and a toggle there -
+; the next press collapses the follow back to the capped viewport (CtrlO
+; is the elision row's key; while a sandbox ask card waits it answers the
+; card instead). `clear`
 ; also adds the discarded text to history. While a request runs,
 ; cancel keys interrupt it even with a typed draft; the draft comes
 ; back prefilled on the next prompt. Key tokens beyond

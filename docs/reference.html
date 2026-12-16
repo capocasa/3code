@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="nimdoc.out.css?v=2.4.2">
+<link rel="stylesheet" type="text/css" href="nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="dochack.js?v=2.4.2"></script>
+<script type="text/javascript" src="dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -250,6 +250,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <tr><td><tt class="docutils literal"><span class="pre">notify</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default on)</td><td>desktop notification when a turn ends or a sandbox ask waits; off on Termux</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">tab-title</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default on)</td><td><tt class="docutils literal"><span class="pre">3code</span></tt> brand + spinner glyph and project directory in the terminal tab title</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">streaming</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default on)</td><td>SSE streaming; <tt class="docutils literal"><span class="pre">off</span></tt> uses plain request/response, the reliable fallback for providers with flaky SSE</td></tr>
+<tr><td><tt class="docutils literal"><span class="pre">show_reasoning</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default off)</td><td>show model reasoning as scrollback items (see <a class="reference external" href="index.html#the-thinking-ticker">the thinking ticker</a>): <tt class="docutils literal"><span class="pre">off</span></tt> scrubs it through the one-line ticker row; <tt class="docutils literal"><span class="pre">on</span></tt> takes the ticker off and streams reasoning as a plain muted <tt class="docutils literal"><span class="pre">✻</span></tt> item — no markdown, wrapped to the terminal width — live like a reply and replayed from the session log on resume. Affects tokens going forward only: earlier reasoning appears after exiting and resuming. No <tt class="docutils literal"><span class="pre">:command</span></tt>; the value is read at startup. <tt class="docutils literal"><span class="pre">show-reasoning</span></tt> spelling accepted</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">sandbox</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt> (default on)</td><td>filesystem sandbox enforcement; <tt class="docutils literal"><span class="pre">off</span></tt> also silences the Windows host-rules warning. <tt class="docutils literal"><span class="pre">:sandbox on/off</span></tt> writes this switch into the current directory's own store instead of the user config, and the nearest store in the cascade wins</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">sandbox_enabled</span></tt></td><td><tt class="docutils literal"><span class="pre">on</span></tt>/<tt class="docutils literal"><span class="pre">off</span></tt></td><td>alias for <tt class="docutils literal"><span class="pre">sandbox</span></tt>; in a store, <tt class="docutils literal"><span class="pre">sandbox</span></tt> wins when both are set</td></tr>
 <tr><td><tt class="docutils literal"><span class="pre">dirconfig</span></tt></td><td><tt class="docutils literal"><span class="pre">project</span></tt>/<tt class="docutils literal"><span class="pre">user</span></tt> (default <tt class="docutils literal"><span class="pre">project</span></tt>)</td><td>where per-directory settings stores live: <tt class="docutils literal"><span class="pre">&lt;dir&gt;/.3code/</span></tt> inside each project, or <tt class="docutils literal"><span class="pre">~/.config/3code/dirs/&lt;mangled-dir&gt;/</span></tt> under your config root. User-config only: a project store never relocates the stores</td></tr>
@@ -342,7 +343,7 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 20:42:32 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-15 13:00:43 UTC</small>
       </div>
     </div>
   </div>

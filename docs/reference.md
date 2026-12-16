@@ -37,6 +37,9 @@ usage: 3code [options] [prompt...]
 | `--no-sandbox` | disable sandbox enforcement for this run (bash runs unconfined) |
 | `--computer` | enable X11 computer use (only active in builds compiled with `-d:computerUse`) |
 | `-D`, `--debug` | colored debug trace to stderr |
+| `--no-rpc` | disable the interactive session's embedded loopback RPC listener (same as `[settings] rpc = off`) |
+| `--promoted` | internal: started by a promoted attach viewer, skips the startup banner and scrollback replay |
+| `--continue` | with `--resume`, run a continuation turn immediately (used across detach handoffs) |
 | `--acp` | speak [ACP v1](index.html#agent-client-protocol) on stdio as the agent, for editors and custom clients (must be first arg; takes no prompt) |
 | `--rpc[=PORT]` | serve the plain-text [HTTP RPC](index.html#headless-http-rpc) surface on loopback (`127.0.0.1`, ephemeral port if omitted; must be first arg; one session per process) |
 | `--headless` | run with zero stdout/stderr output; exit code is the whole report (`0` ok, `1` failed/interrupted, `2` usage, `3` config; must be first arg; see [Headless and native GUI frontends](index.html#headless-and-native-gui-frontends)) |
@@ -51,6 +54,10 @@ enforces `FILE` literally with no implicit OS baseline), `setup` (including
 `setup --status` for Windows 32-slot status) and `unsetup` (Windows
 sandbox/network-wall install and removal, see
 [Windows sandbox isolation](index.html#windows-sandbox-isolation)).
+`attach` / `a`, `detach` / `d` and `orchestrator` / `o` manage live sessions
+and the optional fleet daemon; see [Local RPC, attach, detach, orchestrator](#local-rpc-attach-detach-orchestrator).
+Subcommands, `provider` verbs and `orchestrator` verbs accept their shortest
+unambiguous prefix (`3code o sta` is ambiguous, `3code o stat` is `status`).
 
 A prompt given as an argument runs one turn and exits (oneshot); `-r`
 continues the directory's latest session the same way. Exit codes: 0 for
@@ -149,6 +156,7 @@ on the spot), or the turn's own conduct (`:streaming`, `:retry`, `:computer`,
 | `:plugins` / `:plugin [list]` | list loaded plugin libraries, hooks, call counts, registered tools |
 | `:plugin debug [on/off]` | show or toggle plugin call tracing to `[settings] debug_log` (or stderr) |
 | `:! CMD` | run a shell command yourself through the sandbox, output streamed live to scrollback only |
+| `:detach [headless]` | hand the session off and exit: a connected `local-tty` viewer is promoted in place on POSIX, otherwise a detached `3code --rpc --resume` keeps the session alive; `:detach!` skips the step-boundary wait |
 | `:quit` / `:q` / `:exit` | leave |
 
 Bare answers and rule writes are the same commands with and without an
@@ -195,9 +203,9 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Ctrl+I | complete, like Tab |
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, arrows/Home/End keep the match for editing, Enter submits, Esc accepts, Ctrl+G aborts |
 | Ctrl+5 / Ctrl+8 or Ctrl-X 5 / 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell`; inert when nothing streams) |
-| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline (`show-last`; Ctrl+O is the elision row's key and yields to the ask card's `allow-dir` while a card waits) |
+| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, and a toggle while a call runs - the next press collapses the follow back to the capped viewport (`show-last`; Ctrl+O is the elision row's key and yields to the ask card's `allow-dir` while a card waits) |
 | Ctrl+G | cuts a visible retry backoff short (`retry`, inert when no countdown shows); while an ask card waits with no retry countdown, allows the asked path (`:a`) without touching your draft |
-| Ctrl+O | while an ask card waits, allows the asked path's parent directory (`:f`); otherwise runs `show-last` |
+| Ctrl+O | while an ask card waits, allows the asked path's parent directory (`:f`); otherwise runs `show-last` (mid-run: expand the follow, press again to collapse) |
 | Esc | while an ask card waits, declines once (`:d`, turn keeps running); otherwise clears input or cancels when empty (claimed by Normal mode when `editing` is `vim` or `both` and `vi-mode` is `ESC`) |
 | Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4 | digit aliases for `allow` / `allow-dir` / `deny` (kitty-protocol terminals, native Windows console, and `Ctrl-X` fallback) |
 | Alt+P / Alt+N | history search completed at Enter |
@@ -308,8 +316,10 @@ Keys under `[settings]`:
 | `notify` | `on`/`off` (default on) | desktop notification when a turn ends or a sandbox ask waits; off on Termux |
 | `tab-title` | `on`/`off` (default on) | `3code` brand + spinner glyph and project directory in the terminal tab title |
 | `streaming` | `on`/`off` (default on) | SSE streaming; `off` uses plain request/response, the reliable fallback for providers with flaky SSE |
+| `show_reasoning` | `on`/`off` (default off) | show model reasoning as scrollback items (see [the thinking ticker](index.html#the-thinking-ticker)): `off` scrubs it through the one-line ticker row; `on` takes the ticker off and streams reasoning as a plain muted `✻` item — no markdown, wrapped to the terminal width — live like a reply and replayed from the session log on resume. Affects tokens going forward only: earlier reasoning appears after exiting and resuming. No `:command`; the value is read at startup. `show-reasoning` spelling accepted |
 | `sandbox` | `on`/`off` (default on) | filesystem sandbox enforcement; `off` also silences the Windows host-rules warning. `:sandbox on/off` writes this switch into the current directory's own store instead of the user config, and the nearest store in the cascade wins |
 | `sandbox_enabled` | `on`/`off` | alias for `sandbox`; in a store, `sandbox` wins when both are set |
+| `rpc` | `on`/`off` (default on) | embedded loopback RPC for `3code attach`, orchestrator and mobile clients; `off` disables it for this run (`--no-rpc` overrides) |
 | `dirconfig` | `project`/`user` (default `project`) | where per-directory settings stores live: `<dir>/.3code/` inside each project, or `~/.config/3code/dirs/<mangled-dir>/` under your config root. User-config only: a project store never relocates the stores |
 | `patient_retry` | `on`/`off` (default on) | long backoff for 429/5xx/network errors (see [patient retry](index.html#patient-retry)); `patient-retry` spelling accepted |
 | `sandbox_wall_warn` | `on`/`off` (default on) | the Windows warning shown when host rules exist but `3code setup` has not run |
@@ -464,3 +474,38 @@ absolute paths. They exist so tests and isolated setups can redirect all of
 3code's state; the platform defaults apply when they are unset. Everything
 else (PATH, HOME, TERM, DISPLAY, proxy variables for sandboxed child
 processes) is OS plumbing, not 3code configuration.
+
+## Local RPC, attach, detach, orchestrator
+
+Every interactive session serves a hardened loopback RPC listener on
+`127.0.0.1:<ephemeral>` by default. The registry row lives under
+`$XDG_DATA_HOME/3code/rpc/<pid>` (`0700` directory, `0600` file) with a
+256-bit bearer token. Requests with an `Origin` header, a non-loopback
+`Host`, or a missing/wrong bearer token are rejected (`403`/`401`).
+
+```
+3code a [-l] [--no-replay] [target]     # attach viewer (a)
+3code d [target] [--force] [--headless] # detach a running session (d)
+3code o start|stop|status|sessions|new|install|uninstall|pair|join|peers
+```
+
+- `3code attach` discovers live local sessions from the RPC registry without
+  any orchestrator and lists remote fleet sessions when a local orchestrator
+  runs. `3code a <prefix>` attaches directly, `3code a -l` lists, and a bare
+  `3code a` opens a numbered picker when several sessions match. The viewer
+  replays scrollback at its own terminal width, streams events, sends
+  `POST /cancel` on Ctrl-C, and leaves with Ctrl-D, `:q` or `:detach`.
+- `:detach` in the direct session yields at the next step boundary (or
+  `:detach!` interrupts now), saves a handoff sidecar with pending grants and
+  rate-limit deadline, promotes the most recent local viewer in place on
+  POSIX when one is attached, and otherwise spawns a detached headless
+  `3code --rpc --resume`. `3code detach` does the same from the CLI.
+- `3code orchestrator` is an opt-in disposable daemon (`o start` in the
+  foreground or `o install` for a `systemd --user` / `launchd` service).
+  Stopping or upgrading it never kills running sessions; on restart it
+  reconciles `sessions.tsv` and respawns `auto_resume` sessions.
+  `o pair` prints a `3code://pair?...` URI plus a compact ASCII QR (`--no-qr`
+  suppresses it), and `o join URI` imports the fleet key and peers,
+  hot-reloading a running local daemon. Peer changes propagate on change only
+  (`/peers/sync`, strict rev merge) and emit `peers_changed` on `GET /events`;
+  foreign-fleet sync attempts are rejected.

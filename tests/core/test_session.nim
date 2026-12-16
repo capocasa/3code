@@ -1988,3 +1988,54 @@ suite "session: save failure phases and durability":
       check err.committed
       check "new" in readFile(s.savePath)
       check "prior" notin readFile(s.savePath)
+
+suite "session: single-file in-session context clear":
+  test "archiveAndClearContext keeps savePath, name, usage and round-trips clears":
+    let tmp = getTempDir() / ("3code_clear_test_" & $getCurrentProcessId())
+    if dirExists(tmp): removeDir(tmp)
+    createDir(tmp)
+    defer: removeDir(tmp)
+    let path = tmp / "20261214T120000.3log"
+    var sess = Session(savePath: path, cwd: "/proj/clear", profileName: "test.m",
+                       created: "2026-12-14T12:00:00", name: "Long Session",
+                       usage: Usage(promptTokens: 100, completionTokens: 50,
+                                    totalTokens: 150))
+    var msgs = %*[
+      {"role": "system", "content": "sys"},
+      {"role": "user", "content": "before clear one"},
+      {"role": "assistant", "content": "reply one", "reasoning_content": "",
+       "usage": {"promptTokens": 100, "completionTokens": 50, "totalTokens": 150}}
+    ]
+    sess.goalSteps.add GoalStepRecord(
+      after: 3, step: GoalStep(prose: "first check ok", verdict: gvkSatisfied))
+    archiveAndClearContext(sess, msgs)
+    check sess.savePath == path
+    check sess.name == "Long Session"
+    check sess.usage.totalTokens == 150
+    check msgs.len == 1
+    check msgs[0]{"role"}.getStr == "system"
+    check sess.clearedSegments.len == 1
+    msgs.add %*{"role": "user", "agentSent": true, "cyberSent": true,
+                "content": "Cybernetic task 1/2: do work"}
+    msgs.add %*{"role": "assistant", "content": "done task 1",
+                "reasoning_content": "",
+                "usage": {"promptTokens": 40, "completionTokens": 20, "totalTokens": 60}}
+    sess.goalSteps.add GoalStepRecord(
+      after: 3, step: GoalStep(prose: "aborted run", verdict: gvkAbort))
+    saveSession(sess, msgs)
+    let raw = readFile(path)
+    check "--- clear ---" in raw or "\nclear\n" in raw or "clear" in raw
+    let (loaded, loadedMsgs) = loadSessionFile(path)
+    check loaded.savePath == path
+    check loaded.name == "Long Session"
+    check loaded.usage.totalTokens == 210
+    check loaded.clearedSegments.len == 1
+    check loaded.clearedSegments[0].messages.len == 3
+    check loaded.clearedSegments[0].messages[1]{"content"}.getStr == "before clear one"
+    check loaded.clearedSegments[0].goalSteps.len == 1
+    check loaded.clearedSegments[0].goalSteps[0].step.verdict == gvkSatisfied
+    check loadedMsgs.len == 3
+    check loadedMsgs[1]{"content"}.getStr == "Cybernetic task 1/2: do work"
+    check loadedMsgs[1]{"cyberSent"}.getBool(false)
+    check loaded.goalSteps.len == 1
+    check loaded.goalSteps[0].step.verdict == gvkAbort

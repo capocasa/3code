@@ -115,6 +115,10 @@ var headlessTranscriptHook*: proc(bytes: string) {.closure.}
   ## transcript bytes here instead of painting them. Bytes carry ANSI
   ## styling; stripping is the consumer's job (library.nim owns that).
 
+var mirrorTranscriptHook*: proc(bytes: string) {.closure, gcsafe.}
+  ## When set (interactive RPC mirroring), `appendTranscript` also forwards
+  ## committed transcript bytes here WITHOUT suppressing terminal painting.
+
 var transcriptTailRows*: proc(width, budget: int): seq[string] {.closure, gcsafe.}
   ## Rebreak window source, set by the interactive controller: renders the
   ## committed transcript tail (rows carrying ANSI styling) re-wrapped at
@@ -1726,6 +1730,8 @@ proc appendTranscript*(transcriptBytes: string;
     if headlessTranscriptHook != nil and transcriptBytes.len > 0:
       headlessTranscriptHook(transcriptBytes)
     return
+  if mirrorTranscriptHook != nil and transcriptBytes.len > 0:
+    mirrorTranscriptHook(transcriptBytes)
   defaultEngine.appendTranscript(
     transcriptBytes,
     liveAnchored,

@@ -92,7 +92,7 @@ const SessionExt* = ".3log"
 const Roles = ["session", "skills", "system", "context", "project_notes",
                "user", "image", "reasoning", "assistant",
                "tool_use", "tool_result", "tokens", "note", "flail",
-               "goal_check", "btw_q", "btw_a", "sandbox_note"]
+               "goal_check", "btw_q", "btw_a", "sandbox_note", "clear"]
 
 # ---------- paths ----------
 
@@ -307,7 +307,7 @@ proc pendingDraftPathFor*(cwd: string): string =
   ## overwritten as the user edits.
   pendingDraftDir() / (mangleCwd(cwd) & ".prompt")
 
-proc hasSavedSession(path: string): bool =
+proc hasSavedSession*(path: string): bool =
   path.len > 0 and fileExists(path) and getFileSize(path) > 0
 
 proc currentDraftPath*(session: Session): string =
@@ -1202,6 +1202,7 @@ proc goalVerdictWord*(v: GoalVerdictKind): string =
   of gvkSatisfied: "satisfied"
   of gvkFeedback: "feedback"
   of gvkBlocked: "blocked"
+  of gvkAbort: "abort"
   of gvkCancelled: "cancelled"
   of gvkNone: "none"
 
@@ -1212,6 +1213,7 @@ proc goalVerdictFromWord*(w: string): GoalVerdictKind =
   of "satisfied": gvkSatisfied
   of "feedback": gvkFeedback
   of "blocked": gvkBlocked
+  of "abort": gvkAbort
   of "cancelled": gvkCancelled
   else: gvkNone
 
@@ -1227,6 +1229,133 @@ type SessionSaveError* = object of CatchableError
   ##   unconfirmed and the previous bytes are NOT preserved.
   path*: string
   committed*: bool
+
+proc renderSegment(s: var string; savePath: string; messages: JsonNode;
+                   toolLog: seq[ToolRecord]; goalSteps: seq[GoalStepRecord];
+                   btwAsides: seq[BtwAsideRecord]) =
+  if messages == nil or messages.kind != JArray: return
+  # Map tool_call_id → exit code via the parallel toolLog (entries are
+  # appended in the same order tool_calls fire across the message stream).
+  var idToExit = initTable[string, int]()
+  block:
+    var idx = 0
+    for m in messages:
+      if m.kind != JObject: continue
+      if m{"role"}.getStr != "assistant": continue
+      let tcs = m{"tool_calls"}
+      if tcs == nil or tcs.kind != JArray: continue
+      for tc in tcs:
+        let id = tc{"id"}.getStr
+        if idx < toolLog.len:
+          idToExit[id] = toolLog[idx].code
+        inc idx
+  var btwIdx = 0
+  template emitBtwAfter(n: int) =
+    while btwIdx < btwAsides.len and btwAsides[btwIdx].after <= n:
+      let a = btwAsides[btwIdx]
+      inc btwIdx
+      if a.isQuestion:
+        emitRecord s, "btw_q", a.text
+      else:
+        var hdr = "btw_a"
+        let u = a.usage
+        if u.totalTokens > 0:
+          let fresh = max(0, u.promptTokens - u.cachedTokens)
+          let hit = if u.promptTokens > 0:
+            int((u.cachedTokens.float * 100.0) / u.promptTokens.float + 0.5)
+          else: 0
+          hdr.add " fresh=" & $fresh & " cached=" & $u.cachedTokens &
+            " out=" & $u.completionTokens & " hit=" & $hit & "%"
+        emitRecord s, hdr, a.text
+  var markIdx = 0
+  template emitGoalChecksAfter(n: int) =
+    while markIdx < goalSteps.len and goalSteps[markIdx].after <= n:
+      let mark = goalSteps[markIdx]
+      emitRecord s, "goal_check verdict=" & goalVerdictWord(mark.step.verdict),
+                  mark.step.prose
+      inc markIdx
+  var msgIdx = 0
+  for m in messages:
+    let idx = msgIdx
+    inc msgIdx
+    if m.kind != JObject: continue
+    case m{"role"}.getStr
+    of "system":
+      # Constructed from the profile at resume; never persisted (see the
+      # module doc). Nothing to write for the wire shape either - the
+      # loader backfills a system message at index 0.
+      discard
+    of "user":
+      let c = m{"content"}
+      # `+agent` marks a harness-autosent prompt (empty-reply steer): replay
+      # renders it as a `»` agent-prompt item, never a user `❯` echo.
+      # `+goal` narrows it to the goal-mode `⚑` marker; `+cyber` narrows it
+      # to the cybernetic-mode `◈` marker.
+      let hdr = if m{"agentSent"}.getBool(false):
+        if m{"cyberSent"}.getBool(false): "user +agent +cyber"
+        elif m{"goalSent"}.getBool(false): "user +agent +goal"
+        else: "user +agent"
+      else: "user"
+      # Image-bearing user message: persist the text blocks, then one
+      # `image` record per block naming the delivered file on disk and its
+      # sha1 — never the base64. Resume re-embeds the exact bytes, so the
+      # re-sent message hits the provider's prompt cache.
+      if c != nil and c.kind == JArray:
+        let (ctx, notes, body) = splitPreamble(userTextBlocks(c))
+        if ctx.len > 0: emitRecord s, "context", ctx
+        if notes.len > 0: emitRecord s, "project_notes", notes
+        emitRecord s, hdr, body
+        let imgDir = sessionImageDir(savePath)
+        for b in c.getElems:
+          if b{"type"}.getStr != "image_url": continue
+          let r = imageRefFromUri(b{"image_url"}{"url"}.getStr)
+          if r.fmt.len == 0 or r.data.len == 0: continue
+          let sha = $secureHash(r.data)
+          let p = imgDir / (sha[0 ..< 16] & "." & r.fmt)
+          if not (fileExists(p) and getFileSize(p) == r.data.len):
+            createDir(imgDir)
+            writeFile(p, r.data)
+          emitHeaderOnly s, &"image path={p} sha1={sha} fmt={r.fmt} " &
+            &"size={r.w}x{r.h}"
+      else:
+        let raw = m{"content"}.getStr("")
+        let (ctx, notes, body) = splitPreamble(raw)
+        if ctx.len > 0: emitRecord s, "context", ctx
+        if notes.len > 0: emitRecord s, "project_notes", notes
+        emitRecord s, hdr, body
+    of "assistant":
+      emitRecord s, "reasoning", m{"reasoning_content"}.getStr("")
+      let content = m{"content"}.getStr("")
+      let tcs = m{"tool_calls"}
+      let hasToolCalls = tcs != nil and tcs.kind == JArray and tcs.len > 0
+      if content.len == 0 and not hasToolCalls:
+        var hdr = "assistant"
+        let fr = m{"finish_reason"}.getStr("")
+        if fr.len > 0: hdr.add " finish=" & fr
+        emitRecord s, hdr, EmptyReplyMsg
+      else:
+        emitRecord s, "assistant", content
+      if hasToolCalls:
+        for tc in tcs:
+          emitToolUse s, tc
+      emitTokens s, m{"usage"}
+    of "tool":
+      let id = m{"tool_call_id"}.getStr
+      let exitCode = idToExit.getOrDefault(id, 0)
+      let harnessNote = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
+      if harnessNote.len > 0:
+        emitRecord s, "note " & id, harnessNote
+      let sandboxNote = m{"sandboxNote"}.getStr("")
+      if sandboxNote.len > 0:
+        emitRecord s, "sandbox_note " & id, sandboxNote
+      var hdr = "tool_result " & id & " exit=" & $exitCode
+      if m{"agentSent"}.getBool(false): hdr.add " +agent"
+      if harnessNote.len > 0: hdr.add " +note"
+      if sandboxNote.len > 0: hdr.add " +sandbox"
+      emitRecord s, hdr, m{"content"}.getStr("")
+    else: discard
+    emitBtwAfter(idx + 1)
+    emitGoalChecksAfter(idx + 1)
 
 proc renderSession*(session: Session, messages: JsonNode): string =
   var s = ""
@@ -1252,166 +1381,42 @@ proc renderSession*(session: Session, messages: JsonNode): string =
   # sent. The prompt template itself is constructed from the profile.
   if session.promptState.skills.len > 0:
     emitRecord s, "skills", session.promptState.skills
-  if messages == nil or messages.kind != JArray: return s
-  # Map tool_call_id → exit code via the parallel toolLog (entries are
-  # appended in the same order tool_calls fire across the message stream).
-  var idToExit = initTable[string, int]()
-  block:
-    var idx = 0
-    for m in messages:
-      if m.kind != JObject: continue
-      if m{"role"}.getStr != "assistant": continue
-      let tcs = m{"tool_calls"}
-      if tcs == nil or tcs.kind != JArray: continue
-      for tc in tcs:
-        let id = tc{"id"}.getStr
-        if idx < session.toolLog.len:
-          idToExit[id] = session.toolLog[idx].code
-        inc idx
-  # Verifier steps interleave at their anchored position: after the
-  # first `after` messages, exactly where the live session committed
-  # them (the end-call boundary sits between the turn's final reply and
-  # the harness continuation that may follow it). A step whose anchor
-  # outlives the conversation (compaction shrank it behind the
-  # session's back) is dropped rather than pinned to a wrong turn.
-  # `:btw` asides replay at their anchored positions through the same
-  # formatters the live commits used. Scrollback-only: the records never
-  # become wire messages, so the context is untouched on initial add and
-  # on resume alike. A stale anchor (compaction shrank the history) just
-  # collapses to the end of the transcript - the aside stays visible.
-  var btwIdx = 0
-  template emitBtwAfter(n: int) =
-    while btwIdx < session.btwAsides.len and session.btwAsides[btwIdx].after <= n:
-      let a = session.btwAsides[btwIdx]
-      inc btwIdx
-      if a.isQuestion:
-        emitRecord s, "btw_q", a.text
-      else:
-        var hdr = "btw_a"
-        let u = a.usage
-        if u.totalTokens > 0:
-          let fresh = max(0, u.promptTokens - u.cachedTokens)
-          let hit = if u.promptTokens > 0:
-            int((u.cachedTokens.float * 100.0) / u.promptTokens.float + 0.5)
-          else: 0
-          hdr.add " fresh=" & $fresh & " cached=" & $u.cachedTokens &
-            " out=" & $u.completionTokens & " hit=" & $hit & "%"
-        emitRecord s, hdr, a.text
-  var markIdx = 0
-  template emitGoalChecksAfter(n: int) =
-    while markIdx < session.goalSteps.len and session.goalSteps[markIdx].after <= n:
-      let mark = session.goalSteps[markIdx]
-      emitRecord s, "goal_check verdict=" & goalVerdictWord(mark.step.verdict),
-                  mark.step.prose
-      inc markIdx
-  var msgIdx = 0
-  for m in messages:
-    let idx = msgIdx
-    inc msgIdx
-    if m.kind != JObject: continue
-    case m{"role"}.getStr
-    of "system":
-      # Constructed from the profile at resume; never persisted (see the
-      # module doc). Nothing to write for the wire shape either - the
-      # loader backfills a system message at index 0.
-      discard
-    of "user":
-      let c = m{"content"}
-      # `+agent` marks a harness-autosent prompt (empty-reply steer): replay
-      # renders it as a `»` agent-prompt item, never a user `❯` echo.
-      # `+goal` narrows it to the goal-mode `⚑` marker.
-      let hdr = if m{"agentSent"}.getBool(false):
-        (if m{"goalSent"}.getBool(false): "user +agent +goal" else: "user +agent")
-      else: "user"
-      # Image-bearing user message: persist the text blocks, then one
-      # `image` record per block naming the delivered file on disk and its
-      # sha1 — never the base64. Resume re-embeds the exact bytes, so the
-      # re-sent message hits the provider's prompt cache.
-      if c != nil and c.kind == JArray:
-        let (ctx, notes, body) = splitPreamble(userTextBlocks(c))
-        if ctx.len > 0: emitRecord s, "context", ctx
-        if notes.len > 0: emitRecord s, "project_notes", notes
-        emitRecord s, hdr, body
-        let imgDir = sessionImageDir(session.savePath)
-        for b in c.getElems:
-          if b{"type"}.getStr != "image_url": continue
-          let r = imageRefFromUri(b{"image_url"}{"url"}.getStr)
-          if r.fmt.len == 0 or r.data.len == 0: continue
-          let sha = $secureHash(r.data)
-          let p = imgDir / (sha[0 ..< 16] & "." & r.fmt)
-          # The `image` record names the delivered file, so emit it only
-          # once the file verifiably holds the bytes: a failed image write
-          # propagates and fails the whole save (the previous transcript
-          # stays intact) instead of committing a reference to missing
-          # data. Images write before the transcript rename, so a crash in
-          # between can strand an unreferenced image file, but never a
-          # committed transcript whose images are missing.
-          if not (fileExists(p) and getFileSize(p) == r.data.len):
-            createDir(imgDir)
-            writeFile(p, r.data)
-          emitHeaderOnly s, &"image path={p} sha1={sha} fmt={r.fmt} " &
-            &"size={r.w}x{r.h}"
-      else:
-        let raw = m{"content"}.getStr("")
-        let (ctx, notes, body) = splitPreamble(raw)
-        if ctx.len > 0: emitRecord s, "context", ctx
-        if notes.len > 0: emitRecord s, "project_notes", notes
-        emitRecord s, hdr, body
-    of "assistant":
-      # Always emit the reasoning record, empty included: the live
-      # transports stamp `reasoning_content` on every assistant message,
-      # and a resumed assistant without the key would diverge from the
-      # bytes the live session sent.
-      emitRecord s, "reasoning", m{"reasoning_content"}.getStr("")
-      let content = m{"content"}.getStr("")
-      let tcs = m{"tool_calls"}
-      let hasToolCalls = tcs != nil and tcs.kind == JArray and tcs.len > 0
-      if content.len == 0 and not hasToolCalls:
-        # Persist the empty turn with the canonical marker (`EmptyReplyMsg`)
-        # so the wire format keeps the exchange paired. Replay maps the
-        # marker back to the grey fallback rendering, never to prose. The
-        # provider's explanation rides along on the header so a resumed
-        # replay can render the same "empty reply: length ..." line the
-        # live path painted.
-        var hdr = "assistant"
-        let fr = m{"finish_reason"}.getStr("")
-        if fr.len > 0: hdr.add " finish=" & fr
-        emitRecord s, hdr, EmptyReplyMsg
-      else:
-        emitRecord s, "assistant", content
-      if hasToolCalls:
-        for tc in tcs:
-          emitToolUse s, tc
-      emitTokens s, m{"usage"}
-    of "tool":
-      let id = m{"tool_call_id"}.getStr
-      let exitCode = idToExit.getOrDefault(id, 0)
-      # `+note` marks a harness-noted result (the call executed; the note
-      # rides on top of the content). The preceding `note` record carries
-      # the note itself so load can restore the field and the rebuilt
-      # toolLog can strip the note back out of the output. `flail`/`+flail`
-      # are the older names for the same slot (loop warnings only); load
-      # still accepts them.
-      let harnessNote = m{"harnessNote"}.getStr(m{"flailNote"}.getStr(""))
-      if harnessNote.len > 0:
-        emitRecord s, "note " & id, harnessNote
-      # A sandbox note (a granted command re-executed) saves the same way
-      # in its own slot: different record name, different replay icon.
-      let sandboxNote = m{"sandboxNote"}.getStr("")
-      if sandboxNote.len > 0:
-        emitRecord s, "sandbox_note " & id, sandboxNote
-      var hdr = "tool_result " & id & " exit=" & $exitCode
-      # `+agent` marks a harness-autosent note (an abort batch's unexecuted
-      # remainder) so replay renders the `»` item the live path committed,
-      # not a tool banner.
-      if m{"agentSent"}.getBool(false): hdr.add " +agent"
-      if harnessNote.len > 0: hdr.add " +note"
-      if sandboxNote.len > 0: hdr.add " +sandbox"
-      emitRecord s, hdr, m{"content"}.getStr("")
-    else: discard
-    emitBtwAfter(idx + 1)
-    emitGoalChecksAfter(idx + 1)
+  for seg in session.clearedSegments:
+    renderSegment(s, session.savePath, seg.messages, seg.toolLog,
+                  seg.goalSteps, seg.btwAsides)
+    emitHeaderOnly s, (if seg.hideDivider: "clear +tool" else: "clear")
+  renderSegment(s, session.savePath, messages, session.toolLog,
+                session.goalSteps, session.btwAsides)
   s
+
+proc archiveAndClearContext*(session: var Session; messages: var JsonNode;
+                             freshSystemContent = DefaultSystemPrompt;
+                             hideDivider = false) =
+  ## Archive the current conversation segment in-session and reset wire
+  ## `messages` to a fresh system prompt, keeping the exact same `.3log`
+  ## file, session identity, name, and cumulative usage.
+  let archivedMsgs =
+    if messages != nil and messages.kind == JArray: copy(messages)
+    else: newJArray()
+  session.clearedSegments.add ClearedSegment(
+    messages: archivedMsgs,
+    toolLog: session.toolLog,
+    goalSteps: session.goalSteps,
+    btwAsides: session.btwAsides,
+    hideDivider: hideDivider)
+  if messages == nil or messages.kind != JArray:
+    messages = newJArray()
+  else:
+    messages.elems.setLen 0
+  messages.add %*{"role": "system", "content": freshSystemContent}
+  session.promptState = PromptState()
+  session.toolLog.setLen 0
+  session.goalSteps.setLen 0
+  session.btwAsides.setLen 0
+  session.lastPromptTokens = 0
+  session.readCache = nil
+  session.plan.setLen 0
+  session.goalNotified = false
 
 # ---------- save / load ----------
 
@@ -1931,6 +1936,7 @@ proc loadSessionFile*(path: string): (Session, JsonNode) =
       let msg = %{"role": %"user", "content": %content}
       if "agent" in flags: msg["agentSent"] = %true
       if "goal" in flags: msg["goalSent"] = %true
+      if "cyber" in flags: msg["cyberSent"] = %true
       messages.add msg
       lastAssistant = nil
     of "image":
@@ -2048,6 +2054,38 @@ proc loadSessionFile*(path: string): (Session, JsonNode) =
         msg["sandboxNote"] = %pendingSandbox[id]
       messages.add msg
       lastAssistant = nil
+    of "clear":
+      # An in-session context clear boundary: archive the messages parsed so
+      # far as one ClearedSegment (for scrollback replay on resume) and start
+      # a fresh active message list for what follows. Cumulative session
+      # identity, name, and total usage stay intact across the boundary.
+      var segMsgs = repairToolCallPairing(messages)
+      if segMsgs.len == 0 or segMsgs[0]{"role"}.getStr != "system":
+        let backfill = newJArray()
+        backfill.add %*{"role": "system", "content": DefaultSystemPrompt}
+        for m in segMsgs: backfill.add m
+        segMsgs = backfill
+        for g in mitems(sess.goalSteps): inc g.after
+        for a in mitems(sess.btwAsides): inc a.after
+      let segToolLog = buildToolLogFromMessages(segMsgs, exitByCallId)
+      sess.clearedSegments.add ClearedSegment(
+        messages: segMsgs,
+        toolLog: segToolLog,
+        goalSteps: sess.goalSteps,
+        btwAsides: sess.btwAsides,
+        hideDivider: "tool" in flags)
+      messages = newJArray()
+      pendingReasoning = ""
+      pendingCtx = ""
+      pendingNotes = ""
+      lastAssistant = nil
+      exitByCallId.clear()
+      pendingNote.clear()
+      pendingSandbox.clear()
+      hasResolvedSystem = false
+      sess.goalSteps.setLen 0
+      sess.btwAsides.setLen 0
+      sess.lastPromptTokens = 0
     else: discard
   # Repair orphaned tool_calls / orphaned tool results. A session saved
   # mid-batch, or compacted across a parallel tool-call, can leave

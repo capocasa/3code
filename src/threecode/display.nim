@@ -876,6 +876,53 @@ proc renderAssistantContentBytes*(content: string;
     result.setLen(result.len - 1)
   if result.startsWith("\r\n"): result.delete(0..1)
 
+const ReasoningIcon* = "✻"
+  ## Leads a reasoning item in scrollback: a narrow, non-combining glyph
+  ## so it costs one column of the marker row.
+
+proc renderReasoningBytes*(reasoning: string): string =
+  ## String form of the reasoning scrollback item: the item body, plain
+  ## text - reasoning is scratch prose and routinely carries unbalanced
+  ## fences and tables, so it gets no markdown walk - in the muted tier,
+  ## led by `ReasoningIcon` with a two-space continuation indent and every
+  ## row wrapped to the terminal width so the resize rebreak window
+  ## re-wraps it like any other item.
+  ##
+  ## Reproduces the LIVE reasoning stream's commit shape exactly, the same
+  ## contract `renderAssistantContentBytes` keeps with the reply stream:
+  ## one commit per source line, consecutive commits join flush with one
+  ## `\r\n`, interior blank source lines coalesce into a single blank row,
+  ## and leading/trailing blanks are dropped. Keeping both surfaces on
+  ## this one walk is what makes a resumed replay of the session log's
+  ## `reasoning` record byte-identical to how it streamed live.
+  if reasoning.strip.len == 0: return
+  let termW = try: termui.terminalWidth() except CatchableError: 80
+  let bodyW = max(20, termW - 2)
+  var rows: seq[string] = @[]
+  var pendingBlank = false
+  for line in reasoning.splitLines:
+    if line.strip.len == 0:
+      # Leading blanks fall (nothing has committed yet); interior blanks
+      # defer, coalesced, until the next committed line.
+      if rows.len > 0: pendingBlank = true
+      continue
+    if pendingBlank:
+      rows.add ""
+      pendingBlank = false
+    for chunk in wrapAnsi(line, bodyW):
+      if rows.len == 0:
+        rows.add ReasoningIcon & " " & chunk
+      else:
+        rows.add "  " & chunk
+  for row in rows:
+    # The deferred paragraph break is an unstyled empty commit, exactly as
+    # the live stream commits a blank: no SGR on an empty row.
+    if row.len > 0:
+      result.add GreyFg & row & Reset
+    result.add "\r\n"
+  while result.len > 0 and result[^1] in {'\r', '\n'}:
+    result.setLen(result.len - 1)
+
 proc toolIcon*(kind: ActionKind): string =
   case kind
   of akBash: "$"
@@ -1071,6 +1118,7 @@ proc goalVerdictStyle*(verdict: GoalVerdictKind): tuple[glyph, color: string] =
   case verdict
   of gvkSatisfied: ("✓", "\x1b[32m")
   of gvkCancelled: ("⊘", GreyFg)
+  of gvkAbort: ("⊘", "\x1b[31m")
   else: ("✗", "\x1b[31m")
 
 proc goalStepBytes*(step: GoalStep): string =
@@ -1235,22 +1283,26 @@ proc installEditorTweaks*() =
   CommandProcs["clear"] = wrapClear
   CommandProcsAll["clear"] = wrapClear
 
-proc welcome*(p: Profile): minline.LineEditor =
+proc welcome*(p: Profile; quiet = false): minline.LineEditor =
+  ## `quiet` skips the banner and profile rows: an attached viewer promoted
+  ## in place already has the conversation on screen and only needs the
+  ## editor initialized.
   termui.ensureOutputProcessing()
   termui.setSteadyCursor()
   addExitProc(termui.restoreCursorStyle)
-  stdout.write "\n"
-  stdout.styledWriteLine fgCyan, styleBright, "  ╭─╮"
-  stdout.styledWrite fgCyan, styleBright, "   ─┤  ", resetStyle, styleBright, "3code ", resetStyle, fgCyan, styleBright, "v" & Version, resetStyle
-  subtleWriteLn(stdout, "   the economical coding agent")
-  stdout.styledWriteLine fgCyan, styleBright, "  ╰─╯"
-  stdout.write "\n"
-  if p.name != "":
-    showProfile(p, bold = true)
+  if not quiet:
     stdout.write "\n"
-    stdout.styledWrite fgCyan, styleBright, "  type a prompt. ", resetStyle
-    subtleWriteLn(stdout, ":help for commands. :q or Ctrl-D to exit.")
-  stdout.flushFile
+    stdout.styledWriteLine fgCyan, styleBright, "  ╭─╮"
+    stdout.styledWrite fgCyan, styleBright, "   ─┤  ", resetStyle, styleBright, "3code ", resetStyle, fgCyan, styleBright, "v" & Version, resetStyle
+    subtleWriteLn(stdout, "   the economical coding agent")
+    stdout.styledWriteLine fgCyan, styleBright, "  ╰─╯"
+    stdout.write "\n"
+    if p.name != "":
+      showProfile(p, bold = true)
+      stdout.write "\n"
+      stdout.styledWrite fgCyan, styleBright, "  type a prompt. ", resetStyle
+      subtleWriteLn(stdout, ":help for commands. :q or Ctrl-D to exit.")
+    stdout.flushFile
   installEditorTweaks()
   result = minline.initEditor(historyFile = historyFile())
 

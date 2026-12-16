@@ -55,13 +55,13 @@
 ## is handled by the caller (streamexec points GIT_CONFIG_GLOBAL at a
 ## seeded copy of the real ~/.gitconfig in the per-run temp dir, keeping
 ## HOME at the real user profile while satisfying git's ownership check
-## for the separate sandbox user). The trailing `allow *` is not
-## optional there, unlike the POSIX line it mirrors: the WFP fence
-## installed by `3code setup` blocks every non-loopback connect for the
-## sandbox user at the kernel, so egress exists only through the wall
-## proxy, and the proxy only runs when the policy names a host. A
-## Windows child with no host rules is not "open network", it is
-## airgapped.
+## for the separate sandbox user). The trailing `ask %` floors all
+## network hosts at interactive ask (`%` means all hostnames, following
+## SQL/MySQL host-ACL precedent so it never reads like a file glob; bare
+## `*` stays accepted as a deprecated alias). On Windows the WFP fence
+## blocks every non-loopback connect for the sandbox user at the kernel,
+## so egress exists only through the wall proxy, which `ask %` arms on
+## every platform.
 
 when defined(windows):
   const baselinePolicyText* = """
@@ -76,7 +76,7 @@ allow ~\AppData\Local\Temp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
-allow *
+ask %
 """
 elif defined(macosx):
   const baselinePolicyText* = """
@@ -114,7 +114,7 @@ readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 """
 else:
   const baselinePolicyText* = """
@@ -149,5 +149,5 @@ readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 """
