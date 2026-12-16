@@ -584,7 +584,7 @@ proc applySettingsValue*(key, raw: string) =
       let n = part.strip
       if n.len > 0: providerWhitelist.add n
   of "allow_root", "trace_file", "debug_log", "force_sync_output",
-     "termdbg", "ask_timeout_ms":
+     "termdbg", "ask_timeout_ms", "rpc":
     # Runtime knobs served by the runtime.nim store. Applied here, never
     # recorded: only `parseConfigFile` captures the file's own line for
     # the `writeConfigFile` round-trip, so a store overlay's value can
@@ -620,7 +620,7 @@ const
                   "limitproviders", "limit-providers",
                   "limit_providers",
                   "allow_root", "trace_file", "debug_log",
-                  "force_sync_output", "termdbg", "ask_timeout_ms"]
+                  "force_sync_output", "termdbg", "ask_timeout_ms", "rpc"]
   SearchKeys = ["exa-key", "brave-key", "key", "engine"]
   ColorKeys = ["bright-white", "off-white", "dim-white", "token-bar",
                "private-bar"]
@@ -985,7 +985,7 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
         of "allow_root":
           if not isProjectStore: stashRuntime("settings", e.key, v)
         of "trace_file", "debug_log", "force_sync_output",
-           "termdbg", "ask_timeout_ms":
+           "termdbg", "ask_timeout_ms", "rpc":
           stashRuntime("settings", e.key, v)
         # The project layer's security switches belong to
         # dirsettings.applyDirConfig, the store overlay: applying them

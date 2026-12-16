@@ -780,6 +780,18 @@ proc interactiveRpcActiveClients*(): int =
     return 0
   bridgeActiveClientCount(addr interactiveBridge)
 
+proc interactiveRpcSetWaitingAsk*(v: bool) =
+  if not interactiveBridgeInited or not interactiveBridge.active.load(moAcquire):
+    return
+  interactiveBridge.waitingAsk.store(v, moRelease)
+
+proc interactiveRpcAskResolved*(gen: int) =
+  if not interactiveBridgeInited or not interactiveBridge.active.load(moAcquire):
+    return
+  if interactiveBridge.waitingAsk.exchange(false, moAcquire):
+    bridgePushEvent(addr interactiveBridge, "ask_resolved",
+                    $gen & "\tresolved")
+
 proc interactiveRpcEmitHandoff*(sessionId: string; promoteClientId = "") =
   if not interactiveBridgeInited or not interactiveBridge.active.load(moAcquire):
     return

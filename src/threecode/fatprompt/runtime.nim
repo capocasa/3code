@@ -395,6 +395,7 @@ var
   mirrorRetryNotice*: proc(msg: string) {.closure, gcsafe.}
   mirrorFinalUsage*: proc(usage: Usage; window, elapsed: int) {.closure, gcsafe.}
   mirrorAskArmed*: proc(gen: int) {.closure, gcsafe.}
+  mirrorAskResolved*: proc(gen: int) {.closure, gcsafe.}
 
 proc armAskGate*(): bool =
   ## Arm the ask gate: an answer now arrives as a submission from the
@@ -535,6 +536,8 @@ proc waitAsk*(timeoutMs = -1;
       if onSecond != nil: onSecond(remainS)
     sleep(20)
   askGatePending.store(false, moRelease)
+  if mirrorAskResolved != nil and myGen > 0:
+    mirrorAskResolved(myGen)
   # An explicit decision wins over a stale interrupt flag; a cancel with
   # no decision reports itself so the caller changes no sandbox rule.
   if outcome == awTimeout and askGateCancelled.load(moAcquire):

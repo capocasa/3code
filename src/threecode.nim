@@ -1703,7 +1703,10 @@ proc main() =
           interactiveRpcPushEvent("usage",
             &"prompt={usage.promptTokens} completion={usage.completionTokens} window={w} elapsed={elapsed}")
         fatprompt.mirrorAskArmed = proc(gen: int) {.gcsafe.} =
+          interactiveRpcSetWaitingAsk(true)
           interactiveRpcPushEvent("ask", $gen & "\tsandbox permission requested")
+        fatprompt.mirrorAskResolved = proc(gen: int) {.gcsafe.} =
+          interactiveRpcAskResolved(gen)
         ui.remoteInputPollHook = proc(line: var string; emptySubmit: var bool;
                                       isDetach: var bool; detachForce: var bool;
                                       detachMode: var string): bool =
