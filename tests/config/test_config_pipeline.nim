@@ -291,6 +291,34 @@ suite "config: new known-good providers":
       "deepseek-ai/DeepSeek-V4.1-Flash-1017-Uncensored"
     check not knownGoodVision("entrim", "zai-org/GLM-5.3-Uncensored")
 
+  test "DeepSeek V4.1 Flash 1214 is known-good where the snapshot is served":
+    # The 2026-12-14 snapshot replaces -1017 on the hosts that pin
+    # dated ids; the undated-alias providers keep their moving `flash`
+    # rows and need no new entry.
+    check "deepseek-ai/DeepSeek-V4.1-Flash-1214" in curatedFor("entrim")
+    check "deepseek-ai/DeepSeek-V4.1-Flash-1214-Uncensored" in curatedFor("entrim")
+    check "deepseek-ai/DeepSeek-V4.1-Flash-1214" in curatedFor("sference")
+    check "deepseek-v4.1-flash-1214" in curatedFor("engy")
+    check "deepseek-v4.1-flash-1214" in curatedFor("cortecs")
+    check knownGoodTags("entrim", "deepseek-4.1-flash-1214") ==
+      ("deepseek", "4.1", "flash-1214")
+    check knownGoodTags("entrim", "deepseek-4.1-flash-1214-uncensored") ==
+      ("deepseek", "4.1", "flash-1214-uncensored")
+    check knownGoodWireModel("entrim", "deepseek-4.1-flash-1214") ==
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+    check knownGoodWireModel("entrim", "deepseek-4.1-flash-1214-uncensored") ==
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214-Uncensored"
+    check knownGoodWireModel("sference", "deepseek-4.1-flash-1214") ==
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+    check knownGoodWireModel("cortecs", "deepseek-4.1-flash-1214") ==
+      "deepseek-v4.1-flash-1214"
+    check knownGoodFamily("engy", "deepseek-v4.1-flash-1214") == "deepseek"
+    # The -1017 rows stay for configs already pinned to that snapshot.
+    check knownGoodWireModel("entrim", "deepseek-4.1-flash-1017") ==
+      "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    check not knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+    check not knownGoodVision("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+
   test "entrim and inceptron rows start vision-off":
     # Both declare image input for some models on /v1/models, but no
     # live image probe backs it yet; `[params] vision = on` opts in.
