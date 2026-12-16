@@ -307,11 +307,17 @@ suite "cli resume value forms":
     # 30s cap: the debug test binary with static OpenSSL is ~60MB;
     # its cold start under testament load can be slow on a 3-core
     # runner. The window only stretches on failure - the loop exits
-    # the moment the lock appears.
+    # the moment the lock appears and has its owner record written
+    # (O_CREAT makes the file visible before publishOwnerInfo writes
+    # the pid/session lines, so wait for non-empty content).
+    result = ""
     for i in 0 ..< 600:
-      if fileExists(lockPath): break
+      if fileExists(lockPath):
+        let content = try: readFile(lockPath).strip except CatchableError: ""
+        if content.len > 0:
+          result = content.splitLines[^1]
+          break
       sleep 50
-    result = try: readFile(lockPath).strip.splitLines[^1] except CatchableError: ""
     p.inputStream().close()
     discard p.waitForExit()
     close(p)
