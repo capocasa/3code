@@ -905,6 +905,49 @@ suite "ask necessity":
         events).kind != avAsk
       check sandbox.detectAskNecessity("cat " & key, output, 0, events).kind == avAsk
 
+  test "a denial the remote host printed asks nothing locally":
+    # `mkdir: /Users/carlo/Library/Caches/swprobe: Operation not permitted`
+    # arrived through an ssh wrapper from the macOS host it connected to.
+    # The local fence never saw that path, and a local grant would lift
+    # nothing on the retry.
+    let (base, proj) = newFixture("ssh_remote")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      let remote = "/Users/carlo/Library/Caches/swprobe"
+      check sandbox.askCoveredPath(remote)
+      let rawOut = "mkdir: " & remote & ": Operation not permitted\n" &
+        "CACHE-WRITE-DENIED\n"
+      check sandbox.deniedAskPath(
+        "timeout 200 ~/vm/vmssh stefani 'swprobe'", rawOut) == remote
+      check sandbox.detectAskNecessity(
+        "timeout 20 ~/vm/vmssh stefani 'mkdir -p " & remote &
+        "' 2>&1 | tail -15", rawOut, 0, @[]).kind == avNone
+      # even a path this host has is the remote host's when the command
+      # runs a remote session
+      let localFile = base / "remote.txt"
+      writeFile(localFile, "x")
+      let named = "touch: cannot touch '" & localFile & "': Permission denied\n"
+      check sandbox.detectAskNecessity("ssh box 'cat x'", named, 1,
+        @[]).kind == avNone
+      # the same denial scraped from a local command still asks
+      let v = sandbox.detectAskNecessity("touch " & localFile, named, 1, @[])
+      check v.kind == avAsk
+      check sandbox.askCanonical(v.path) == expandFilename(localFile)
+
+  test "denial-shaped text a command printed asks nothing":
+    # Reading a file that quotes a denial (`sed` on this repo's own
+    # sandbox.nim) used to pop a card for `/a b/x`: a path no fence
+    # denied and no host has.
+    let (base, proj) = newFixture("printed")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      let rawOut = "## (`prog: cannot touch '/a b/x': Permission denied`); the phrase\n"
+      check sandbox.deniedAskPath("sed -n 1,9p notes.txt", rawOut) == "/a b/x"
+      check sandbox.detectAskNecessity("sed -n 1,9p notes.txt", rawOut, 0,
+        @[]).kind == avNone
+
   test "case-insensitive denial shapes":
     for s in ["open /x: permission denied", "EACCES: permission denied, open '/x'",
               "java.nio.file.AccessDeniedException: /x",
