@@ -70,6 +70,8 @@ export sandwall.AccessKind, sandwall.Rule,
        sandwall.renderPolicy,
        sandwall.Resolved, sandwall.isWinAllDrivesTarget,
        sandwall.formatWindowsPolicyPath, sandwall.isFilesystemRoot,
+       sandwall.DynamicVars, sandwall.expandDynamicPath,
+       sandwall.splitDynamicTarget,
        wp.AllHostsTarget, wp.isAllHosts,
        wp.HostMatcher, wp.HostList,
        wp.HostConnectEvent, wp.toHostList,
@@ -1185,6 +1187,11 @@ proc targetKey(target: string; projectDir: string): string =
   ## hosts on the (host, port) pair.
   if classifyTarget(target) == rkPath:
     let norm = normalizePolicyPath(target, projectDir)
+    if norm.len == 0:
+      # An unresolvable `$var` (unknown token, or `$repo` outside a git
+      # repository): key on the raw spelling so such rules never collide
+      # with each other or with a real path.
+      return "\x01\x03" & target.strip
     let resolved = resolveRawPath(norm)
     let pathKey = if resolved.len > 0: resolved else: norm
     "\x01" & pathRuleKey(pathKey)
@@ -1311,7 +1318,13 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
     of akWritable: "allow"
     of akAsk: "ask"
   var t = argPath
-  if t.len > 0 and classifyTarget(t) == rkPath:
+  if t.strip.startsWith("$"):
+    # A `$var` target is written to the file the way the user spelled
+    # it: the rule stays portable and readable instead of pinning
+    # today's resolved directory. `targetKey` still dedupes it against
+    # any rule naming the same path literally.
+    t = t.strip()
+  elif t.len > 0 and classifyTarget(t) == rkPath:
     t = contractPolicyPath(normalizePolicyPath(t, getCurrentDir()))
   elif t.len > 0 and classifyTarget(t) == rkHost:
     try:
@@ -1522,8 +1535,15 @@ func hostDomainComponent*(target: string): string =
 
 proc expandScopeTarget*(target: string): string =
   ## `:f` / `:allow-dir` target expansion: parent directory for paths,
-  ## complete domain (`*.example.org`) for subdomains.
+  ## complete domain (`*.example.org`) for subdomains. A `$var` target
+  ## resolves first: `dirComponent` needs a real directory to stat, and
+  ## the grant lands on the resolved parent in policy-file form.
   if classifyTarget(target) == rkPath:
+    let t = target.strip()
+    if t.startsWith("$"):
+      let (ok, path) = expandDynamicPath(t, getCurrentDir())
+      if not ok: return t
+      return contractPolicyPath(dirComponent(path))
     dirComponent(target)
   else:
     hostDomainComponent(target)
@@ -2471,6 +2491,62 @@ proc isPassiveReadProbe(e: DenyEvent): bool =
     return true
   false
 
+const remoteShellCmds = [
+  "ssh", "mosh", "sftp", "scp", "autossh", "sshpass", "plink", "putty"]
+  ## Clients that run a command on another host and relay that host's
+  ## stderr verbatim.
+
+func isRemoteShellCmd(toks: openArray[string]): bool =
+  ## Whether a shell statement invokes a remote session client: the
+  ## command word past `VAR=val`/`builtin`/`env` prefixes and
+  ## `timeout`/`nice`/`nohup`/`sudo` wrappers, with any `*ssh` wrapper
+  ## script (`vmssh`, `autossh`) counting alongside stock `ssh`.
+  var i = skipCmdPrefixes(toks)
+  while i < toks.len:
+    let head = shellCmdBaseName(toks[i])
+    if head in ["timeout", "nice", "nohup", "sudo", "ionice", "stdbuf"]:
+      inc i
+      while i < toks.len and toks[i].startsWith("-"): inc i
+      if head == "timeout" and i < toks.len: inc i
+      continue
+    return head in remoteShellCmds or (head.len > 3 and head.endsWith("ssh"))
+  false
+
+proc invokesRemoteShell(cmd: string): bool =
+  for st in collectShellStmts(cmd, resolveRawPath(getCurrentDir())):
+    if isRemoteShellCmd(st.tokens): return true
+  false
+
+proc scrapedPathAnchoredLocally(path: string): bool =
+  ## Whether a text-scraped denial names something this host has: the
+  ## path itself, or an existing ancestor directory below the filesystem
+  ## root (a write grant lands on the nearest existing one). A path with
+  ## no such anchor cannot have been denied by this host's fence, and no
+  ## grant on it could lift anything.
+  let r = resolveRawPath(path)
+  if r.len == 0: return false
+  if fileExists(r) or dirExists(r): return true
+  var cur = parentDir(r)
+  while cur.len > 0:
+    if dirExists(cur): return not isFilesystemRoot(cur)
+    let next = parentDir(cur)
+    if next == cur: break
+    cur = next
+  false
+
+proc scrapedAskCredible(cmd, path: string): bool =
+  ## Whether a denial line scraped from a command's output is evidence of
+  ## a LOCAL fence denial, the only kind the ask card's grant can lift.
+  ## Two shapes reach the text-scrape fallback without one: a remote
+  ## session (`ssh` relays the remote host's stderr, so its denial lines
+  ## name paths on the machine it connected to, not this one) and
+  ## denial-shaped text a command merely printed (a source file, a build
+  ## log). The local fence's own denials arrive as structured events and
+  ## never need the scrape, so a remote client in the command is
+  ## disqualifying and the path must be anchored on this host.
+  if invokesRemoteShell(cmd): return false
+  scrapedPathAnchoredLocally(path)
+
 proc detectAskNecessity*(cmd, rawOut: string; code: int;
     events: openArray[DenyEvent]; semanticExit = false;
     allowedConnects = 0): AskVerdict =
@@ -2636,11 +2712,11 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if hasAnyHost and allowedConnects == 0: return askHost(anyHostEv)
     if denialShaped(rawOut):
       let p = deniedAskPath(cmd, rawOut)
-      if p.len > 0: return fallbackAsk(p)
-      hardDenied = true
+      if p.len > 0 and scrapedAskCredible(cmd, p): return fallbackAsk(p)
+      if p.len == 0: hardDenied = true
     when defined(windows):
       let eisdir = extractWindowsEisdirPath(rawOut, cmd)
-      if eisdir.askPath.len > 0:
+      if eisdir.askPath.len > 0 and scrapedAskCredible(cmd, eisdir.askPath):
         return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
       if eisdir.hardDenied: hardDenied = true
     if hasAnyHost:
@@ -2672,15 +2748,15 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if hasTier[tier]: return askPath(best[tier])
   if denialShaped(rawOut):
     let p = deniedAskPath(cmd, rawOut)
-    if p.len > 0: return fallbackAsk(p)
-    return AskVerdict(hardDenied: true)
+    if p.len > 0 and scrapedAskCredible(cmd, p): return fallbackAsk(p)
+    if p.len == 0: return AskVerdict(hardDenied: true)
   when defined(windows):
     let eisdir = extractWindowsEisdirPath(rawOut, cmd)
-    if eisdir.askPath.len > 0:
+    if eisdir.askPath.len > 0 and scrapedAskCredible(cmd, eisdir.askPath):
       return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
     if eisdir.hardDenied: return AskVerdict(hardDenied: true)
   let p = extractNoStrerrorAskPath(rawOut, cmd)
-  if p.len > 0: return fallbackAsk(p)
+  if p.len > 0 and scrapedAskCredible(cmd, p): return fallbackAsk(p)
   if passiveProbe.len > 0 and not hardDenied:
     return AskVerdict(kind: avOptionalNotice, path: passiveProbe)
   AskVerdict(hardDenied: hardDenied)
@@ -2999,6 +3075,26 @@ proc resolveSandboxArg*(arg: string; askShown: string):
     return (false, "", "missing path")
   (true, a, "")
 
+proc dynamicTargetError*(target: string): string =
+  ## Why `target` cannot be written as a `$var` rule, or "" when it can
+  ## (or is not a dynamic target at all). An unknown token, or a `$repo`
+  ## with no git repository above the cwd, is an error rather than a
+  ## silently dead rule in the policy file.
+  let t = target.strip()
+  let (isDyn, name, _) = splitDynamicTarget(t)
+  if not isDyn: return ""
+  if name notin DynamicVars:
+    var known: seq[string]
+    for v in DynamicVars: known.add "$" & v
+    return "unknown dynamic directory: $" & name & " (known: " &
+      known.join(", ") & ")"
+  let (ok, _) = expandDynamicPath(t, getCurrentDir())
+  if ok: return ""
+  if name == "repo":
+    return "$repo needs a git repository: no .git found in " &
+      getCurrentDir() & " or any parent directory"
+  "cannot resolve $" & name & " on this system"
+
 proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
   ## Apply one parsed policy operation and report what it did. The caller
   ## owns every byte it shows: the model-facing `message`, the diff
@@ -3038,6 +3134,8 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
     result.message = "sandbox clear " & path
     result.diff = lastRuleDiff
     return
+  let dynErr = dynamicTargetError(path)
+  if dynErr.len > 0: return SandboxApply(error: dynErr)
   if not fileExists(sf) and not ensureRepoPolicy(getCurrentDir()):
     return SandboxApply(error: "could not write sandbox file at " & sf)
   # Snapshot AFTER materialization: a first-ever edit materializes the

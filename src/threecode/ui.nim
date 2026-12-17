@@ -433,6 +433,16 @@ proc completionFor*(line: string): seq[string] =
     result.add "edit"
     result.add "clear"
     return
+  # `$var` rule targets: `:sandbox allow $ca<TAB>`, `:a $c<TAB>`, `:f $re<TAB>`.
+  # minline filters the returned names by the typed prefix, so the whole
+  # token list goes back.
+  if last.startsWith("$") and
+      ((words[0] in [":sandbox", ":sb"] and words.len == 3 and
+          words[1] in ["allow", "readonly", "deny", "ask", "clear"]) or
+       (words[0] in [":a", ":allow", ":d", ":deny", ":f", ":allow-dir"] and
+          words.len == 2)):
+    for v in sandbox.DynamicVars: result.add "$" & v
+    return
 
 proc readRequired*(editor: var minline.LineEditor, prompt: string,
                   hidden = false, noHistory = true): string =
