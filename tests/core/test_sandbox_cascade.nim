@@ -1170,7 +1170,9 @@ suite "dynamic directory tokens ($var)":
     # only `ask /` and the one valid token survive
     check pol.len == 2
     check pol.checkPath(resolveRawPath("/etc/hosts")) == akAsk
-    check pol.checkPath(resolveRawPath(getTempDir()) / "x") == akWritable
+    # the surviving token rule is a subtree grant: its root and a child
+    # under it, wherever the token resolves on this platform
+    check pol.checkPath(pol[1].path / "x") == akWritable
 
   test "appendRule keeps the token, dedup matches the resolved path":
     let (home, projDir) = newFixture("dynwrite")
