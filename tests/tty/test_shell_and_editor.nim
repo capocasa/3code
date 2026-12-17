@@ -146,6 +146,44 @@ suite "shell command and edit-in-editor":
     require tty.screenText().count("$ sh -c") == 1
     echo "  PASS: :! streams live"
 
+  test ":! ESC cancels with a draft and Ctrl-O follows the running command":
+    let root = newFixture("shell_cancel_follow")
+    writeConfiguredProvider(root)
+    writeStubResponses(root)
+    let tty = startStub(root, "")
+    defer: tty.close()
+
+    tty.expect "\u276f"
+
+    # Ctrl-O is show-last: during an idle `:!` command it must follow the
+    # running viewport live, the same as typing `:show`, instead of
+    # queueing behind the command (and parking the input thread).
+    tty.typeText ":! for i in 1 2 3 4 5 6 7 8; do echo live-$i; sleep 0.5; done"
+    tty.send "\n"
+    require tty.waitForText("live-1", 3000)
+    tty.sendBytes "\x0f"
+    tty.expectInHistory "following T1 live", 3000
+    tty.expectInHistory "live-", 3000
+
+    # ESC cancels the running command even with a draft in the editor
+    # (mid-turn readline semantics), and the draft survives the interrupt
+    # and the command's transcript commit.
+    tty.send "draft while running"
+    tty.expectTypedAtPrompt "draft while running"
+    let t0 = epochTime()
+    tty.sendBytes "\x1b"
+    tty.expectTypedAtPrompt "draft while running", 3000
+    doAssert epochTime() - t0 < 3.0,
+      "ESC did not cancel the idle :! command promptly"
+    tty.expectAlive()
+
+    # The prompt is live again: submit the surviving draft to the stub.
+    tty.send "\n"
+    tty.expectInHistory "ok.", 10_000
+    tty.drain(200)
+    tty.expect "\u276f"
+    echo "  PASS: :! Ctrl-O follows live and ESC cancels with the draft kept"
+
   test ":! alone prints usage":
     let root = newFixture("shell_usage")
     writeConfiguredProvider(root)
