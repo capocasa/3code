@@ -2102,10 +2102,11 @@ to a real directory every time the policy is parsed, so one policy works on
 Linux, macOS, and Windows and follows the environment (`$TMPDIR`, the
 `$XDG_*` overrides):
 
-- `$tmp` — the user temp directory: `$TMPDIR` when set, else the OS default
-  (`/tmp` on Linux, `/var/folders/...` on macOS, `%TEMP%` on Windows).
-- `$systmp` — the global temp directory: `/tmp` on Linux and macOS,
+- `$tmp` — the global temp directory: `/tmp` on Linux and macOS,
   `%SystemRoot%\Temp` on Windows.
+- `$usertmp` — the user temp directory: `$TMPDIR` when set, else the OS
+  default (`/tmp` on Linux, `/var/folders/...` on macOS, `%TEMP%` on
+  Windows).
 - `$config` — user config directory: `$XDG_CONFIG_HOME` or `~/.config` on
   Linux, `$XDG_CONFIG_HOME` or `~/Library/Application Support` on macOS,
   `$XDG_CONFIG_HOME` or `%APPDATA%` on Windows.
@@ -2128,8 +2129,8 @@ dead line. `:sandbox` keeps the token the way you spelled it
 (`allow $cache/pip` stays portable), while deduplication still compares the
 resolved path, so `:sandbox deny ~/.cache/pip` flips that same line.
 
-On macOS `$tmp` is the per-user `/var/folders/...` directory that `$TMPDIR`
-names and `$systmp` is `/tmp`; the built-in policy grants both, so compilers
+On macOS `$tmp` is `/tmp` and `$usertmp` is the per-user `/var/folders/...`
+directory that `$TMPDIR` names; the built-in policy grants both, so compilers
 write to their native `$TMPDIR` and tools that hardcode `/tmp` keep working.
 
 ### Built-in default
@@ -2167,8 +2168,8 @@ readonly /dev/dri
 readonly /dev/shm
 allow /dev/null
 allow /dev/ptmx
+allow $usertmp
 allow $tmp
-allow $systmp
 allow /var/tmp
 allow ./
 allow $cache
@@ -2204,8 +2205,8 @@ readonly /dev/random
 readonly /dev/urandom
 allow /dev/null
 allow /dev/ptmx
+allow $usertmp
 allow $tmp
-allow $systmp
 allow /var/tmp
 allow ./
 allow ~/.cache
@@ -2221,7 +2222,7 @@ ask %
 ```
 
 This lets the model write in the project, the temp directories (`$tmp`,
-`$systmp`), and the cache dir (`$cache`: `~/.cache` on Linux,
+`$usertmp`), and the cache dir (`$cache`: `~/.cache` on Linux,
 `~/Library/Caches` on macOS — non-essential cache data per XDG), not wander
 through other user files. The floor is `ask /`: a path the table
 does not name stays closed, but a call that lands on one offers the one-key
@@ -2247,7 +2248,7 @@ ask *:\
 readonly C:\Windows
 readonly C:\Program Files
 readonly C:\Program Files (x86)
-allow $tmp
+allow $usertmp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\

@@ -131,8 +131,8 @@ suite "single active policy file":
       check s.checkPath(h / ".cache" / "go-build") == akWritable
       check s.checkPath(resolveRawPath("/tmp")) == akWritable
       check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
-      # The default spells these with dynamic tokens: `$systmp` is /tmp,
-      # `$tmp` the environment's temp dir (a custom TMPDIR, macOS
+      # The default spells these with dynamic tokens: `$tmp` is /tmp,
+      # `$usertmp` the environment's temp dir (a custom TMPDIR, macOS
       # /var/folders/..., not just /tmp).
       check s.checkPath(resolveRawPath("/tmp") / "x") == akWritable
       check s.checkPath(resolveRawPath(getTempDir()) / "sub" / "x") == akWritable
@@ -1106,7 +1106,7 @@ suite "dynamic directory tokens ($var)":
       putEnv("XDG_CONFIG_HOME", "")
       removeDir(home.parentDir)
     let pol = canonicalRules(parsePolicy(
-      "ask /\nallow $tmp/\nallow $systmp/\nallow $cache/pip/\n" &
+      "ask /\nallow $usertmp/\nallow $tmp/\nallow $cache/pip/\n" &
       "readonly $bin/\nallow $config/app/\nallow $data/\nallow $state/\n",
       projDir))
     let tmp = resolveRawPath(getTempDir())
@@ -1231,7 +1231,7 @@ suite "dynamic directory tokens ($var)":
 
   test "dynamicTargetError names the usable tokens":
     check dynamicTargetError("$nope") ==
-      "unknown dynamic directory: $nope (known: $tmp, $systmp, $config, " &
+      "unknown dynamic directory: $nope (known: $tmp, $usertmp, $config, " &
       "$data, $cache, $state, $bin, $repo)"
     check dynamicTargetError("$cache/pip") == ""
     check dynamicTargetError("./x") == ""

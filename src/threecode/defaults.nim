@@ -19,11 +19,11 @@
 ##   sandbox engine: what the user sees in the policy is the complete set
 ##   of grants enforced by both the in-process file-tool gate and the OS
 ##   sandbox, and removing a line removes that grant;
-## * temp dirs (`$tmp`, `$systmp`) and the project dir are writable: the
+## * temp dirs (`$tmp`, `$usertmp`) and the project dir are writable: the
 ##   tokens resolve per OS when the policy is parsed, so `$tmp` is the
-##   environment's real temp dir (macOS `/var/folders/...`, a custom
-##   `$TMPDIR`) and `$systmp` the global one (`/tmp`,
-##   `%SystemRoot%\Temp`);
+##   global temp dir (`/tmp`, `%SystemRoot%\Temp`) and `$usertmp` the
+##   environment's own (macOS `/var/folders/...`, a custom
+##   `$TMPDIR`);
 ## * the cache dir (`$cache`) is writable because the XDG Base Directory
 ##   spec defines it as non-essential data (`~/.cache` on Linux,
 ##   `~/Library/Caches` on macOS, `%LOCALAPPDATA%\Cache` on Windows);
@@ -76,7 +76,7 @@ readonly C:\Program Files (x86)
   const defaultPolicyText* =
     "ask *:\\\n" &
     baselinePolicyText & """
-allow $tmp
+allow $usertmp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
@@ -106,8 +106,8 @@ allow /dev/ptmx
   const defaultPolicyText* =
     "ask /\n" &
     baselinePolicyText & """
+allow $usertmp
 allow $tmp
-allow $systmp
 allow /var/tmp
 allow ./
 allow ~/.cache
@@ -143,8 +143,8 @@ allow /dev/ptmx
   const defaultPolicyText* =
     "ask /\n" &
     baselinePolicyText & """
+allow $usertmp
 allow $tmp
-allow $systmp
 allow /var/tmp
 allow ./
 allow $cache

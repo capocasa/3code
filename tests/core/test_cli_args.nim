@@ -837,7 +837,7 @@ suite "sandbox subcommand (built-in sandwall)":
       let pol = repo / ".3code" / "sandbox"
       createDir(pol.parentDir)
       writeFile(pol, "ask /\n" & baselinePolicyText &
-        "allow $tmp\nallow $repo\nreadonly $bin\n")
+        "allow $usertmp\nallow $repo\nreadonly $bin\n")
       let tmpDir = boxTmp / "tmp"
       createDir(tmpDir)
       let env = newStringTable()

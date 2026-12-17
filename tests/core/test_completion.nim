@@ -178,7 +178,7 @@ suite "completionFor: dynamic directory tokens":
                  ":sandbox ask $", ":sandbox clear $", ":a $", ":allow $",
                  ":d $", ":deny $", ":f $", ":allow-dir $"]:
       let c = completionFor(line)
-      check c == @["$tmp", "$systmp", "$config", "$data", "$cache",
+      check c == @["$tmp", "$usertmp", "$config", "$data", "$cache",
                    "$state", "$bin", "$repo"]
   test "a typed prefix narrows as minline does":
     # minline keeps only the matches that start with the typed prefix
