@@ -50,6 +50,64 @@ suite "gemini wire translation":
     check fr{"name"}.getStr == "bash"
     check fr{"response"}{"output"}.getStr == "ok"
 
+  test "parallel tool results merge into one user content":
+    # Gemini's alternation + count check: one model content carrying N
+    # functionCall parts must be answered by ONE user content with N
+    # functionResponse parts. One user content per tool result 400s.
+    let openAi = %*{
+      "model": "gemini-4-neon",
+      "messages": [
+        {"role": "user", "content": "read a and b"},
+        {"role": "assistant", "content": "",
+         "tool_calls": [
+           {"id": "call_1", "type": "function",
+            "function": {"name": "read", "arguments": "{\"path\":\"a.nim\"}"}},
+           {"id": "call_2", "type": "function",
+            "function": {"name": "read", "arguments": "{\"path\":\"b.nim\"}"}}
+         ]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "one"},
+        {"role": "tool", "tool_call_id": "call_2", "content": "two"}
+      ]
+    }
+    let j = parseJson(geminiBody(openAi))
+    let contents = j{"contents"}
+    check contents.len == 3
+    check contents[0]{"role"}.getStr == "user"
+    check contents[1]{"role"}.getStr == "model"
+    check contents[1]{"parts"}.len == 2
+    check contents[2]{"role"}.getStr == "user"
+    check contents[2]{"parts"}.len == 2
+    check contents[2]{"parts"}[0]{"functionResponse"}{"name"}.getStr == "read"
+    check contents[2]{"parts"}[0]{"functionResponse"}{"response"}{"output"}.getStr == "one"
+    check contents[2]{"parts"}[1]{"functionResponse"}{"response"}{"output"}.getStr == "two"
+
+  test "consecutive user-side messages merge into one user content":
+    # A tool result followed by a harness user message (image attach,
+    # mode note) is still ONE user turn on the Gemini wire.
+    let openAi = %*{
+      "model": "gemini-4-neon",
+      "messages": [
+        {"role": "user", "content": "hi"},
+        {"role": "user", "content": "more"},
+        {"role": "assistant", "content": "",
+         "tool_calls": [
+           {"id": "c1", "type": "function",
+            "function": {"name": "read", "arguments": "{\"path\":\"a.nim\"}"}}
+         ]},
+        {"role": "tool", "tool_call_id": "c1", "content": "body"},
+        {"role": "user", "content": "attached: a.png (image read)"}
+      ]
+    }
+    let j = parseJson(geminiBody(openAi))
+    let contents = j{"contents"}
+    check contents.len == 3
+    check contents[0]{"parts"}.len == 2
+    check contents[0]{"parts"}[0]{"text"}.getStr == "hi"
+    check contents[0]{"parts"}[1]{"text"}.getStr == "more"
+    check contents[2]{"parts"}.len == 2
+    check contents[2]{"parts"}[0]{"functionResponse"}{"name"}.getStr == "read"
+    check contents[2]{"parts"}[1]{"text"}.getStr == "attached: a.png (image read)"
+
   test "SSE event with text becomes OpenAI delta + [DONE]":
     var st: CodeAssistStreamState
     let event = $(%*{

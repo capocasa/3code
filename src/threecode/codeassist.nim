@@ -86,6 +86,17 @@ proc geminiRequest*(openAiBody: JsonNode): JsonNode =
   # tool_call_id -> function name, so `role: tool` messages become
   # functionResponse parts with the name Gemini requires.
   var callNames: seq[(string, string)]
+  # Gemini demands strict user/model alternation, and every functionResponse
+  # answering a model turn's functionCall parts must ride the ONE user
+  # content that follows it (the count check 400s otherwise). Parallel tool
+  # calls arrive as one assistant message with N tool_calls followed by N
+  # role: tool messages, so accumulate user-side parts and flush before each
+  # model content - the same buffering anthropic.nim does for tool_result.
+  var openUserParts = newJArray()
+  proc flushUser() =
+    if openUserParts.len == 0: return
+    contents.add %*{"role": "user", "parts": openUserParts}
+    openUserParts = newJArray()
   for m in openAiBody{"messages"}:
     if m.kind != JObject: continue
     let role = m{"role"}.getStr
@@ -111,9 +122,9 @@ proc geminiRequest*(openAiBody: JsonNode): JsonNode =
           else: discard
       else:
         parts.add %*{"text": c.getStr}
-      if parts.len > 0:
-        contents.add %*{"role": "user", "parts": parts}
+      for p in parts: openUserParts.add p
     of "assistant":
+      flushUser()
       var parts = newJArray()
       let c = m{"content"}.getStr
       if c.len > 0:
@@ -145,11 +156,12 @@ proc geminiRequest*(openAiBody: JsonNode): JsonNode =
       # repairToolCallPairing guarantees pairing upstream; a missing name
       # here means a hand-built message, degrade to the id.
       if name == "": name = id
-      contents.add %*{"role": "user", "parts": [
-        {"functionResponse": {
+      openUserParts.add %*{
+        "functionResponse": {
           "name": name,
-          "response": {"output": m{"content"}.getStr}}}]}
+          "response": {"output": m{"content"}.getStr}}}
     else: discard
+  flushUser()
   var inner = newJObject()
   if systemParts.len > 0:
     inner["systemInstruction"] = %*{"role": "user", "parts": systemParts}
