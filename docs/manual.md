@@ -577,7 +577,7 @@ The daily keys:
 | Ctrl+R / Ctrl+S | search history as you type |
 | Ctrl+G | retry now while the retry countdown shows: cuts the backoff short (`retry`); with no countdown Ctrl+G is the ask's allow key |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command) |
-| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs (`show-last`; Ctrl+O is the elision row's spelling and yields to the ask card's `allow-dir` while a card waits) |
+| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs, and a toggle there - the next press collapses the follow back to the capped tail (`show-last`; Ctrl+O is the elision row's spelling and yields to the ask card's `allow-dir` while a card waits) |
 | Alt+E or Ctrl+X e | edit the whole draft in $VISUAL/$EDITOR and return with it, unsent |
 | Ctrl+C | interrupt the running request (a typed draft survives and returns prefilled) |
 | Esc | answer a sandbox ask with a denial; otherwise clear the input, or cancel when it is empty |
@@ -773,10 +773,13 @@ an expanded tail a bit less than the terminal height; with a follow
 streaming.
 `show-last` does the same on Ctrl+6: `:show` as a key, the latest tool
 call printed in full (followed live while it still runs), and a draft in
-the editor goes to history first (Up recalls it). Ctrl+O is the same key
-(the elision row names it, since every terminal delivers that byte);
-while a sandbox ask card waits, Ctrl+O answers the card (`allow-dir`)
-and `show-last` stands down, exactly as Ctrl+G splits retry and allow.
+the editor goes to history first (Up recalls it). While a call runs the
+key is a toggle: the press follows the call live, the next one collapses
+that follow back to the capped viewport (`:unshow`), so the follow's own
+stop hint names Ctrl-O. Ctrl+O is the same key (the elision row names it,
+since every terminal delivers that byte); while a sandbox ask card waits,
+Ctrl+O answers the card (`allow-dir`) and `show-last` stands down,
+exactly as Ctrl+G splits retry and allow.
 
 The sandbox ask card's answers have keys too, one key per card:
 `allow` (Ctrl+G) grants the requested path, `allow-dir` (Ctrl+O) grants
@@ -906,20 +909,22 @@ of the session. A multiline bash command shows its first line(s) in the
 banner (`banner_lines` in the config widens that, default 1) and collapses
 the rest into a linked `… +N lines · T7.cmd ↗` tail row; `:cmd N` prints
 the whole command, `:cmd N edit` opens it in `$VISUAL`/`$EDITOR`. While tool call N is still running, the same `:show N`
-(or a Ctrl-8 press, rebindable as `expand-shell`) follows its output
+(or a Ctrl-O press, rebindable as `show-last`) follows its output
 live: the held lines flush into scrollback and every new line lands as
-it arrives; `:unshow` returns to the capped viewport, and the fold pins
-only the banner plus the dump link. Ctrl-8 without an active follow
+it arrives; `:unshow` - or Ctrl-O again, the key is a toggle - returns
+to the capped viewport, and the fold pins only the banner plus the dump
+link. Ctrl-8 without an active follow
 toggles the running viewport between its capped tail and an expanded
 near-full-terminal tail instead; a second press collapses it. Ctrl-6
 (`show-last`) is the same `:show` as a key, at idle and mid-turn: the
 latest call printed in full and followed live, with the draft stashed to
-history first (Up recalls it). Ctrl-O is that same key, and the elision
-row names it because every terminal delivers that byte; while a sandbox
-ask card waits, Ctrl-O answers the card (`allow-dir`) instead. The row
-needs no mouse, then: `:show N` prints the captures it elided, and
-Ctrl-O expands the latest call from the prompt you are already typing
-in. Diffs are painted green/red, and every
+history first (Up recalls it). While a call runs it is the toggle above:
+one press follows the call, the next collapses it. Ctrl-O is that same
+key, and the elision row names it because every terminal delivers that
+byte; while a sandbox ask card waits, Ctrl-O answers the card
+(`allow-dir`) instead. The row needs no mouse, then: `:show N` prints the
+captures it elided, and Ctrl-O expands the latest call from the prompt
+you are already typing in. Diffs are painted green/red, and every
 painted row is itself a hyperlink into the edited file at that row's line
 (`file://path:line`: the line is the number after the last colon, so a
 `file:` handler that understands `path:line` (a `$VISUAL` wrapper, an IDE)
@@ -2029,6 +2034,7 @@ Start           Target
 ``\\``          Windows UNC share (e.g. ``\\server\share``)
 ``~``           path under the home directory (``~/`` or ``~\``)
 ``.``           path relative to the project directory (``./`` or ``.\``)
+``$``           dynamic directory token (``$tmp``, ``$cache``, ``$repo``, ...)
 letter/digit    hostname or IP address, with an optional port
 ==============  ==============================================
 
@@ -2088,6 +2094,45 @@ Blank lines and lines beginning with `#` are ignored. An access word only has
 special meaning when followed by whitespace or the end of the line, so a host
 such as `deny.example.com` remains a hostname.
 
+### Dynamic directory tokens
+
+A path target may start with `$` and one of eight token names, bare or with
+a subpath (`$cache/pip`, `$repo/build`, `$config/git`). The token is resolved
+to a real directory every time the policy is parsed, so one policy works on
+Linux, macOS, and Windows and follows the environment (`$TMPDIR`, the
+`$XDG_*` overrides):
+
+- `$tmp` — the global temp directory: `/tmp` on Linux and macOS,
+  `%SystemRoot%\Temp` on Windows.
+- `$usertmp` — the user temp directory: `$TMPDIR` when set, else the OS
+  default (`/tmp` on Linux, `/var/folders/...` on macOS, `%TEMP%` on
+  Windows).
+- `$config` — user config directory: `$XDG_CONFIG_HOME` or `~/.config` on
+  Linux, `$XDG_CONFIG_HOME` or `~/Library/Application Support` on macOS,
+  `$XDG_CONFIG_HOME` or `%APPDATA%` on Windows.
+- `$data` — user data directory: `$XDG_DATA_HOME` or `~/.local/share` on
+  Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on
+  Windows.
+- `$cache` — user cache directory: `$XDG_CACHE_HOME` or `~/.cache` on Linux,
+  `~/Library/Caches` on macOS, `%LOCALAPPDATA%\Cache` on Windows.
+- `$state` — user state directory: `$XDG_STATE_HOME` or `~/.local/state` on
+  Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on
+  Windows.
+- `$bin` — user executables: `~/.local/bin` on every platform.
+- `$repo` — the nearest ancestor of the working directory holding a `.git`
+  entry (a directory, or a file for a worktree or submodule).
+
+A token that cannot resolve — an unknown name, or `$repo` outside a git
+repository — is skipped by the parser, so the rule is dropped rather than
+widened, and `:sandbox allow $bogus` reports an error instead of writing a
+dead line. `:sandbox` keeps the token the way you spelled it
+(`allow $cache/pip` stays portable), while deduplication still compares the
+resolved path, so `:sandbox deny ~/.cache/pip` flips that same line.
+
+On macOS `$tmp` is `/tmp` and `$usertmp` is the per-user `/var/folders/...`
+directory that `$TMPDIR` names; the built-in policy grants both, so compilers
+write to their native `$TMPDIR` and tools that hardcode `/tmp` keep working.
+
 ### Built-in default
 
 The default is a plain text table in the source, one literal block per
@@ -2123,11 +2168,12 @@ readonly /dev/dri
 readonly /dev/shm
 allow /dev/null
 allow /dev/ptmx
-allow /tmp
+allow $usertmp
+allow $tmp
 allow /var/tmp
 allow ./
-allow ~/.cache
-readonly ~/.local/bin
+allow $cache
+readonly $bin
 readonly ~/.gitconfig
 readonly ~/.config/git
 readonly ~/.hgrc
@@ -2159,12 +2205,13 @@ readonly /dev/random
 readonly /dev/urandom
 allow /dev/null
 allow /dev/ptmx
-allow /tmp
+allow $usertmp
+allow $tmp
 allow /var/tmp
 allow ./
 allow ~/.cache
-allow ~/Library/Caches
-readonly ~/.local/bin
+allow $cache
+readonly $bin
 readonly ~/.gitconfig
 readonly ~/.config/git
 readonly ~/.hgrc
@@ -2174,9 +2221,10 @@ readonly ~/.ssh/known_hosts
 ask %
 ```
 
-This lets the model write in the project, temporary directories, and
-`~/.cache` (`~/Library/Caches` on macOS — non-essential cache data per XDG),
-not wander through other user files. The floor is `ask /`: a path the table
+This lets the model write in the project, the temp directories (`$tmp`,
+`$usertmp`), and the cache dir (`$cache`: `~/.cache` on Linux,
+`~/Library/Caches` on macOS — non-essential cache data per XDG), not wander
+through other user files. The floor is `ask /`: a path the table
 does not name stays closed, but a call that lands on one offers the one-key
 grant instead of failing silently (headless sessions treat `ask` exactly
 like `deny`). Toolchain homes are deliberately not pre-granted: the first
@@ -2200,7 +2248,7 @@ ask *:\
 readonly C:\Windows
 readonly C:\Program Files
 readonly C:\Program Files (x86)
-allow ~\AppData\Local\Temp
+allow $usertmp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
@@ -2221,8 +2269,8 @@ itself (`allow ./`), so a fresh project is writable out of the box.
 ### Sandbox settings collection
 
 Recipes for stacks you want pre-granted so they never trip the `ask /`
-gate. The default policy already covers git, mercurial, `~/.cache`
-(`~/Library/Caches` on macOS), and system binaries; toolchain caches under
+gate. The default policy already covers git, mercurial, the cache dir (`$cache`),
+and system binaries; toolchain caches under
 `$HOME` (`~/.cargo`, `~/go/pkg/mod`, `~/.npm`, user JDK homes) ride `ask /`
 on first touch unless you grant them up front. On macOS the JVM's own
 system-level lookups ride the sandbox profile (`kern.grade_cputype`,

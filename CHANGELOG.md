@@ -2,6 +2,33 @@ Changelog
 
 Unreleased
 
+- **Dynamic directory tokens in sandbox rules.** A rule target may be a
+  `$token` with an optional subpath (`allow $cache/pip`): `$tmp`, `$systmp`,
+  `$config`, `$data`, `$cache`, `$state`, `$bin`, `$repo`, resolved per OS
+  when the policy is parsed. The built-in default policy now uses them, so a
+  custom `$TMPDIR` or the macOS `/var/folders/...` cache is granted without a
+  hand-written rule. Unknown tokens and a `$repo` with no git root are refused
+  instead of written as dead rules; the completer offers all eight names.
+- **Ask cards only for local fence denials.** Denial-shaped text scraped from
+  a command's output no longer raises a card when the command runs a remote
+  session (`ssh`, `vmssh`, `mosh`, ...) or when the line was merely printed
+  (a source file, a build log) and the path does not exist on this host: no
+  local grant could lift the denial, so the text is ignored.
+- **Parallel tool calls on the Gemini wire.** A model turn with several
+  tool calls is answered by one `role: tool` message per call; the native
+  Gemini translation sent each as its own `user` content, which the API
+  rejects (strict user/model alternation, and the functionResponse count
+  must match the turn's functionCall count), so batched reads failed with
+  a 400 and models fell back to one read per turn. All user-side parts
+  (tool results, harness notes) now merge into the single `user` content
+  answering the model turn.
+- **Ctrl-O toggles the live follow.** Pressing Ctrl-O while a tool call runs
+  expanded it to the live follow and then named Ctrl-8 (a Ctrl+digit chord
+  half the terminals never report) as the way out. The same key now
+  collapses what it expanded: Ctrl-O follows the running call, and the next
+  press returns to the capped viewport (`:unshow`), so the follow's stop
+  hint names Ctrl-O. `:show N` / `:unshow` are unchanged.
+
 - **Reasoning in the scrollback (`show_reasoning`).** Model reasoning used
   to appear only as a one-line ticker scrub above the prompt, off the
   record. With `show_reasoning = on` in `[settings]` (off by default)

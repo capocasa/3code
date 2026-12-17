@@ -171,6 +171,14 @@ those rules: a real change ends the question (and, if it added an allow,
 retries the denied operation), while a failed or no-op edit leaves the card
 waiting.
 
+A rule target may also be a dynamic directory token with an optional
+subpath, e.g. `:sandbox allow $cache/pip`: the token is written to the
+policy file the way you typed it and resolved when the policy is parsed.
+An unknown token (`$bogus`) or a `$repo` with no git repository above the
+working directory is refused with an error, never written as a dead rule;
+the tab completer offers the eight names. [The manual](index.html#dynamic-directory-tokens)
+documents each token and its per-OS resolution.
+
 ### Key bindings
 
 Default keys at the prompt. `:help` prints the ones in effect;
@@ -203,9 +211,9 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Ctrl+I | complete, like Tab |
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, arrows/Home/End keep the match for editing, Enter submits, Esc accepts, Ctrl+G aborts |
 | Ctrl+5 / Ctrl+8 or Ctrl-X 5 / 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell`; inert when nothing streams) |
-| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline (`show-last`; Ctrl+O is the elision row's key and yields to the ask card's `allow-dir` while a card waits) |
+| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, and a toggle while a call runs - the next press collapses the follow back to the capped viewport (`show-last`; Ctrl+O is the elision row's key and yields to the ask card's `allow-dir` while a card waits) |
 | Ctrl+G | cuts a visible retry backoff short (`retry`, inert when no countdown shows); while an ask card waits with no retry countdown, allows the asked path (`:a`) without touching your draft |
-| Ctrl+O | while an ask card waits, allows the asked path's parent directory (`:f`); otherwise runs `show-last` |
+| Ctrl+O | while an ask card waits, allows the asked path's parent directory (`:f`); otherwise runs `show-last` (mid-run: expand the follow, press again to collapse) |
 | Esc | while an ask card waits, declines once (`:d`, turn keeps running); otherwise clears input or cancels when empty (claimed by Normal mode when `editing` is `vim` or `both` and `vi-mode` is `ESC`) |
 | Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4 | digit aliases for `allow` / `allow-dir` / `deny` (kitty-protocol terminals, native Windows console, and `Ctrl-X` fallback) |
 | Alt+P / Alt+N | history search completed at Enter |
