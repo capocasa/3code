@@ -1,5 +1,26 @@
 Changelog
 
+0.9.2  Ctrl-O live-follow toggle, parallel tool calls on the Gemini wire,
+       local-only ask cards, idle :! keeps its draft, sandwall 0.5.36
+
+- **Ctrl-O toggles the live follow.** One press follows the running call
+  live, the next collapses it back to the capped viewport (`:unshow`), so
+  the follow's stop hint names Ctrl-O instead of a Ctrl-8 chord half the
+  terminals never report.
+- **Parallel tool calls on the Gemini wire.** A turn with several tool calls
+  is answered by one `user` content; the native translation sent each
+  result as its own `user` message (which the API rejects), so batched calls
+  failed with a 400.
+- **Ask cards only for local fence denials.** Denial-shaped text scraped from
+  a command's output raises no card when the command is a remote session
+  (`ssh`, `vmssh`, `mosh`, ...) or when the line was merely printed and the
+  path does not exist on this host: no local grant could lift it.
+- **An idle `:!` command keeps its draft.** ESC cancels the running shell
+  command and leaves the typed line in the editor, the way a turn cancel
+  does, and Ctrl-O follows the command live while it runs.
+- **Polish:** stale sandwall mask scratch is swept at startup, and
+  `sandwall` is pinned to 0.5.36.
+
 0.9.1  readonly sandbox grants, :resume replay, and sandbox/prompt fixes
 
 - **Read-only asks grant `readonly`.** An ask card raised by a read-only
