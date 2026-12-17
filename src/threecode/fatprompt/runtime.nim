@@ -1975,6 +1975,25 @@ proc setCommandStatusActive*(active: bool) =
   commandSymbolIndex.store(0, moRelease)
   commandStatusActive.store(active, moRelaxed)
 
+proc commandStatusActiveNow*(): bool {.gcsafe.} =
+  ## True while an idle `:!` shell command holds the controller (no turn
+  ## is running, but the prompt must still treat cancel and `:show` as
+  ## live-command keys, exactly as a model bash call does).
+  commandStatusActive.load(moAcquire)
+
+proc promptHasDraft*(): bool {.gcsafe.} =
+  ## Whether the persistent prompt currently holds typed text. Read under
+  ## the terminal write lock: the input thread mutates the buffer there.
+  ## An idle command's commit consults it so a draft typed while the
+  ## command ran is not wiped by the editor-model reset.
+  result = false
+  acquire termui.terminalLock
+  try:
+    if inputEditor != nil:
+      result = inputEditor[].line.text.len > 0
+  finally:
+    release termui.terminalLock
+
 proc startSpinner*(label: string) =
   debugOut "startSpinner"
   if not guiRunning:
@@ -2953,7 +2972,8 @@ proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
       # Repaint the emptied rows now: the commit that follows walks up
       # over what the terminal shows, and a multi-row draft still shows.
       minline.fullRedraw(ed)
-    if inputTurnActive.load(moAcquire):
+    if inputTurnActive.load(moAcquire) or
+        commandStatusActive.load(moAcquire):
       if activeCommandHook != nil:
         activeCommandHook(
           if followIdx.load(moAcquire) > 0: ":unshow" else: ":show")
@@ -3696,6 +3716,15 @@ proc inputThreadProc() {.thread.} =
         if askGateArmed(): postAskCancel()
         elif commandStatusActive.load(moAcquire) and not turnActive():
           requestTurnInterrupt("idle-shell-cancel")
+          # An idle `:!` cancel keeps the draft like a turn cancel does:
+          # the next readLineWith's resetForRead would otherwise wipe it.
+          termui.withTerminalWriteLock:
+            if edPtr[].line.text.len > 0:
+              edPtr[].prefillText = edPtr[].line.text
+              edPtr[].line = minline.Line(text: "", position: 0)
+            edPtr[].renderSuffix = ""
+            edPtr[].renderSuffixCursor = false
+            edPtr[].renderRow = 0
           continue
         if inputTurnActive.load(moAcquire):
           requestTurnInterrupt("input-thread-cancel")
