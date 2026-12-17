@@ -120,9 +120,14 @@ suite "session change log":
       discard runAction(act(akWrite, path = "m.txt", bodyText = "v2\n"), cache)
       discard runAction(act(akWrite, path = "m.txt", bodyText = "v3\n"), cache)
       let d = buildSessionDiff(cache)
-      check "+v3" in d
-      check "v1" notin d  # intermediate states are gone from the net delta
-      check "v2" notin d.replace("+v2", "")
+      # the --- / +++ header lines carry the temp dir path (macOS
+      # /var/folders/...), and the random temp dir name can itself
+      # contain "v1" or "v2": only the content lines are checked
+      let body = d.splitLines.filterIt(not it.startsWith("--- ") and
+                                       not it.startsWith("+++ ")).join("\n")
+      check "+v3" in body
+      check "v1" notin body  # intermediate states are gone from the net delta
+      check "v2" notin body
 
   test "net-identical content renders nothing":
     withLogDir proc (dir: string) =
