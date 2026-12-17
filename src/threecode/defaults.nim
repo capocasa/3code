@@ -21,9 +21,10 @@
 ##   sandbox, and removing a line removes that grant;
 ## * temp dirs (`$tmp`, `$usertmp`) and the project dir are writable: the
 ##   tokens resolve per OS when the policy is parsed, so `$tmp` is the
-##   global temp dir (`/tmp`, `%SystemRoot%\Temp`) and `$usertmp` the
-##   environment's own (macOS `/var/folders/...`, a custom
-##   `$TMPDIR`);
+##   platform temp dir (`$TMPDIR` when set, else `/tmp`; `%TEMP%` on
+##   Windows) and `$usertmp` the user's own (`$TMPDIR`, else
+##   `/tmp/user/<uid>` when owned, else `/tmp` on Linux;
+##   `/var/folders/...` on macOS; `%LOCALAPPDATA%\Temp` on Windows);
 ## * the cache dir (`$cache`) is writable because the XDG Base Directory
 ##   spec defines it as non-essential data (`~/.cache` on Linux,
 ##   `~/Library/Caches` on macOS, `%LOCALAPPDATA%\Cache` on Windows);
@@ -108,6 +109,7 @@ allow /dev/ptmx
     baselinePolicyText & """
 allow $usertmp
 allow $tmp
+allow /tmp
 allow /var/tmp
 allow ./
 allow ~/.cache
