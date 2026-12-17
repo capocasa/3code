@@ -106,6 +106,16 @@ proc ptyIsRaw(s: TtySession): bool =
   let l = s.ptyLflag
   (l and Cflag(ECHO or ICANON)) == 0.Cflag
 
+proc waitRaw(s: TtySession; timeoutMs = 5000): bool =
+  ## Raw mode is restored by the handoff thread once the editor exits; on
+  ## a loaded macOS runner that can lag the next expect by a beat, so poll
+  ## briefly instead of snapshotting one instant after the drain.
+  let deadline = epochTime() + timeoutMs.float / 1000.0
+  while true:
+    if ptyIsRaw(s): return true
+    if epochTime() >= deadline: return false
+    s.drain(100)
+
 proc typeText(s: TtySession; text: string) =
   for ch in text:
     s.send($ch)
@@ -189,7 +199,7 @@ suite ":goal edit (external editor handoff)":
     tty.drain(100)
     check not tty.exited
     # 3code's raw mode is back the moment the editor is gone.
-    check ptyIsRaw(tty)
+    check waitRaw(tty)
 
     # Release the kickoff turn: its reply lands, the drain runs the
     # queued `:goal edit` over the file the editor left, and the new
@@ -202,7 +212,7 @@ suite ":goal edit (external editor handoff)":
     tty.expectInHistory "\u2713"
     tty.drain(300)
     tty.expect "\u276f"
-    check ptyIsRaw(tty)
+    check waitRaw(tty)
     tty.expectAlive()
     echo "  PASS: :goal edit mid-turn"
 
@@ -234,7 +244,7 @@ suite ":goal edit (external editor handoff)":
     tty.expectInHistory "\u2713"
     tty.drain(300)
     tty.expect "\u276f"
-    check ptyIsRaw(tty)
+    check waitRaw(tty)
     tty.expectAlive()
     echo "  PASS: :goal edit at the prompt"
 
@@ -264,7 +274,7 @@ suite ":goal edit (external editor handoff)":
     # Neither the idle-exit nor a cancelled turn: the prompt is back,
     # raw, alive, and no turn ran.
     tty.expect "\u276f"
-    check ptyIsRaw(tty)
+    check waitRaw(tty)
     tty.expectAlive("REGRESSION: a Ctrl-C inside the editor reached " &
       "3code's interrupt hook and exited at the prompt.")
     tty.expectNeverInHistory "NO_TURN_EXPECTED"
@@ -334,13 +344,7 @@ suite ":goal edit (external editor handoff)":
     # Raw mode is restored by the handoff thread as it replays; on a
     # loaded macOS runner that can lag the prompt paint by a beat, so
     # poll briefly instead of snapshotting one instant after the drain.
-    var raw = false
-    for _ in 0 ..< 50:
-      if ptyIsRaw(tty):
-        raw = true
-        break
-      tty.drain(100)
-    check raw
+    check waitRaw(tty)
     tty.expectAlive()
     echo "  PASS: buffered frames replayed"
 
