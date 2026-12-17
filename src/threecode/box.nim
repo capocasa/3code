@@ -681,6 +681,19 @@ proc formatExecError*(prog, errMsg: string; hasPolicy: bool): string =
     if hasPolicy and (code == int(EACCES) or code == int(EPERM)):
       result.add " (policy may be missing system paths like /usr, /bin, /lib)"
 
+when defined(linux) and not defined(android):
+  proc preloadLoadable(path: string): bool =
+    ## Whether the confined child can actually load a preload entry.
+    ## Landlock gates open(2), not stat(2) or faccessat(2): a real
+    ## open is the only honest probe, since an entry the domain
+    ## denies is a library ld.so cannot map and would report as
+    ## "cannot be preloaded ... ignored" on every exec into the
+    ## command's own stderr.
+    let fd = posix.open(path.cstring, posix.O_RDONLY)
+    if fd < 0: return false
+    discard posix.close(fd)
+    true
+
 proc boxRestrict(args: seq[string]): int =
   ## Parse the `box restrict` args and confine-then-exec. Returns the
   ## process exit code.
@@ -842,12 +855,22 @@ proc boxRestrict(args: seq[string]): int =
                includeBaseline = useBaseline)
     when defined(linux) and not defined(android):
       # LD_PRELOAD is the only handoff to the child; the log path is
-      # the shim's own to derive. Append so a host preload survives.
+      # the shim's own to derive. Append so a host preload survives,
+      # but only entries the confined child can load: an inherited
+      # path the domain denies would otherwise make ld.so print
+      # "cannot be preloaded" into the command's stderr on every exec.
+      var preloads: seq[string]
+      let inherited = getEnv("LD_PRELOAD")
+      for entry in inherited.split(':'):
+        if entry.len > 0 and preloadLoadable(entry):
+          preloads.add entry
       if shimInject.len > 0 and (fileExists(shimInject) or
                                  symlinkExists(shimInject)):
-        let cur = getEnv("LD_PRELOAD")
-        putEnv("LD_PRELOAD",
-          if cur.len > 0: cur & ":" & shimInject else: shimInject)
+        preloads.add shimInject
+      let kept = preloads.join(":")
+      if kept != inherited:
+        if kept.len > 0: putEnv("LD_PRELOAD", kept)
+        elif existsEnv("LD_PRELOAD"): delEnv("LD_PRELOAD")
     try:
       exec(a.cmd)
     except CatchableError as e:
