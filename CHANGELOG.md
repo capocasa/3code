@@ -2,6 +2,14 @@ Changelog
 
 Unreleased
 
+- **Parallel tool calls on the Gemini wire.** A model turn with several
+  tool calls is answered by one `role: tool` message per call; the native
+  Gemini translation sent each as its own `user` content, which the API
+  rejects (strict user/model alternation, and the functionResponse count
+  must match the turn's functionCall count), so batched reads failed with
+  a 400 and models fell back to one read per turn. All user-side parts
+  (tool results, harness notes) now merge into the single `user` content
+  answering the model turn.
 - **Ctrl-O toggles the live follow.** Pressing Ctrl-O while a tool call runs
   expanded it to the live follow and then named Ctrl-8 (a Ctrl+digit chord
   half the terminals never report) as the way out. The same key now
