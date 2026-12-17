@@ -572,6 +572,13 @@ suite "sandbox ask prompt":
         writeConfiguredProvider(root)
         let tty = startAskSession(root, 20_000)
         defer: tty.close()
+        # macOS temp paths live under /private/var/folders/..., so the card
+        # row `▤ readonly <path>?` is longer than the harness's 120 columns
+        # and wraps mid-filename. A wrapped row splits `b.txt?` across two
+        # grid rows, so the history match below only succeeds when a quiet
+        # raw paint happens to keep the text contiguous. A wider pty keeps
+        # the whole card on one row.
+        discard tty.resize(220, 40)
 
         tty.expectIdleCaret(30_000)
         # Explicit `:sandbox readonly @^` at a readonly ask card grants and
