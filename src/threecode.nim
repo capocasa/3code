@@ -828,7 +828,8 @@ proc main() =
   # readline editing meaning (clear the draft; cancel only an empty
   # line). Plain global read lock-free by the input threads, assigned
   # once here before any of them exist.
-  minline.cancelInterruptsTurn = proc(): bool = fatprompt.turnActive()
+  minline.cancelInterruptsTurn = proc(): bool =
+    fatprompt.turnActive() or fatprompt.commandStatusActiveNow()
   materializeBuiltinSkills()
   startupTrace("materializeBuiltinSkills")
   showUpdateNoticeMaybe()
@@ -1954,12 +1955,16 @@ proc main() =
         # enter the messages), so the rebreak window must replay them from
         # the journal.
         termengine.noteNonMessageTail(bytes, messages.len)
+        # A draft typed while the command ran (an idle `:!` shell takes
+        # input the whole while) must survive the commit: the submitted
+        # command text is already gone from the editor, so only an empty
+        # editor takes the model reset.
         commitTranscriptBytes(
           bytes,
           restoreEditor = true,
           beforeRepaint = clearSubmittedCommandEditor,
           reserveFooter = true,
-          clearEditor = true,
+          clearEditor = not fatprompt.promptHasDraft(),
           extraWalkRows = commandResult.preNewlineRows)
         # A `:resume` body announces the swap above; the replay lands
         # the loaded conversation below it, above the footer chrome.
