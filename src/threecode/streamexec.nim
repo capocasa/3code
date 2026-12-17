@@ -1288,12 +1288,15 @@ export DEBIAN_FRONTEND=noninteractive
           if shimDir.len > 0:
             env["PATH"] = shimDir & ":" & env.getOrDefault("PATH")
         when defined(macosx):
-          # Children keep the inherited TMPDIR ($DARWIN_USER_TEMP_DIR,
-          # /var/folders/...): the default policy grants `allow $usertmp`,
-          # which resolves to that same directory, and the box child
-          # resolves `$usertmp` from the same inherited TMPDIR, so parent
-          # and child agree. Overwriting TMPDIR here would make `$usertmp`
-          # resolve differently on the two sides of the fence.
+          # Children inherit TMPDIR=$DARWIN_USER_TEMP_DIR (/var/folders),
+          # which the policy leaves unwritable; every compiler temp
+          # write then dies with EPERM. The default policy keeps /tmp
+          # writable, so point TMPDIR there (Linux children already
+          # default to /tmp).
+          if env == nil:
+            env = newStringTable()
+            for k, v in envPairs(): env[k] = v
+          env["TMPDIR"] = "/tmp"
           macCapturing = seatbeltBeginCapture()
         startProcess(sandbox.procboxExe, args = args, env = env,
                      options = {poStdErrToStdOut, poUsePath})

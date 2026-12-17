@@ -70,8 +70,6 @@ export sandwall.AccessKind, sandwall.Rule,
        sandwall.renderPolicy,
        sandwall.Resolved, sandwall.isWinAllDrivesTarget,
        sandwall.formatWindowsPolicyPath, sandwall.isFilesystemRoot,
-       sandwall.DynamicVars, sandwall.expandDynamicPath,
-       sandwall.splitDynamicTarget,
        wp.AllHostsTarget, wp.isAllHosts,
        wp.HostMatcher, wp.HostList,
        wp.HostConnectEvent, wp.toHostList,
@@ -1187,11 +1185,6 @@ proc targetKey(target: string; projectDir: string): string =
   ## hosts on the (host, port) pair.
   if classifyTarget(target) == rkPath:
     let norm = normalizePolicyPath(target, projectDir)
-    if norm.len == 0:
-      # An unresolvable `$var` (unknown token, or `$repo` outside a git
-      # repository): key on the raw spelling so such rules never collide
-      # with each other or with a real path.
-      return "\x01\x03" & target.strip
     let resolved = resolveRawPath(norm)
     let pathKey = if resolved.len > 0: resolved else: norm
     "\x01" & pathRuleKey(pathKey)
@@ -1318,13 +1311,7 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
     of akWritable: "allow"
     of akAsk: "ask"
   var t = argPath
-  if t.strip.startsWith("$"):
-    # A `$var` target is written to the file the way the user spelled
-    # it: the rule stays portable and readable instead of pinning
-    # today's resolved directory. `targetKey` still dedupes it against
-    # any rule naming the same path literally.
-    t = t.strip()
-  elif t.len > 0 and classifyTarget(t) == rkPath:
+  if t.len > 0 and classifyTarget(t) == rkPath:
     t = contractPolicyPath(normalizePolicyPath(t, getCurrentDir()))
   elif t.len > 0 and classifyTarget(t) == rkHost:
     try:
@@ -1535,15 +1522,8 @@ func hostDomainComponent*(target: string): string =
 
 proc expandScopeTarget*(target: string): string =
   ## `:f` / `:allow-dir` target expansion: parent directory for paths,
-  ## complete domain (`*.example.org`) for subdomains. A `$var` target
-  ## resolves first: `dirComponent` needs a real directory to stat, and
-  ## the grant lands on the resolved parent in policy-file form.
+  ## complete domain (`*.example.org`) for subdomains.
   if classifyTarget(target) == rkPath:
-    let t = target.strip()
-    if t.startsWith("$"):
-      let (ok, path) = expandDynamicPath(t, getCurrentDir())
-      if not ok: return t
-      return contractPolicyPath(dirComponent(path))
     dirComponent(target)
   else:
     hostDomainComponent(target)
@@ -3075,26 +3055,6 @@ proc resolveSandboxArg*(arg: string; askShown: string):
     return (false, "", "missing path")
   (true, a, "")
 
-proc dynamicTargetError*(target: string): string =
-  ## Why `target` cannot be written as a `$var` rule, or "" when it can
-  ## (or is not a dynamic target at all). An unknown token, or a `$repo`
-  ## with no git repository above the cwd, is an error rather than a
-  ## silently dead rule in the policy file.
-  let t = target.strip()
-  let (isDyn, name, _) = splitDynamicTarget(t)
-  if not isDyn: return ""
-  if name notin DynamicVars:
-    var known: seq[string]
-    for v in DynamicVars: known.add "$" & v
-    return "unknown dynamic directory: $" & name & " (known: " &
-      known.join(", ") & ")"
-  let (ok, _) = expandDynamicPath(t, getCurrentDir())
-  if ok: return ""
-  if name == "repo":
-    return "$repo needs a git repository: no .git found in " &
-      getCurrentDir() & " or any parent directory"
-  "cannot resolve $" & name & " on this system"
-
 proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
   ## Apply one parsed policy operation and report what it did. The caller
   ## owns every byte it shows: the model-facing `message`, the diff
@@ -3134,8 +3094,6 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
     result.message = "sandbox clear " & path
     result.diff = lastRuleDiff
     return
-  let dynErr = dynamicTargetError(path)
-  if dynErr.len > 0: return SandboxApply(error: dynErr)
   if not fileExists(sf) and not ensureRepoPolicy(getCurrentDir()):
     return SandboxApply(error: "could not write sandbox file at " & sf)
   # Snapshot AFTER materialization: a first-ever edit materializes the
