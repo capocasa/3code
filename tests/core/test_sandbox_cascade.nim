@@ -1154,7 +1154,9 @@ suite "dynamic directory tokens ($var)":
         "ask /\nallow $repo\nallow ./\n", projDir))
       check pol.len == 2
       check pol.checkPath("/") == akAsk
-      check pol.checkPath(projDir / "x.txt") == akWritable
+      # canonical paths: macOS TMPDIR lives under /var, /private/var to the
+      # kernel, and `canonicalRules` resolves every rule root
+      check pol.checkPath(resolveRawPath(projDir) / "x.txt") == akWritable
       check pol.checkPath(resolveRawPath("/etc/hosts")) == akAsk
 
   test "unknown and malformed tokens are skipped by the parser":
@@ -1168,7 +1170,7 @@ suite "dynamic directory tokens ($var)":
     # only `ask /` and the one valid token survive
     check pol.len == 2
     check pol.checkPath(resolveRawPath("/etc/hosts")) == akAsk
-    check pol.checkPath(getTempDir() / "x") == akWritable
+    check pol.checkPath(resolveRawPath(getTempDir()) / "x") == akWritable
 
   test "appendRule keeps the token, dedup matches the resolved path":
     let (home, projDir) = newFixture("dynwrite")
