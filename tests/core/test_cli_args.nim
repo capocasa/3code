@@ -940,6 +940,48 @@ suite "sandbox subcommand (built-in sandwall)":
     else:
       skip()
 
+  test "sandbox drops inherited LD_PRELOAD entries the policy denies":
+    # LD_PRELOAD is inherited into the box process; an entry the domain
+    # denies cannot be mapped by the confined child, where ld.so would
+    # print "cannot be preloaded" on the command's own stderr on every
+    # exec. Drop it instead of handing it down.
+    when defined(linux) and not defined(android):
+      var libPath = ""
+      for line in lines("/proc/self/maps"):
+        let p = line.split(' ')[^1].strip
+        if p.endsWith(".so") or ".so." in p:
+          let base = p.extractFilename
+          if base.startsWith("libc.so") or base.startsWith("libm.so") or
+             base.startsWith("libpthread") or base.startsWith("libdl.so") or
+             base.startsWith("librt.so") or base.startsWith("ld-linux"):
+            continue
+          libPath = p
+          break
+      if not backendWorks or libPath.len == 0:
+        skip()
+      else:
+        let proj = boxTmp / "projpreload"
+        createDir(proj)
+        let pol = proj / ".sandbox"
+        writeFile(pol, "readonly /usr\nreadonly /lib\nreadonly /lib64\n" &
+                       "readonly /bin\nallow ./\n")
+        # A copy outside every granted root: the box process itself is still
+        # unconfined and maps it fine, the confined child may not.
+        let hidden = getTempDir() / ("3code-box-hidden-" &
+                                     $getCurrentProcessId() & ".so")
+        copyFile(libPath, hidden)
+        defer: removeFile(hidden)
+        let cmd = "LD_PRELOAD=" & quoteShell(hidden) & " " &
+                  quoteShell(binPath()) & " sandbox --policy " &
+                  quoteShell(pol) & " restrict -- sh -c " &
+                  quoteShell("printf '[%s]' \"$LD_PRELOAD\"")
+        let (outp, code) = execCmdEx(cmd)
+        check code == 0
+        check outp.strip == "[]"
+        check "cannot be preloaded" notin outp
+    else:
+      skip()
+
   test "sandbox --policy keeps the policy file read-only inside":
     # The policy file is readable (box reads it to load) but never
     # writable from inside the sandbox, even under `allow /`.
