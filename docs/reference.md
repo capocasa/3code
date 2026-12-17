@@ -171,6 +171,14 @@ those rules: a real change ends the question (and, if it added an allow,
 retries the denied operation), while a failed or no-op edit leaves the card
 waiting.
 
+A rule target may also be a dynamic directory token with an optional
+subpath, e.g. `:sandbox allow $cache/pip`: the token is written to the
+policy file the way you typed it and resolved when the policy is parsed.
+An unknown token (`$bogus`) or a `$repo` with no git repository above the
+working directory is refused with an error, never written as a dead rule;
+the tab completer offers the eight names. [The manual](index.html#dynamic-directory-tokens)
+documents each token and its per-OS resolution.
+
 ### Key bindings
 
 Default keys at the prompt. `:help` prints the ones in effect;

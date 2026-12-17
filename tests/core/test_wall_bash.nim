@@ -407,7 +407,7 @@ when defined(posix):
         skip()
       else:
         # Under getTempDir the scratch home would sit inside the
-        # default's `allow /tmp` and nothing would be fenced; the real
+        # default's `allow $tmp` and nothing would be fenced; the real
         # home is the one place the default leaves closed apart from
         # its named rules. Dot-prefixed and removed in the defer.
         # Some CI/sandbox runners mount $HOME read-only — there, fall
@@ -433,7 +433,10 @@ when defined(posix):
         let pol = proj / "policy"
         var polText = sb.defaultPolicyText()
         if scratchTmp.len > 0:
-          polText = polText.replace("allow /tmp\n", "allow " & scratchTmp & "\n")
+          # `$tmp` follows TMPDIR, which the fence below points at the
+          # scratch temp dir; the global temp dirs (`$systmp`, /var/tmp)
+          # are dropped so the scratch home under /tmp stays fenced.
+          polText = polText.replace("allow $systmp\n", "")
           polText = polText.replace("allow /var/tmp\n", "")
         writeFile(pol, polText)
         discard execCmdEx("git -C " & proj.quoteShell & " init -q")

@@ -824,6 +824,49 @@ suite "sandbox subcommand (built-in sandwall)":
     else:
       skip()
 
+  test "sandbox --policy enforces dynamic directory tokens":
+    # A `$var` target is resolved inside the box process too: run from a
+    # subdirectory of a git fixture and check `$tmp` and `$repo` land
+    # where the parent process resolves them, while anything outside
+    # stays denied.
+    if backendWorks and not defined(windows):
+      let repo = boxTmp / "dynrepo"
+      let sub = repo / "a" / "b"
+      createDir(sub)
+      createDir(repo / ".git")
+      let pol = repo / ".3code" / "sandbox"
+      createDir(pol.parentDir)
+      writeFile(pol, "ask /\n" & baselinePolicyText &
+        "allow $tmp\nallow $repo\nreadonly $bin\n")
+      let tmpDir = boxTmp / "tmp"
+      createDir(tmpDir)
+      let env = newStringTable()
+      for k, v in envPairs(): env[k] = v
+      env["TMPDIR"] = tmpDir
+      proc runInSub(args: seq[string]): tuple[o: string, code: int] =
+        let cmd = binPath().quoteShell & " " &
+          args.mapIt(it.quoteShell).join(" ")
+        let (outp, code) = execCmdEx(cmd, {poStdErrToStdOut, poUsePath}, env, sub)
+        (outp.strip(), code)
+      let inTmp = tmpDir / "ok.txt"
+      let rTmp = runInSub(@["sandbox", "--policy", pol, "restrict", "--",
+                           "touch", inTmp])
+      check rTmp.code == 0
+      check fileExists(inTmp)
+      let inRepo = repo / "root.txt"
+      let rRepo = runInSub(@["sandbox", "--policy", pol, "restrict", "--",
+                            "touch", inRepo])
+      check rRepo.code == 0
+      check fileExists(inRepo)
+      let outside = boxTmp / "outside.txt"
+      removeFile(outside)
+      let rOut = runInSub(@["sandbox", "--policy", pol, "restrict", "--",
+                           "touch", outside])
+      check rOut.code != 0
+      check not fileExists(outside)
+    else:
+      skip()
+
   test "sandbox --policy enforces rules literally without hidden baseline":
     # Removing an OS baseline line from the policy must actually deny it
     # in the kernel sandbox rather than keeping a hidden grant in sandwall.
