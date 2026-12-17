@@ -8,19 +8,19 @@
       "downloadMethod": "git",
       "dependencies": [],
       "checksums": {
-        "sha1": ""
+        "sha1": "e4e638a20c4650cc6b463f8b19f5009db3a916b5"
       }
     },
     "sandwall": {
-      "version": "0.5.34",
-      "vcsRevision": "635c0824a31bf940b5f7c8f5627150c6a0dfed57",
+      "version": "0.5.35",
+      "vcsRevision": "4ff889323fdc1ba3c92c3817ba9a0d0db4eed79b",
       "url": "https://github.com/capocasa/sandwall",
       "downloadMethod": "git",
       "dependencies": [
         "nim"
       ],
       "checksums": {
-        "sha1": "9d00fb575902bc5106e813968aa8fda826d720c2"
+        "sha1": "a13398e80409f3f372d858dd94405eb1353432bd"
       }
     },
     "streamhttp": {
@@ -57,18 +57,6 @@
       ],
       "checksums": {
         "sha1": "fd980bfdb5ad74cc9c092c3f86d6ec0b70ea1d16"
-      }
-    },
-    "ws": {
-      "version": "0.6.0",
-      "vcsRevision": "c9c0c7b51e2e83cc9305a895a0b144a297b4bea8",
-      "url": "https://github.com/treeform/ws",
-      "downloadMethod": "git",
-      "dependencies": [
-        "nim"
-      ],
-      "checksums": {
-        "sha1": "b854365c3c985dc6be7cf36337aa0d4dce7e1f33"
       }
     },
     "zippy": {
