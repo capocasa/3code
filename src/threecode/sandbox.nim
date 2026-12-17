@@ -2277,6 +2277,62 @@ proc isPassiveReadProbe(e: DenyEvent): bool =
     return true
   false
 
+const remoteShellCmds = [
+  "ssh", "mosh", "sftp", "scp", "autossh", "sshpass", "plink", "putty"]
+  ## Clients that run a command on another host and relay that host's
+  ## stderr verbatim.
+
+func isRemoteShellCmd(toks: openArray[string]): bool =
+  ## Whether a shell statement invokes a remote session client: the
+  ## command word past `VAR=val`/`builtin`/`env` prefixes and
+  ## `timeout`/`nice`/`nohup`/`sudo` wrappers, with any `*ssh` wrapper
+  ## script (`vmssh`, `autossh`) counting alongside stock `ssh`.
+  var i = skipCmdPrefixes(toks)
+  while i < toks.len:
+    let head = shellCmdBaseName(toks[i])
+    if head in ["timeout", "nice", "nohup", "sudo", "ionice", "stdbuf"]:
+      inc i
+      while i < toks.len and toks[i].startsWith("-"): inc i
+      if head == "timeout" and i < toks.len: inc i
+      continue
+    return head in remoteShellCmds or (head.len > 3 and head.endsWith("ssh"))
+  false
+
+proc invokesRemoteShell(cmd: string): bool =
+  for st in collectShellStmts(cmd, resolveRawPath(getCurrentDir())):
+    if isRemoteShellCmd(st.tokens): return true
+  false
+
+proc scrapedPathAnchoredLocally(path: string): bool =
+  ## Whether a text-scraped denial names something this host has: the
+  ## path itself, or an existing ancestor directory below the filesystem
+  ## root (a write grant lands on the nearest existing one). A path with
+  ## no such anchor cannot have been denied by this host's fence, and no
+  ## grant on it could lift anything.
+  let r = resolveRawPath(path)
+  if r.len == 0: return false
+  if fileExists(r) or dirExists(r): return true
+  var cur = parentDir(r)
+  while cur.len > 0:
+    if dirExists(cur): return not isFilesystemRoot(cur)
+    let next = parentDir(cur)
+    if next == cur: break
+    cur = next
+  false
+
+proc scrapedAskCredible(cmd, path: string): bool =
+  ## Whether a denial line scraped from a command's output is evidence of
+  ## a LOCAL fence denial, the only kind the ask card's grant can lift.
+  ## Two shapes reach the text-scrape fallback without one: a remote
+  ## session (`ssh` relays the remote host's stderr, so its denial lines
+  ## name paths on the machine it connected to, not this one) and
+  ## denial-shaped text a command merely printed (a source file, a build
+  ## log). The local fence's own denials arrive as structured events and
+  ## never need the scrape, so a remote client in the command is
+  ## disqualifying and the path must be anchored on this host.
+  if invokesRemoteShell(cmd): return false
+  scrapedPathAnchoredLocally(path)
+
 proc detectAskNecessity*(cmd, rawOut: string; code: int;
     events: openArray[DenyEvent]; semanticExit = false): AskVerdict =
   ## Whether a finished sandboxed bash command needs the user's ask
@@ -2412,11 +2468,11 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if hasTier[2]: return askPath(best[2])
     if denialShaped(rawOut):
       let p = deniedAskPath(cmd, rawOut)
-      if p.len > 0: return fallbackAsk(p)
-      hardDenied = true
+      if p.len > 0 and scrapedAskCredible(cmd, p): return fallbackAsk(p)
+      if p.len == 0: hardDenied = true
     when defined(windows):
       let eisdir = extractWindowsEisdirPath(rawOut, cmd)
-      if eisdir.askPath.len > 0:
+      if eisdir.askPath.len > 0 and scrapedAskCredible(cmd, eisdir.askPath):
         return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
       if eisdir.hardDenied: hardDenied = true
     if hasTier[4]:
@@ -2435,15 +2491,15 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if hasTier[tier]: return askPath(best[tier])
   if denialShaped(rawOut):
     let p = deniedAskPath(cmd, rawOut)
-    if p.len > 0: return fallbackAsk(p)
-    return AskVerdict(hardDenied: true)
+    if p.len > 0 and scrapedAskCredible(cmd, p): return fallbackAsk(p)
+    if p.len == 0: return AskVerdict(hardDenied: true)
   when defined(windows):
     let eisdir = extractWindowsEisdirPath(rawOut, cmd)
-    if eisdir.askPath.len > 0:
+    if eisdir.askPath.len > 0 and scrapedAskCredible(cmd, eisdir.askPath):
       return AskVerdict(kind: avAsk, path: eisdir.askPath, hardDenied: hardDenied)
     if eisdir.hardDenied: return AskVerdict(hardDenied: true)
   let p = extractNoStrerrorAskPath(rawOut, cmd)
-  if p.len > 0: return fallbackAsk(p)
+  if p.len > 0 and scrapedAskCredible(cmd, p): return fallbackAsk(p)
   if passiveProbe.len > 0 and not hardDenied:
     return AskVerdict(kind: avOptionalNotice, path: passiveProbe)
   AskVerdict(hardDenied: hardDenied)
