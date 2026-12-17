@@ -2102,11 +2102,12 @@ to a real directory every time the policy is parsed, so one policy works on
 Linux, macOS, and Windows and follows the environment (`$TMPDIR`, the
 `$XDG_*` overrides):
 
-- `$tmp` — the global temp directory: `/tmp` on Linux and macOS,
-  `%SystemRoot%\Temp` on Windows.
-- `$usertmp` — the user temp directory: `$TMPDIR` when set, else the OS
-  default (`/tmp` on Linux, `/var/folders/...` on macOS, `%TEMP%` on
-  Windows).
+- `$tmp` — the temp directory the platform hands out: `$TMPDIR` when set,
+  else `/tmp` on Linux and macOS; `%TEMP%` on Windows.
+- `$usertmp` — the user's own temp directory: `$TMPDIR` when set, else
+  `/tmp/user/<uid>` on Linux when that is a real directory owned by the
+  user (no symlink in the path), else `$tmp`; `/var/folders/...` on macOS
+  (the same as `$tmp`); `%LOCALAPPDATA%\Temp` on Windows.
 - `$config` — user config directory: `$XDG_CONFIG_HOME` or `~/.config` on
   Linux, `$XDG_CONFIG_HOME` or `~/Library/Application Support` on macOS,
   `$XDG_CONFIG_HOME` or `%APPDATA%` on Windows.
@@ -2129,9 +2130,10 @@ dead line. `:sandbox` keeps the token the way you spelled it
 (`allow $cache/pip` stays portable), while deduplication still compares the
 resolved path, so `:sandbox deny ~/.cache/pip` flips that same line.
 
-On macOS `$tmp` is `/tmp` and `$usertmp` is the per-user `/var/folders/...`
-directory that `$TMPDIR` names; the built-in policy grants both, so compilers
-write to their native `$TMPDIR` and tools that hardcode `/tmp` keep working.
+On macOS `$tmp` is the per-user `/var/folders/...` directory that `$TMPDIR`
+names and `$usertmp` resolves to the same path; the built-in policy also
+allows `/tmp` literally, so compilers write to their native `$TMPDIR` and
+tools that hardcode `/tmp` keep working.
 
 ### Built-in default
 
@@ -2207,6 +2209,7 @@ allow /dev/null
 allow /dev/ptmx
 allow $usertmp
 allow $tmp
+allow /tmp
 allow /var/tmp
 allow ./
 allow ~/.cache

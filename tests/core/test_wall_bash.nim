@@ -433,10 +433,10 @@ when defined(posix):
         let pol = proj / "policy"
         var polText = sb.defaultPolicyText()
         if scratchTmp.len > 0:
-          # `$usertmp` follows TMPDIR, which the fence below points at the
-          # scratch temp dir; the global temp dirs (`$tmp`, /var/tmp)
-          # are dropped so the scratch home under /tmp stays fenced.
-          polText = polText.replace("allow $tmp\n", "")
+          # Both temp tokens follow TMPDIR, which the fence below points at
+          # the scratch temp dir, so neither reaches /tmp; the one literal
+          # temp allow left in the default (`/var/tmp`) is dropped so the
+          # scratch home under /tmp stays fenced.
           polText = polText.replace("allow /var/tmp\n", "")
         writeFile(pol, polText)
         discard execCmdEx("git -C " & proj.quoteShell & " init -q")

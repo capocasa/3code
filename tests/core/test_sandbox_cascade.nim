@@ -131,9 +131,11 @@ suite "single active policy file":
       check s.checkPath(h / ".cache" / "go-build") == akWritable
       check s.checkPath(resolveRawPath("/tmp")) == akWritable
       check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
-      # The default spells these with dynamic tokens: `$tmp` is /tmp,
-      # `$usertmp` the environment's temp dir (a custom TMPDIR, macOS
-      # /var/folders/..., not just /tmp).
+      # The default spells these with dynamic tokens: `$tmp` is the
+      # platform temp dir (getTempDir: a custom TMPDIR, macOS
+      # /var/folders/..., not just /tmp), `$usertmp` the user's own temp
+      # dir (the per-user `/tmp/user/<uid>` on Linux where it exists,
+      # `%LOCALAPPDATA%\Temp` on Windows).
       check s.checkPath(resolveRawPath("/tmp") / "x") == akWritable
       check s.checkPath(resolveRawPath(getTempDir()) / "sub" / "x") == akWritable
       when defined(macosx):
@@ -1111,6 +1113,9 @@ suite "dynamic directory tokens ($var)":
       projDir))
     let tmp = resolveRawPath(getTempDir())
     check pol.checkPath(tmp / "scratch" / "deep.txt") == akWritable
+    let (okUserTmp, userTmp) = expandDynamicPath("$usertmp", projDir)
+    check okUserTmp
+    check pol.checkPath(resolveRawPath(userTmp) / "x") == akWritable
     when not defined(windows):
       check pol.checkPath(resolveRawPath("/tmp") / "x") == akWritable
     let (okCache, cacheDir) = expandDynamicPath("$cache/pip", projDir)
