@@ -171,3 +171,22 @@ suite "provider verb discoverability":
     check "nvidia" in res.body
     check "verbs: add edit update new pull rm" in res.body
     check "edit <name> re-enters its key or renews a login" in res.body
+
+suite "completionFor: dynamic directory tokens":
+  test "$ prefix completes the eight tokens":
+    for line in [":sandbox allow $", ":sb readonly $", ":sandbox deny $",
+                 ":sandbox ask $", ":sandbox clear $", ":a $", ":allow $",
+                 ":d $", ":deny $", ":f $", ":allow-dir $"]:
+      let c = completionFor(line)
+      check c == @["$tmp", "$systmp", "$config", "$data", "$cache",
+                   "$state", "$bin", "$repo"]
+  test "a typed prefix narrows as minline does":
+    # minline keeps only the matches that start with the typed prefix
+    var narrowed: seq[string]
+    for m in completionFor(":sandbox allow $ca"):
+      if m.startsWith("$ca"): narrowed.add m
+    check narrowed == @["$cache"]
+  test "non-$ targets and other slots stay untouched":
+    check completionFor(":sandbox allow /tmp") == newSeq[string]()
+    check completionFor(":sandbox allow ./x") == newSeq[string]()
+    check completionFor(":a /tmp") == newSeq[string]()
