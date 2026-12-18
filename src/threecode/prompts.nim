@@ -531,6 +531,20 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # 8192 could be exhausted by reasoning alone on hard problems,
     # returning empty. Vibe CLI sends no max_tokens at all; 32k is the
     # economical middle ground (~24k reasoning + ~8k answer).
+    #
+    # Mistral 5 Flash and Nano (Dec 17, 2026, public preview) are the
+    # open-weight MoE pair built with NVIDIA (Flash 422B-A24B, Nano
+    # 95B-A7B), both multimodal with a 1M ctx and 256K output cap per
+    # /v1/models. They always reason on the low/high (default)/max
+    # ladder (none/minimal/medium/xhigh 400) and Mistral controls
+    # sampling through reasoning_effort, so temperature is omitted (the
+    # platform rejects temperature 0). The `-5-0-` ids are official
+    # aliases of the same models. tbNone like every first-party row:
+    # the strict input validator rejects replayed reasoning_content.
+    ("mistral", "mistral-5-flash", "mistral", "5", "flash", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
+    ("mistral", "mistral-5-0-flash", "mistral", "5", "flash", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
+    ("mistral", "mistral-5-nano", "mistral", "5", "nano", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
+    ("mistral", "mistral-5-0-nano", "mistral", "5", "nano", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
     ("mistral", "mistral-large-4", "mistral", "4", "large", "high", 0.2, 32768, tbNone, false, 524_288, false, true),
     ("mistral", "mistral-large-2512", "mistral", "", "large", "", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("mistral", "mistral-medium-3-5", "mistral", "", "medium", "high", 0.7, 32768, tbNone, false, 262_144, false, false),
@@ -552,6 +566,10 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # under plain `mistral` above. Re-add the twin when the plan gets a
     # separate credential.
     ("openrouter", "mistralai/mistral-medium-3-5", "mistral", "", "medium", "high", 0.7, 32768, tbNone, false, 262_144, false, false),
+    # Mistral 5 Flash/Nano on OpenRouter: same weights and ladder, 1.05M
+    # context, 262K max output, text+image input.
+    ("openrouter", "mistralai/mistral-5-flash", "mistral", "5", "flash", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "mistralai/mistral-5-nano", "mistral", "5", "nano", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
 
     # minimax
     ("minimax", "MiniMax-M3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
@@ -4841,6 +4859,8 @@ proc maxOutputTokensFor*(p: Profile): int =
   if ("deepseek" in m and ("v4" in m or "flash" in m)) or
      (p.family == "deepseek" and p.version.startsWith("4")):
     return 384_000
+  # mistral 5 caps a generation at 256K inside its 1M window
+  if "mistral-5" in m: return 262_144
   if "gpt-6" in m: return 128_000
   if "gemini-3" in m or "gemini-4" in m: return 65_536
   # gemma-4 caps a generation at 32k inside its 262k window
@@ -5009,7 +5029,9 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
       if fam == "mistral":
         # Mistral Medium 3.5, Large 4, and the Vibe CLI routing aliases
         # expose reasoning_effort none/high (400 on anything else);
-        # Large 3 has no advertised knob.
+        # Large 3 has no advertised knob. Mistral 5 Flash/Nano always
+        # reason on the low/high (default)/max ladder.
+        if combo.version == "5": return @["low", "high", "max"]
         if combo.variant.startsWith("medium"): return @["none", "high"]
         if combo.version == "4": return @["none", "high"]
         if combo.variant.startsWith("vibe"): return @["none", "high"]

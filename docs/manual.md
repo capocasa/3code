@@ -1399,7 +1399,8 @@ Gemini 3 and Gemini 4 (`carbon`, `neon`, `hydrogen`, `argon`), Grok, the
 GPT chat line, GLM-5.4 and GLM-5.3-Flash, DeepSeek V4.1 Flash (plus
 `v4-flash-vision-exp`), Meta Muse (all curated rows across Meta, OpenRouter,
 cheaperinference, Together, and DeepInfra), Kimi K3 / K3.1 Pro, MiniMax-M4,
-Qwen4-Max, Tencent Hy4, and Mistral Large 4. Two exceptions stay off:
+Qwen4-Max, Tencent Hy4, Mistral Large 4, and Mistral 5 Flash / Nano.
+Two exceptions stay off:
 nebius, whose proxy rejects image parts outright, and the claude line,
 whose Anthropic Messages wire path has no image translation yet. Gemma 4
 and dated DeepSeek snapshots (`-1017`, `-1214`) stay unmarked until
