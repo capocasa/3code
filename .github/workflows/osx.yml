@@ -19,6 +19,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
+env:
+  MACOS_SHARE_CORE: '1'
+
 jobs:
   build:
     timeout-minutes: 5
@@ -177,6 +180,17 @@ jobs:
             echo "CCACHE_MAXSIZE=400M"
           } >> "$GITHUB_ENV"
 
+      # Persist both slices before tests, even when a cold build leaves
+      # too little time for core. Keep release objects out of the test cache.
+      - name: Restore release ccache
+        if: env.PACKAGE == 'true'
+        id: release-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache-release
+          key: ccache-v1-macOS-ARM64-release-${{ github.sha }}
+          restore-keys: ccache-v1-macOS-ARM64-release-
+
       - name: Compute build flags
         if: env.PACKAGE == 'true'
         # POSIX sh, not bash: the linux jobs run the same step under a
@@ -210,7 +224,7 @@ jobs:
             refs/tags/*) [ -n "${BUILD_FLAGS:-}" ] || {
               echo "BUILD_FLAGS empty on a tag build" >&2; exit 1; } ;;
           esac
-          OPENSSL_STATIC=$PWD/openssl-static/darwin64-arm64 nimble build -y -d:release -d:staticSsl -d:embeddedCaCertPath=$PWD/cacert.pem ${{ env.BUILD_FLAGS }}
+          CCACHE_DIR=$HOME/.ccache-release OPENSSL_STATIC=$PWD/openssl-static/darwin64-arm64 nimble build -y -d:release -d:staticSsl -d:embeddedCaCertPath=$PWD/cacert.pem ${{ env.BUILD_FLAGS }}
 
       - uses: actions/setup-java@v4
         # The sandbox matrix runs javac/java under the seatbelt profile
@@ -344,7 +358,7 @@ jobs:
         run: |
           mv 3code "$SLICE_DIR/3code-arm64"
           rm -rf ~/.cache/nim/threecode_r
-          OPENSSL_STATIC=$PWD/openssl-static/darwin64-x86_64 nim c -d:release -d:staticSsl -d:embeddedCaCertPath=$PWD/cacert.pem ${{ env.BUILD_FLAGS }} --passC:"-arch x86_64" --passL:"-arch x86_64" --cpu:amd64 -o:"$SLICE_DIR/3code-x86_64" src/threecode.nim
+          CCACHE_DIR=$HOME/.ccache-release OPENSSL_STATIC=$PWD/openssl-static/darwin64-x86_64 nim c -d:release -d:staticSsl -d:embeddedCaCertPath=$PWD/cacert.pem ${{ env.BUILD_FLAGS }} --passC:"-arch x86_64" --passL:"-arch x86_64" --cpu:amd64 -o:"$SLICE_DIR/3code-x86_64" src/threecode.nim
           # Sign each thin slice BEFORE lipo: codesign cannot grow a
           # slice that lacks a signature once it is embedded in a fat
           # archive (it fails the re-sign with ESRCH and verify reports
@@ -447,6 +461,13 @@ jobs:
         with:
           name: 3code-macos-universal
           path: 3code-macos-universal.tar.gz
+
+      - name: Save release ccache
+        if: github.ref == 'refs/heads/main' && steps.release-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache-release
+          key: ${{ steps.release-cache.outputs.cache-primary-key }}
 
       - name: Run core tests
         if: env.RUN_CORE == 'true'

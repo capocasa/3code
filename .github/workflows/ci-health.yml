@@ -36,7 +36,7 @@ jobs:
         if: github.event.workflow_run.head_branch == 'main'
         run: |
           gh api --paginate "$API/caches?key=ccache-v1-&per_page=100" | jq -sr '
-            [.[].actions_caches[] | select(.key | test("^ccache-v1-(Linux|macOS|Windows)-(X64|ARM64)-(core|tty-[0-9]+)-[0-9a-f]{40}$"))]
+            [.[].actions_caches[] | select(.key | test("^ccache-v1-(Linux|macOS|Windows)-(X64|ARM64)-(core|release|tty-[0-9]+)-[0-9a-f]{40}$"))]
             | group_by(.key[:-40])[]
             | (map(select(.ref == "refs/heads/main")) | sort_by(.created_at) | reverse) as $main
             | select(($main|length) >= 2)

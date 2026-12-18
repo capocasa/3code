@@ -114,6 +114,20 @@ run_testament() {
       *) echo "ci_tests: TTY_SHARD wants i/n or none, got '$TTY_SHARD'" >&2
          return 2 ;;
     esac
+    # The macOS core runner also packages both slices. Move standalone
+    # library tests (no ./3code dependency) onto the two tty runners.
+    extra='' shared=''
+    if [ "${MACOS_SHARE_CORE:-}" = 1 ]; then
+      first='tests/api/test_vision_read.nim tests/api/test_plugins_turn.nim'
+      second='tests/api/test_vision_screenshot.nim tests/api/test_plugin_agent.nim'
+      shared="$first $second"
+      case "$TTY_SHARD" in
+        1/2) extra=$first ;;
+        2/2) extra=$second ;;
+        none) ;;
+        *) echo 'MACOS_SHARE_CORE needs two tty shards and core' >&2; return 2 ;;
+      esac
+    fi
     if [ -n "$tty_shard" ]; then
       # $tty_shard is a whole word. The Windows runner may
       # expose python only as `python`.
@@ -122,7 +136,11 @@ run_testament() {
       # shellcheck disable=SC2086
       "$py" tests/tools/parallel_tty.py $tty_shard \
         --timeout "${PER_TEST_SECS:-420}"
-      return $?
+      rc_all=$?
+      if [ -n "$extra" ]; then
+        "$py" tests/tools/run_core_units.py --timeout "${PER_TEST_SECS:-420}" $extra || rc_all=1
+      fi
+      return $rc_all
     fi
     # Default selection: config, core, api, stream, and shell folded into
     # domain binaries; every remaining non-tty file (plus each folded
@@ -154,6 +172,7 @@ run_testament() {
       # rejects an unlisted test file so no test is ever silently skipped.
       solo_out=$(python3 tests/tools/fold_groups.py --list-solo "$cat") || return 2
       for f in $solo_out; do
+        case " $shared " in *" $f "*) continue ;; esac
         files="$files $f"
       done
       list_out=$(python3 tests/tools/fold_groups.py --list "$cat") || return 2
