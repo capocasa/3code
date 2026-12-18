@@ -230,7 +230,11 @@ jobs:
           path: 3code-linux-amd64.tar.gz
 
   test:
-    timeout-minutes: 5
+    # Eight, not five: the core suite lands at 3:00-4:40 on a warm amd64
+    # runner (5 minutes hard-killed a slow arm64 run mid-suite, run
+    # 50287980969); the script's own watchdog names a stalled test, so
+    # leave it room to finish and report.
+    timeout-minutes: 8
     # Tests stay on the stock runner: they produce no artifacts, and the
     # sandbox/tty tests assume runner-level kernel access (landlock,
     # userns, PTYs) that a container's seccomp profile may not allow.
@@ -362,7 +366,7 @@ jobs:
           done
 
       - name: Run tests
-        run: PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 285
+        run: PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 420
 
       - name: ccache stats
         if: always()
