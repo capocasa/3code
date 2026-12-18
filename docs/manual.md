@@ -577,7 +577,7 @@ The daily keys:
 | Ctrl+R / Ctrl+S | search history as you type |
 | Ctrl+G | retry now while the retry countdown shows: cuts the backoff short (`retry`); with no countdown Ctrl+G is the ask's allow key |
 | Ctrl+8 or Ctrl-X 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell` as a key; Ctrl+5 / Ctrl-X 5 are bound to the same command) |
-| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, followed live while it still runs, and a toggle there - the next press collapses the follow back to the capped tail (`show-last`; Ctrl+O is the elision row's spelling and yields to the ask card's `allow-dir` while a card waits) |
+| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: at the idle prompt it expands the newest bash view in place, all lines and no second block (`show-last`); mid-turn the latest tool call's full output inline, followed live while it still runs, and a toggle there - the next press collapses the follow back to the capped tail (Ctrl+O is the elision row's spelling and yields to the ask card's `allow-dir` while a card waits) |
 | Alt+E or Ctrl+X e | edit the whole draft in $VISUAL/$EDITOR and return with it, unsent |
 | Ctrl+C | interrupt the running request (a typed draft survives and returns prefilled) |
 | Esc | answer a sandbox ask with a denial; otherwise clear the input, or cancel when it is empty |
@@ -771,9 +771,11 @@ streams it toggles the live viewport between its capped 8-line tail and
 an expanded tail a bit less than the terminal height; with a follow
 (`:show`) running it collapses the follow first. Inert when nothing is
 streaming.
-`show-last` does the same on Ctrl+6: `:show` as a key, the latest tool
-call printed in full (followed live while it still runs), and a draft in
-the editor goes to history first (Up recalls it). While a call runs the
+`show-last` does the same on Ctrl+6: at the idle prompt it expands the
+newest bash view where it stands (see the tool-output section), and a
+draft in the editor goes to history first (Up recalls it). Mid-turn it is
+`:show` as a key, the latest tool call printed in full (followed live
+while it still runs). While a call runs the
 key is a toggle: the press follows the call live, the next one collapses
 that follow back to the capped viewport (`:unshow`), so the follow's own
 stop hint names Ctrl-O. Ctrl+O is the same key (the elision row names it,
@@ -906,7 +908,10 @@ omitted · :show N to list or Ctrl-O to expand`); `:show` prints the whole
 capture of the latest call as a fresh scrollback block, `:show N` picks call N,
 and a negative N counts back from the latest (`:show -1` is the call
 before it, `:show -2` the one before that); `:log` lists every tool call
-of the session. A multiline bash command shows its first line(s) in the
+of the session. Ctrl-O at the idle prompt expands the newest bash block
+where it stands instead: the rows are re-rendered with every line, the
+blocks above keep their folds, and nothing new is appended. A multiline
+bash command shows its first line(s) in the
 banner (`banner_lines` in the config widens that, default 1) and collapses
 the rest into a linked `… +N lines · T7.cmd ↗` tail row; `:cmd N` prints
 the whole command, `:cmd N edit` opens it in `$VISUAL`/`$EDITOR`. While tool call N is still running, the same `:show N`
@@ -917,9 +922,12 @@ to the capped viewport, and the fold pins only the banner plus the dump
 link. Ctrl-8 without an active follow
 toggles the running viewport between its capped tail and an expanded
 near-full-terminal tail instead; a second press collapses it. Ctrl-6
-(`show-last`) is the same `:show` as a key, at idle and mid-turn: the
-latest call printed in full and followed live, with the draft stashed to
-history first (Up recalls it). While a call runs it is the toggle above:
+(`show-last`) is the same `:show` as a key, mid-turn: the latest call
+printed in full and followed live, with the draft stashed to history
+first (Up recalls it). At the idle prompt it is the in-place expand
+above: the newest bash block grows to all its lines where it stands, the
+earlier blocks keep their folds, and nothing is appended. While a call runs
+it is the toggle above:
 one press follows the call, the next collapses it. Ctrl-O is that same
 key, and the elision row names it because every terminal delivers that
 byte; while a sandbox ask card waits, Ctrl-O answers the card
@@ -1404,7 +1412,8 @@ Gemini 3 and Gemini 4 (`carbon`, `neon`, `hydrogen`, `argon`), Grok, the
 GPT chat line, GLM-5.4 and GLM-5.3-Flash, DeepSeek V4.1 Flash (plus
 `v4-flash-vision-exp`), Meta Muse (all curated rows across Meta, OpenRouter,
 cheaperinference, Together, and DeepInfra), Kimi K3 / K3.1 Pro, MiniMax-M4,
-Qwen4-Max, Tencent Hy4, and Mistral Large 4. Two exceptions stay off:
+Qwen4-Max, Tencent Hy4, Mistral Large 4, and Mistral 5 Flash / Nano.
+Two exceptions stay off:
 nebius, whose proxy rejects image parts outright, and the claude line,
 whose Anthropic Messages wire path has no image translation yet. Gemma 4
 and dated DeepSeek snapshots (`-1017`, `-1214`) stay unmarked until
@@ -2989,10 +2998,9 @@ nim c -d:release -o:3code src/threecode.nim
 ```
 
 Requires [Nim](https://nim-lang.org) >= 2.0. Optional experimental features
-(headless-Chrome `web_fetch` via `-d:browserFetch`, X11 computer use via
-`-d:computerUse`, and file-backed `-d:cybernetic` mode) are compile-time
-gated out of release builds. For fast local debug builds, `--ic:on` enables
-Nim incremental compilation.
+(headless-Chrome `web_fetch` via `-d:browserFetch` and file-backed
+`-d:cybernetic` mode) are compile-time gated out of release builds. For fast
+local debug builds, `--ic:on` enables Nim incremental compilation.
 
 ## Contributing
 

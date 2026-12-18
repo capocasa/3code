@@ -637,6 +637,10 @@ suite "compact: contextWindowFor":
   test "mistral-large-4 returns 524288":
     check contextWindowFor("mistral-large-4") == 524_288
 
+  test "mistral-5 returns 1048576":
+    check contextWindowFor("mistral-5-flash") == 1_048_576
+    check contextWindowFor("mistral-5-nano") == 1_048_576
+
   test "mistral fallback returns 262144":
     check contextWindowFor("mistral-large-2512") == 262_144
     check contextWindowFor("mistral-medium-3-5") == 262_144
@@ -679,6 +683,17 @@ suite "compact: contextWindowFor (known-good)":
     check contextWindowFor(Profile(name: "mistral.test",
                                    model: "zai-glm-5-2")) == 1_000_000
     check knownGoodThinkBack("mistral", "zai-glm-5-2") == tbNone
+
+  test "mistral 5 Flash/Nano: mistral family, 1M window, tbNone":
+    check knownGoodFamily("mistral", "mistral-5-flash") == "mistral"
+    check knownGoodFamily("mistral", "mistral-5-nano") == "mistral"
+    check knownGoodFamily("openrouter", "mistralai/mistral-5-flash") == "mistral"
+    check contextWindowFor(Profile(name: "mistral.test",
+                                   model: "mistral-5-flash")) == 1_048_576
+    check contextWindowFor(Profile(name: "mistral.test",
+                                   model: "mistral-5-nano")) == 1_048_576
+    check knownGoodThinkBack("mistral", "mistral-5-flash") == tbNone
+    check knownGoodThinkBack("mistral", "mistral-5-nano") == tbNone
 
   test "mistral-hosted zai-glm-5-3: glm family, 1M window, tbNone":
     # Same validator, same shape: reasoning_content replay 422s, so

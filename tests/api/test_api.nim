@@ -654,6 +654,67 @@ suite "api request shaping":
       applyReasoning(p, body)
       check body{"reasoning"}{"effort"}.getStr == "high"
 
+  test "mistral 5 Flash/Nano: low/high/max ladder, 1M ctx, vision":
+    for m in ["mistral-5-flash", "mistral-5-nano",
+              "mistral-5-0-flash", "mistral-5-0-nano"]:
+      check knownGoodFamily("mistral", m) == "mistral"
+      check knownGoodReasonings("mistral", m) == @["low", "high", "max"]
+      check knownGoodReasoning("mistral", m) == "high"
+      check knownGoodContextWindow(Profile(name: "mistral." & m,
+        model: m)) == 1_048_576
+      check knownGoodVision("mistral", m)
+      check knownGoodThinkBack("mistral", m) == tbNone
+    for m in ["mistralai/mistral-5-flash", "mistralai/mistral-5-nano"]:
+      check knownGoodFamily("openrouter", m) == "mistral"
+      check knownGoodReasonings("openrouter", m) == @["low", "high", "max"]
+      check knownGoodReasoning("openrouter", m) == "high"
+      check knownGoodContextWindow(Profile(name: "openrouter." & m,
+        model: m)) == 1_048_576
+      check knownGoodVision("openrouter", m)
+    block generation:
+      # Mistral controls sampling through reasoning_effort, so the rows
+      # omit temperature and keep the family's 32k output cap.
+      let g = knownGoodGeneration("mistral", "mistral-5-flash")
+      check g.temperature < 0.0
+      check g.maxTokens == 32768
+    block lowEffort:
+      var body = %*{"stream": true}
+      let p = Profile(name: "mistral.mistral-5-flash", family: "mistral",
+                      version: "5", variant: "flash",
+                      model: "mistral-5-flash", reasoning: "low")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "low"
+    block highEffort:
+      var body = %*{"stream": true}
+      let p = Profile(name: "mistral.mistral-5-nano", family: "mistral",
+                      variant: "nano", model: "mistral-5-nano",
+                      reasoning: "high")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "high"
+    block maxEffort:
+      var body = %*{"stream": true}
+      let p = Profile(name: "mistral.mistral-5-flash", family: "mistral",
+                      model: "mistral-5-flash", reasoning: "max")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "max"
+    block offDropped:
+      # No off switch: a stale none/off must not reach the wire (400).
+      for r in ["off", "none"]:
+        var body = %*{"stream": true}
+        let p = Profile(name: "mistral.mistral-5-flash", family: "mistral",
+                        model: "mistral-5-flash", reasoning: r)
+        applyReasoning(p, body)
+        check "reasoning_effort" notin body
+    block openrouterRoute:
+      var body = %*{"stream": true}
+      let p = Profile(name: "openrouter.mistralai/mistral-5-flash",
+                      family: "mistral", version: "5",
+                      model: "mistralai/mistral-5-flash", reasoning: "low")
+      applyReasoning(p, body)
+      check body{"reasoning"}{"effort"}.getStr == "low"
+    check maxOutputTokensFor(Profile(name: "mistral.mistral-5-flash",
+      family: "mistral", model: "mistral-5-flash")) == 262_144
+
   # mistralvibe (parked with the provider; see KnownGoodCombos): the
   # vibe-cli aliases are usable through plain `mistral` in user config,
   # so the twin has no catalog rows to test until the plan gets its own

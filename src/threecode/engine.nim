@@ -177,6 +177,46 @@ proc tailJournalSnapshot*(): seq[TailJournalRecord] {.gcsafe.} =
     termio.withTerminalWriteLock:
       result = tailJournal
 
+var
+  liveProseAnchor = -1
+  liveProseRows: seq[string]
+  ## The reply currently streaming: its lines reach scrollback before the
+  ## assistant message exists (the message lands at end of stream), so
+  ## unlike every other item in the tail they cannot be re-rendered from
+  ## the model. A mid-turn repaint (Ctrl-O expanding a finished block)
+  ## would otherwise erase prose still on screen. `liveProseAnchor` is the
+  ## messages length the rows belong to; once the reply becomes a message
+  ## the length moves past it and the snapshot goes empty, so the message
+  ## renders those rows instead of a duplicate.
+
+const LiveProseRowsMax = 512
+
+proc noteLiveProseTail*(bytes: string; anchor: int) {.gcsafe.} =
+  if not engineOutputEnabled: return
+  if bytes.len == 0: return
+  {.cast(gcsafe).}:
+    termio.withTerminalWriteLock:
+      if anchor != liveProseAnchor:
+        liveProseAnchor = anchor
+        liveProseRows = @[]
+      for row in bytes.split("\r\n"):
+        liveProseRows.add row
+      let overflow = liveProseRows.len - LiveProseRowsMax
+      if overflow > 0:
+        liveProseRows = liveProseRows[overflow .. ^1]
+
+proc liveProseTailSnapshot*(atMessagesLen: int):
+    seq[TailJournalRecord] {.gcsafe.} =
+  ## The streaming reply's committed rows as one journal unit (one
+  ## separator above the block, none between its lines), or empty when
+  ## there is none for the current messages length.
+  {.cast(gcsafe).}:
+    termio.withTerminalWriteLock:
+      if liveProseRows.len == 0 or liveProseAnchor != atMessagesLen:
+        return @[]
+      result = @[TailJournalRecord(atMessagesLen: atMessagesLen,
+                                   rows: liveProseRows)]
+
 proc noteCommittedRows*(e: var TerminalEngine; bytes: string;
                         separator = true) =
   if separator:
@@ -449,7 +489,8 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
                           newLiveGap, newViewportGap: bool;
                           newViewportBannerRows: int;
                           prevPaintedFooterRows = -1;
-                          newViewportAlert = false) =
+                          newViewportAlert = false;
+                          forceRebreak = false) =
   ## Shared repaint of the whole volatile block (live-content rows, tool
   ## viewport, footer bar+ticker, editor): walk up the currently-painted
   ## block, then rewrite only the rows whose painted content changed. The
@@ -462,8 +503,15 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   ## callers do not spell them out. The editor's cursor ends at its
   ## tracked visual row, or the block's bottom when there is no editor
   ## span.
-  let resized = e.lastPaintedWidth > 0 and width > 0 and
-    width != e.lastPaintedWidth
+  # `forceRebreak` asks for the rebreak window repaint without a width
+  # change: Ctrl-O switched a committed bash block to expanded, and only
+  # the rows the window covers can be rewritten, so the rebreak renderer
+  # re-renders them from the model (expanded block included) and the
+  # volatile block is repainted below. The geometry is the resize one -
+  # this IS a rewrite of the committed rows above the volatile block at
+  # the current width.
+  let resized = forceRebreak or (e.lastPaintedWidth > 0 and width > 0 and
+    width != e.lastPaintedWidth)
 
   # The row params arrive as uncounted borrows: every call site passes
   # `e.liveContentRows` / `e.toolViewportRows` straight in, and the
@@ -1090,11 +1138,14 @@ proc finishEditorRedraw*(ed: var minline.LineEditor) =
 
 proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool;
                    editor: ptr minline.LineEditor;
-                   termW = 0) {.gcsafe.} =
+                   termW = 0; forceRebreak = false) {.gcsafe.} =
   ## Replace the volatile footer and repaint the editor in one synchronized
   ## frame. The walk-up is derived from the currently-painted footer height
   ## (e.paintedFooterRows) and the editor's live renderRow, so it always
   ## matches reality regardless of what changed since the last paint.
+  ## `forceRebreak` re-renders the committed rows on screen above the
+  ## volatile block at the current width (Ctrl-O expanding a block), so the
+  ## diff signature is ignored and the editor path is required.
   {.cast(gcsafe).}:
     termio.withTerminalWriteLock:
       let width = if termW > 0: termW else:
@@ -1124,7 +1175,7 @@ proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool
       let sig = "F\x1f" & $footerRowsAboveEditor & "\x1f" &
         e.viewportSig() & "\x1f" & bytes & "\x1f" & editorSig(edPtr[]) &
         "\x1f" & e.pinnedEchoSig() & "\x1f" & $width
-      if sig == e.lastPaintSig:
+      if sig == e.lastPaintSig and not forceRebreak:
         return
       stdout.write termio.SyncBegin()
       # The diff painter rewrites only rows whose content changed: a
@@ -1141,7 +1192,8 @@ proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool
         e.liveContentHasGap, e.toolViewportHasGap,
         e.toolViewportBannerRows,
         prevPaintedFooterRows = prevFooterRows,
-        newViewportAlert = e.toolViewportAlert)
+        newViewportAlert = e.toolViewportAlert,
+        forceRebreak = forceRebreak)
       if frame.kind == ffClear:
         e.noteNoFooter()
       else:
@@ -1153,10 +1205,11 @@ proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool
 
 proc renderFooter*(frame: FooterFrame; inputRunning: bool;
                    editor: ptr minline.LineEditor;
-                   termW = 0) {.gcsafe.} =
+                   termW = 0; forceRebreak = false) {.gcsafe.} =
   if not engineOutputEnabled: return
   {.cast(gcsafe).}:
-    defaultEngine.renderFooter(frame, inputRunning, editor, termW)
+    defaultEngine.renderFooter(frame, inputRunning, editor, termW,
+                               forceRebreak = forceRebreak)
 
 proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
                          frame: FooterFrame; inputRunning: bool;

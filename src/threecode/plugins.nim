@@ -144,10 +144,16 @@ const HookSyms: array[HookId, string] = [
 const BuiltinCliCommandNames* = [
   "good", "provider", "sandbox", "sb", "box", "wall", "stdio-relay",
   "setup", "unsetup", "attach", "detach", "orchestrator"]
-const BuiltinLongOptNames* = [
+when computerUseBuild:
+  const ComputerLongOptNames: seq[string] = @["computer"]
+else:
+  const ComputerLongOptNames: seq[string] = @[]
+
+const BuiltinLongOptNames* = @[
   "model", "config", "resume", "session", "interactive", "list", "all",
-  "find", "page", "good", "experimental", "private", "computer",
-  "no-sandbox", "no-rpc", "promoted", "continue", "debug", "version", "help", "acp"]
+  "find", "page", "good", "experimental", "private",
+  "no-sandbox", "no-rpc", "promoted", "continue", "debug", "version",
+  "help", "acp"] & ComputerLongOptNames
 const BuiltinShortOptChars* = {'m', 's', 'c', 'r', 'i', 'l', 'a', 'f', 'p',
                                'g', 'x', 'D', 'v', 'h'}
 
@@ -404,12 +410,17 @@ proc svcRegisterCliOption(s: ptr TcState; longName, shortName, help: cstring;
 # is the other. `current` and provider sections are deliberately absent
 # — a plugin defaulting the user's provider selection would be a policy
 # bypass, not a default.
+when computerUseBuild:
+  const ComputerDefaultBoolKeys: seq[string] = @["computer"]
+else:
+  const ComputerDefaultBoolKeys: seq[string] = @[]
+
 const
-  PluginDefaultBoolKeys = [
+  PluginDefaultBoolKeys = @[
     "notify", "streaming", "sandbox", "sandbox_enabled",
     "patient_retry", "patient-retry", "sandbox_wall_warn",
     "browserfetch", "allow-empty-prompt", "allow_empty_prompt",
-    "tab-title", "computer"]
+    "tab-title"] & ComputerDefaultBoolKeys
   PluginDefaultIntKeys = [
     "max_timeout", "max-timeout", "force_timeout", "force-timeout",
     "banner_lines", "banner-lines"]

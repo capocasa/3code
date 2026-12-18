@@ -46,11 +46,12 @@ suite "vision: known-good curation":
     # known-good row of a multimodal model, minus the probe exceptions.
     # 386 as of the nano-gpt M4 row on top of the sference rows; 405 with
     # the seventeen probed Muse rows (every one read a 128px solid-color
-    # probe), the three 6.3 Astra rows, and the parked vercel rows out.
+    # probe), the three 6.3 Astra rows, and the parked vercel rows out;
+    # 411 with the four Mistral 5 rows and their two OpenRouter twins.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 405
+    check visionRows == 411
 
   test "sference curates vision from its own catalog":
     # GLM-5.3-Flash is multimodal upstream and sference reports
@@ -80,6 +81,12 @@ suite "vision: known-good curation":
     check knownGoodVision("google", "gemini-3.8-flash")
     check knownGoodVision("openai", "gpt-5.4")
     check knownGoodVision("mistral", "mistral-large-4")
+    check knownGoodVision("mistral", "mistral-5-flash")
+    check knownGoodVision("mistral", "mistral-5-nano")
+    check knownGoodVision("mistral", "mistral-5-0-flash")
+    check knownGoodVision("mistral", "mistral-5-0-nano")
+    check knownGoodVision("openrouter", "mistralai/mistral-5-flash")
+    check knownGoodVision("openrouter", "mistralai/mistral-5-nano")
     check knownGoodVision("together", "thinkingmachines/Inkling")
     # qwen4-max sees on openrouter (live probe read ZORB off a real
     # image); first-party stays unmarked until probed.

@@ -3150,12 +3150,17 @@ proc applyHy3Reasoning(p: Profile, body: JsonNode) =
     body["chat_template_kwargs"] = %*{"reasoning_effort": p.reasoning}
 
 proc applyMistralReasoning(p: Profile, body: JsonNode) =
-  ## Mistral reasoning is a top-level `reasoning_effort` that accepts
-  ## exactly "none" and "high" (422 on anything else). First-party
+  ## Mistral reasoning is a top-level `reasoning_effort`: Medium 3.5 and
+  ## Large 4 accept exactly "none" and "high" (422 on anything else),
+  ## while Mistral 5 Flash/Nano always reason on low/high/max and 400
+  ## on none, so out-of-ladder values are dropped for them. First-party
   ## (api.mistral.ai) takes the field directly; OpenRouter rides the
   ## normalized `reasoning.effort`. Empty `p.reasoning` means "no wire
-  ## param" and the server default (none) applies.
+  ## param" and the server default applies.
   if p.reasoning == "": return
+  let mistral5 = p.family == "mistral" and
+    (p.version == "5" or "mistral-5" in p.model.toLowerAscii)
+  if mistral5 and p.reasoning notin ["low", "high", "max"]: return
   case providerOf(p)
   of "openrouter":
     body["reasoning"] = %*{"effort": p.reasoning}

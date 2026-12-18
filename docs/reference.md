@@ -35,7 +35,6 @@ usage: 3code [options] [prompt...]
 | `-x`, `--experimental` | allow combinations outside the known-good list |
 | `-p`, `--private` | private mode: only allow-private providers/models run and transcripts save under `sessions-private/` (see [Private mode](index.html#private-mode)) |
 | `--no-sandbox` | disable sandbox enforcement for this run (bash runs unconfined) |
-| `--computer` | enable X11 computer use (only active in builds compiled with `-d:computerUse`) |
 | `-D`, `--debug` | colored debug trace to stderr |
 | `--no-rpc` | disable the interactive session's embedded loopback RPC listener (same as `[settings] rpc = off`) |
 | `--promoted` | internal: started by a promoted attach viewer, skips the startup banner and scrollback replay |
@@ -81,7 +80,7 @@ the conversation (`:clear`, `:summarize`, `:resume`, `:! CMD`), the session
 `:goal cancel`, `:goal!`, `:goal edit` — the editor opens immediately on a
 snapshot and applies at the turn boundary), `:cmd [N] edit`, the sandbox
 policy (except when an ask card waits, where answers and rule commands apply
-on the spot), or the turn's own conduct (`:streaming`, `:retry`, `:computer`,
+on the spot), or the turn's own conduct (`:streaming`, `:retry`,
 `:plugin`).
 
 | command | effect |
@@ -212,9 +211,9 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Ctrl+I | complete, like Tab |
 | Ctrl+R / Ctrl+S | incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, arrows/Home/End keep the match for editing, Enter submits, Esc accepts, Ctrl+G aborts |
 | Ctrl+5 / Ctrl+8 or Ctrl-X 5 / 8 | expand/collapse the running shell viewport to a bit less than the terminal height (`expand-shell`; inert when nothing streams) |
-| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: the latest tool call's full output inline, and a toggle while a call runs - the next press collapses the follow back to the capped viewport (`show-last`; Ctrl+O is the elision row's key and yields to the ask card's `allow-dir` while a card waits) |
+| Ctrl+6, Ctrl+O or Ctrl-X 6 | `:show` as a key: at the idle prompt it expands the newest bash view in place, all lines and no second block; mid-turn the latest tool call's full output inline, and a toggle while a call runs - the next press collapses the follow back to the capped viewport (`show-last`; Ctrl+O is the elision row's key and yields to the ask card's `allow-dir` while a card waits) |
 | Ctrl+G | cuts a visible retry backoff short (`retry`, inert when no countdown shows); while an ask card waits with no retry countdown, allows the asked path (`:a`) without touching your draft |
-| Ctrl+O | while an ask card waits, allows the asked path's parent directory (`:f`); otherwise runs `show-last` (mid-run: expand the follow, press again to collapse) |
+| Ctrl+O | while an ask card waits, allows the asked path's parent directory (`:f`); otherwise runs `show-last` (idle: expand the newest bash view in place; mid-run: expand the follow, press again to collapse) |
 | Esc | while an ask card waits, declines once (`:d`, turn keeps running); otherwise clears input or cancels when empty (claimed by Normal mode when `editing` is `vim` or `both` and `vi-mode` is `ESC`) |
 | Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4 | digit aliases for `allow` / `allow-dir` / `deny` (kitty-protocol terminals, native Windows console, and `Ctrl-X` fallback) |
 | Alt+P / Alt+N | history search completed at Enter |
@@ -345,7 +344,7 @@ Keys under `[settings]`:
 | `allow-empty-prompt` | `on`/`off` (default on) | submitting an empty prompt continues the ongoing session: a turn runs on the messages as they stand, appending no user message; `off` restores the old reject-everywhere behavior (the terminal prompt ignores Enter, the library raises `AgentError`, ACP answers invalid params, the HTTP surface answers 400); `allow_empty_prompt` spelling accepted |
 | `user_agent` | template (default `3code $version`) | User-Agent header sent on every model request. Variables: `$version` (the full build version, e.g. `0.9.0-main-a1b2c3d4`), `$branch` (`-main`), `$commit` / `$hash` (`-a1b2c3d4`), `$stage` (`-unstaged` when the build's sources differed from HEAD; each empty when not applicable), `$os`, `$arch`, and `$$` for a literal `$`. Unknown `$names` pass through verbatim; `user-agent` spelling accepted |
 | `limitproviders` | comma-separated provider names (default empty) | the provider whitelist: when set, only the named providers may run turns, serve `:provider`/`:model` picks, completion and the verifier pool in this session; a configured `current` outside the list falls back to the first allowed provider. Provider management (`:provider add/edit/rm`, the CLI) always sees the full list, and the key is never written by 3code itself; `limit-providers`/`limit_providers` spellings accepted |
-| `browserfetch` / `computer` | `on`/`off` (default off) | enable optional headless-Chrome `web_fetch` or X11 computer use (inert unless compiled with `-d:browserFetch` / `-d:computerUse`) |
+| `browserfetch` | `on`/`off` (default off) | enable optional headless-Chrome `web_fetch` (inert unless compiled with `-d:browserFetch`) |
 
 Every `[settings]` key resolves through the cascade: compiled default <
 user config < the nearest `.3code/config` up the parent chain (or its twin

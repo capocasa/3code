@@ -2913,7 +2913,17 @@ T6.cmd opened in capture_cmd.sh
 
   ○1%
 ❯ :s 3█
-===== frame 82 =====
+===== frame 70 =====
+
+$ echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxxxxxx
+  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+  xxx
+
+$ echo ml-one
+  echo ml-two
+  echo ml-three
+  … +2 lines · T6.cmd ↗
   ml-one
   ml-two
   ml-three
@@ -2922,7 +2932,6 @@ T6.cmd opened in capture_cmd.sh
   ○1%  ↑130  ↓18  0s
 
 ● Bash checks complete.
-  ○1%  ↑210  ↓20  0s
 
 ❯ :cmd 6
 
@@ -2936,15 +2945,6 @@ T6.cmd opened in capture_cmd.sh
 ❯ :cmd 6 edit
 
 T6.cmd opened in capture_cmd.sh
-
-❯ :show
-
-── T6  echo ml-one
-  ml-one
-  ml-two
-  ml-three
-  ml-four
-  ml-five
 
 ❯ :s 3
 

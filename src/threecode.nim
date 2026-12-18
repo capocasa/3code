@@ -124,6 +124,13 @@ proc expandAttachedValues(args: seq[string]): seq[string] =
         break
     if not expanded: result.add a
 
+when computerUseBuild:
+  const ComputerCliHelp = """      --computer       computer use for this run: vision models get the
+                      screenshot tool + the shot desktop driver (X11)
+"""
+else:
+  const ComputerCliHelp = ""
+
 proc usage() {.noreturn.} =
   stderr.writeLine """usage: 3code [options] [prompt...]
        3code good                   # list known-good provider/variant combos
@@ -160,9 +167,7 @@ proc usage() {.noreturn.} =
   -x, --experimental   allow combos outside the known-good list
   -p, --private        private mode: only allow-private providers/models run
                       (zero-training providers; the token bar repaints to show it)
-      --computer       computer use for this run: vision models get the
-                      screenshot tool + the shot desktop driver (X11)
-      --no-sandbox     disable sandbox enforcement (bash runs unconfined)
+""" & ComputerCliHelp & """      --no-sandbox     disable sandbox enforcement (bash runs unconfined)
   -D, --debug          colored debug trace to stderr
   -v, --version        print version
   -h, --help           this message
@@ -632,7 +637,8 @@ proc main() =
       of "x", "experimental": experimentalEnabled = true
       of "p", "private": privateMode = true
       of "computer":
-        if computerUseBuild: computerUseEnabled = true
+        when computerUseBuild: computerUseEnabled = true
+        else: die("unknown option: --computer", ExitUsage)
       of "no-sandbox": sandboxEnabled = false
       of "no-rpc": noRpc = true
       of "promoted": promoted = true
@@ -1802,33 +1808,38 @@ proc main() =
       termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
                               addr editor)
       quit(0)
-
-
     if continueOnStart and prof.name != "" and messages.len > 1:
       if runTurnWithSafetyNet():
         quit(0)
-    # Rebreak window source: on a width change the committed transcript
-    # tail is re-rendered at the new width above the volatile block
-    # (breaks on word boundaries instead of the terminal's mid-word
-    # reflow). Only while the main thread is parked in the input wait —
-    # reading the live messages from a render thread is safe exactly
-    # then — and never while a modal wizard owns the screen. Windows
-    # stays frozen-rows: ConPTY's resize model already full-repaints, and
-    # the walk math would double-paint there.
+    # Rebreak window source: the committed transcript tail is re-rendered
+    # above the volatile block - at the new width on a width change (breaks
+    # on word boundaries instead of the terminal's mid-word reflow), and at
+    # the current width when Ctrl-O opens a finished block in place. Only
+    # while the thread owning the live messages says it may be read: parked
+    # in the input wait, or inside its own forced repaint - and never while
+    # a modal wizard owns the screen. Windows stays frozen-rows: ConPTY's
+    # resize model already full-repaints, and the walk math would
+    # double-paint there.
     when not defined(windows):
       proc tailRowsAt(width, budget: int): seq[string] {.closure, gcsafe.} =
-        if not replParkedAtInput.load(moAcquire): return @[]
+        if not fatprompt.tailRowsReadable(): return @[]
         if inputModalActive.load(moAcquire): return @[]
         if inputMessages == nil or inputSession == nil or
             inputProfile == nil:
           return @[]
         {.cast(gcsafe).}:
+          # The reply still streaming committed rows the model cannot
+          # re-render yet (its message lands at end of stream); they ride
+          # the journal as one unit at the current messages length.
+          var journal = termengine.tailJournalSnapshot()
+          journal.add termengine.liveProseTailSnapshot(inputMessages[].len)
           result = renderTailRows(inputMessages[], inputSession[].toolLog,
             contextWindowFor(inputProfile[]), inputProfile[].family,
-            termengine.tailJournalSnapshot(), width, budget,
+            journal, width, budget,
             inputSession[].goalSteps,
             btwAsides = inputSession[].btwAsides,
-            clearedSegments = inputSession[].clearedSegments)
+            clearedSegments = inputSession[].clearedSegments,
+            expandedToolIdx = fatprompt.expandedToolIdxNow())
       termengine.transcriptTailRows = tailRowsAt
     while true:
       # Parked: the input wait is the one window where the session

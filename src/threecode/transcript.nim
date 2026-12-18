@@ -108,9 +108,10 @@ proc agentPromptItemFor*(m: JsonNode; c: string): TranscriptItem =
   agentPromptItem(body, agentPromptMarker(m))
 
 proc toolItem*(act: Action; res: string; code, idx: int; diff = "";
-               elapsedS = -1): TranscriptItem =
+               elapsedS = -1; expanded = false): TranscriptItem =
   TranscriptItem(kind: tiTool,
-                 body: toolTranscriptBytes(act, res, code, idx, diff, elapsedS),
+                 body: toolTranscriptBytes(act, res, code, idx, diff, elapsedS,
+                                           expanded = expanded),
                  attachSeparator: true)
 
 proc followedToolItem*(act: Action; code, idx: int; output: string;
@@ -524,7 +525,8 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
                      width, budget: int;
                      goalSteps: seq[GoalStepRecord] = @[];
                      btwAsides: seq[BtwAsideRecord] = @[];
-                     clearedSegments: seq[ClearedSegment] = @[]): seq[string] =
+                     clearedSegments: seq[ClearedSegment] = @[];
+                     expandedToolIdx = 0): seq[string] =
   ## The rebreak window's content: the committed transcript tail re-rendered
   ## at the CURRENT terminal width (the formatters read the live width; the
   ## `width` argument is advisory), newest content last, at most `budget`
@@ -534,7 +536,9 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
   ## re-broken window matches what a resume would have painted. Journal
   ## records — committed scrollback the messages cannot re-render — merge in
   ## by their messages-length anchor and keep the wraps they were committed
-  ## with; only their content must survive a resize.
+  ## with; only their content must survive a resize. `expandedToolIdx` is
+  ## the bash call the user switched open (Ctrl-O): its block renders with
+  ## every line, so a rebreak repaint keeps the view the user asked for.
   let hasActive = messages != nil and messages.kind == JArray and messages.len > 0
   if (not hasActive and clearedSegments.len == 0) or budget <= 0: return
   type TailUnit = tuple[anchor: int, rows: seq[string]]
@@ -725,7 +729,8 @@ proc renderTailRows*(messages: JsonNode; toolLog: seq[ToolRecord];
             else:
               let diff =
                 if act.kind == akWrite and code == 0: act.body else: ""
-              var item = toolItem(act, output, code, toolIdx, diff)
+              var item = toolItem(act, output, code, toolIdx, diff,
+                                 expanded = toolIdx == expandedToolIdx)
               bytes = formatItem(item)
               if deferredReceipt.len > 0 and j == tcs.len - 1:
                 bytes.attachReceipt(deferredReceipt, true)
