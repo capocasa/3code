@@ -26,6 +26,7 @@ import ../runtime
 import ../types, ../util, ../sandboxcmd, ../compact, ../display, ../minline,
   ../signals, ../terminal as termui, ../session
 import ../tabtitle
+import ../snapselect
 import ../engine as termengine
 import rendering
 from ../toolstream import StreamMaxLines, initStreamingView, addLine,
@@ -2795,6 +2796,7 @@ proc installWizardVerifyCancel*(jobDone: proc(): bool {.closure.};
 proc apiBeforeCall*(lastPromptTokens, window: int): string =
   let baseLabel = contextLabel(lastPromptTokens, window)
   result = baseLabel
+  snapselect.resetPendingSnapDisplay()
   apiLiveStream = initLiveMarkdownStream(baseLabel)
   apiReasoningStream = initLiveReasoningStream(baseLabel)
   contentStreamedLive = false
@@ -2865,17 +2867,25 @@ proc apiReasoningDelta*(reasoning, baseLabel: string; slurped: int;
   requestTestSpinnerFrame()
 
 proc apiContentDelta*(chunk, baseLabel: string; slurped: int): bool =
-  if mirrorContentDelta != nil and chunk.len > 0:
-    mirrorContentDelta(chunk)
+  # Bare `3code snap`, Turn 1: the pending-snap control tag is held back
+  # (across chunk boundaries) and never reaches the screen.
+  let visible = snapselect.filterPendingSnapDelta(chunk)
+  if mirrorContentDelta != nil and visible.len > 0:
+    mirrorContentDelta(visible)
   # The reply beginning ends the reasoning item: `renderLiveContent` replaces
   # the engine's live rows wholesale, so an uncommitted reasoning line would
   # vanish under the first reply chunk.
   apiReasoningStream.finishReasoning()
-  apiLiveStream.feedContent(chunk, slurped)
+  apiLiveStream.feedContent(visible, slurped)
   requestTestSpinnerFrame()
   apiLiveStream.started
 
 proc apiContentFinished*(fullContent, baseLabel: string; slurped: int): bool =
+  # Text the Turn-1 filter was still holding (a partial opener that turned
+  # out to be ordinary text) shows now, before the reply is closed.
+  let tail = snapselect.flushPendingSnapStream()
+  if tail.len > 0:
+    apiLiveStream.feedContent(tail, slurped)
   apiReasoningStream.finishReasoning()
   apiLiveStream.finishContent(slurped)
   if apiLiveStream.started:
@@ -3037,18 +3047,25 @@ proc installApiHeadlessHooks*(hooks: HeadlessStreamHooks) =
       (if headlessStreamHooks.reasoningDelta != nil:
         headlessStreamHooks.reasoningDelta(reasoning)),
     contentDelta: proc(chunk, baseLabel: string; slurped: int): bool =
-      (if headlessStreamHooks.contentDelta != nil:
-        headlessStreamHooks.contentDelta(chunk)
-       true),
+      let visible =
+        if headlessStreamHooks.contentDelta != nil:
+          snapselect.filterPendingSnapDelta(chunk)
+        else: chunk
+      if visible.len > 0 and headlessStreamHooks.contentDelta != nil:
+        headlessStreamHooks.contentDelta(visible)
+      true,
     contentFinished: proc(fullContent, baseLabel: string;
                           slurped: int): bool =
-      (if headlessStreamHooks.contentFinished != nil:
+      let tail = snapselect.flushPendingSnapStream()
+      if tail.len > 0 and headlessStreamHooks.contentDelta != nil:
+        headlessStreamHooks.contentDelta(tail)
+      if headlessStreamHooks.contentFinished != nil:
         headlessStreamHooks.contentFinished(fullContent)
-       # Report "not streamed live" so runTurns commits the final text
-       # through the transcript hook (the terminal path returns true here
-       # only when its live renderer already painted every byte; a nil
-       # contentDelta consumer would otherwise lose the reply entirely).
-       headlessStreamHooks.contentDelta != nil),
+      # Report "not streamed live" so runTurns commits the final text
+      # through the transcript hook (the terminal path returns true here
+      # only when its live renderer already painted every byte; a nil
+      # contentDelta consumer would otherwise lose the reply entirely).
+      headlessStreamHooks.contentDelta != nil,
     trimTrailingContent: nil,
     afterLiveContent: nil,
     finalUsage: proc(usage: Usage; window, elapsed: int;

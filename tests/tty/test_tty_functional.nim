@@ -16,9 +16,10 @@ discard """
   # product paths on Windows without the throughput issue.
   disabled: "win"
 """
-import std/[json, os, re, strutils, times, unicode, unittest]
+import std/[json, os, osproc, re, strtabs, strutils, times, unicode, unittest]
 import threecode/types
 import threecode/session
+import threecode/workspace
 when defined(posix):
   import posix except SocketHandle
 import tty_expect
@@ -212,6 +213,31 @@ proc startStub(root: string; args: openArray[string] = ["-x", "-i"];
     env.add e
   newTtySession(ensureStubBinary(), args = args, cwd = root / "run",
                 env = env, cols = cols, rows = rows)
+
+proc childEnv(root, tag, responsesPath: string): StringTableRef =
+  ## The fixture's isolated environment plus a per-child config home whose
+  ## `[test] stub_responses` points at `responsesPath`, for spawned one-shot
+  ## children (`execCmdEx`/`startProcess` REPLACE the child's environment,
+  ## and `test.*` knobs travel through the config file, not the env). The
+  ## live session's config stays untouched: its cwd transition re-reads it.
+  let cfgDir = root / (tag & "_cfg")
+  createDir(cfgDir / "3code")
+  let cfgFile = cfgDir / "3code" / "config"
+  writeFile(cfgFile, """
+[settings]
+current = "stub.stub-model"
+
+[provider]
+name = "stub"
+url = "stub://provider"
+key = "stub"
+family = "glm"
+models = "stub-model"
+""")
+  mergeChildConf(cfgFile, test = [("stub_responses", responsesPath)])
+  result = newStringTable()
+  for e in stubEnv(root, responsesPath): result[e.key] = e.val
+  result["XDG_CONFIG_HOME"] = cfgDir
 
 proc sendAltChord(s: TtySession; letter: char) =
   ## Write ESC + letter as a single 2-byte burst to the PTY master,
@@ -4613,7 +4639,57 @@ max-tokens = "8192"
        "contentChunks": ["turn five reply: see ",
                           "[docs](https://example.com/pricing) now"],
        "usage": {"promptTokens": 10, "completionTokens": 3,
-                  "totalTokens": 13, "cachedTokens": 0}}
+                  "totalTokens": 13, "cachedTokens": 0}},
+      # Turn 6 (inside a snapshot): a real shell command runs in the copy.
+      {"role": "assistant",
+       "content": "Running one shell command in the snapshot.",
+       "contentChunks": ["Running one shell command in the snapshot."],
+       "tool_calls": [
+         toolCall("snap_shell", "bash", %*{
+           "command": "echo snapdir-$(basename $(pwd)) && echo snap-only > snap_note.txt"})
+       ],
+       "usage": {"promptTokens": 10, "completionTokens": 5,
+                  "totalTokens": 15, "cachedTokens": 0}},
+      {"role": "assistant", "content": "Snapshot turn complete.",
+       "contentChunks": ["Snapshot turn complete."],
+       "usage": {"promptTokens": 12, "completionTokens": 4,
+                  "totalTokens": 16, "cachedTokens": 0}},
+      # Goal arm inside the snapshot: the kickoff turn's reply, then a slow
+      # verifier call the test interrupts (the goal stays armed).
+      {"role": "assistant", "content": "goal work started in the snap",
+       "contentChunks": ["goal work started in the snap"],
+       "usage": {"promptTokens": 12, "completionTokens": 4,
+                  "totalTokens": 16, "cachedTokens": 0}},
+      {"role": "assistant", "preStreamDelayMs": 8000,
+       "content": "never reached\\nVERDICT: SATISFIED",
+       "contentChunks": ["never reached\\nVERDICT: SATISFIED"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}},
+      # Turn after disarming the goal.
+      {"role": "assistant", "content": "post goal reply",
+       "contentChunks": ["post goal reply"],
+       "usage": {"promptTokens": 12, "completionTokens": 4,
+                  "totalTokens": 16, "cachedTokens": 0}},
+      # :apply scenario: a real shell tool call edits the fresh snapshot
+      # (one shared file line plus a snap-only file).
+      {"role": "assistant",
+       "content": "Editing the snapshot.",
+       "contentChunks": ["Editing the snapshot."],
+       "tool_calls": [
+         toolCall("apply_edit", "bash", %*{
+           "command": "printf 'line1\\nline2-snap\\n' > shared.txt && echo snap-new > snap_only.txt"})
+       ],
+       "usage": {"promptTokens": 10, "completionTokens": 5,
+                  "totalTokens": 15, "cachedTokens": 0}},
+      {"role": "assistant", "content": "Snap edit complete.",
+       "contentChunks": ["Snap edit complete."],
+       "usage": {"promptTokens": 12, "completionTokens": 4,
+                  "totalTokens": 16, "cachedTokens": 0}},
+      # Follow-up prompt in the parent after :apply.
+      {"role": "assistant", "content": "post apply reply",
+       "contentChunks": ["post apply reply"],
+       "usage": {"promptTokens": 12, "completionTokens": 4,
+                  "totalTokens": 16, "cachedTokens": 0}}
     ])
 
     let tty = startStub(root)
@@ -4781,6 +4857,282 @@ max-tokens = "8192"
     tty.expectNeverInHistory("](https://")
     tty.expect "❯"
     tty.expectAlive()
+
+    # --- :snap inside the snapshot contract. Seed an existing snapshot
+    # (`busy`) in the parent with a one-shot run of its own, then have a
+    # second session hold its directory lock: the real OS lock this test
+    # process takes is the one the child probes. `:snap busy` must refuse,
+    # leave the conversation in the parent and stay usable; once the lock
+    # frees the same command enters the existing copy. ---
+    let seedResponses = root / "seed_responses.json"
+    writeFile(seedResponses, $(%*[
+      {"role": "assistant", "content": "seed reply",
+       "contentChunks": ["seed reply"],
+       "usage": {"promptTokens": 5, "completionTokens": 2,
+                  "totalTokens": 7, "cachedTokens": 0}}
+    ]))
+    let seeded = execCmdEx(ensureStubBinary().quoteShell & " snap busy seed",
+                           {poStdErrToStdOut, poUsePath},
+                           childEnv(root, "seed", seedResponses), root / "run")
+    check seeded.exitCode == 0
+    let busySnap = canonicalPath(root / "run" / ".3code" / "snaps" / "busy")
+    check dirExists(busySnap)
+    let busyManifest = readFile(busySnap / ".3code" / "manifest.json")
+    let savedTmpdir = getEnv("TMPDIR")
+    putEnv("TMPDIR", root / "tmp")
+    acquireDirLock(busySnap, "")
+    tty.send ":snap busy"
+    tty.send "\n"
+    tty.expectInHistory "already open"
+    # The refusal moved nothing: `:!` still runs in the parent directory.
+    tty.send ":! echo cwdcheck-$(basename $(pwd))"
+    tty.send "\n"
+    tty.expectInHistory "cwdcheck-run"
+    tty.drain 200
+    releaseDirLock(busySnap)
+    if savedTmpdir.len > 0: putEnv("TMPDIR", savedTmpdir)
+    else: delEnv("TMPDIR")
+    # With the lock free the same command enters the existing copy.
+    tty.send ":snap busy"
+    tty.send "\n"
+    tty.expectInHistory "continuing existing snap 'busy'"
+    tty.send ":! echo cwdcheck-$(basename $(pwd))"
+    tty.send "\n"
+    tty.expectInHistory "cwdcheck-busy"
+    tty.drain 200
+
+    # --- The same conversation continues inside the copy and a shell
+    # command's writes land in the snapshot, never in the parent. ---
+    tty.send "snap turn"
+    tty.send "\n"
+    tty.expectInHistory "Running one shell command in the snapshot."
+    tty.expectInHistory "snapdir-busy"
+    tty.expectInHistory "Snapshot turn complete."
+    check readFile(busySnap / "snap_note.txt") == "snap-only\n"
+    check not fileExists(root / "run" / "snap_note.txt")
+    # One session, one transcript: the turn-1 reply and the snapshot-turn
+    # reply live in the same `.3log`.
+    var sameLog = false
+    let sameLogDeadline = epochTime() + 5.0
+    while epochTime() < sameLogDeadline and not sameLog:
+      for kind, path in walkDir(root / "data" / "3code" / "sessions"):
+        if kind == pcFile and path.endsWith(".3log"):
+          let text = readFile(path)
+          if "turn one reply" in text and "Snapshot turn complete." in text:
+            sameLog = true
+      if not sameLog: tty.drain(50)
+    check sameLog
+
+    # --- Goal arm and disarm inside the snapshot: the baseline lands in
+    # the snap's own goal store, survives an interrupt of the verifier
+    # call and clears on the next turn after the abort, while the snap's
+    # merge base and manifest stay byte-identical. ---
+    tty.send ":goal finish the snapshot work"
+    tty.send "\n"
+    tty.expectInHistory "goal work started in the snap"
+    check dirExists(busySnap / ".3code" / "goal" / "baseline")
+    check dirExists(busySnap / ".3code" / "snapshot")
+    tty.drain 400
+    let interruptedBefore = tty.countInHistory("interrupted by user")
+    tty.send "\x03"
+    tty.expectNewInHistory "interrupted by user", interruptedBefore
+    tty.drain 300
+    tty.send ":goal abort"
+    tty.send "\n"
+    tty.expectInHistory "goal cancelled"
+    tty.send "after goal"
+    tty.send "\n"
+    tty.expectInHistory "post goal reply"
+    check not dirExists(busySnap / ".3code" / "goal" / "baseline")
+    check dirExists(busySnap / ".3code" / "snapshot")
+    check readFile(busySnap / ".3code" / "manifest.json") == busyManifest
+
+    # --- A second :snap inside the copy is refused, and the parent's
+    # directory lock is free: a second session starts in the parent while
+    # this one stays in the snapshot. ---
+    tty.send ":snap"
+    tty.send "\n"
+    tty.expectInHistory "already in snap 'busy'"
+    let secondResponses = root / "second_responses.json"
+    writeFile(secondResponses, $(%*[
+      {"role": "assistant", "content": "second session reply",
+       "contentChunks": ["second session reply"],
+       "usage": {"promptTokens": 5, "completionTokens": 3,
+                  "totalTokens": 8, "cachedTokens": 0}}
+    ]))
+    let second = execCmdEx(ensureStubBinary().quoteShell &
+                             " hello from the parent",
+                           {poStdErrToStdOut, poUsePath},
+                           childEnv(root, "second", secondResponses),
+                           root / "run")
+    check second.exitCode == 0
+    check "second session reply" in second.output
+    check "already open" notin second.output
+    check not fileExists(root / "run" / "snap_note.txt")
+    tty.expect "❯"
+    tty.expectAlive()
+
+    # --- :drop discards the snapshot: the same conversation returns to
+    # the parent, only the snapshot directory is removed, and the parent
+    # directory lock is now the one this session holds. ---
+    tty.send ":drop"
+    tty.send "\n"
+    tty.expectInHistory "snap 'busy' discarded; working in "
+    check not dirExists(busySnap)
+    tty.drain 200
+    putEnv("TMPDIR", root / "tmp")
+    check not probeOsLockHeld(dirLockPathFor(busySnap))
+    check probeOsLockHeld(dirLockPathFor(canonicalPath(root / "run")))
+    if savedTmpdir.len > 0: putEnv("TMPDIR", savedTmpdir)
+    else: delEnv("TMPDIR")
+    tty.send ":! echo dropcwd-$(basename $(pwd))"
+    tty.send "\n"
+    tty.expectInHistory "dropcwd-run"
+    tty.drain 200
+    check not fileExists(root / "run" / "snap_note.txt")
+    tty.expect "❯"
+    tty.expectAlive()
+
+    # --- :snap -> edit -> :apply: a clean three-way merge with parallel
+    # parent edits returns the same conversation to the parent. The snap
+    # turn edits the copy through a real tool call; the parent is edited
+    # directly while the copy exists. ---
+    writeFile(root / "run" / "shared.txt", "line1\nline2\n")
+    writeFile(root / "run" / "parent_keep.txt", "keep\n")
+    tty.send ":snap applytest"
+    tty.send "\n"
+    tty.expectInHistory "snap 'applytest' created; working in "
+    tty.drain 100
+    let applySnap = canonicalPath(root / "run" / ".3code" / "snaps" /
+                                  "applytest")
+    check dirExists(applySnap)
+    tty.send "edit the snapshot"
+    tty.send "\n"
+    tty.expectInHistory "Editing the snapshot."
+    tty.expectInHistory "Snap edit complete."
+    tty.drain 100
+    check readFile(applySnap / "shared.txt") == "line1\nline2-snap\n"
+    check readFile(applySnap / "snap_only.txt") == "snap-new\n"
+    check readFile(root / "run" / "shared.txt") == "line1\nline2\n"
+    check not fileExists(root / "run" / "snap_only.txt")
+    # Parallel parent edits while the snapshot exists.
+    writeFile(root / "run" / "shared.txt", "line1-parent\nline2\n")
+    writeFile(root / "run" / "parent_only.txt", "parent-new\n")
+    tty.send ":apply"
+    tty.send "\n"
+    tty.expectInHistory "snap 'applytest' applied"
+    tty.expectInHistory "working in "
+    tty.drain 200
+    check readFile(root / "run" / "shared.txt") ==
+      "line1-parent\nline2-snap\n"
+    check readFile(root / "run" / "snap_only.txt") == "snap-new\n"
+    check readFile(root / "run" / "parent_only.txt") == "parent-new\n"
+    check readFile(root / "run" / "parent_keep.txt") == "keep\n"
+    check not dirExists(applySnap)
+    putEnv("TMPDIR", root / "tmp")
+    check not probeOsLockHeld(dirLockPathFor(applySnap))
+    check probeOsLockHeld(dirLockPathFor(canonicalPath(root / "run")))
+    if savedTmpdir.len > 0: putEnv("TMPDIR", savedTmpdir)
+    else: delEnv("TMPDIR")
+    tty.send ":! echo applycwd-$(basename $(pwd))"
+    tty.send "\n"
+    tty.expectInHistory "applycwd-run"
+    tty.drain 200
+    tty.expect "❯"
+    tty.expectAlive()
+
+    # --- Busy-parent retry: another holder of the parent lock makes the
+    # commit refuse with nothing applied; the session stays in the snap
+    # and the same :apply succeeds once the parent is free. ---
+    tty.send ":snap busyapply"
+    tty.send "\n"
+    tty.expectInHistory "snap 'busyapply' created; working in "
+    tty.drain 100
+    let busyApplySnap = canonicalPath(root / "run" / ".3code" / "snaps" /
+                                      "busyapply")
+    check dirExists(busyApplySnap)
+    writeFile(busyApplySnap / "busy_merge.txt", "busy-merge\n")
+    putEnv("TMPDIR", root / "tmp")
+    acquireDirLock(canonicalPath(root / "run"), "holder-session")
+    tty.send ":apply"
+    tty.send "\n"
+    tty.expectInHistory "nothing applied"
+    tty.drain 200
+    check not fileExists(root / "run" / "busy_merge.txt")
+    check dirExists(busyApplySnap)
+    tty.send ":! echo busycwd-$(basename $(pwd))"
+    tty.send "\n"
+    tty.expectInHistory "busycwd-busyapply"
+    tty.drain 200
+    releaseDirLock(canonicalPath(root / "run"))
+    if savedTmpdir.len > 0: putEnv("TMPDIR", savedTmpdir)
+    else: delEnv("TMPDIR")
+    tty.send ":apply"
+    tty.send "\n"
+    tty.expectInHistory "snap 'busyapply' applied"
+    tty.drain 200
+    check readFile(root / "run" / "busy_merge.txt") == "busy-merge\n"
+    check not dirExists(busyApplySnap)
+    putEnv("TMPDIR", root / "tmp")
+    check probeOsLockHeld(dirLockPathFor(canonicalPath(root / "run")))
+    check not probeOsLockHeld(dirLockPathFor(busyApplySnap))
+    if savedTmpdir.len > 0: putEnv("TMPDIR", savedTmpdir)
+    else: delEnv("TMPDIR")
+    tty.send ":! echo busyapplydone-$(basename $(pwd))"
+    tty.send "\n"
+    tty.expectInHistory "busyapplydone-run"
+    tty.drain 200
+    tty.expect "❯"
+    tty.expectAlive()
+
+    # --- No-op apply: an untouched snapshot has no changes to merge, still
+    # returns to the parent and is removed; the lock moves back. ---
+    tty.send ":snap noopapply"
+    tty.send "\n"
+    tty.expectInHistory "snap 'noopapply' created; working in "
+    tty.drain 100
+    let noopSnap = canonicalPath(root / "run" / ".3code" / "snaps" /
+                                "noopapply")
+    check dirExists(noopSnap)
+    tty.send ":apply"
+    tty.send "\n"
+    tty.expectInHistory "snap 'noopapply' had no changes"
+    tty.expectInHistory "working in "
+    tty.drain 200
+    check not dirExists(noopSnap)
+    check readFile(root / "run" / "shared.txt") ==
+      "line1-parent\nline2-snap\n"
+    putEnv("TMPDIR", root / "tmp")
+    check probeOsLockHeld(dirLockPathFor(canonicalPath(root / "run")))
+    check not probeOsLockHeld(dirLockPathFor(noopSnap))
+    if savedTmpdir.len > 0: putEnv("TMPDIR", savedTmpdir)
+    else: delEnv("TMPDIR")
+    tty.send ":! echo noopcwd-$(basename $(pwd))"
+    tty.send "\n"
+    tty.expectInHistory "noopcwd-run"
+    tty.drain 200
+    tty.expect "❯"
+    tty.expectAlive()
+
+    # --- Follow-up prompt: the same conversation continues in the parent
+    # after apply, in the same transcript. ---
+    tty.send "follow up after apply"
+    tty.send "\n"
+    tty.expectInHistory "post apply reply"
+    tty.drain 200
+    var applyLog = false
+    let applyLogDeadline = epochTime() + 5.0
+    while epochTime() < applyLogDeadline and not applyLog:
+      for kind, path in walkDir(root / "data" / "3code" / "sessions"):
+        if kind == pcFile and path.endsWith(".3log"):
+          let text = readFile(path)
+          if "turn one reply" in text and "post apply reply" in text:
+            applyLog = true
+      if not applyLog: tty.drain(50)
+    check applyLog
+    tty.expect "❯"
+    tty.expectAlive()
+
     # Prompt is live and interactive at session end (the deferred close reaps
     # the child; a clean :q exit is not asserted because the harness's
     # shutdown frame-sync drain is known to hang, per the cwd-removed test).

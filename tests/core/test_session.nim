@@ -1,5 +1,7 @@
-import std/[algorithm, base64, json, os, osproc, sequtils, strutils, times, unittest]
-import threecode/[api, images, session, types, util]
+import std/[algorithm, base64, json, os, osproc, sequtils, strutils, tables,
+  times, unittest]
+import threecode/[actions, api, config, cwdtrans, images, sandbox, session,
+  snapselect, snapthread, types, util, workspace]
 
 when defined(posix):
   from std/posix import geteuid
@@ -323,6 +325,35 @@ suite "session: save → index → resume-latest integration":
     saveSession(s, msgs)
     saveSession(s, msgs)   # re-save: file now exists → not first save
     check listSessionPathsForCwd("/proj/A").len == 1
+
+  test "a pending snap session is never indexed under the parent":
+    # Bare `3code snap` has no workspace yet: the conversation must not
+    # show up as the parent's history. The snap's index entry appears
+    # once the workspace is entered.
+    let parent = when defined(windows):
+      getTempDir() / "proj-PARENT"
+    else:
+      "/proj/PARENT"
+    let snap = parent / ".3code" / "snaps" / "alpha"
+    let msgs = %*[{"role": "system", "content": "sys"},
+                  {"role": "user", "content": "hi"}]
+    beginPendingSnap(parent)
+    try:
+      let s = makeSession(parent, "20250104T100000")
+      saveSession(s, msgs)
+      check listSessionPathsForCwd(parent).len == 0
+      check resolveSessionPath("", parent) == ""
+      # The workspace is named: the same conversation is indexed under
+      # the snap, and still never under the parent.
+      markPendingSnapEntered("alpha", "t", snap)
+      var entered = s
+      entered.cwd = snap
+      saveSession(entered, msgs)
+      check sessionIdFromPath(resolveSessionPath("", snap)) ==
+        "20250104T100000"
+      check listSessionPathsForCwd(parent).len == 0
+    finally:
+      abortPendingSnap()
 
   when defined(posix):
     test "session file is only owner-readable (pasted secrets)":
@@ -2039,3 +2070,431 @@ suite "session: single-file in-session context clear":
     check loadedMsgs[1]{"cyberSent"}.getBool(false)
     check loaded.goalSteps.len == 1
     check loaded.goalSteps[0].step.verdict == gvkAbort
+
+# ---------------------------------------------------------------------------
+# Reversible cwd transitions.
+#
+# The snapshot workspace lifecycle moves the live session's working
+# directory in and out of `.3code/snaps/<name>/` in-process rather than
+# spawning a second session, so a transition has to carry every
+# cwd-derived piece of runtime state along and unwind cleanly when it
+# cannot finish. These tests observe the real process (a subprocess `pwd`,
+# a real write tool), a second process's view of the directory locks, the
+# session/chat continuity, and both rollback paths (busy destination,
+# failed initialization).
+# ---------------------------------------------------------------------------
+
+var ctHookSrc = ""
+var ctHookDst = ""
+var ctHookScratch = ""
+var ctObservedSrc = ""
+var ctObservedDst = ""
+var ctProbeSeq = 0
+var ctFaultPhase = cipSandbox
+var ctWorkerBusy = false
+
+proc dirTrySecond(cwd, scratch: string): string =
+  ## A second process's attempt at `cwd`'s directory lock: "owned:<pid>"
+  ## when it takes (and releases) the lock, "refused" when this process
+  ## holds it.
+  inc ctProbeSeq
+  let outFile = scratch / ("try-" & $ctProbeSeq & ".txt")
+  let w = spawnLockWorker("--dirlocktry", cwd, outFile)
+  discard w.waitForExit(25000)
+  w.close()
+  if fileExists(outFile): readFile(outFile).strip else: ""
+
+proc dirProbeSecond(cwd, scratch: string): string =
+  ## The advisory probe from a second process: the DirLocked message
+  ## `acquireDirLock` would fail with, or "" when the directory is free.
+  inc ctProbeSeq
+  let outFile = scratch / ("probe-" & $ctProbeSeq & ".txt")
+  let w = spawnLockWorker("--dirprobe", cwd, outFile)
+  discard w.waitForExit(25000)
+  w.close()
+  if fileExists(outFile): readFile(outFile).strip else: ""
+
+proc ctOverlapHook(phase: CwdInitPhase) {.gcsafe, raises: [CatchableError].} =
+  ## Observation hook: runs after the destination lock was taken and
+  ## before the source lock was released.
+  if phase != cipSessionPaths: return
+  {.cast(gcsafe).}:
+    ctObservedSrc = dirTrySecond(ctHookSrc, ctHookScratch)
+    ctObservedDst = dirTrySecond(ctHookDst, ctHookScratch)
+
+proc ctFaultHook(phase: CwdInitPhase) {.gcsafe, raises: [CatchableError].} =
+  if phase == ctFaultPhase:
+    raise newException(IOError, "injected init fault at " & $phase)
+
+proc ctWorkerIdle(): bool {.gcsafe.} = not ctWorkerBusy
+
+proc currentDirPhysical(): string =
+  when defined(windows):
+    canonicalPath(execProcess("cmd", args = ["/c", "cd"],
+      options = {poStdErrToStdOut, poUsePath}).strip)
+  else:
+    canonicalPath(execProcess("pwd").strip)
+
+suite "session: reversible cwd transition":
+  var root: string
+  var scratch: string
+  var dataRoot: string
+  var savedXdg, savedCfg, savedCwd: string
+  var seed = 0
+  var settingsBefore: SettingsSnapshot
+
+  setup:
+    savedXdg = getEnv("XDG_DATA_HOME")
+    savedCfg = getEnv("XDG_CONFIG_HOME")
+    savedCwd = getCurrentDir()
+    inc seed
+    root = getTempDir() / ("3code-cwdtrans-" & $getCurrentProcessId() & "-" & $seed)
+    scratch = root / "scratch"
+    dataRoot = root / "data"
+    createDir(root)
+    createDir(scratch)
+    createDir(dataRoot)
+    root = canonicalPath(root)
+    scratch = canonicalPath(scratch)
+    dataRoot = canonicalPath(dataRoot)
+    putEnv("XDG_DATA_HOME", dataRoot)
+    putEnv("XDG_CONFIG_HOME", root / "cfg")
+    settingsBefore = snapshotSettings()
+
+  teardown:
+    cwdInitFaultHook = nil
+    restoreSettings(settingsBefore)
+    unregisterCwdWorkerGuard("test worker")
+    ctWorkerBusy = false
+    try: setCurrentDir(savedCwd) except CatchableError: discard
+    releaseActiveDirLock()
+    releaseActiveSessionLock()
+    if savedXdg.len > 0: putEnv("XDG_DATA_HOME", savedXdg)
+    else: putEnv("XDG_DATA_HOME", "")
+    if savedCfg.len > 0: putEnv("XDG_CONFIG_HOME", savedCfg)
+    else: putEnv("XDG_CONFIG_HOME", "")
+    removeDir(root)
+    let dld = dirLockDir()
+    if dirExists(dld):
+      for kind, path in walkDir(dld):
+        if kind == pcFile and extractFilename(path).contains("cwdtrans"):
+          try: removeFile(path) except OSError: discard
+
+  proc pair(tag: string): tuple[src, dst: string] =
+    let src = canonicalPath(root / ("src-" & tag))
+    let dst = canonicalPath(root / ("dst-" & tag))
+    createDir(src)
+    createDir(dst)
+    (src, dst)
+
+  test "the process, a subprocess and the tools follow the transition":
+    let (src, dst) = pair("enter")
+    let sessionPath = newSessionPath()
+    var session = Session(savePath: sessionPath, cwd: src)
+    acquireDirLock(src, sessionPath)
+    acquireSessionLock(sessionPath)
+    setCurrentDir(src)
+    let t = switchCwd(session, dst)
+    check t.ok
+    check t.fromCwd == src
+    check t.toCwd == dst
+    check t.error == ""
+    check t.lockPath == dirLockPathFor(dst)
+    check canonicalPath(getCurrentDir()) == dst
+    check session.cwd == dst
+    check session.savePath == sessionPath
+    # A real subprocess inherits the new working directory.
+    check currentDirPhysical() == dst
+    # The write tool lands its file in the new cwd, never in the old one.
+    let res = runAction(Action(kind: akWrite, path: "tool-written.txt",
+                               body: "in the snapshot\n"))
+    check res.code == 0
+    check fileExists(dst / "tool-written.txt")
+    check readFile(dst / "tool-written.txt") == "in the snapshot\n"
+    check not fileExists(src / "tool-written.txt")
+
+  test "the destination lock is held and the source released, seen from a second process":
+    let (src, dst) = pair("locks")
+    var session = Session(savePath: newSessionPath(), cwd: src)
+    acquireDirLock(src, session.savePath)
+    setCurrentDir(src)
+    # Free before the transition: a second process can take and drop it.
+    check dirTrySecond(dst, scratch).startsWith("owned:")
+    let t = switchCwd(session, dst)
+    check t.ok
+    check dirTrySecond(dst, scratch) == "refused"
+    check "already open" in dirProbeSecond(dst, scratch)
+    check dirTrySecond(src, scratch).startsWith("owned:")
+    check dirProbeSecond(src, scratch) == ""
+    check activeDirLockPath() == dirLockPathFor(dst)
+    # The raw OS locks agree: destination held, source free.
+    check probeOsLockHeld(dirLockPathFor(dst))
+    check not probeOsLockHeld(dirLockPathFor(src))
+
+  test "the destination lock is taken before the source lock is released":
+    let (src, dst) = pair("order")
+    var session = Session(savePath: newSessionPath(), cwd: src)
+    acquireDirLock(src, session.savePath)
+    setCurrentDir(src)
+    ctHookSrc = src
+    ctHookDst = dst
+    ctHookScratch = scratch
+    ctObservedSrc = ""
+    ctObservedDst = ""
+    cwdInitFaultHook = ctOverlapHook
+    let t = switchCwd(session, dst)
+    cwdInitFaultHook = nil
+    check t.ok
+    # Observed mid-transition: a second process is refused on BOTH
+    # directories, so the source is never free while the destination is
+    # not yet owned.
+    check ctObservedSrc == "refused"
+    check ctObservedDst == "refused"
+    # ... and the source is released once the transition completes.
+    check dirTrySecond(src, scratch).startsWith("owned:")
+
+  test "the conversation, its lock and history routing survive the transition":
+    let (src, dst) = pair("chat")
+    let sessionPath = newSessionPath()
+    var session = Session(savePath: sessionPath, cwd: src,
+                          created: "2026-01-01T00:00:00")
+    acquireDirLock(src, sessionPath)
+    acquireSessionLock(sessionPath)
+    setCurrentDir(src)
+    saveSession(session, %*[{"role": "system", "content": "sys"},
+                            {"role": "user", "content": "first"},
+                            {"role": "assistant", "content": "reply"}])
+    check listSessionPathsForCwd(src) == @[sessionPath]
+    let t = switchCwd(session, dst)
+    check t.ok
+    check session.savePath == sessionPath
+    check session.cwd == dst
+    # The chat-file lock never moved: same transcript, same lock.
+    check activeSessionLockPath() == sessionLockPathFor(sessionPath)
+    let (loaded, loadedMsgs) = loadSessionFile(sessionPath)
+    check loaded.savePath == sessionPath
+    check loadedMsgs.len == 3
+    check loadedMsgs[1]{"content"}.getStr == "first"
+    # History routing follows the cwd: a resume in the destination finds
+    # the conversation, and the source index still lists it too.
+    check listSessionPathsForCwd(dst) == @[sessionPath]
+    check resolveSessionPath("", dst) == sessionPath
+    check sessionIdFromPath(sessionPath) in indexIdsAt(sessionPathIndexDir(), src)
+
+  test "the pending pre-first-turn draft follows the session":
+    let (src, dst) = pair("draft")
+    var session = Session(savePath: newSessionPath(), cwd: src)
+    acquireDirLock(src, session.savePath)
+    setCurrentDir(src)
+    saveDraft(session, "typed but not sent.")
+    check loadPendingDraft(src) == "typed but not sent."
+    check currentDraftPath(session) == pendingDraftPathFor(src)
+    let t = switchCwd(session, dst)
+    check t.ok
+    check currentDraftPath(session) == pendingDraftPathFor(dst)
+    check loadPendingDraft(dst) == "typed but not sent."
+    check loadPendingDraft(src) == ""
+    check not fileExists(pendingDraftPathFor(src))
+
+  test "a destination pending draft is never clobbered by the move":
+    let (src, dst) = pair("draftkeep")
+    var session = Session(savePath: newSessionPath(), cwd: src)
+    acquireDirLock(src, session.savePath)
+    setCurrentDir(src)
+    saveDraft(session, "source draft.")
+    createDir(pendingDraftDir())
+    writeFile(pendingDraftPathFor(dst), "destination draft.")
+    let t = switchCwd(session, dst)
+    check t.ok
+    check loadPendingDraft(dst) == "destination draft."
+    check loadPendingDraft(src) == "source draft."
+
+  test "directory settings, project layer and sandbox root follow the cwd":
+    let (src, dst) = pair("env")
+    createDir(src / ".3code")
+    createDir(dst / ".3code")
+    writeFile(src / ".3code" / "config", "[settings]\nnotify = \"on\"\n")
+    writeFile(dst / ".3code" / "config", "[settings]\nnotify = \"off\"\n")
+    writeFile(src / ".3code" / "sandbox", "allow /\n")
+    writeFile(dst / ".3code" / "sandbox", "allow ./\ndeny ./blocked\n")
+    let wasActive = sandbox.active
+    let savedHidden = sandbox.hiddenRules
+    let savedPolicy = sandbox.current
+    defer:
+      sandbox.active = wasActive
+      sandbox.hiddenRules = savedHidden
+      sandbox.current = savedPolicy
+    sandbox.active = true
+    sandbox.hiddenRules = sandbox.guardRules(src)
+    sandbox.current = sandbox.loadPolicy(src)
+    var session = Session(savePath: newSessionPath(), cwd: src)
+    acquireDirLock(src, session.savePath)
+    setCurrentDir(src)
+    applyDirSettingsOverlay(src)
+    check notifyEnabled
+    check sandbox.checkRawPath(dst / "blocked", needsWrite = true).allowed
+    let t = switchCwd(session, dst)
+    check t.ok
+    # directory settings: the destination store's values apply
+    check not notifyEnabled
+    check projectLayer == dst / ".3code" / "config"
+    # sandbox/tool root: the destination's policy is the live one, its own
+    # policy slot is guarded read-only, and the old root is out of reach.
+    check sandbox.checkRawPath(dst / "fine.txt", needsWrite = true).allowed
+    check not sandbox.checkRawPath(dst / "blocked", needsWrite = true).allowed
+    check not sandbox.checkRawPath(src / "any.txt", needsWrite = true).allowed
+    check sandbox.current.checkPath(dst / ".3code" / "sandbox") == akReadOnly
+
+  test "a busy destination refuses the transition and keeps the source":
+    let (src, dst) = pair("busy")
+    createDir(dst / ".3code")
+    writeFile(dst / ".3code" / "config", "[settings]\nnotify = \"off\"\n")
+    var session = Session(savePath: newSessionPath(), cwd: src)
+    acquireDirLock(src, session.savePath)
+    setCurrentDir(src)
+    applyDirSettingsOverlay(src)
+    check notifyEnabled
+    # A second process owns the destination directory.
+    let ready = scratch / "busy.ready"
+    let stop = scratch / "busy.stop"
+    let holder = spawnLockWorker("--dirlockhold", dst, session.savePath, ready, stop)
+    check waitForBarrier(ready, 10)
+    let t = switchCwd(session, dst)
+    check not t.ok
+    check "already open" in t.error
+    check canonicalPath(getCurrentDir()) == src
+    check session.cwd == src
+    check notifyEnabled                    # no destination setting applied
+    check activeDirLockPath() == dirLockPathFor(src)
+    check dirTrySecond(src, scratch) == "refused"
+    # The busy holder's own lock is untouched by the refused attempt.
+    check dirTrySecond(dst, scratch) == "refused"
+    writeFile(stop, "1")
+    check holder.waitForExit(25000) == 0
+    holder.close()
+    # Once the destination is free the same transition succeeds.
+    let again = switchCwd(session, dst)
+    check again.ok
+    check not notifyEnabled
+
+  for phase in [cipSandbox, cipSessionPaths]:
+    test "failed initialization at " & $phase & " rolls back lock, cwd and settings":
+      let (src, dst) = pair("rollback-" & $phase)
+      createDir(src / ".3code")
+      createDir(dst / ".3code")
+      writeFile(src / ".3code" / "config", "[settings]\nnotify = \"on\"\n")
+      writeFile(dst / ".3code" / "config", "[settings]\nnotify = \"off\"\n")
+      writeFile(src / ".3code" / "sandbox", "allow /\n")
+      writeFile(dst / ".3code" / "sandbox", "allow ./\ndeny ./blocked\n")
+      let wasActive = sandbox.active
+      let savedHidden = sandbox.hiddenRules
+      let savedPolicy = sandbox.current
+      defer:
+        sandbox.active = wasActive
+        sandbox.hiddenRules = savedHidden
+        sandbox.current = savedPolicy
+      sandbox.active = true
+      sandbox.hiddenRules = sandbox.guardRules(src)
+      sandbox.current = sandbox.loadPolicy(src)
+      var session = Session(savePath: newSessionPath(), cwd: src)
+      acquireDirLock(src, session.savePath)
+      setCurrentDir(src)
+      applyDirSettingsOverlay(src)
+      projectLayer = src / ".3code" / "config"
+      saveDraft(session, "typed.")
+      check notifyEnabled
+      ctFaultPhase = phase
+      cwdInitFaultHook = ctFaultHook
+      let t = switchCwd(session, dst)
+      cwdInitFaultHook = nil
+      check not t.ok
+      check "injected init fault" in t.error
+      # cwd and session back at the source
+      check canonicalPath(getCurrentDir()) == src
+      check session.cwd == src
+      # settings undone, including keys only the destination store carried
+      check notifyEnabled
+      check projectLayer == src / ".3code" / "config"
+      # sandbox root back at the source policy (`allow /`)
+      check sandbox.checkRawPath(dst / "blocked", needsWrite = true).allowed
+      check sandbox.checkRawPath(src / "any.txt", needsWrite = true).allowed
+      # locks: destination released, source lock still held
+      check activeDirLockPath() == dirLockPathFor(src)
+      check dirTrySecond(dst, scratch).startsWith("owned:")
+      check dirTrySecond(src, scratch) == "refused"
+      # The raw OS locks agree: destination fully released, source held.
+      check not probeOsLockHeld(dirLockPathFor(dst))
+      check probeOsLockHeld(dirLockPathFor(src))
+      # the pending draft stayed where the session is
+      check loadPendingDraft(src) == "typed."
+      check loadPendingDraft(dst) == ""
+      # and the retry lands cleanly
+      let again = switchCwd(session, dst)
+      check again.ok
+      check not notifyEnabled
+      check loadPendingDraft(dst) == "typed."
+
+  test "a running cwd-dependent worker blocks the transition until it is idle":
+    let (src, dst) = pair("workers")
+    var session = Session(savePath: newSessionPath(), cwd: src)
+    acquireDirLock(src, session.savePath)
+    setCurrentDir(src)
+    ctWorkerBusy = true
+    registerCwdWorkerGuard("test worker", ctWorkerIdle)
+    defer: unregisterCwdWorkerGuard("test worker")
+    let t = switchCwd(session, dst, 60)
+    check not t.ok
+    check "test worker" in t.error
+    check canonicalPath(getCurrentDir()) == src
+    check session.cwd == src
+    check activeDirLockPath() == dirLockPathFor(src)
+    check dirTrySecond(dst, scratch).startsWith("owned:")
+    ctWorkerBusy = false
+    check switchCwd(session, dst, 60).ok
+
+  test "the goal arming worker is a registered quiesce guard":
+    # The arm worker walks the session's tree and holds the session's
+    # ReadCache, so a transition waits for it to land.
+    check "goal snapshot arm" in cwdWorkerGuardNames()
+    let tree = root / "armtree"
+    createDir(tree)
+    writeFile(tree / "a.txt", "a\n")
+    writeFile(tree / "b.txt", "b\n")
+    let cache = ReadCache(state: initTable[string, (Time, int)]())
+    startSnapArm(cache, tree)
+    let q = quiesceCwdWorkers(10_000)
+    check q.ok
+    check pollSnapArm().state != saRunning
+    reapSnapArm()
+
+  test "revertTransition returns the same conversation to the parent":
+    let (src, dst) = pair("revert")
+    let sessionPath = newSessionPath()
+    var session = Session(savePath: sessionPath, cwd: src,
+                          created: "2026-01-01T00:00:00")
+    acquireDirLock(src, sessionPath)
+    acquireSessionLock(sessionPath)
+    setCurrentDir(src)
+    saveSession(session, %*[{"role": "system", "content": "sys"},
+                            {"role": "user", "content": "hello"}])
+    let fwd = switchCwd(session, dst)
+    check fwd.ok
+    check activeDirLockPath() == dirLockPathFor(dst)
+    check dirTrySecond(src, scratch).startsWith("owned:")
+    let back = revertTransition(session, fwd)
+    check back.ok
+    check back.fromCwd == dst
+    check back.toCwd == src
+    check canonicalPath(getCurrentDir()) == src
+    check session.cwd == src
+    check session.savePath == sessionPath
+    check activeDirLockPath() == dirLockPathFor(src)
+    check activeSessionLockPath() == sessionLockPathFor(sessionPath)
+    check dirTrySecond(dst, scratch).startsWith("owned:")
+    check dirTrySecond(src, scratch) == "refused"
+    check sessionPath in listSessionPathsForCwd(src)
+    check sessionPath in listSessionPathsForCwd(dst)
+    # A transition that never happened has nothing to revert.
+    let nope = revertTransition(session, CwdTransition(ok: false, fromCwd: src,
+                                                       toCwd: dst))
+    check not nope.ok

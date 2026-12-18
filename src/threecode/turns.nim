@@ -22,6 +22,8 @@ when defined(windows):
 from minline import keyLabel
 import snap
 import snapthread
+import snapselect
+import cwdtrans
 import sandbox
 import sandboxcmd
 import tabtitle
@@ -1890,6 +1892,45 @@ func pluginToolBanner*(name, argsJson: string): string =
   if outp.len > 48: outp = outp[0 ..< 48] & "…"
   name & (if outp.len > 0: " " & outp else: "")
 
+proc commitPendingSnapTurn(p: Profile; session: var Session;
+                           messages: var JsonNode; content: string):
+                          tuple[visible: string; error: string] =
+  ## Turn 1 of bare `3code snap`: strip the control tag from the reply
+  ## (display and transcript), then create the workspace the tag names —
+  ## or the lowest free auto name when the tag is missing or malformed —
+  ## and move the session into it, before any tool call of this turn can
+  ## run. Returns the reply text without the tag plus an error message
+  ## ("" when the workspace was entered).
+  result.visible = content
+  if not snapselect.pendingSnapActive(): return
+  let sel = snapselect.applyPendingSnapReply(content)
+  result.visible = sel.visible
+  if isInterrupted():
+    snapselect.abortPendingSnap()
+    prompts.dropPendingSnapPrompt(messages, p, session.promptState)
+    result.error = "snap: cancelled"
+    return
+  var entered: SnapEnterResult
+  if sel.choice.ok:
+    let cancelled = proc (): bool {.gcsafe.} = isInterrupted()
+    entered = createSnapForSession(session, snapselect.pendingSnapParent(),
+                                   sel.choice.name, sel.title,
+                                   sel.choice.explicit,
+                                   snapselect.pendingSnapHonourGitignore(),
+                                   snapselect.pendingSnapAlternateIgnoreFile(),
+                                   cancelled = cancelled)
+  # Either the pending state is spent (the workspace was named) or it is
+  # abandoned with the session staying in the parent: both drop the
+  # Turn-1 instruction from the system prompt.
+  if not sel.choice.ok or not entered.ok:
+    let why = if not sel.choice.ok: sel.choice.rejected else: entered.error
+    snapselect.abortPendingSnap()
+    prompts.dropPendingSnapPrompt(messages, p, session.promptState)
+    result.error = "snap: " & why
+    return
+  snapselect.markPendingSnapEntered(entered.name, entered.title, entered.path)
+  prompts.dropPendingSnapPrompt(messages, p, session.promptState)
+
 proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
     pendingMessage = false): bool =
   ## Returns true if the turn was interrupted by the user (Ctrl-C / ESC).
@@ -1911,6 +1952,20 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
   clearInterrupted()
   turnYieldedToQueue = false
   turnYieldedToolIds.setLen 0
+  # First-turn dispatch gate: a tool must never start while a bare
+  # `3code snap` reply still has to create, lock and enter its workspace.
+  # `commitPendingSnapTurn` resolves the pending state before the loop;
+  # this hook is the last line of defense in the shell executor (including
+  # any tool path that bypasses the turn loop's pre-dispatch commit).
+  let snapGate: streamexec.ToolStartGate =
+    proc (): tuple[ok: bool; error: string] {.closure.} =
+      if snapselect.pendingSnapActive():
+        (false, "snap: workspace not entered before tool dispatch")
+      else:
+        (true, "")
+  let prevToolGate = streamexec.getToolStartGate()
+  streamexec.setToolStartGate(snapGate)
+  defer: streamexec.setToolStartGate(prevToolGate)
   # `beginTurn` hides the terminal cursor for the duration of the
   # turn (streaming + tool exec); the `❯ ` glyph remains on screen as
   # the visible-but-not-blinking caret. `endTurn` shows the cursor again so
@@ -2136,7 +2191,22 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
       # deferred endTurn would erase that and reset the cursor to col 0.
       turnEnded = true
       return true
-    let content = msg{"content"}.getStr("")
+    var content = msg{"content"}.getStr("")
+    if snapselect.pendingSnapActive():
+      # Bare `3code snap`, Turn 1: the reply's `<snap ... />` control tag
+      # names the workspace (no usable tag falls back to the lowest free
+      # auto name). The tag never reaches the transcript, and the workspace
+      # exists and is entered before any tool call of this turn runs.
+      let snapTurn = commitPendingSnapTurn(p, session, messages, content)
+      content = snapTurn.visible
+      if msg{"content"} != nil and msg{"content"}.kind == JString:
+        msg["content"] = %content
+      if snapTurn.error.len > 0:
+        saveSessionReported(session, messages)
+        commitTurnEndNotice(errLnS(snapTurn.error))
+        endTurnAfterTranscriptAppend(failed = true)
+        turnEnded = true
+        return false
     let streamedLive = contentStreamedLive
     contentStreamedLive = false
     # Reasoning that reached no live stream — a `streaming = off` call, or a

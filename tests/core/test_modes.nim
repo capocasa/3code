@@ -6,6 +6,9 @@ import std/[json, os, osproc, strutils, tempfiles, unittest]
 import threecode/[goal, cyber]
 import threecode/types except Usage
 import threecode/actions
+import threecode/[config, minline, prompts, session, snapselect, ui, workspace]
+import threecode/api except callModel
+import threecode/fatprompt
 
 proc withModeDir(body: proc (dir: string)) =
   let dir = createTempDir("modes-test-", "")
@@ -198,3 +201,177 @@ suite "verifier and session change log":
       writeFile("base.txt", "changed\n")
       let r = runGoalCheck(prof, goalMode, "the goal", "evidence", "", cache)
       check r.ok
+
+suite "snapshot command (:snap)":
+  var savedCwd, savedXdg, savedCfg: string
+  var root: string
+  var settingsBefore: SettingsSnapshot
+  var seed = 0
+
+  setup:
+    savedCwd = getCurrentDir()
+    savedXdg = getEnv("XDG_DATA_HOME")
+    savedCfg = getEnv("XDG_CONFIG_HOME")
+    inc seed
+    root = getTempDir() / ("snapcmd-" & $getCurrentProcessId() & "-" & $seed)
+    createDir(root)
+    root = canonicalPath(root)
+    putEnv("XDG_DATA_HOME", root / "data")
+    putEnv("XDG_CONFIG_HOME", root / "cfg")
+    settingsBefore = snapshotSettings()
+    setCurrentDir(root)
+
+  teardown:
+    abortPendingSnap()
+    restoreSettings(settingsBefore)
+    try: setCurrentDir(savedCwd) except CatchableError: discard
+    releaseActiveDirLock()
+    releaseActiveSessionLock()
+    if savedXdg.len > 0: putEnv("XDG_DATA_HOME", savedXdg)
+    else: putEnv("XDG_DATA_HOME", "")
+    if savedCfg.len > 0: putEnv("XDG_CONFIG_HOME", savedCfg)
+    else: putEnv("XDG_CONFIG_HOME", "")
+    removeDir(root)
+
+  proc fresh(): tuple[messages: JsonNode, session: Session,
+                      prof: Profile, editor: LineEditor] =
+    ( %*[{"role": "system", "content": "s"},
+         {"role": "user", "content": "hello"},
+         {"role": "assistant", "content": "hi"}],
+      Session(savePath: newSessionPath(), cwd: root),
+      Profile(), LineEditor())
+
+  test "grammar: bare is safe, a name is mutating, :sn resolves to :snap":
+    check canonicalCommandName(":snap") == (":snap", "")
+    check canonicalCommandName(":sn") == (":snap", "")
+    check classifyCommand(":snap") == ckSafeImmediate
+    check classifyCommand(":snap!") == ckMutating
+    check classifyCommand(":snap alpha") == ckMutating
+    check ":snap [name]" in HelpText
+    check ":snap" in SnapHelp
+    check canonicalCommandName(":drop") == (":drop", "")
+    check canonicalCommandName(":dr") == (":drop", "")
+    check classifyCommand(":drop") == ckMutating
+    check ":drop" in HelpText
+    check ":drop" in SnapHelp
+    check canonicalCommandName(":apply") == (":apply", "")
+    check canonicalCommandName(":ap") == (":apply", "")
+    check classifyCommand(":apply") == ckMutating
+    check classifyCommand(":apply yes") == ckMutating
+    check ":apply" in HelpText
+    check ":apply" in SnapHelp
+
+  test "bare :snap creates the next free name and enters the copy":
+    var (messages, session, prof, editor) = fresh()
+    acquireDirLock(root, session.savePath)
+    let r = handleCommandResult(":snap", messages, session, prof, editor)
+    check r.recognized and r.ok
+    let snapPath = absoluteRoot(root) / ".3code" / "snaps" / "a"
+    check "snap 'a' created" in r.body
+    check session.cwd == snapPath
+    check canonicalPath(getCurrentDir()) == snapPath
+    # The same conversation came along untouched.
+    check messages.len == 3
+    check messages[1]["content"].getStr == "hello"
+    let m = validateSnapWorkspace(snapPath)
+    check m.name == "a"
+    # The parent lock is free, the snapshot's lock is held.
+    check probeOsLockHeld(dirLockPathFor(snapPath))
+    check not probeOsLockHeld(dirLockPathFor(root))
+    # A second :snap inside the copy is refused.
+    let again = handleCommandResult(":snap", messages, session, prof, editor)
+    check again.recognized and not again.ok
+    check "already in snap 'a'" in again.body
+    check session.cwd == snapPath
+
+  test "named :snap reopens an existing workspace with its edits preserved":
+    var (messages, session, prof, editor) = fresh()
+    let created = enterNamedSnap(absoluteRoot(root), "alpha")
+    check created.ok and created.created
+    let snapPath = created.path
+    writeFile(snapPath / "note.txt", "edit\n")
+    let stamp = readFile(snapPath / ".3code" / "manifest.json")
+    acquireDirLock(root, session.savePath)
+    let r = handleCommandResult(":snap alpha", messages, session, prof, editor)
+    check r.recognized and r.ok
+    check "continuing existing snap 'alpha'" in r.body
+    check session.cwd == snapPath
+    check canonicalPath(getCurrentDir()) == snapPath
+    check readFile(snapPath / "note.txt") == "edit\n"
+    check readFile(snapPath / ".3code" / "manifest.json") == stamp
+
+  test ":drop discards the snapshot and returns the same conversation":
+    var (messages, session, prof, editor) = fresh()
+    writeFile(root / "parent_sentinel.txt", "parent-original\n")
+    acquireDirLock(root, session.savePath)
+    let created = handleCommandResult(":snap alpha", messages, session,
+                                      prof, editor)
+    check created.recognized and created.ok
+    let snapPath = absoluteRoot(root) / ".3code" / "snaps" / "alpha"
+    check session.cwd == snapPath
+    writeFile(snapPath / "keep.txt", "edited in the copy\n")
+    let beforeMessages = $messages
+    let drop = handleCommandResult(":drop", messages, session, prof, editor)
+    check drop.recognized and drop.ok
+    check "snap 'alpha' discarded; working in " & absoluteRoot(root) in drop.body
+    # Back in the parent: cwd, session, and lock ownership all moved.
+    check session.cwd == absoluteRoot(root)
+    check canonicalPath(getCurrentDir()) == absoluteRoot(root)
+    check not dirExists(snapPath)
+    check not probeOsLockHeld(dirLockPathFor(snapPath))
+    check probeOsLockHeld(dirLockPathFor(root))
+    # The conversation and the parent content are untouched.
+    check $messages == beforeMessages
+    check readFile(root / "parent_sentinel.txt") == "parent-original\n"
+    check not fileExists(root / "keep.txt")
+    # The cache root markers stay; only the workspace directory is gone.
+    check fileExists(root / ".3code" / "snaps" / ".gitignore")
+    check fileExists(root / ".3code" / "snaps" / "CACHEDIR.TAG")
+
+  test ":drop guards: usage, outside a snapshot, and an armed mode":
+    var (messages, session, prof, editor) = fresh()
+    let outside = handleCommandResult(":drop", messages, session, prof, editor)
+    check outside.recognized and not outside.ok
+    check "not inside a snapshot" in outside.body
+    check not dirExists(root / ".3code")
+    acquireDirLock(root, session.savePath)
+    let entered = handleCommandResult(":snap alpha", messages, session,
+                                      prof, editor)
+    check entered.recognized and entered.ok
+    let usage = handleCommandResult(":drop alpha", messages, session,
+                                    prof, editor)
+    check usage.recognized and not usage.ok
+    check "usage: :drop" in usage.body
+    var goalMsgs = %*[{"role": "system", "content": "s"},
+                      goalKickoffMessage("live goal")]
+    let armed = handleCommandResult(":drop", goalMsgs, session, prof, editor)
+    check armed.recognized and not armed.ok
+    check "goal mode is active" in armed.body
+    check dirExists(absoluteRoot(root) / ".3code" / "snaps" / "alpha")
+
+  test "guards: extra words, bad names, an armed mode and a pending snap":
+    var (messages, session, prof, editor) = fresh()
+    let usage = handleCommandResult(":snap one two", messages, session,
+                                    prof, editor)
+    check usage.recognized and not usage.ok
+    check "usage: :snap [name]" in usage.body
+    let bad = handleCommandResult(":snap bad_name", messages, session,
+                                  prof, editor)
+    check bad.recognized and not bad.ok
+    check "snap: " in bad.body
+    check not dirExists(root / ".3code")
+    # An armed goal anchors its baseline to the tree being left.
+    var goalMsgs = %*[{"role": "system", "content": "s"},
+                      goalKickoffMessage("live goal")]
+    let armed = handleCommandResult(":snap", goalMsgs, session, prof, editor)
+    check armed.recognized and not armed.ok
+    check "goal mode is active" in armed.body
+    check not dirExists(root / ".3code")
+    # An unnamed pending snap owns the first turn.
+    beginPendingSnap(root)
+    let pending = handleCommandResult(":snap", messages, session, prof, editor)
+    check pending.recognized and not pending.ok
+    check "pending snap" in pending.body
+    abortPendingSnap()
+    check not dirExists(root / ".3code")
+    check canonicalPath(getCurrentDir()) == absoluteRoot(root)

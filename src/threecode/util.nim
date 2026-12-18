@@ -718,7 +718,15 @@ proc resolvePath*(path: string): string =
   if p.startsWith("~"): p = expandTilde(p)
   when defined(windows):
     p = msysDrivePath(p)
-  try: absolutePath(p) except CatchableError: p
+  try:
+    result = absolutePath(p)
+    when defined(windows):
+      # Normalize separator spelling for drive/UNC absolute paths so tool
+      # paths (`C:/x`) and action paths (`C:\x`) key the read cache alike.
+      if (result.len >= 2 and result[1] == ':') or result.startsWith("\\"):
+        result = normalizedPath(result)
+  except CatchableError:
+    result = p
 
 proc isCommandPrefix*(c: char): bool =
   ## True when `c` is one of the configured command prefix characters

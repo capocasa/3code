@@ -1,17 +1,16 @@
-## The goal-mode snapshot store: the tree manifest plus the arm-time
-## before-bytes copy.
+## The goal-mode snapshot store, the turn-boundary arming gate and the
+## post-bash fold. The capture primitive itself — the policy walk, the
+## stat signature, before-bytes materialization into the goal baseline
+## mirror and the strict complete-copy mode for workspaces — lives in
+## `capture.nim` and is re-exported here, so importers of `snap` see the
+## same names as before.
 ##
 ## Goal mode arms by copying the worktree — every walked path except
-## ignored content — into `.3code/snapshot/`, mirroring the walked set
-## on the same volume. Detection stays the cheap stat walk (the
-## manifest, `(mtime, size, inode)` per path); capture is the plain
-## portable copy (no git, no kernel facilities; the platform copy
-## syscall gets any clone acceleration for free where the filesystem
-## offers it). What this buys: every session mutation — tool writes,
-## opaque shell (`python rewrite.py`, builds, `tar xf`), deletions,
-## renames — has real before-bytes at fold time, read back from the
-## store instead of captured only when a harness tool happened to be
-## watching.
+## ignored content — into the goal store's baseline mirror, mirroring
+## the walked set on the same volume, under the caps documented in
+## `capture.nim`: over the per-file or per-arm byte caps the store keeps
+## detection (the manifest signature) without before-bytes — the honesty
+## marker floor.
 ##
 ## The fold re-walks after every bash run and folds moved, new, and
 ## gone paths into the change log: a moved path's original is its
@@ -35,229 +34,15 @@
 ## only while a harness mode runs (`syncManifest` from the turn loop):
 ## no mode, no walk, no copy, no diff.
 
-import std/[algorithm, os, sequtils, sets, strutils, tables, times]
-import types, ignore, dirsettings
+import std/[algorithm, os, sets, strutils, tables, times]
+import types, ignore, dirsettings, capture
+
+export capture
 
 const
-  ManifestMaxEntries* = 20000
-    ## Walk budget: the manifest stops recording (and the walk stops)
-    ## past this many paths. A tree this size is already far past what
-    ## the capped feeds can render; the degradation is documented, not
-    ## silent — folds past the budget surface as "content not captured".
-  FoldFileCap* = 1024 * 1024
-    ## Per-path content ceiling for the fold: bigger mutations record a
-    ## name-only entry instead of holding bytes that would never render.
-  FoldBudgetCap* = 4 * 1024 * 1024
-    ## Total content the fold reads per bash run, so one command that
-    ## rewrites the world cannot balloon memory.
   SnapshotDirName* = "snapshot"
-    ## The store lives in the project's `.3code` store directory, which
-    ## the cascade's defaults exclude from every walk — same volume as
-    ## the worktree by construction.
-  SnapshotFileCap* = FoldFileCap
-    ## Per-path store ceiling, aligned with the fold cap: a file over
-    ## the render caps was going to degrade to a name-only line anyway —
-    ## don't store what won't render.
-  SnapshotBudgetCap* = 64 * 1024 * 1024
-    ## Total bytes the store copies per arm. Past it, remaining paths
-    ## keep detection (the manifest signature) but not before-bytes:
-    ## the marker floor.
-  SnapshotWarnBytes* = 64 * 1024 * 1024
-    ## Total walked bytes above which the arm says so up front: the
-    ## ephemeral status line reads "this might take a while" past it.
-  SnapshotRefuseBytes* = 512 * 1024 * 1024
-    ## Total walked bytes above which goal mode refuses to arm at all:
-    ## a tree this size cannot be copied inside a turn, and the diffing
-    ## it would buy is past the capped feeds' reach. Detection degrades
-    ## to the executor-observed change log.
-  SnapshotRefuseFiles* = ManifestMaxEntries
-    ## A walk that hit the entry budget found more paths than any
-    ## snapshot could serve: refuse rather than arm a truncated store.
-
-type SnapshotOutcome* = enum
-  ## How an arm ended: done, refused by a limit (which one), or cancelled
-  ## by the user mid-copy.
-  soArmed, soTooManyFiles, soTooManyBytes, soCancelled
-
-proc snapshotDir*(root: string): string =
-  root / StoreDirName / SnapshotDirName
-
-proc localSig(path: string): ManifestSig =
-  ## (mtime, size, inode); size -1 on stat failure, which callers treat
-  ## as "unreadable, skip" rather than as a real signature. Mirrors
-  ## actions.fileSig's shape but carries the inode (rename identity)
-  ## and is local: actions imports this module for the fold, so the
-  ## dependency only points one way.
-  try:
-    let fi = getFileInfo(path)
-    (fi.lastWriteTime, fi.size.int, int64(fi.id.file))
-  except CatchableError:
-    (Time(), -1, 0'i64)
-
-proc gitfileGitDir(path: string): string =
-  ## The gitdir a nested directory's `.git` gitfile points at: a linked
-  ## git worktree lives elsewhere and only leaves this file behind (a
-  ## real checkout has `.git/` as a directory, already excluded by the
-  ## cascade). "" when `.git` is not a resolvable gitfile.
-  let dotGit = path / ".git"
-  try:
-    if not fileExists(dotGit): return ""
-    for l in readFile(dotGit).splitLines:
-      let line = l.strip
-      if line.startsWith("gitdir:"):
-        let g = line.substr("gitdir:".len).strip
-        if g.len == 0: return ""
-        let resolved = if isAbsolute(g): g else: path / g
-        return absolutePath(resolved)
-    ""
-  except CatchableError:
-    ""
-
-proc readIgnoreFile(path: string): string =
-  try:
-    if fileExists(path): readFile(path) else: ""
-  except CatchableError:
-    ""
-
-proc walkTree(root: string; cancelled: proc (): bool {.gcsafe.} = nil): Table[string, ManifestSig] =
-  ## The ignore-cascade walk: global defaults, the per-directory
-  ## `.gitignore` chain (deepest wins), `.3code/ignore` last. A
-  ## directory is pruned only when its evaluation ends ignored AND no
-  ## anchored negation *after* the ignoring line in the cascade could
-  ## match beneath it (last match wins, like git); every surviving file
-  ## is filtered at record time against the full list.
-  ##
-  ## `rootGitDir` is this session's own gitdir when the root is itself a
-  ## linked worktree; "" for a plain checkout. A nested gitfile resolving
-  ## to it is the same tree; anything else is another checkout — no
-  ## cross-worktree snapshot.
-  let rootGitDir = gitfileGitDir(root)
-  let cascade = newCascade(root)
-  type DirCtx = tuple[path: string, segs: seq[string],
-                    rules: seq[IgnoreRule]]
-  var stack: seq[DirCtx] =
-    @[(root, @[], parseIgnore(readIgnoreFile(root / ".gitignore"), ""))]
-  while stack.len > 0:
-    if cancelled != nil and cancelled(): return
-    let ctx = stack.pop()
-    # skipSpecial: fifos and device nodes must never enter the manifest,
-    # because the fold (and the store copy, now) reads what the walk
-    # records and opening a fifo read-only blocks until a writer appears -
-    # test debris (the still repo's suite leaves one in build/tests) would
-    # brick the session with no cancel watcher in sight.
-    var fileSegs = ctx.segs  # scratch: one alloc per directory, not per file
-    for kind, p in walkDir(ctx.path, checkDir = false, skipSpecial = true):
-      if result.len >= ManifestMaxEntries: return
-      let name = p.lastPathPart
-      case kind
-      of pcDir:
-        var segs = ctx.segs
-        segs.add name
-        let wtGitDir = gitfileGitDir(p)
-        if wtGitDir.len > 0 and wtGitDir != rootGitDir:
-          # A nested worktree of another checkout: pruned like ignored
-          # content — it belongs to a different tree, so neither the
-          # manifest nor the store ever sees it.
-          continue
-        let rel = segs.join("/")
-        let childRules = parseIgnore(readIgnoreFile(p / ".gitignore"), rel)
-        let at = cascade.ignoredAtSegs(ctx.rules, segs, isDir = true)
-        if at >= 0 and
-            not cascade.couldReincludeSegs(ctx.rules, childRules, segs, after = at):
-          continue
-        stack.add (p, segs, ctx.rules & childRules)
-      of pcFile:
-        fileSegs.add name
-        let kept = not cascade.ignoredSegs(ctx.rules, fileSegs, isDir = false)
-        fileSegs.setLen ctx.segs.len
-        if kept:
-          let sig = localSig(p)
-          if sig.size >= 0: result[p] = sig
-      else: discard  # symlinks and specials: never followed or recorded
-
-proc armManifestEx*(cache: ReadCache; root: string;
-                    outcome: var SnapshotOutcome; warn: var bool;
-                    cancelled: proc (): bool {.gcsafe.} = nil): bool =
-  ## Arm the store: one stat walk (the manifest, the detection layer)
-  ## plus materialization of the walked set under `.3code/snapshot/`
-  ## (the before-bytes layer). Re-arm while still armed copies only the
-  ## delta: entries whose signature is unchanged since the last
-  ## observation and that were never mutated this session keep their
-  ## copies. Returns `false` when the root cannot be walked, the tree is
-  ## over the refuse caps (outcome says which; a refused arming latches
-  ## `snapshotRefused` so later turn starts skip the re-walk), or the
-  ## `cancelled` probe fired mid-arm (the partial store is deleted;
-  ## soCancelled). `warn` comes back true when the walked set is over
-  ## SnapshotWarnBytes — the arm will work but take a while.
-  outcome = soArmed
-  warn = false
-  if cache == nil: return false
-  if cache.snapshotRefused:
-    # Latched refusal for this mode run: the tree does not get more
-    # workable by re-walking it every turn start.
-    outcome = soTooManyBytes
-    return false
-  let base = absolutePath(root)
-  if not dirExists(base): return false
-  let snap = snapshotDir(base)
-  var prev: Table[string, ManifestSig]
-  if cache.manifestArmed and cache.manifestRoot == base:
-    prev = cache.manifest
-  else:
-    # A fresh arming (first arm, or a different root) builds the store
-    # from scratch: bytes left over by a dead session are not a baseline.
-    try: removeDir(snap)
-    except CatchableError: discard
-  let walked = walkTree(base, cancelled)
-  if cancelled != nil and cancelled():
-    outcome = soCancelled
-    return false
-  cache.manifest = walked
-  var totalBytes = 0'i64
-  for sig in cache.manifest.values: totalBytes += sig.size
-  warn = totalBytes > SnapshotWarnBytes
-  if walked.len >= SnapshotRefuseFiles:
-    outcome = soTooManyFiles
-    cache.snapshotRefused = true
-    cache.manifest = initTable[string, ManifestSig]()
-    return false
-  if totalBytes > SnapshotRefuseBytes:
-    outcome = soTooManyBytes
-    cache.snapshotRefused = true
-    cache.manifest = initTable[string, ManifestSig]()
-    return false
-  cache.manifestRoot = base
-  cache.manifestTime = getTime()
-  var budget = SnapshotBudgetCap
-  for p in toSeq(cache.manifest.keys).sorted:
-    if cancelled != nil and cancelled():
-      # The user said stop: leave nothing half-copied behind. Clear the armed
-      # flag as well so the next arm starts fresh (even on a re-arm).
-      try: removeDir(snap)
-      except CatchableError: discard
-      cache.manifest.clear()
-      cache.manifestArmed = false
-      outcome = soCancelled
-      return false
-    let sig = cache.manifest[p]
-    if sig.size > SnapshotFileCap: continue
-    let dst = snap / p.substr(base.len + 1)
-    if p in prev and prev[p] == sig and p notin cache.changes:
-      try:
-        if fileExists(dst) and getFileSize(dst) == sig.size: continue
-      except CatchableError: discard
-    if sig.size > budget: continue  # marker floor: detection without bytes
-    try:
-      createDir(dst.parentDir)
-      copyFile(p, dst)
-      budget -= sig.size
-    except CatchableError: discard
-  for p in prev.keys:
-    if p notin cache.manifest:
-      try: removeFile(snap / p.substr(base.len + 1))
-      except CatchableError: discard
-  cache.manifestArmed = true
-  true
+    ## The legacy arm mirror's directory name (`<root>/.3code/snapshot/`).
+    ## The current mirror lives in the goal store — see `snapshotDir`.
 
 proc armManifest*(cache: ReadCache; root: string): bool =
   ## The plain arm: no cancel probe, no limit reporting. Same contract as
@@ -280,13 +65,14 @@ proc syncManifest*(cache: ReadCache; root, modeFile: string;
   if not modeActive or (modeFile.len > 0 and not fileExists(modeFile)):
     cache.snapshotRefused = false
     if cache.manifestArmed:
-      # Disarm deletes the snapshot store with the manifest.
+      # Disarm deletes the goal baseline with the manifest; nothing else
+      # in the goal store (the prompt) is ours to delete.
       if cache.manifestRoot.len > 0:
-        try: removeDir(snapshotDir(cache.manifestRoot))
-        except CatchableError: discard
+        discard removeGoalBaseline(cache.manifestRoot)
       cache.manifestArmed = false
       cache.manifest.clear()
       cache.manifestRoot = ""
+      cache.manifestPolicy = ""
     return
   if cache.snapshotRefused: return
   var stale = not cache.manifestArmed
@@ -309,16 +95,35 @@ proc foldManifest*(cache: ReadCache) =
   if cache == nil or not cache.manifestArmed: return
   if not dirExists(cache.manifestRoot): return
   # Nested worktrees (other checkouts) are pruned here like at arm:
-  # a tree born mid-session is not a session mutation.
-  let now = walkTree(cache.manifestRoot)
+  # a tree born mid-session is not a session mutation. The walk replays
+  # the policy persisted with the manifest, so it selects the same paths
+  # the arm did.
+  var policy =
+    if cache.manifestPolicy.len > 0: parsePolicyText(cache.manifestPolicy)
+    else: loadPolicy(cache.manifestRoot)
+  let now = walkTree(cache.manifestRoot, policy)
   let snap = snapshotDir(cache.manifestRoot)
+  let legacySnap = legacySnapshotDir(cache.manifestRoot)
+  # Legacy reads survive the store move. Inside a snap workspace the old
+  # path is the snap's own merge base, not a goal mirror: never read it
+  # as before-bytes there.
+  let readLegacy = legacySnap != snap and
+    not dirsettings.insideSnapWorkspace(cache.manifestRoot)
   proc snapPath(p: string): string =
     snap / p.substr(cache.manifestRoot.len + 1)
+  proc legacySnapPath(p: string): string =
+    legacySnap / p.substr(cache.manifestRoot.len + 1)
   proc hasSnap(p: string): bool =
-    try: fileExists(snapPath(p))
+    try:
+      fileExists(snapPath(p)) or
+        (readLegacy and fileExists(legacySnapPath(p)))
     except CatchableError: false
   proc snapBytes(p: string): string =
-    try: readFile(snapPath(p))
+    try:
+      if fileExists(snapPath(p)): readFile(snapPath(p))
+      elif readLegacy and fileExists(legacySnapPath(p)):
+        readFile(legacySnapPath(p))
+      else: ""
     except CatchableError: ""
   var moved, gone, created: seq[string]
   for p in now.keys:

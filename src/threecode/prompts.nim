@@ -16,6 +16,7 @@
 
 import std/[algorithm, hashes, json, options, os, sequtils, strutils, tables]
 import types, util, modelname, anthropic, plugins, screen, buildversion
+import snapselect
 
 # ThinkBackMode moved to types.nim (Profile.params needs it); re-export
 # for modules that historically reached it through prompts.
@@ -4279,6 +4280,45 @@ const CyberHelp* = """  :cyber              show the active cybernetic plan (.3c
   :cyber! TEXT        replace an active plan and restart
   (goal and cybernetic modes are mutually exclusive: one mode, one verb)
 """
+const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/snaps/<name>):
+                      a complete, isolated copy of this tree that ordinary
+                      tools edit while the parent tree stays untouched.
+                      Bare :snap takes the next free name; an existing
+                      name reopens that snap with its edits preserved.
+                      The same conversation continues in the copy: the
+                      process cwd moves (the parent lock is released and
+                      the snap's lock taken), and shell commands and :!
+                      run in the copy. Refused while a turn runs, while a
+                      mode (goal/cyber) is armed, or inside a snap.
+                      From the shell, `3code snap [name]` enters the same
+                      workspace; `--no-gitignore` and `--ignore-file PATH`
+                      shape what gets copied (see 3code -h).
+  :apply              merge the snapshot's edits back into the parent
+                      three-way and return the same conversation to the
+                      parent: parent-only edits are preserved, disjoint
+                      and identical changes merge automatically, and
+                      conflicting text hunks go to the provider for a
+                      proposed resolution shown before anything changes.
+                      Binary, type, add/add, edit/delete and mode
+                      conflicts are refused, never guessed. A busy
+                      parent refuses with nothing applied: wait for the
+                      other 3code to exit and run :apply again. Parent
+                      drift during commit replans and revalidates.
+  :apply yes          approve the proposed resolutions and commit: the
+                      merge runs under the parent directory lock (kept
+                      across the return) and then the snapshot is
+                      retired. A committed apply whose cleanup fails
+                      keeps its workspace marked applied; reopen it with
+                      :snap NAME and finish with :apply (cleanup only,
+                      the merge is never replayed) or :drop.
+  :drop               discard the current snapshot without applying it
+                      and return to the parent: session-owned children
+                      are stopped and reaped, the snapshot lock released,
+                      the session moves back, then only this snapshot's
+                      directory is removed. A busy parent leaves you in
+                      the snapshot; a removal failure reports the
+                      retained cleanup path to remove manually.
+"""
 const CyberAbbrev* = ":cy = :cyber, "
 
 when computerUseBuild:
@@ -4345,7 +4385,7 @@ commands:
   :goal! TEXT         replace an active goal and restart toward it
   :goal!              abort the active goal; interrupt pauses the turn so
                       you can add comments and auto-resume
-""" & CyberHelp & """  :prompt             show the active system prompt
+""" & CyberHelp & SnapHelp & """  :prompt             show the active system prompt
   :show [N]           dump tool call N's full output into scrollback (default:
                       the running call, else the last; a negative N counts back
                       from the last, so -1 is the call before it); while N is
@@ -5257,26 +5297,46 @@ proc buildSystemPrompt(p: Profile, skills: string): string =
   let override = findSystemPromptOverride(p.family)
   if override != "":
     stderr.writeLine "3code: system prompt overridden by " & override
-    return applyTimeoutTokens(readFile(override))
+    result = applyTimeoutTokens(readFile(override))
       .replace("{{credit}}", buildCredit(p))
       .replace("{{skills}}", skills)
-  var prompt = applyTimeoutTokens(setup(p).prompt)
-    .replace("{{credit}}", buildCredit(p))
-    .replace("{{skills}}", skills)
-  if p.vision:
-    # The base prompts assume a text-only terminal model; a vision profile
-    # can inspect images (`read` on one attaches it to the next message)
-    # and user messages may carry image blocks.
-    prompt.add "\n\n# Images\n\nYou can see images. `read` on an image " &
-      "file attaches it to your next message; user messages may also carry " &
-      "image blocks. Describe what is actually visible — geometry, colors, " &
-      "text — and say so when the resolution is too low to read something. " &
-      "You still cannot prove physical rendering; verify rendered output " &
-      "from the artifact itself."
-  prompt
+  else:
+    result = applyTimeoutTokens(setup(p).prompt)
+      .replace("{{credit}}", buildCredit(p))
+      .replace("{{skills}}", skills)
+    if p.vision:
+      # The base prompts assume a text-only terminal model; a vision profile
+      # can inspect images (`read` on one attaches it to the next message)
+      # and user messages may carry image blocks.
+      result.add "\n\n# Images\n\nYou can see images. `read` on an image " &
+        "file attaches it to your next message; user messages may also carry " &
+        "image blocks. Describe what is actually visible — geometry, colors, " &
+        "text — and say so when the resolution is too low to read something. " &
+        "You still cannot prove physical rendering; verify rendered output " &
+        "from the artifact itself."
+  # Bare `3code snap` has no workspace name yet: ask the model for the
+  # control tag at the start of Turn 1 only, while the pending state still
+  # needs naming (snapselect.nim).
+  let snapNote = snapselect.pendingSnapInstruction()
+  if snapNote.len > 0:
+    result.add "\n\n" & snapNote
 
 proc buildSystemPrompt*(p: Profile): string =
   buildSystemPrompt(p, discoverSkills())
+
+proc dropPendingSnapPrompt*(messages: var JsonNode; p: Profile;
+                            state: var PromptState) =
+  ## Rebuild the system prompt at `messages[0]` once the pending-snap
+  ## instruction is spent (the workspace was named), so later turns
+  ## re-send the prompt without it. Identity and skills stay as they
+  ## stand: only the instruction goes.
+  if messages == nil or messages.kind != JArray or messages.len == 0: return
+  let m = messages[0]
+  if m == nil or m.kind != JObject or m{"role"}.getStr != "system": return
+  let skills = if state.skills.len > 0: state.skills else: discoverSkills()
+  m["content"] = %buildSystemPrompt(p, skills)
+  state.system = m
+  if state.skills.len == 0: state.skills = skills
 
 proc profileIdentity*(p: Profile): string =
   ## Cache identity of a profile: anything that changes the bytes of the

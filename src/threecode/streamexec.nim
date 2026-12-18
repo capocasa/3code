@@ -12,7 +12,7 @@ when defined(posix):
   import std/termios
 else:
   import std/streams
-import types, util, shell, sandbox
+import types, util, shell, sandbox, sessionprocs
 import runtime
 when defined(windows):
   import registry
@@ -29,6 +29,20 @@ var toolWaitTickHook: proc() {.closure.}
   ## api.nim's `setNetPollTickHook`). POSIX only: the Windows reader has
   ## no poll window, so an aside typed there fires at the tool boundary.
   ## Nil until a frontend installs one.
+
+type
+  ToolStartGate* = proc (): tuple[ok: bool; error: string] {.closure.}
+    ## Consulted immediately before `runStreamingBash` creates its temp
+    ## dir or spawns the shell. The turn loop installs one so a first-turn
+    ## tool call can never start before the pending snapshot exists, is
+    ## locked and entered. A false result aborts the run with the error.
+
+var toolStartGate: ToolStartGate = nil
+
+proc getToolStartGate*(): ToolStartGate = toolStartGate
+
+proc setToolStartGate*(gate: ToolStartGate) =
+  toolStartGate = gate
 
 proc setToolWaitTickHook*(hook: proc() {.closure.}) =
   toolWaitTickHook = hook
@@ -824,9 +838,14 @@ else:
     if toolJobHandle != 0:
       # A cancel that raced the watcher arming (or a cancel-in-flight)
       # must not leave a live child for waitForExit to block on: kill
-      # before releasing the job handle.
-      if result: discard terminateJobObject(toolJobHandle, 1'i32)
-      discard closeHandle(toolJobHandle)
+      # before releasing the job handle. A normal finish hands a still
+      # populated job to the session child registry so retirement can
+      # stop background descendants before removing a workspace.
+      if result:
+        discard terminateJobObject(toolJobHandle, 1'i32)
+        discard closeHandle(toolJobHandle)
+      else:
+        handOffSessionJob(toolJobHandle)
       toolJobHandle = 0
 
   proc toolTimeoutLoop() {.thread, nimcall.} =
@@ -835,7 +854,10 @@ else:
       if epochTime() >= deadline:
         if toolJobHandle != 0 or toolSandwallRun:
           toolTimedOut.store(true, moRelaxed)
-          cancelActiveTool()
+          if toolSandwallRun:
+            interruptActiveRun()
+          if toolJobHandle != 0:
+            discard terminateJobObject(toolJobHandle, 1'i32)
         return
       sleep(200)
 
@@ -1138,6 +1160,10 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     tuple[rawOut: string, code: int, cap: int] =
   # When the OS sandbox backend is unavailable, bash runs unconfined
   # here; that is announced once at startup (see main), not refused.
+  if toolStartGate != nil:
+    let gate = toolStartGate()
+    if not gate.ok:
+      return ("error: " & gate.error, 1, bashTimeoutSecs(0))
   let cmd = act.body.strip
   let mutPath = bashMutationPath(cmd)
   let (readPath, fullRead) = bashReadPath(cmd)
@@ -1181,6 +1207,7 @@ export DEBIAN_FRONTEND=noninteractive
   defer: shellDiagPrefix.setLen(0)
 
   let cap = bashTimeoutSecs(act.timeoutSecs)
+  var childOwnGroup = false
   var p =
     when defined(posix):
       let shell = shPath()
@@ -1295,17 +1322,23 @@ export DEBIAN_FRONTEND=noninteractive
           # and child agree. Overwriting TMPDIR here would make `$usertmp`
           # resolve differently on the two sides of the fence.
           macCapturing = seatbeltBeginCapture()
+        childOwnGroup = true
         startProcess(sandbox.procboxExe, args = args, env = env,
                      options = {poStdErrToStdOut, poUsePath})
       else:
         # Unconfined path: sandbox off or no working backend.
         let setsidExe = findExe("setsid")
         if setsidExe.len > 0:
+          childOwnGroup = true
           startProcess(setsidExe, args = [shell, "-c", wrapped],
                        options = {poStdErrToStdOut, poUsePath})
         else:
+          # macOS has no setsid binary; Nim's poDaemon maps to
+          # POSIX_SPAWN_SETPGROUP with pgroup 0, giving the shell its
+          # own process group so grandchildren remain killable.
+          childOwnGroup = true
           startProcess(shell, args = ["-c", wrapped],
-                       options = {poStdErrToStdOut, poUsePath})
+                       options = {poStdErrToStdOut, poUsePath, poDaemon})
     else:
       let b = resolveBash()
       if b == "":
@@ -1592,6 +1625,10 @@ export DEBIAN_FRONTEND=noninteractive
       else:
         startProcess(b, args = ["-c", bashCmd],
                      options = {poStdErrToStdOut, poUsePath})
+  when defined(posix):
+    trackSessionChild(p.processID, childOwnGroup)
+  else:
+    trackSessionChild(p.processID)
   startToolCancelWatcher(p.processID)
   startToolTimeoutWatcher(cap)
   var cancelled = false
@@ -1608,8 +1645,10 @@ export DEBIAN_FRONTEND=noninteractive
       var partialShown = false
       var partialText = ""
       var suppress = false
-      while not outStream.atEnd:
-        feedOutputChunk(rawOut, acc, $outStream.readChar(), onLine,
+      while true:
+        var ch: char
+        if outStream.readData(addr ch, 1) != 1: break
+        feedOutputChunk(rawOut, acc, $ch, onLine,
                         partialShown, partialText, suppress)
       emitFinalPartial(rawOut, acc, onLine, partialShown, partialText, suppress)
   finally:
@@ -1617,6 +1656,9 @@ export DEBIAN_FRONTEND=noninteractive
     timedOut = stopToolTimeoutWatcher()
     code = p.waitForExit()
     p.close()
+    when defined(posix):
+      if not childOwnGroup:
+        untrackSessionChild(p.processID)
     if sandboxEnabled and sandbox.active and not cancelled and not timedOut:
       when sandbox.DenyShimOnLinux:
         collectedEvents = collectDenyLog(denyDir)
