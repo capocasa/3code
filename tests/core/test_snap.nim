@@ -1613,7 +1613,11 @@ suite "atomic create/open":
           @[".gitignore", "keep.txt", "sub/deep.txt"]
         check validateSnapWorkspace(ws).name == "alpha"
         # A shell edit folds against the goal baseline, not the base.
-        writeFile(ws / "keep.txt", "edited\n")
+        # The replacement is a different length on purpose: the manifest
+        # signature is (mtime, size, inode), and a same-size rewrite
+        # inside the arm's clock tick is indistinguishable from the arm
+        # on a filesystem with coarse (jiffy) mtime granularity.
+        writeFile(ws / "keep.txt", "edited by the snap shell\n")
         foldManifest(cache)
         check cache.changes[ws / "keep.txt"].before == "parent\n"
         check readFile(baseFile) == "parent\n"
