@@ -49,21 +49,9 @@ TIMEOUT_SECS=${1:-480}
 [ $# -gt 0 ] && shift
 . "$(dirname "$0")/test_processes.sh"
 WATCH_SECS=30
-# Every CI shard passes 480: the global watchdog bounds a run at eight
-# minutes, and exceeding it is a FAILURE (exit 1 with attribution), not a
-# reason to wait longer. A healthy shard finishes in 2-6 minutes, so the
-# cap only bites on a hang. It used to be 900-1500s, which let a run whose
-# tty tests each waited out their own expects (then got retried serially)
-# burn 20 minutes on Windows before reporting a single failure.
-# A full local sweep needs its own number on the command line (`nimble
-# test` passes 2400); the bare default is the CI shape.
-#
-# 420 for the per-test cap: it must sit BELOW the global one so a single
-# hung test is killed and named individually before the global watchdog
-# takes down the whole shard. 300 once died to the tty stress test (~310s
-# on 3 cores) and 480 to an older, slower shakedown; the slowest tests now
-# in tty_times.txt are ~121s (test_tty_functional) and ~79s
-# (test_ask_matrix), so 420 keeps 3x headroom over a legitimate test.
+# CI sets both watchdogs below the job budget to help identify hung tests.
+# The runner enforces the hard limit, including setup time, so it can
+# still cancel a shard before either watchdog fires.
 PER_TEST_SECS=${PER_TEST_SECS:-420}
 
 LOG=$(mktemp "${TMPDIR:-/tmp}/3code_testament.XXXXXXXX") || exit 1

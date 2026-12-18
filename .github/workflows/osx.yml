@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   build:
+    timeout-minutes: 7
     # Binary build + packaging on main, the dev channel branch, and tags,
     # as linux-amd64.yml; on other branches the sandbox matrix runs in the
     # core-1 test shard (a tenth macOS job here queued past the 15-minute
@@ -410,6 +411,7 @@ jobs:
   # its own ./3code; the core jobs run balanced subsets of the non-tty
   # units, the tty jobs one balanced subset each.
   test:
+    timeout-minutes: 7
     if: github.event_name != 'workflow_dispatch' || inputs.run-tests
     runs-on: macos-15
     strategy:
@@ -420,22 +422,14 @@ jobs:
         # test jobs (4 total macOS jobs on main with `build`) fits MacCloud's
         # concurrent runner pool in a single wave instead of paying a 5-9m
         # second-wave queue wait.
-        #
-        # Every shard gets the same 8-minute watchdog (cap, seconds): a shard
-        # that cannot finish inside it is a FAILURE, reported by the watchdog
-        # with attribution, not something to wait 20-25 minutes for. A
-        # healthy shard finishes in 3-6 minutes on this runner.
         include:
           - suite: core
             tty_shard: none
             core_shard: ""
-            cap: 480
           - suite: tty-1
             tty_shard: 1/2
-            cap: 480
           - suite: tty-2
             tty_shard: 2/2
-            cap: 480
     name: test (${{ matrix.suite }})
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -610,11 +604,7 @@ jobs:
           TTY_EXPECT_DEBUG_LOG: '1'
         run: >-
           mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags &&
-          PER_TEST_SECS=420 sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        # Above the 480s global watchdog (which exits 1 with attribution),
-        # so a shard that cannot finish in 8 minutes fails on the watchdog's
-        # report rather than on GitHub's step kill.
-        timeout-minutes: 15
+          PER_TEST_SECS=360 sh tests/tools/ci_tests.sh 405
 
       - name: ccache stats
         if: always()
@@ -727,6 +717,7 @@ jobs:
           echo "sandbox matrix: all checks passed"
 
   deploy:
+    timeout-minutes: 5
     needs: [build, test]
     # main publishes the main channel, dev publishes dev; tags skip the
     # site entirely and go out as a GitHub release.
