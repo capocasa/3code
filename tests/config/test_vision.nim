@@ -48,11 +48,12 @@ suite "vision: known-good curation":
     # the seventeen probed Muse rows (every one read a 128px solid-color
     # probe), the three 6.3 Astra rows, and the parked vercel rows out;
     # 411 with the four Mistral 5 rows and their two OpenRouter twins;
-    # 413 with the two GLM rows Mistral hosts (5.3 Flash, 5.4).
+    # 414 with the three rows Mistral hosts (GLM 5.3 Flash, GLM 5.4, the
+    # image-probed DeepSeek 4.1 Flash snapshot).
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 413
+    check visionRows == 414
 
   test "sference curates vision from its own catalog":
     # GLM-5.3-Flash is multimodal upstream and sference reports
@@ -88,7 +89,7 @@ suite "vision: known-good curation":
     check knownGoodVision("mistral", "mistral-5-0-nano")
     check knownGoodVision("mistral", "zai-glm-5-3-flash")
     check knownGoodVision("mistral", "zai-glm-5-4")
-    check not knownGoodVision("mistral", "deepseek-v4-1-flash-1017")
+    check knownGoodVision("mistral", "deepseek-v4-1-flash-1017")
     check knownGoodVision("openrouter", "mistralai/mistral-5-flash")
     check knownGoodVision("openrouter", "mistralai/mistral-5-nano")
     check knownGoodVision("together", "thinkingmachines/Inkling")
