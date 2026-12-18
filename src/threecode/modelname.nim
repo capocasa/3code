@@ -44,6 +44,12 @@ const ModelAliases* = [
   ("o3", "gpt-o3"),
   ("o3-mini", "gpt-o3-mini"),
   ("o4-mini", "gpt-o4-mini"),
+  # Mistral's versioned alias ids (`mistral-5-0-flash`, written as
+  # `mistral-5.0-flash` once normalized) fold onto the `mistral-5-` row the
+  # catalog keeps, so one spelling carries the curation and the alias still
+  # resolves. Both parse to the same weights on api.mistral.ai.
+  ("mistral-5-0", "mistral-5"),
+  ("mistral-5.0", "mistral-5"),
   ("ox-alpha", "0xalpha-1"),
   ("x-preview-f", "0xalpha-1-f"),
 ]
@@ -105,18 +111,26 @@ const RetiredModelIds* = [
   ## wire id. Applied after `ModelAliases` and before family parsing, so
   ## every normalized comparison agrees with what the wire will get.
 
-func foldRetiredModelId*(name: string): string =
-  ## The retired-id table applied to a raw model id, keeping its author
-  ## prefix (`tencent/hy4-preview` -> `tencent/hy4`, `hy4-preview` ->
-  ## `hy4`). Matching code folds both sides through this so a config that
-  ## still spells a decommissioned id resolves to the same curated row as
-  ## its successor; ids the table does not know pass through untouched.
+func foldModelIdAliases*(name: string): string =
+  ## The alias and retired-id tables applied to a raw model id, keeping
+  ## its author prefix (`tencent/hy4-preview` -> `tencent/hy4`,
+  ## `mistralai/mistral-5-0-flash` -> `mistralai/mistral-5-flash`).
+  ## Matching code folds the input through this so a config spelling an
+  ## alias id resolves to the same curated row as the canonical spelling;
+  ## ids the tables do not know pass through untouched.
   let slash = name.rfind('/')
   let tail = if slash < 0: name else: name[slash + 1 .. ^1]
   let bare = tail.strip.toLowerAscii
+  let keep = tail.strip
+  let prefix = if slash < 0: "" else: name[0 .. slash]
   for (old, new) in RetiredModelIds:
     if bare == old:
-      return (if slash < 0: "" else: name[0 .. slash]) & new
+      return prefix & new
+  for (a, expansion) in ModelAliases:
+    if bare == a:
+      return prefix & expansion
+    if bare.startsWith(a & "-"):
+      return prefix & expansion & keep[a.len .. ^1]
   name
 
 func aliasExpansion*(name: string): string =

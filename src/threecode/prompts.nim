@@ -543,12 +543,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # ladder (none/minimal/medium/xhigh 400) and Mistral controls
     # sampling through reasoning_effort, so temperature is omitted (the
     # platform rejects temperature 0). The `-5-0-` ids are official
-    # aliases of the same models. tbNone like every first-party row:
-    # the strict input validator rejects replayed reasoning_content.
+    # aliases of the same models and fold onto these two rows through
+    # ModelAliases. tbNone like every first-party row: the strict input
+    # validator rejects replayed reasoning_content.
     ("mistral", "mistral-5-flash", "mistral", "5", "flash", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
-    ("mistral", "mistral-5-0-flash", "mistral", "5", "flash", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
     ("mistral", "mistral-5-nano", "mistral", "5", "nano", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
-    ("mistral", "mistral-5-0-nano", "mistral", "5", "nano", "high", -1.0, 32768, tbNone, false, 1_048_576, false, true),
     ("mistral", "mistral-large-4", "mistral", "4", "large", "high", 0.2, 32768, tbNone, false, 524_288, false, true),
     ("mistral", "mistral-large-2512", "mistral", "", "large", "", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("mistral", "mistral-medium-3-5", "mistral", "", "medium", "high", 0.7, 32768, tbNone, false, 262_144, false, false),
@@ -4513,7 +4512,7 @@ func matchesKnownGoodModel*(comboModel, model: string): bool =
   ## form. The wire id ("zai-org/GLM-5.1") stays the ground truth for
   ## cases the normalizer can't see; the normalized form is what
   ## config files and `Profile.model` carry now.
-  let m = foldRetiredModelId(model).toLowerAscii
+  let m = foldModelIdAliases(model).toLowerAscii
   comboModel.toLowerAscii == m or normalizeModelName(comboModel) == m
 
 func matchesWireRepairCandidate*(comboModel, model: string): bool =
@@ -4628,7 +4627,7 @@ proc knownGoodWireModel*(provider, model: string): string =
   let p = canonicalKnownGoodProvider(provider)
   let entries = wireRepairIndex.getOrDefault(p)
   if entries.len == 0: return ""
-  let m = foldRetiredModelId(model).toLowerAscii
+  let m = foldModelIdAliases(model).toLowerAscii
   let norm = normalizeModelName(model)
   for entry in entries:
     # Same match as `matchesWireRepairCandidate`, with the combo's
