@@ -84,6 +84,20 @@ proc killOrchOnly(o: OrchProc) =
     except CatchableError: discard
     o.p = nil
 
+proc waitAgentsGone(root: string) =
+  ## Handoff asks the local agents to exit; the exiting process unlinks
+  ## its registry entry, so poll for that instead of a fixed wait. A
+  ## straggler still writing into the fixture is what raised "Directory
+  ## not empty" from the cleanup `removeDir`.
+  let dir = root / "xdg" / "3code" / "rpc"
+  for _ in 0 ..< 50:
+    if not dirExists(dir): return
+    var remaining = 0
+    for f in walkFiles(dir / "*"):
+      if parseRegistryLine(readFile(f), f).isSome: inc remaining
+    if remaining == 0: return
+    sleep 100
+
 proc killAllLocalRpc(root: string) =
   let dir = root / "xdg" / "3code" / "rpc"
   if not dirExists(dir): return
@@ -92,7 +106,19 @@ proc killAllLocalRpc(root: string) =
     if parsed.isSome:
       discard rpcPostHandoff("http://127.0.0.1:" & $parsed.get.port,
                              parsed.get.token, force = true)
-  sleep 250
+  waitAgentsGone(root)
+
+proc removeFixture(base: string) =
+  ## A peer sync or a straggler write can land a file mid-remove and
+  ## raise "Directory not empty"; retry until the tree is gone.
+  for _ in 0 ..< 40:
+    if not dirExists(base): return
+    try:
+      removeDir(base)
+      return
+    except OSError:
+      sleep 250
+  if dirExists(base): removeDir(base)
 
 suite "orchestrator and fleet auto-introduction":
   let stub = ensureStubBinary()
@@ -103,7 +129,7 @@ suite "orchestrator and fleet auto-introduction":
     createDir(base)
     defer:
       killAllLocalRpc(base / "home")
-      removeDir(base)
+      removeFixture(base)
 
     let resp = base / "resp.json"
     writeFile(resp, $(%*[
@@ -164,7 +190,7 @@ suite "orchestrator and fleet auto-introduction":
       killAllLocalRpc(base / "home")
       killAllLocalRpc(base / "cloud")
       killAllLocalRpc(base / "laptop")
-      removeDir(base)
+      removeFixture(base)
 
     let resp = base / "resp.json"
     writeFile(resp, $(%*[
@@ -272,7 +298,7 @@ suite "orchestrator and fleet auto-introduction":
     defer:
       killAllLocalRpc(base / "hotA")
       killAllLocalRpc(base / "hotB")
-      removeDir(base)
+      removeFixture(base)
     let resp = base / "resp.json"
     writeFile(resp, $(%*[
       {"role": "assistant", "content": "ok",
