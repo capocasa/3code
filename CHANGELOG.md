@@ -1,14 +1,19 @@
 Changelog
 
-0.9.2  Ctrl-O live-follow toggle, parallel tool calls on the Gemini wire,
-       local-only ask cards, idle :! keeps its draft, sandwall 0.5.38
+0.9.3  readask grants, finished-block Ctrl-O, Nix host roots,
+       Mistral 5, Gemini Helium, sandwall 0.5.39
 
-- **New `readask` permission.** A read ask no longer grants `readonly`:
-  the new `readask` value allows the read and asks again for a write
-  instead of turning it into a hard readonly denial. Ask cards raised by
-  a read now offer `readask <path>?` and grant it, and
-  `:sandbox readask P` writes the rule by hand. `readonly` stays the
-  read-only fence it was.
+- **Read asks grant `readask`, not readonly.**
+- **Ctrl-O expands the newest finished bash block.**
+- **Sandbox grants Nix and custom prefix roots.**
+- **Mistral 5 Flash and Nano added.**
+- **Gemini Helium known-good, alias folds in.**
+- **Dropped vibe aliases, curated GLM and DeepSeek.**
+- **sandwall 0.5.39 fixes the Windows fence probe.**
+
+0.9.2  Ctrl-O live-follow toggle, parallel tool calls on the Gemini wire,
+       local-only ask cards, idle :! keeps its draft, sandwall 0.5.36
+
 - **Ctrl-O toggles the live follow.** One press follows the running call
   live, the next collapses it back to the capped viewport (`:unshow`), so
   the follow's stop hint names Ctrl-O instead of a Ctrl-8 chord half the
@@ -25,7 +30,7 @@ Changelog
   command and leaves the typed line in the editor, the way a turn cancel
   does, and Ctrl-O follows the command live while it runs.
 - **Polish:** stale sandwall mask scratch is swept at startup, and
-  `sandwall` is pinned to 0.5.38.
+  `sandwall` is pinned to 0.5.36.
 
 0.9.1  readonly sandbox grants, :resume replay, and sandbox/prompt fixes
 
