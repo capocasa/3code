@@ -240,8 +240,11 @@ jobs:
     # one per job: the non-tty units (folded config/core/api/stream/shell
     # plus solo matrix files) in two balanced shards (`core-1`, `core-2`,
     # shard_units.py: one job ran 180-315s, which a slow runner pushed
-    # past the 5-minute cap) and the tty category in 3 (parallel_tty.py
-    # --shard with 2 concurrent test runners).
+    # past the 5-minute cap) and the tty category in 4 (parallel_tty.py
+    # --shard with 2 concurrent test runners). Four, not three: the tty
+    # run is 855s of test wall time, so a third of it is 143s of run on
+    # top of a 60-100s stub build, and test_tty_functional alone is 135s
+    # (run 50386730038 timed out at 240s on shard 1/3).
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -254,11 +257,13 @@ jobs:
             tty_shard: none
             core_shard: 2/2
           - suite: tty-1
-            tty_shard: 1/3
+            tty_shard: 1/4
           - suite: tty-2
-            tty_shard: 2/3
+            tty_shard: 2/4
           - suite: tty-3
-            tty_shard: 3/3
+            tty_shard: 3/4
+          - suite: tty-4
+            tty_shard: 4/4
     name: test (${{ matrix.suite }})
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -369,11 +374,13 @@ jobs:
           done
 
       - name: Run tests
-        # 240s, not 285: setup (checkout, toolchain and ccache restore, the
-        # test binary build) takes 40-60s, so a 285s budget could never be
-        # reached before the 5-minute job cap hard-killed the job and took
-        # the summary with it.
-        run: PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 240
+        # 250s, not 285: setup (checkout, toolchain and ccache restore) runs
+        # 16-37s on these runners, so a 285s budget could never be reached
+        # before the 5-minute job cap hard-killed the job and took the
+        # summary with it. 250s leaves the watchdog room to fire and name
+        # the stall first, and covers a cold tty shard (100s stub build plus
+        # test_tty_functional's 135s) that 240s clipped by a few seconds.
+        run: PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 250
 
       - name: ccache stats
         if: always()

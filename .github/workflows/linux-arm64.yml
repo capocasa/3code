@@ -228,9 +228,9 @@ jobs:
     # userns, PTYs) that a container's seccomp profile may not allow.
     # No needs: build — the tests compile their own binaries, and they
     # must also run on branch pushes, where the build job is skipped.
-    # Suite split into five jobs (see linux-amd64.yml): the non-tty units
+    # Suite split into six jobs (see linux-amd64.yml): the non-tty units
     # (folded config/core/api/stream/shell + solo matrix files) in two
-    # balanced shards and the tty category in three.
+    # balanced shards and the tty category in four.
     runs-on: ubuntu-22.04-arm
     strategy:
       fail-fast: false
@@ -243,11 +243,13 @@ jobs:
             tty_shard: none
             core_shard: 2/2
           - suite: tty-1
-            tty_shard: 1/3
+            tty_shard: 1/4
           - suite: tty-2
-            tty_shard: 2/3
+            tty_shard: 2/4
           - suite: tty-3
-            tty_shard: 3/3
+            tty_shard: 3/4
+          - suite: tty-4
+            tty_shard: 4/4
     name: test (${{ matrix.suite }})
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -360,11 +362,10 @@ jobs:
           done
 
       - name: Run tests
-        # 240s, not 285: setup (checkout, toolchain and ccache restore, the
-        # test binary build) takes 40-60s, so a 285s budget could never be
-        # reached before the 5-minute job cap hard-killed the job and took
-        # the summary with it.
-        run: PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 240
+        # 250s, not 285: setup runs 16-37s here, so a 285s budget could never
+        # be reached before the 5-minute job cap hard-killed the job and took
+        # the summary with it (see linux-amd64.yml).
+        run: PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 250
 
       - name: ccache stats
         if: always()
