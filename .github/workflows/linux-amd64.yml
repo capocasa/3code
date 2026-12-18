@@ -321,8 +321,13 @@ jobs:
       - name: Enable ccache for test builds
         run: |
           if ! command -v ccache >/dev/null 2>&1; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends ccache
+            # The image ships no ccache, and `apt-get update` alone costs
+            # 10-22s of a five-minute job: try the lists already on the
+            # image first, fall back to updating them.
+            sudo apt-get install -y -qq --no-install-recommends ccache || {
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq --no-install-recommends ccache
+            }
           fi
           mkdir -p "$HOME/ccache-bin"
           ln -sf "$(command -v ccache)" "$HOME/ccache-bin/gcc"
@@ -362,6 +367,11 @@ jobs:
           done
 
       - name: Run tests
+        env:
+          # The slowest legit non-tty unit runs 48s (fold_api_api); 150s
+          # kills a hung fold with minutes left inside the 5-minute job
+          # cap, so the report still gets printed.
+          CORE_UNIT_SECS: '150'
         run: PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 285
 
       - name: ccache stats
