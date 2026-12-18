@@ -131,11 +131,9 @@ suite "single active policy file":
       check s.checkPath(h / ".cache" / "go-build") == akWritable
       check s.checkPath(resolveRawPath("/tmp")) == akWritable
       check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
-      # The default spells these with dynamic tokens: `$tmp` is the
-      # platform temp dir (getTempDir: a custom TMPDIR, macOS
-      # /var/folders/..., not just /tmp), `$usertmp` the user's own temp
-      # dir (the per-user `/tmp/user/<uid>` on Linux where it exists,
-      # `%LOCALAPPDATA%\Temp` on Windows).
+      # The default spells these with dynamic tokens: `$tmp` is /tmp,
+      # `$usertmp` the environment's temp dir (a custom TMPDIR, macOS
+      # /var/folders/..., not just /tmp).
       check s.checkPath(resolveRawPath("/tmp") / "x") == akWritable
       check s.checkPath(resolveRawPath(getTempDir()) / "sub" / "x") == akWritable
       when defined(macosx):
@@ -1113,11 +1111,12 @@ suite "dynamic directory tokens ($var)":
       projDir))
     let tmp = resolveRawPath(getTempDir())
     check pol.checkPath(tmp / "scratch" / "deep.txt") == akWritable
-    let (okUserTmp, userTmp) = expandDynamicPath("$usertmp", projDir)
-    check okUserTmp
-    check pol.checkPath(resolveRawPath(userTmp) / "x") == akWritable
-    when not defined(windows):
-      check pol.checkPath(resolveRawPath("/tmp") / "x") == akWritable
+    # `$tmp/` resolves per OS (`getTempDir()`: /tmp on Linux, the
+    # inherited /var/folders/... on macOS, %TEMP% on Windows), so assert
+    # the rule through the token instead of the Linux spelling
+    let (okTmp, tmpDir) = expandDynamicPath("$tmp", projDir)
+    check okTmp
+    check pol.checkPath(resolveRawPath(tmpDir) / "x") == akWritable
     let (okCache, cacheDir) = expandDynamicPath("$cache/pip", projDir)
     check okCache
     check pol.checkPath(resolveRawPath(cacheDir) / "http" / "x") == akWritable
@@ -1175,7 +1174,12 @@ suite "dynamic directory tokens ($var)":
     # only `ask /` and the one valid token survive
     check pol.len == 2
     check pol.checkPath(resolveRawPath("/etc/hosts")) == akAsk
-    check pol.checkPath(resolveRawPath(getTempDir()) / "x") == akWritable
+    # the surviving token rule is a subtree grant: assert its root and a
+    # child under it, not a path recomputed from getTempDir() - on macOS
+    # $usertmp (and $tmp) live in /var/folders/..., which the kernel sees
+    # as /private/var/folders/..., so a recomputed spelling need not match
+    # the root the rule actually stored
+    check pol.checkPath(pol[1].path / "x") == akWritable
 
   test "appendRule keeps the token, dedup matches the resolved path":
     let (home, projDir) = newFixture("dynwrite")
