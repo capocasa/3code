@@ -445,7 +445,8 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
                           newLiveGap, newViewportGap: bool;
                           newViewportBannerRows: int;
                           prevPaintedFooterRows = -1;
-                          newViewportAlert = false) =
+                          newViewportAlert = false;
+                          forceRebreak = false) =
   ## Shared repaint of the whole volatile block (live-content rows, tool
   ## viewport, footer bar+ticker, editor): walk up the currently-painted
   ## block, then rewrite only the rows whose painted content changed. The
@@ -458,8 +459,15 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   ## callers do not spell them out. The editor's cursor ends at its
   ## tracked visual row, or the block's bottom when there is no editor
   ## span.
-  let resized = e.lastPaintedWidth > 0 and width > 0 and
-    width != e.lastPaintedWidth
+  # `forceRebreak` asks for the rebreak window repaint without a width
+  # change: Ctrl-O switched a committed bash block to expanded, and only
+  # the rows the window covers can be rewritten, so the rebreak renderer
+  # re-renders them from the model (expanded block included) and the
+  # volatile block is repainted below. The geometry is the resize one -
+  # this IS a rewrite of the committed rows above the volatile block at
+  # the current width.
+  let resized = forceRebreak or (e.lastPaintedWidth > 0 and width > 0 and
+    width != e.lastPaintedWidth)
 
   # The row params arrive as uncounted borrows: every call site passes
   # `e.liveContentRows` / `e.toolViewportRows` straight in, and the
@@ -1086,11 +1094,14 @@ proc finishEditorRedraw*(ed: var minline.LineEditor) =
 
 proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool;
                    editor: ptr minline.LineEditor;
-                   termW = 0) {.gcsafe.} =
+                   termW = 0; forceRebreak = false) {.gcsafe.} =
   ## Replace the volatile footer and repaint the editor in one synchronized
   ## frame. The walk-up is derived from the currently-painted footer height
   ## (e.paintedFooterRows) and the editor's live renderRow, so it always
   ## matches reality regardless of what changed since the last paint.
+  ## `forceRebreak` re-renders the committed rows on screen above the
+  ## volatile block at the current width (Ctrl-O expanding a block), so the
+  ## diff signature is ignored and the editor path is required.
   {.cast(gcsafe).}:
     termio.withTerminalWriteLock:
       let width = if termW > 0: termW else:
@@ -1120,7 +1131,7 @@ proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool
       let sig = "F\x1f" & $footerRowsAboveEditor & "\x1f" &
         e.viewportSig() & "\x1f" & bytes & "\x1f" & editorSig(edPtr[]) &
         "\x1f" & e.pinnedEchoSig() & "\x1f" & $width
-      if sig == e.lastPaintSig:
+      if sig == e.lastPaintSig and not forceRebreak:
         return
       stdout.write termio.SyncBegin()
       # The diff painter rewrites only rows whose content changed: a
@@ -1137,7 +1148,8 @@ proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool
         e.liveContentHasGap, e.toolViewportHasGap,
         e.toolViewportBannerRows,
         prevPaintedFooterRows = prevFooterRows,
-        newViewportAlert = e.toolViewportAlert)
+        newViewportAlert = e.toolViewportAlert,
+        forceRebreak = forceRebreak)
       if frame.kind == ffClear:
         e.noteNoFooter()
       else:
@@ -1149,10 +1161,11 @@ proc renderFooter*(e: var TerminalEngine; frame: FooterFrame; inputRunning: bool
 
 proc renderFooter*(frame: FooterFrame; inputRunning: bool;
                    editor: ptr minline.LineEditor;
-                   termW = 0) {.gcsafe.} =
+                   termW = 0; forceRebreak = false) {.gcsafe.} =
   if not engineOutputEnabled: return
   {.cast(gcsafe).}:
-    defaultEngine.renderFooter(frame, inputRunning, editor, termW)
+    defaultEngine.renderFooter(frame, inputRunning, editor, termW,
+                               forceRebreak = forceRebreak)
 
 proc renderToolViewport*(e: var TerminalEngine; rows: openArray[string];
                          frame: FooterFrame; inputRunning: bool;

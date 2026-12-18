@@ -2541,6 +2541,33 @@ proc installAsideTicks*() =
   setNetPollTickHook(deliverFinishedBtw)
   setToolWaitTickHook(deliverFinishedBtw)
 
+proc expandTailBlock*() =
+  ## Ctrl-O at the idle prompt: switch the newest bash view to expanded, in
+  ## place. The committed rows cannot be edited one by one, so the screen
+  ## above the prompt is re-rendered from the model - the rebreak window a
+  ## resize already uses - with that one block's fold open. Every other
+  ## block re-renders exactly as it was, so the newest bash view is the only
+  ## one that changes. With no bash call to grow, the key keeps its old
+  ## meaning: the `:show` detail block.
+  if inputSession == nil: return
+  let log = inputSession[].toolLog
+  var bashIdx = 0
+  for i in countdown(log.len - 1, 0):
+    if log[i].kind == akBash:
+      bashIdx = i + 1
+      break
+  if bashIdx == 0:
+    let body = showToolS("", log)
+    if body.len > 0:
+      let bytes = plainCommandBodyBytes(body)
+      if inputMessages != nil:
+        termengine.noteNonMessageTail(bytes, inputMessages[].len)
+      commitTranscriptBytes(bytes, restoreEditor = true)
+    return
+  noteExpandedToolIdx(bashIdx)
+  termengine.renderFooter(footerFrame(fatPromptState), inputThreadRunning,
+                          inputEditor, forceRebreak = true)
+
 proc readInput*(editor: var minline.LineEditor, done: var bool,
                  emptySubmit: var bool): string =
   ## Read a line submitted by the persistent input thread. The same
@@ -2574,6 +2601,11 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
     # where a mid-turn settings command's deferred config write runs.
     deliverFinishedBtw()
     flushSettingConfig()
+    # Ctrl-O on a finished bash view: one of the rests between keystrokes
+    # where the controller owns the transcript, so the expand repaints here
+    # rather than in the input thread's key handler.
+    if consumeTailExpandRequest():
+      expandTailBlock()
     if not inputThreadRunning and inputEditor != nil:
       ensureInputThreadStarted()
     var line = ""

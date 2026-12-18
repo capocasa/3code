@@ -1598,7 +1598,8 @@ proc main() =
             contextWindowFor(inputProfile[]), inputProfile[].family,
             termengine.tailJournalSnapshot(), width, budget,
             inputSession[].goalSteps,
-            btwAsides = inputSession[].btwAsides)
+            btwAsides = inputSession[].btwAsides,
+            expandedToolIdx = fatprompt.expandedToolIdxNow())
       termengine.transcriptTailRows = tailRowsAt
     while true:
       # Parked: the input wait is the one window where the session

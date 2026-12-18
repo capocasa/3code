@@ -1499,6 +1499,36 @@ proc followFinish*(idx: int) {.gcsafe.} =
       clearAnimViewport()
       requestViewportPaint()
 
+# --- Tail block expansion (Ctrl-O on a finished bash view) ----------------
+#
+# An expanded block is display state, not transcript content: the tool idx
+# is remembered so every rebreak repaint (the Ctrl-O one, a later resize)
+# renders that block with all its lines instead of the capped fold. The
+# request itself rides an atomic because the key handler runs on the input
+# thread while the rebreak renderer reads the live messages, which only
+# the parked controller may touch.
+var
+  expandedToolIdxState: Atomic[int]
+  tailExpandRequested: Atomic[bool]
+
+proc noteExpandedToolIdx*(idx: int) {.gcsafe.} =
+  expandedToolIdxState.store(idx, moRelease)
+
+proc expandedToolIdxNow*(): int {.gcsafe.} =
+  expandedToolIdxState.load(moAcquire)
+
+proc requestTailExpand*() {.gcsafe.} =
+  ## Input-thread context (`show-last` at the idle prompt): hand the expand
+  ## to the controller, which owns the transcript and the rebreak render.
+  tailExpandRequested.store(true, moRelease)
+
+proc consumeTailExpandRequest*(): bool {.gcsafe.} =
+  ## Controller context (`readInput`'s poll loop): one-shot take of the
+  ## pending expand request.
+  if not tailExpandRequested.load(moAcquire): return false
+  tailExpandRequested.store(false, moRelease)
+  true
+
 proc expandedViewportMaxLines(): int {.gcsafe.} =
   ## The expanded live shell viewport's output-line cap: a bit less than
   ## the terminal height, leaving room for the banner, the ticker row and
@@ -2960,11 +2990,12 @@ proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
   ## Mid-turn the command hook runs it inline: the running call is
   ## followed live, and a press while that follow is already on collapses
   ## it back (`:unshow`) - so the one key expands and collapses, which is
-  ## the stop hint the follow prints. At idle it rides the typed-line
-  ## path, so the echo names what ran. A draft in the editor goes to
-  ## history first (Up recalls it): the submit clears the editor either
-  ## way, and a stashed prefill would only resurface at the next prompt
-  ## reset.
+  ## the stop hint the follow prints. At idle the key expands the newest
+  ## bash block in place, through the controller (`expandTailBlock`): the
+  ## block already on screen grows to every line, no echo, no second
+  ## block. A draft in the editor goes to history first (Up recalls it):
+  ## the commit clears the editor either way, and a stashed prefill would
+  ## only resurface at the next prompt reset.
   {.cast(gcsafe).}:
     if ed.line.text.len > 0:
       ed.historyAdd()
@@ -2978,9 +3009,10 @@ proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
         activeCommandHook(
           if followIdx.load(moAcquire) > 0: ":unshow" else: ":show")
       return
-    ed.line.text = ":show"
-    ed.line.position = ed.line.text.len
-    submitIdleLine(ed)
+    # Idle: the controller owns the transcript and the rebreak renderer
+    # (the renderer reads the live messages, which only the parked
+    # controller may touch), so the key hands the press over.
+    requestTailExpand()
 
 proc inputThreadProc() {.thread.} =
   ## Runs readline for the UI lifetime. Completed text is queued for the

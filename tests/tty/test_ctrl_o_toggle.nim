@@ -121,3 +121,109 @@ suite "Ctrl-O toggles the live follow":
 
     tty.send ":q\n"
     tty.expectExit(0, timeoutMs = 5000)
+
+  test "Ctrl-O expands the last finished bash block in place":
+    let root = newFixture("ctrl_o_expand")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    var alpha = ""
+    var beta = ""
+    for i in 1 .. 12:
+      alpha.add "alpha-" & (if i < 10: "0" else: "") & $i & "\n"
+      beta.add "beta-" & (if i < 10: "0" else: "") & $i & "\n"
+    writeFile(root / "run" / "stub_responses.json", $(%*[
+      {
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          toolCall("call_a", "bash", %*{"command": "print-alpha"}, %*{
+            "output": alpha, "code": 0}),
+          toolCall("call_b", "bash", %*{"command": "print-beta"}, %*{
+            "output": beta, "code": 0})
+        ],
+        "usage": {"promptTokens": 40, "completionTokens": 8,
+                  "totalTokens": 48, "cachedTokens": 0}
+      },
+      {
+        "role": "assistant",
+        "content": "Expand ok.",
+        "usage": {"promptTokens": 60, "completionTokens": 5,
+                  "totalTokens": 65, "cachedTokens": 0}
+      }
+    ]))
+    # 50 rows: both elided blocks fit on the screen with the prompt below.
+    let tty = startStub(root, cols = 80, rows = 50)
+    defer:
+      tty.writeFrameArtifact(root / "frames.txt")
+      tty.close()
+
+    tty.expect "❯"
+    tty.send "run it\n"
+    require tty.waitForText("Expand ok.", 15_000)
+    tty.drain(300)
+    # Both blocks are elided: two hint rows, no first line of either.
+    check tty.screenText().count("lines omitted") == 2
+    check tty.rowContaining("beta-01") < 0
+    check tty.rowContaining("alpha-01") < 0
+
+    tty.send "\x0f"
+    tty.drain(400)
+    # The last block now shows every line, in the row it always occupied:
+    # its hint row is gone, the earlier block keeps its own, and the
+    # content below it (the reply) did not move or repeat.
+    check tty.rowContaining("beta-01") >= 0
+    check tty.screenText().count("lines omitted") == 1
+    check tty.rowContaining("alpha-01") < 0
+    # Nothing was appended: the key never echoed as a `:show` command line,
+    # and no `── T` detail block was ever painted over the raw stream.
+    check tty.cleanRaw().count("❯ :show") == 0
+    check tty.cleanRaw().count("── T") == 0
+    check tty.screenText().count("Expand ok.") == 1
+
+    # A second press is a no-op on an already expanded view, and a draft
+    # in the editor is stashed rather than eaten by the repaint.
+    tty.send "\x0f"
+    tty.drain(300)
+    check tty.rowContaining("beta-01") >= 0
+    check tty.screenText().count("lines omitted") == 1
+    check tty.screenText().count("Expand ok.") == 1
+    tty.send "draft text"
+    require tty.waitForText("draft text", 3000)
+    tty.send "\x0f"
+    tty.drain(300)
+    check tty.rowContaining("beta-01") >= 0
+    check tty.screenText().count("lines omitted") == 1
+    check tty.screenText().count("Expand ok.") == 1
+
+    tty.send ":q\n"
+    tty.expectExit(0, timeoutMs = 5000)
+
+  test "Ctrl-O with no bash view falls back to the `:show` detail block":
+    let root = newFixture("ctrl_o_no_bash")
+    defer: removeDir(root)
+    writeConfiguredProvider(root)
+    writeFile(root / "run" / "stub_responses.json", $(%*[
+      {
+        "role": "assistant",
+        "content": "Nothing to run.",
+        "usage": {"promptTokens": 20, "completionTokens": 4,
+                  "totalTokens": 24, "cachedTokens": 0}
+      }
+    ]))
+    let tty = startStub(root, cols = 80, rows = 40)
+    defer:
+      tty.writeFrameArtifact(root / "frames.txt")
+      tty.close()
+
+    tty.expect "❯"
+    tty.send "hello\n"
+    require tty.waitForText("Nothing to run.", 15_000)
+    tty.drain(300)
+
+    tty.send "\x0f"
+    tty.expectInHistory "no tool calls yet", 5000
+    # The fallback still paints no `:show` echo of its own.
+    check tty.cleanRaw().count("❯ :show") == 0
+
+    tty.send ":q\n"
+    tty.expectExit(0, timeoutMs = 5000)
