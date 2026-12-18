@@ -3,12 +3,19 @@ Changelog
 Unreleased
 
 - **Dynamic directory tokens in sandbox rules.** A rule target may be a
-  `$token` with an optional subpath (`allow $cache/pip`): `$tmp`, `$systmp`,
-  `$config`, `$data`, `$cache`, `$state`, `$bin`, `$repo`, resolved per OS
-  when the policy is parsed. The built-in default policy now uses them, so a
-  custom `$TMPDIR` or the macOS `/var/folders/...` cache is granted without a
+  `$token` with an optional subpath (`allow $cache/pip`): `$tmp` (the platform
+  temp dir, `getTempDir`, so it honours `$TMPDIR` and `%TEMP%`), `$usertmp`
+  (your own temp dir: `/var/folders/...` on macOS, `%LOCALAPPDATA%\Temp` on
+  Windows, `/tmp/user/<uid>` on Linux when it exists), `$config`, `$data`,
+  `$cache`, `$state`, `$bin`, `$repo`, resolved per OS when the policy is
+  parsed. The built-in default policy now uses them, so a custom `$TMPDIR` or
+  the macOS per-user `/var/folders/...` temp dir is granted without a
   hand-written rule. Unknown tokens and a `$repo` with no git root are refused
   instead of written as dead rules; the completer offers all eight names.
+- **Fenced commands stop leaking preload noise.** An inherited
+  `LD_PRELOAD` entry the policy denies is dropped before the child runs
+  instead of handed down, where `ld.so` printed `cannot be preloaded ...
+  ignored` on the command's own stderr on every exec.
 - **Ask cards only for local fence denials.** Denial-shaped text scraped from
   a command's output no longer raises a card when the command runs a remote
   session (`ssh`, `vmssh`, `mosh`, ...) or when the line was merely printed
