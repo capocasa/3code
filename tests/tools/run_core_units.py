@@ -49,9 +49,16 @@ def read_times(path):
 def default_jobs():
     cpus = os.cpu_count() or 2
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        # Non-tty folds are mostly I/O/subprocess-bound once ccache is warm,
-        # overlap more waits on macOS where this job also builds both slices.
-        return max(6 if sys.platform == "darwin" else 4, cpus)
+        # Units wait on child processes most of their wall (test binaries
+        # sleeping or blocked on sockets, ccache hits), so the pool runs
+        # wider than the runner's cores: four workers on a four-vCPU
+        # runner put the 24-unit core pool at 120-190s wall on a warm
+        # runner and past the job cap on a slow one.
+        if sys.platform == "darwin":
+            return max(6, cpus)
+        if sys.platform.startswith("linux"):
+            return max(8, cpus)
+        return max(4, cpus)
     return max(1, cpus - 1)
 
 
