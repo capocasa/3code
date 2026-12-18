@@ -2034,6 +2034,7 @@ Start           Target
 ``\\``          Windows UNC share (e.g. ``\\server\share``)
 ``~``           path under the home directory (``~/`` or ``~\``)
 ``.``           path relative to the project directory (``./`` or ``.\``)
+``$``           dynamic directory token (``$tmp``, ``$cache``, ``$repo``, ...)
 letter/digit    hostname or IP address, with an optional port
 ==============  ==============================================
 
@@ -2093,6 +2094,47 @@ Blank lines and lines beginning with `#` are ignored. An access word only has
 special meaning when followed by whitespace or the end of the line, so a host
 such as `deny.example.com` remains a hostname.
 
+### Dynamic directory tokens
+
+A path target may start with `$` and one of eight token names, bare or with
+a subpath (`$cache/pip`, `$repo/build`, `$config/git`). The token is resolved
+to a real directory every time the policy is parsed, so one policy works on
+Linux, macOS, and Windows and follows the environment (`$TMPDIR`, the
+`$XDG_*` overrides):
+
+- `$tmp` — the temp directory the platform hands out: `$TMPDIR` when set,
+  else `/tmp` on Linux and macOS; `%TEMP%` on Windows.
+- `$usertmp` — the user's own temp directory: `$TMPDIR` when set, else
+  `/tmp/user/<uid>` on Linux when that is a real directory owned by the
+  user (no symlink in the path), else `$tmp`; `/var/folders/...` on macOS
+  (the same as `$tmp`); `%LOCALAPPDATA%\Temp` on Windows.
+- `$config` — user config directory: `$XDG_CONFIG_HOME` or `~/.config` on
+  Linux, `$XDG_CONFIG_HOME` or `~/Library/Application Support` on macOS,
+  `$XDG_CONFIG_HOME` or `%APPDATA%` on Windows.
+- `$data` — user data directory: `$XDG_DATA_HOME` or `~/.local/share` on
+  Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on
+  Windows.
+- `$cache` — user cache directory: `$XDG_CACHE_HOME` or `~/.cache` on Linux,
+  `~/Library/Caches` on macOS, `%LOCALAPPDATA%\Cache` on Windows.
+- `$state` — user state directory: `$XDG_STATE_HOME` or `~/.local/state` on
+  Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on
+  Windows.
+- `$bin` — user executables: `~/.local/bin` on every platform.
+- `$repo` — the nearest ancestor of the working directory holding a `.git`
+  entry (a directory, or a file for a worktree or submodule).
+
+A token that cannot resolve — an unknown name, or `$repo` outside a git
+repository — is skipped by the parser, so the rule is dropped rather than
+widened, and `:sandbox allow $bogus` reports an error instead of writing a
+dead line. `:sandbox` keeps the token the way you spelled it
+(`allow $cache/pip` stays portable), while deduplication still compares the
+resolved path, so `:sandbox deny ~/.cache/pip` flips that same line.
+
+On macOS `$tmp` is the per-user `/var/folders/...` directory that `$TMPDIR`
+names and `$usertmp` resolves to the same path; the built-in policy also
+allows `/tmp` literally, so compilers write to their native `$TMPDIR` and
+tools that hardcode `/tmp` keep working.
+
 ### Built-in default
 
 The default is a plain text table in the source, one literal block per
@@ -2128,11 +2170,12 @@ readonly /dev/dri
 readonly /dev/shm
 allow /dev/null
 allow /dev/ptmx
-allow /tmp
+allow $usertmp
+allow $tmp
 allow /var/tmp
 allow ./
-allow ~/.cache
-readonly ~/.local/bin
+allow $cache
+readonly $bin
 readonly ~/.gitconfig
 readonly ~/.config/git
 readonly ~/.hgrc
@@ -2164,12 +2207,14 @@ readonly /dev/random
 readonly /dev/urandom
 allow /dev/null
 allow /dev/ptmx
+allow $usertmp
+allow $tmp
 allow /tmp
 allow /var/tmp
 allow ./
 allow ~/.cache
-allow ~/Library/Caches
-readonly ~/.local/bin
+allow $cache
+readonly $bin
 readonly ~/.gitconfig
 readonly ~/.config/git
 readonly ~/.hgrc
@@ -2179,9 +2224,10 @@ readonly ~/.ssh/known_hosts
 ask %
 ```
 
-This lets the model write in the project, temporary directories, and
-`~/.cache` (`~/Library/Caches` on macOS — non-essential cache data per XDG),
-not wander through other user files. The floor is `ask /`: a path the table
+This lets the model write in the project, the temp directories (`$tmp`,
+`$usertmp`), and the cache dir (`$cache`: `~/.cache` on Linux,
+`~/Library/Caches` on macOS — non-essential cache data per XDG), not wander
+through other user files. The floor is `ask /`: a path the table
 does not name stays closed, but a call that lands on one offers the one-key
 grant instead of failing silently (headless sessions treat `ask` exactly
 like `deny`). Toolchain homes are deliberately not pre-granted: the first
@@ -2205,7 +2251,7 @@ ask *:\
 readonly C:\Windows
 readonly C:\Program Files
 readonly C:\Program Files (x86)
-allow ~\AppData\Local\Temp
+allow $usertmp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
@@ -2226,8 +2272,8 @@ itself (`allow ./`), so a fresh project is writable out of the box.
 ### Sandbox settings collection
 
 Recipes for stacks you want pre-granted so they never trip the `ask /`
-gate. The default policy already covers git, mercurial, `~/.cache`
-(`~/Library/Caches` on macOS), and system binaries; toolchain caches under
+gate. The default policy already covers git, mercurial, the cache dir (`$cache`),
+and system binaries; toolchain caches under
 `$HOME` (`~/.cargo`, `~/go/pkg/mod`, `~/.npm`, user JDK homes) ride `ask /`
 on first touch unless you grant them up front. On macOS the JVM's own
 system-level lookups ride the sandbox profile (`kern.grade_cputype`,
