@@ -3825,14 +3825,15 @@ max-tokens = "8192"
       require captured == "echo ml-one\necho ml-two\necho ml-three" &
                           "\necho ml-four\necho ml-five"
       tty.drain(200)
-      # ctrl+6 (`show-last`, kitty reports it as CSI 54;6u) is `:show` as
-      # a key: the latest call, full output inline, echoed like the typed
-      # command so the transcript names what ran. `:s` is :show's alias
-      # and takes the same explicit index; the elided head of T3 shows.
+      # ctrl+6 (`show-last`, kitty reports it as CSI 54;6u) on the idle
+      # prompt expands the newest bash block in place: no `:show` echo row
+      # and no `── T6` detail block appended (only the one `:cmd 6` print
+      # of it). `:s` is :show's alias and still takes an explicit index;
+      # the elided head of T3 shows.
       tty.send("\x1b[54;6u")
-      tty.expectInHistory "❯ :show"
-      tty.expectInHistory "── T6  echo ml-one"
-      tty.expectInHistory "ml-five"
+      tty.drain(300)
+      check tty.rowContaining("❯ :show") < 0
+      check tty.screenText().count("── T6  echo ml-one") == 1
       tty.send ":s 3"
       tty.expect ":s 3"
       tty.send "\n"

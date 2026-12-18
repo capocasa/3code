@@ -1578,27 +1578,34 @@ proc main() =
       termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
                               addr editor)
       quit(0)
-    # Rebreak window source: on a width change the committed transcript
-    # tail is re-rendered at the new width above the volatile block
-    # (breaks on word boundaries instead of the terminal's mid-word
-    # reflow). Only while the main thread is parked in the input wait —
-    # reading the live messages from a render thread is safe exactly
-    # then — and never while a modal wizard owns the screen. Windows
-    # stays frozen-rows: ConPTY's resize model already full-repaints, and
-    # the walk math would double-paint there.
+    # Rebreak window source: the committed transcript tail is re-rendered
+    # above the volatile block - at the new width on a width change (breaks
+    # on word boundaries instead of the terminal's mid-word reflow), and at
+    # the current width when Ctrl-O opens a finished block in place. Only
+    # while the thread owning the live messages says it may be read: parked
+    # in the input wait, or inside its own forced repaint - and never while
+    # a modal wizard owns the screen. Windows stays frozen-rows: ConPTY's
+    # resize model already full-repaints, and the walk math would
+    # double-paint there.
     when not defined(windows):
       proc tailRowsAt(width, budget: int): seq[string] {.closure, gcsafe.} =
-        if not replParkedAtInput.load(moAcquire): return @[]
+        if not fatprompt.tailRowsReadable(): return @[]
         if inputModalActive.load(moAcquire): return @[]
         if inputMessages == nil or inputSession == nil or
             inputProfile == nil:
           return @[]
         {.cast(gcsafe).}:
+          # The reply still streaming committed rows the model cannot
+          # re-render yet (its message lands at end of stream); they ride
+          # the journal as one unit at the current messages length.
+          var journal = termengine.tailJournalSnapshot()
+          journal.add termengine.liveProseTailSnapshot(inputMessages[].len)
           result = renderTailRows(inputMessages[], inputSession[].toolLog,
             contextWindowFor(inputProfile[]), inputProfile[].family,
-            termengine.tailJournalSnapshot(), width, budget,
+            journal, width, budget,
             inputSession[].goalSteps,
-            btwAsides = inputSession[].btwAsides)
+            btwAsides = inputSession[].btwAsides,
+            expandedToolIdx = fatprompt.expandedToolIdxNow())
       termengine.transcriptTailRows = tailRowsAt
     while true:
       # Parked: the input wait is the one window where the session

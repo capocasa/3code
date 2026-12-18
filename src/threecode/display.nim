@@ -931,7 +931,7 @@ proc isCancelNoticeLine(line: string): bool =
   outp.strip() == InterruptedByUserMsg
 
 proc toolResultBytes*(kind: ActionKind; res: string; code: int; idx: int;
-                      diff = ""): string =
+                      diff = ""; expanded = false): string =
   if kind == akBash:
     var res = res
     if code == 130:
@@ -942,7 +942,13 @@ proc toolResultBytes*(kind: ActionKind; res: string; code: int; idx: int;
         res = ls.join("\n")
     var lines = res.splitLines
     trimBoundaryBlank(lines)
-    if lines.len <= StreamMaxLines:
+    if expanded:
+      # The block the user switched open (Ctrl-O): every line, styled
+      # exactly like the regular fold, with no elision hint row. The
+      # block keeps its rows and its banner; only the middle is back.
+      for l in lines:
+        result.add wrappedSubtleBytes(l)
+    elif lines.len <= StreamMaxLines:
       for l in lines:
         result.add wrappedSubtleBytes(l)
     else:
@@ -1006,12 +1012,14 @@ proc fullToolResultBytes*(kind: ActionKind; res: string; code: int;
 
 proc toolTranscriptBytes*(banner: string; kind: ActionKind; res: string;
                           code: int; idx: int; diff = "";
-                          elapsedS = -1; command = ""): string =
+                          elapsedS = -1; command = "";
+                          expanded = false): string =
   result.add toolBannerBytes(banner, kind, code, elapsedS, command, idx)
-  result.add toolResultBytes(kind, res, code, idx, diff)
+  result.add toolResultBytes(kind, res, code, idx, diff, expanded)
 
 proc toolTranscriptBytes*(act: Action; res: string; code: int; idx: int;
-                          diff = ""; elapsedS = -1): string =
+                          diff = ""; elapsedS = -1;
+                          expanded = false): string =
   case act.kind
   of akWrite:
     result.add toolBannerBytes(bannerFor(act), act.kind, code, elapsedS)
@@ -1039,7 +1047,7 @@ proc toolTranscriptBytes*(act: Action; res: string; code: int; idx: int;
   else:
     result.add toolTranscriptBytes(
       bannerFor(act), act.kind, res, code, idx, diff, elapsedS,
-      command = act.body)
+      command = act.body, expanded = expanded)
 
 proc tokenLineLabel*(usage: Usage, window: int, elapsedS = -1): string =
   ## Pure label string for the bar / receipt: "○N%  ↑fresh  ↻cached

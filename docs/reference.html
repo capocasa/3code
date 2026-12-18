@@ -16,10 +16,10 @@
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAABmJLR0QA/wD/AP+gvaeTAAAACXBIWXMAAA3XAAAN1wFCKJt4AAAAB3RJTUUH4QQQEwksSS9ZWwAAAk1JREFUWMPtll2ITVEUx39nn/O7Y5qR8f05wtCUUr6ZIS++8pEnkZInPImneaCQ5METNdOkeFBKUhMPRIkHKfEuUZSUlGlKPN2TrgfncpvmnntnmlEyq1Z7t89/rf9a6+y99oZxGZf/XeIq61EdtgKXgdXA0xrYAvBjOIF1AI9zvjcC74BSpndrJPkBWDScTF8Aa4E3wDlgHbASaANmVqlcCnwHvgDvgVfAJ+AikAAvgfVZwLnSVZHZaOuKoQi3ZOMi4NkYkpe1p4J7A8BpYAD49hfIy/oqG0+hLomiKP2L5L+1ubn5115S+3OAn4EnwBlgMzCjyt6ZAnQCJ4A7wOs88iRJHvw50HoujuPBoCKwHWiosy8MdfZnAdcHk8dxXFJ3VQbQlCTJvRBCGdRbD4M6uc5glpY3eAihpN5S5w12diSEcCCEcKUO4ljdr15T76ur1FDDLIQQ3qv71EdDOe3Kxj3leRXyk+pxdWnFWod6Wt2bY3de3aSuUHcPBVimHs7mK9WrmeOF6lR1o9qnzskh2ar2qm1qizpfXaPeVGdlmGN5pb09qMxz1Xb1kLqgzn1RyH7JUXW52lr5e/Kqi9qpto7V1atuUzfnARrV7jEib1T76gG2qxdGmXyiekkt1GswPTtek0aBfJp6YySGBfWg2tPQ0FAYgf1stUfdmdcjarbYJEniKIq6gY/Aw+zWHAC+p2labGpqiorFYgGYCEzN7oQdQClN07O1/EfDyGgC0ALMBdYAi4FyK+4H3gLPsxfR1zRNi+NP7nH5J+QntnXe5B5mpfQAAAAASUVORK5CYII=">
 
 <!-- CSS -->
-<link rel="stylesheet" type="text/css" href="nimdoc.out.css?v=2.4.2">
+<link rel="stylesheet" type="text/css" href="nimdoc.out.css?v=2.4.4">
 
 <!-- JS -->
-<script type="text/javascript" src="dochack.js?v=2.4.2"></script>
+<script type="text/javascript" src="dochack.js?v=2.4.4"></script>
 </head>
 <body>
   <div class="document" id="documentId">
@@ -28,34 +28,6 @@
     <label for="nav-toggle" id="nav-overlay"></label>
     <div class="container">
       <h1 class="title">3code - reference</h1>
-<div class="row">
-<div class="three columns" id="page-toc">
-<div class="page-toc-title">Contents</div>
-<ul class="page-toc-list">
-<li><a href="#introduction">Introduction</a></li>
-<li><a href="#command-line-switches">Command line switches</a></li>
-<li><a href="#interactive-commands">Interactive commands</a><ul>
-<li><a href="#key-bindings">Key bindings</a></li>
-</ul>
-</li>
-<li><a href="#config-file">Config file</a><ul>
-<li><a href="#the-layer-stack">The layer stack</a></li>
-<li><a href="#writes">Writes</a></li>
-<li><a href="#settings">settings</a></li>
-<li><a href="#provider">provider</a></li>
-<li><a href="#params">params</a></li>
-<li><a href="#search">search</a></li>
-<li><a href="#colors">colors</a></li>
-<li><a href="#shortcuts">shortcuts</a></li>
-<li><a href="#plugins">plugins</a></li>
-<li><a href="#runtime-knobs-in-the-config-file">Runtime knobs in the config file</a></li>
-</ul>
-</li>
-<li><a href="#environment-variables">Environment variables</a></li>
-</ul>
-</div>
-<div class="nine columns" id="content">
-
       
 <h2 id="introduction">Introduction</h2><p>This is the reference half of the documentation: every config file option, every command-line switch, every interactive command, in one place. The <a class="reference external" href="index.html">manual</a> explains how to get things done; this page tells you exactly what a key does and where it lives.</p>
 
@@ -195,9 +167,9 @@
 <tr><td>Ctrl+I</td><td>complete, like Tab</td></tr>
 <tr><td>Ctrl+R / Ctrl+S</td><td>incremental history search: type to narrow, Ctrl+R/Ctrl+S step older/newer, arrows/Home/End keep the match for editing, Enter submits, Esc accepts, Ctrl+G aborts</td></tr>
 <tr><td>Ctrl+5 / Ctrl+8 or Ctrl-X 5 / 8</td><td>expand/collapse the running shell viewport to a bit less than the terminal height (<tt class="docutils literal"><span class="pre">expand-shell</span></tt>; inert when nothing streams)</td></tr>
-<tr><td>Ctrl+6, Ctrl+O or Ctrl-X 6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: the latest tool call's full output inline (<tt class="docutils literal"><span class="pre">show-last</span></tt>; Ctrl+O is the elision row's key and yields to the ask card's <tt class="docutils literal"><span class="pre">allow-dir</span></tt> while a card waits)</td></tr>
+<tr><td>Ctrl+6, Ctrl+O or Ctrl-X 6</td><td><tt class="docutils literal"><span class="pre">:show</span></tt> as a key: at the idle prompt it expands the newest bash view in place, all lines and no second block; mid-turn the latest tool call's full output inline, and a toggle while a call runs - the next press collapses the follow back to the capped viewport (<tt class="docutils literal"><span class="pre">show-last</span></tt>; Ctrl+O is the elision row's key and yields to the ask card's <tt class="docutils literal"><span class="pre">allow-dir</span></tt> while a card waits)</td></tr>
 <tr><td>Ctrl+G</td><td>cuts a visible retry backoff short (<tt class="docutils literal"><span class="pre">retry</span></tt>, inert when no countdown shows); while an ask card waits with no retry countdown, allows the asked path (<tt class="docutils literal"><span class="pre">:a</span></tt>) without touching your draft</td></tr>
-<tr><td>Ctrl+O</td><td>while an ask card waits, allows the asked path's parent directory (<tt class="docutils literal"><span class="pre">:f</span></tt>); otherwise runs <tt class="docutils literal"><span class="pre">show-last</span></tt></td></tr>
+<tr><td>Ctrl+O</td><td>while an ask card waits, allows the asked path's parent directory (<tt class="docutils literal"><span class="pre">:f</span></tt>); otherwise runs <tt class="docutils literal"><span class="pre">show-last</span></tt> (idle: expand the newest bash view in place; mid-run: expand the follow, press again to collapse)</td></tr>
 <tr><td>Esc</td><td>while an ask card waits, declines once (<tt class="docutils literal"><span class="pre">:d</span></tt>, turn keeps running); otherwise clears input or cancels when empty (claimed by Normal mode when <tt class="docutils literal"><span class="pre">editing</span></tt> is <tt class="docutils literal"><span class="pre">vim</span></tt> or <tt class="docutils literal"><span class="pre">both</span></tt> and <tt class="docutils literal"><span class="pre">vi-mode</span></tt> is <tt class="docutils literal"><span class="pre">ESC</span></tt>)</td></tr>
 <tr><td>Ctrl+1 / Ctrl+2 / Ctrl+4 or Ctrl-X 1 / 2 / 4</td><td>digit aliases for <tt class="docutils literal"><span class="pre">allow</span></tt> / <tt class="docutils literal"><span class="pre">allow-dir</span></tt> / <tt class="docutils literal"><span class="pre">deny</span></tt> (kitty-protocol terminals, native Windows console, and <tt class="docutils literal"><span class="pre">Ctrl-X</span></tt> fallback)</td></tr>
 <tr><td>Alt+P / Alt+N</td><td>history search completed at Enter</td></tr>
@@ -338,12 +310,10 @@ models = &quot;zai-org/GLM-5&quot;</pre></p>
 
 
 
-      </div>
-</div>
-<div class="twelve-columns footer">
+      <div class="twelve-columns footer">
         <span class="nim-sprite"></span>
         <br>
-        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-13 20:42:32 UTC</small>
+        <small style="color: var(--hint);">Made with Nim. Generated: 2026-12-18 08:34:09 UTC</small>
       </div>
     </div>
   </div>

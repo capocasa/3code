@@ -1499,6 +1499,54 @@ proc followFinish*(idx: int) {.gcsafe.} =
       clearAnimViewport()
       requestViewportPaint()
 
+# --- Tail block expansion (Ctrl-O on a finished bash view) ----------------
+#
+# An expanded block is display state, not transcript content: the tool idx
+# is remembered so every rebreak repaint (the Ctrl-O one, a later resize)
+# renders that block with all its lines instead of the capped fold. The
+# request itself rides an atomic because the key handler runs on the input
+# thread while the rebreak renderer reads the live messages, which only
+# the parked controller may touch.
+var
+  expandedToolIdxState: Atomic[int]
+  tailExpandRequested: Atomic[bool]
+
+proc noteExpandedToolIdx*(idx: int) {.gcsafe.} =
+  expandedToolIdxState.store(idx, moRelease)
+
+proc expandedToolIdxNow*(): int {.gcsafe.} =
+  expandedToolIdxState.load(moAcquire)
+
+proc requestTailExpand*() {.gcsafe.} =
+  ## Input-thread context (`show-last` at the idle prompt): hand the expand
+  ## to the controller, which owns the transcript and the rebreak render.
+  tailExpandRequested.store(true, moRelease)
+
+proc consumeTailExpandRequest*(): bool {.gcsafe.} =
+  ## Controller context (`readInput`'s poll loop): one-shot take of the
+  ## pending expand request.
+  if not tailExpandRequested.load(moAcquire): return false
+  tailExpandRequested.store(false, moRelease)
+  true
+
+var tailRebreakOwned: Atomic[bool]
+  ## Set while the controller itself runs the forced rebreak repaint
+  ## (`expandTailBlock`): the rebreak provider may read the live messages
+  ## then too, though the main thread is mid-turn and not parked at the
+  ## prompt.
+
+proc beginOwnedTailRebreak*() {.gcsafe.} =
+  tailRebreakOwned.store(true, moRelease)
+
+proc endOwnedTailRebreak*() {.gcsafe.} =
+  tailRebreakOwned.store(false, moRelease)
+
+proc tailRowsReadable*(): bool {.gcsafe.} =
+  ## Whether the rebreak provider may read the live session messages: only
+  ## the thread owning them can say yes, either parked in the input wait or
+  ## inside its own forced repaint.
+  replParkedAtInput.load(moAcquire) or tailRebreakOwned.load(moAcquire)
+
 proc expandedViewportMaxLines(): int {.gcsafe.} =
   ## The expanded live shell viewport's output-line cap: a bit less than
   ## the terminal height, leaving room for the banner, the ticker row and
@@ -2312,12 +2360,22 @@ proc renderPendingPartial(s: var LiveMarkdownStream, slurpedNow: int) =
     currentTermW())
   s.partialActive = true
 
+proc noteLiveProse(rendered: string) =
+  ## Record a streamed reply row in the rebreak journal at the messages
+  ## length it is valid at: the reply message takes that slot when the
+  ## stream ends, which retires the record so the message renders those
+  ## rows instead of a duplicate.
+  if inputMessages != nil:
+    termengine.noteLiveProseTail(rendered, inputMessages[].len)
+
 proc commitBlankLine(s: var LiveMarkdownStream) =
   ## Commit one blank paragraph-break row to real scrollback. The row
   ## itself is painted by the next line's item separator; dropping
   ## `committedLine` here is what arms it.
   s.committedLine = false
-  commitTranscriptBytes(assistantTextBytes(""))
+  let blank = assistantTextBytes("")
+  commitTranscriptBytes(blank)
+  noteLiveProse(blank)
   termengine.clearLiveContent()
   s.partialActive = false
 
@@ -2360,6 +2418,7 @@ proc commitPendingLine(s: var LiveMarkdownStream, slurpedNow: int) =
   # (duplicating the streamed prose under a fresh bullet).
   s.startContent(slurpedNow)
   commitTranscriptBytes(rendered, flushWithPrevious = s.committedLine)
+  noteLiveProse(rendered)
   s.committedLine = true
   termengine.clearLiveContent()
   s.partialActive = false
@@ -2956,15 +3015,17 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     pushInputEvent(InputEvent(kind: ieLine, text: line, echoRows: rows))
 
 proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
-  ## Ctrl-O / Ctrl+6: `:show` as a key, and a toggle while a call runs.
-  ## Mid-turn the command hook runs it inline: the running call is
-  ## followed live, and a press while that follow is already on collapses
-  ## it back (`:unshow`) - so the one key expands and collapses, which is
-  ## the stop hint the follow prints. At idle it rides the typed-line
-  ## path, so the echo names what ran. A draft in the editor goes to
-  ## history first (Up recalls it): the submit clears the editor either
-  ## way, and a stashed prefill would only resurface at the next prompt
-  ## reset.
+  ## Ctrl-O / Ctrl+6: `:show` as a key, the newest bash view expanded.
+  ## A running call keeps the toggle the follow hint names: the press runs
+  ## `:show` inline (follow the call live), and a press while that follow
+  ## is already on collapses it back (`:unshow`). Otherwise - at the idle
+  ## prompt, and mid-turn while no call runs (the turn streams its reply,
+  ## or waits out a retry) - the newest finished bash block expands in
+  ## place, through the controller (`expandTailBlock`): the block already
+  ## on screen grows to every line, no echo, no second block. A draft in
+  ## the editor goes to history first (Up recalls it): the commit clears
+  ## the editor either way, and a stashed prefill would only resurface at
+  ## the next prompt reset.
   {.cast(gcsafe).}:
     if ed.line.text.len > 0:
       ed.historyAdd()
@@ -2972,15 +3033,19 @@ proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
       # Repaint the emptied rows now: the commit that follows walks up
       # over what the terminal shows, and a multi-row draft still shows.
       minline.fullRedraw(ed)
-    if inputTurnActive.load(moAcquire) or
-        commandStatusActive.load(moAcquire):
+    if (inputTurnActive.load(moAcquire) or
+        commandStatusActive.load(moAcquire)) and
+        runningToolViewportIdx() > 0:
       if activeCommandHook != nil:
         activeCommandHook(
           if followIdx.load(moAcquire) > 0: ":unshow" else: ":show")
       return
-    ed.line.text = ":show"
-    ed.line.position = ed.line.text.len
-    submitIdleLine(ed)
+    # Idle, or a turn that runs no call right now: the controller owns the
+    # transcript and the rebreak renderer (the renderer reads the live
+    # messages, which only the thread holding them may touch), so the key
+    # hands the press over. A turn still streaming takes it at its next
+    # in-turn beat (`deliverFinishedBtw`).
+    requestTailExpand()
 
 proc inputThreadProc() {.thread.} =
   ## Runs readline for the UI lifetime. Completed text is queued for the
