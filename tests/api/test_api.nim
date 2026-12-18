@@ -656,6 +656,10 @@ suite "api request shaping":
         model: m)) == 1_048_576
       check knownGoodVision("mistral", m)
       check knownGoodThinkBack("mistral", m) == tbNone
+    # One row per model: the `-5-0-` / `5.0` alias ids fold onto it
+    # instead of carrying rows of their own.
+    check knownGoodWireModel("mistral", "mistral-5-0-flash") == "mistral-5-flash"
+    check knownGoodWireModel("mistral", "mistral-5.0-nano") == "mistral-5-nano"
     for m in ["mistralai/mistral-5-flash", "mistralai/mistral-5-nano"]:
       check knownGoodFamily("openrouter", m) == "mistral"
       check knownGoodReasonings("openrouter", m) == @["low", "high", "max"]
