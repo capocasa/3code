@@ -94,6 +94,15 @@ def read_times(path):
     return times
 
 
+def run_times():
+    times = read_times(TIMES_LIST)
+    # Fall back to Linux measurements for newly added tests.
+    if platform() in ("win", "osx"):
+        times.update(read_times(os.path.join(ROOT, "tests", "tools",
+                                             f"tty_times_{platform()}.txt")))
+    return times
+
+
 def variants_of(path):
     """The BINARY_VARIANTS a single test builds (see needed_variants)."""
     return {v[3] for v in needed_variants([path])}
@@ -116,7 +125,7 @@ def shard_of(paths, index, count):
     resulting total load (existing load + incremental stub compile + test
     compile + run time) is smallest.
     """
-    times = read_times(TIMES_LIST)
+    times = run_times()
     loads = [0.0] * count
     shards = [[] for _ in range(count)]
     built = [set() for _ in range(count)]
@@ -216,7 +225,7 @@ def default_jobs():
 def default_run_jobs():
     cpus = os.cpu_count() or 2
     if os.environ.get("GITHUB_ACTIONS") == "true" and cpus >= 3:
-        return 2
+        return 3 if platform() == "osx" else 2
     return 1
 
 
@@ -230,10 +239,10 @@ def compile_one(args):
     return kind, name, rc, time.monotonic() - start, log
 
 
-def run_one(binary, timeout, log):
+def run_one(command, timeout, log):
     start = time.monotonic()
     with open(log, "wb") as out:
-        proc = subprocess.Popen([binary], stdout=out, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT,
                                 cwd=ROOT, start_new_session=True)
         try:
             rc = proc.wait(timeout=timeout if timeout > 0 else None)
@@ -311,7 +320,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-j", "--jobs", type=int, default=default_jobs())
     ap.add_argument("--run-jobs", type=int, default=default_run_jobs(),
-                    help="concurrent test runners (default: 2 on >=3-core CI, else 1)")
+                    help="concurrent test runners (default: 3 on macOS, 2 on other >=3-core CI, else 1)")
     ap.add_argument("--timeout", type=int, default=720)
     ap.add_argument("--build-only", action="store_true")
     ap.add_argument("--list", action="store_true")
@@ -445,7 +454,7 @@ def main():
         return 1 if failed else 0
 
     run_failed = []
-    times = read_times(TIMES_LIST)
+    times = run_times()
     run_order = selected
     if run_workers > 1:
         run_order = sorted(
@@ -462,7 +471,20 @@ def main():
             run_failed.append((stem, "not built"))
             print(f"[run] FAIL {stem}: not built", flush=True)
             continue
-        run_items.append((stem, binary, os.path.join(logdir, stem + ".run.log")))
+        # Compile once, then schedule independent, PID-isolated unittest
+        # suites on the existing worker pool. Derive the filters from the
+        # file so new suites run too. Retries reuse the same command.
+        if (stem == "test_sandbox_ask_prompt" and run_workers > 1
+                and platform() in ("win", "osx")):
+            with open(path, encoding="utf-8") as source:
+                suites = re.findall(r'^suite "([^"]+)":', source.read(), re.M)
+            if len(suites) > 1:
+                for i, suite in enumerate(suites, 1):
+                    name = f"{stem}.{i}"
+                    run_items.append((name, [binary, suite + "::*"],
+                                      os.path.join(logdir, name + ".run.log")))
+                continue
+        run_items.append((stem, [binary], os.path.join(logdir, stem + ".run.log")))
 
     def retry_serial(stem, binary, first_rc, first_dur, first_log, label):
         # One retry, labeled and always serial: a PTY test's frame geometry
@@ -486,7 +508,7 @@ def main():
                   f"{dur:.1f}s) on retry", flush=True)
             print(failure_excerpt(rlog), flush=True)
 
-    total_runs = len(selected)
+    total_runs = len(run_items) + len(run_failed)
     if run_workers == 1:
         for i, (stem, binary, log) in enumerate(run_items, 1):
             rc, dur, log = run_one(binary, args.timeout, log)
@@ -517,7 +539,7 @@ def main():
         for stem, binary, rc, dur, log, label in to_retry:
             retry_serial(stem, binary, rc, dur, log, label)
 
-    print(f"parallel_tty: {which}{len(selected) - len(run_failed)}/{len(selected)} "
+    print(f"parallel_tty: {which}{total_runs - len(run_failed)}/{total_runs} "
           f"passed, {len(skipped)} disabled, {len(tier_skipped)} "
           f"other-tier, {len(failed)} build failures" +
           (f", {len(flaky)} flaky (passed on retry): {' '.join(flaky)}"

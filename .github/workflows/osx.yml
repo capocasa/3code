@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   build:
-    timeout-minutes: 7
+    timeout-minutes: 5
     # Binary build + packaging on main, the dev channel branch, and tags,
     # as linux-amd64.yml; on other branches the sandbox matrix runs in the
     # core-1 test shard (a tenth macOS job here queued past the 15-minute
@@ -411,14 +411,14 @@ jobs:
   # its own ./3code; the core jobs run balanced subsets of the non-tty
   # units, the tty jobs one balanced subset each.
   test:
-    timeout-minutes: 7
+    timeout-minutes: 5
     if: github.event_name != 'workflow_dispatch' || inputs.run-tests
     runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
         # One unified parallel `core` job + two balanced `tty` shards (with
-        # parallel_tty --run-jobs 2 on the 3-core runner). Keeping OSX at 3
+        # parallel_tty --run-jobs 3 on the 3-core runner). Keeping OSX at 3
         # test jobs (4 total macOS jobs on main with `build`) fits MacCloud's
         # concurrent runner pool in a single wave instead of paying a 5-9m
         # second-wave queue wait.
@@ -604,7 +604,7 @@ jobs:
           TTY_EXPECT_DEBUG_LOG: '1'
         run: >-
           mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags &&
-          PER_TEST_SECS=360 sh tests/tools/ci_tests.sh 405
+          PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 285
 
       - name: ccache stats
         if: always()

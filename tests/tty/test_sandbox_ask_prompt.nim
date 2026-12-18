@@ -682,6 +682,7 @@ suite "sandbox ask prompt":
       tty.expect "\u276f"
       echo "  PASS: :d denies"
 
+suite "sandbox ask decisions":
   test "bare :sandbox allow answers the card exactly like :a":
     # The words are aliases of one operation, at the card and at the
     # idle prompt: the bare `:sandbox allow` spelling must grant and
@@ -924,6 +925,7 @@ suite "sandbox ask prompt":
     tty.expect "\u276f"
     echo "  PASS: a key press restarts the countdown"
 
+suite "sandbox ask scripted denials":
   test "scripted denial shows the key card with a live countdown":
     # Runs on every host (no kernel backend needed): the card's shape,
     # the countdown ticking on its own line, and the viewport takeover
@@ -1209,6 +1211,7 @@ suite "sandbox ask prompt":
     else:
       skip()
 
+suite "sandbox ask tools":
   test "model write tool asks; :a grants and the write lands":
     let root = newFixture("tool_allow")
     defer: removeDir(root)
