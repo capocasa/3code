@@ -31,15 +31,21 @@ const
               "/proc", "/sys"]
 
 proc collapseRoot(dir: string): string =
-  ## `<prefix>/store/<hash>-pkg/...` -> `<prefix>/store`; anything else
-  ## collapses to its parent prefix so a bin or lib directory brings the
-  ## tree it belongs to (`/opt/foo/bin` and `/opt/foo/lib` both -> `/opt/foo`).
+  ## `<prefix>/store/<hash>-pkg/...` -> `<prefix>/store`; a bin or lib
+  ## directory collapses to its parent prefix so it brings the tree it
+  ## belongs to (`/opt/foo/bin` and `/opt/foo/lib` both -> `/opt/foo`).
+  ## Anything else stays as it is: stripping the last component blindly
+  ## would widen a PATH entry like `/opt/pipx_bin` to the whole `/opt`.
   let parts = dir.split('/')
   for i in 1 ..< parts.len:
     if parts[i] == "store":
       return parts[0 .. i].join("/")
-  let parent = dir.parentDir
-  if parent.len > 0 and parent != dir: parent else: dir
+  const subtreeNames = ["bin", "sbin", "lib", "lib32", "lib64", "libx32",
+                        "libexec"]
+  if dir.extractFilename in subtreeNames:
+    let parent = dir.parentDir
+    if parent.len > 0 and parent != dir: return parent
+  dir
 
 proc acceptableRoot(root: string): bool =
   ## Whether `root` is safe to auto-grant read+exec for the session.
