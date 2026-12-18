@@ -44,3 +44,40 @@ jobs:
           while read -r id; do
             gh api -X DELETE "$API/caches/$id"
           done < obsolete
+
+  rerun:
+    # GitHub's hosted macOS arm64 pool runs short of machines: a job can
+    # sit queued about fifteen minutes and then be cancelled before any
+    # runner is assigned ("The job was not acquired by Runner of type
+    # hosted"). Nothing of ours ran, so retry it - but only that shape:
+    # every failed job with zero steps, and only for a few attempts, so a
+    # real failure still stays red for a human.
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      API: repos/${{ github.repository }}/actions
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Rerun when no runner was ever assigned
+        run: |
+          if [ "$ATTEMPT" -ge 3 ]; then
+            echo "attempt $ATTEMPT: no rerun (attempt cap)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api "$API/runs/$RUN/attempts/$ATTEMPT/jobs" | jq -c \
+            '[.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")]
+             | {failed: length, ran: (map(select((.steps | length) > 0)) | length)}' \
+            > shape.json
+          failed=$(jq -r .failed shape.json)
+          ran=$(jq -r .ran shape.json)
+          if [ "$failed" -eq 0 ] || [ "$ran" -gt 0 ]; then
+            echo "a job actually ran and failed: leaving the run red" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api -X POST "$API/runs/$RUN/rerun-failed-jobs" > /dev/null
+          echo "no runner was ever assigned: reran the failed jobs (attempt $ATTEMPT)" >> "$GITHUB_STEP_SUMMARY"
