@@ -527,9 +527,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # (`deepseek-v4-1-flash-1017`). The strict input validator rejects
     # `reasoning_content` on replayed assistant messages, so everything
     # here is tbNone. 5.3 and 5.4 are forced thinking (no none on the
-    # ladder) and take the 64k output cap like every other 5.3 host; 5.3
-    # Flash and 5.4 take images like their z.ai rows, the dated DeepSeek
-    # snapshot stays unmarked until probed.
+    # ladder) and take the 64k output cap like every other 5.3 host. All
+    # three take images (a solid-colour probe read red live on the
+    # platform, 2026-12-18), the DeepSeek snapshot included.
     # Mistral maxTokens raised 8192 -> 32768 (Oct 2026): unlike Z.ai,
     # Mistral's max_tokens caps TOTAL output (reasoning + answer), so
     # 8192 could be exhausted by reasoning alone on hard problems,
@@ -556,7 +556,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("mistral", "zai-glm-5-3", "glm", "5", "3", "high", 0.2, 65536, tbNone, false, 1_000_000, false, false),
     ("mistral", "zai-glm-5-3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbNone, false, 1_000_000, false, true),
     ("mistral", "zai-glm-5-4", "glm", "5", "4", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
-    ("mistral", "deepseek-v4-1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
+    ("mistral", "deepseek-v4-1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbNone, false, 1_000_000, false, true),
 
     # mistralvibe was the Vibe Code coding-plan twin of `mistral` (same
     # endpoint, none/high ladder, tbNone). Parked: the plan has no key of
