@@ -1,0 +1,46 @@
+name: CI health
+on:
+  workflow_run:
+    workflows: [OSX]
+    types: [completed]
+
+# Keep maintenance off the push's critical path. No checkout or execution
+# of code from the triggering branch with the cache deletion token.
+permissions:
+  actions: write
+jobs:
+  report:
+    if: github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      API: repos/${{ github.repository }}/actions
+    steps:
+      - name: Push to green, including queue and retries
+        run: |
+          gh api "$API/runs?event=push&per_page=100" | jq -r '
+            [.workflow_runs[] | select(.path | test("/(linux-amd64|linux-arm64|windows|termux|osx)\\.yml$"))]
+            | group_by([.head_sha,.head_branch])
+            | map(select(length == 5 and (map(.path)|unique|length) == 5 and all(.conclusion == "success"))
+                  | {sha: .[0].head_sha[:8], start: (map(.created_at)|min), end: (map(.updated_at)|max)}
+                  | .seconds = ((.end|fromdate) - (.start|fromdate)))
+            | sort_by(.start) | reverse
+            | if length > 0 then
+                (map(.seconds)|sort) as $s
+                | "Last \(length) green pushes: median \($s[((length-1)/2|floor)])s, p95 \($s[((length*0.95|ceil)-1)])s, \(map(select(.seconds>300))|length) over 5 min",
+                  "", "Commit | Wall seconds", "--- | ---", (.[] | "\(.sha) | \(.seconds)")
+              else "No complete green pushes in sample" end' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep two main compiler caches per platform and shard
+        if: github.event.workflow_run.head_branch == 'main'
+        run: |
+          gh api --paginate "$API/caches?key=ccache-v1-&per_page=100" | jq -sr '
+            [.[].actions_caches[] | select(.key | test("^ccache-v1-(Linux|macOS|Windows)-(X64|ARM64)-(core|release|tty-[0-9]+)-[0-9a-f]{40}$"))]
+            | group_by(.key[:-40])[]
+            | (map(select(.ref == "refs/heads/main")) | sort_by(.created_at) | reverse) as $main
+            | select(($main|length) >= 2)
+            | (. - $main[:2])[] | .id' > obsolete
+          while read -r id; do
+            gh api -X DELETE "$API/caches/$id"
+          done < obsolete

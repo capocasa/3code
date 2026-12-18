@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   build:
+    timeout-minutes: 5
     # Binary build + packaging on main, the dev channel branch, and tags:
     # every other branch push exists to run the tests, and no binaries are
     # published from it.
@@ -229,6 +230,7 @@ jobs:
           path: 3code-linux-amd64.tar.gz
 
   test:
+    timeout-minutes: 5
     # Tests stay on the stock runner: they produce no artifacts, and the
     # sandbox/tty tests assume runner-level kernel access (landlock,
     # userns, PTYs) that a container's seccomp profile may not allow.
@@ -245,25 +247,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every shard gets the same 8-minute watchdog (cap, seconds): a
-        # shard that cannot finish inside it is a FAILURE, reported by the
-        # watchdog with attribution, not something to wait 20-25 minutes
-        # for. A healthy shard finishes in 2-4 minutes, so the cap only
-        # bites on a hang or on a test stuck in its own expect loop.
         include:
           - suite: core
             tty_shard: none
             core_shard: ""
-            cap: 480
           - suite: tty-1
             tty_shard: 1/3
-            cap: 480
           - suite: tty-2
             tty_shard: 2/3
-            cap: 480
           - suite: tty-3
             tty_shard: 3/3
-            cap: 480
     name: test (${{ matrix.suite }})
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -316,7 +309,8 @@ jobs:
           cat nimble.paths
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        id: compiler-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.sha }}
@@ -368,22 +362,24 @@ jobs:
           done
 
       - name: Run tests
-        # tests/tools/ci_tests.sh wraps the test run with a log file and
-        # per-test + global watchdogs so hangs self-report. The step
-        # timeout sits above the 480s global watchdog (which exits 1 with
-        # attribution) plus the pre-test binary build, so the watchdog
-        # always wins the race.
-        run: sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        timeout-minutes: 15
+        run: PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 285
 
       - name: ccache stats
         if: always()
         run: ccache -s || true
 
+      - name: Save ccache
+        if: github.ref == 'refs/heads/main' && steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
   # The dev-server upload is its own job, not a build step: a
   # deploy-endpoint hiccup (a mid-migration web root 404ing upload.nim,
   # Nov 19) must not skip the Linux test suites.
   deploy:
+    timeout-minutes: 5
     needs: [build, test]
     # main publishes the main channel, dev publishes dev; tags skip the
     # site entirely and go out as a GitHub release.

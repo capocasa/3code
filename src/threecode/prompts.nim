@@ -4355,13 +4355,15 @@ commands:
                       bash unconfined)
   :sandbox allow T    add a writable/connectable rule (allow T)
   :sandbox readonly P  add a read-only rule (readonly P)
+  :sandbox readask P  allow reads of P, ask for a write (readask P)
   :sandbox deny T     add a deny rule (deny T)
   :sandbox ask T      deny T, but a sandboxed command or web_fetch blocked
                       on T raises the timed ask card (see input): Ctrl-G
                       or :a allows the path/host and retries, Ctrl-O or
                       :f allows its parent directory or entire domain,
                       Esc or :d (or the countdown) denies it; a grant
-                      persists as a rule, a denial writes none
+                      persists as a rule (a write ask grants `allow`, a
+                      read ask grants `readask`), a denial writes none
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on
@@ -4382,10 +4384,11 @@ commands:
   (T is a path or a host; P a path. Project paths write as ./foo,
   home paths as ~/foo; a bare word is a host; `%` means all hostnames
   (`*` is accepted as a deprecated alias). Policy words: allow,
-  readonly, deny, ask; see .sandbox. `@^` is the target the ask named -
-  the card's own target while it waits, else the most recent one; `@d` is
-  the old spelling of the same token. Any rule command typed while a
-  card waits applies to the new policy and ends the question.)
+  readonly, readask, deny, ask; see .sandbox. `@^` is the target the ask
+  named - the card's own target while it waits, else the most recent
+  one; `@d` is the old spelling of the same token. Any rule command
+  typed while a card waits applies to the new policy and ends the
+  question.)
   :! CMD              run CMD directly through the sandboxed shell
                       (output shown, not sent to the model)
   :plugins            list plugin libraries, hooks, and registered tools

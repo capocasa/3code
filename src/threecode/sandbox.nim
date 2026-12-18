@@ -18,7 +18,7 @@
 ## `~/.config/3code/sandbox` when the user wrote one, else the
 ## built-in default in memory. 3code never creates or edits the user
 ## file or an ancestor's policy file: any policy edit (`:sandbox
-## allow|readonly|deny|ask|clear|edit`, or accepting/denying an ask)
+## allow|readonly|readask|deny|ask|clear|edit`, or accepting/denying an ask)
 ## materializes the current directory's `.3code/sandbox` from the
 ## active policy text first, so project rules start from the inherited
 ## baseline and only apply to the current directory.
@@ -159,6 +159,11 @@ const
     ## The repo-level policy file, directly in the project root.
   UserPolicyFile* = "sandbox"
     ## The user-level policy file, next to the user config dir.
+  RuleVerbs* = ["allow", "deny", "readonly", "readask", "ask"]
+  ## The access words a policy line can start with. Every rule-rewriting
+  ## walk matches on exactly this set, so a new access word cannot be
+  ## stripped, rewritten or dropped as a host line by one site while the
+  ## others know it.
 
 type Policy* = seq[Rule]
   ## The effective rule set. Sandwall 0.2.4 dropped the wrapper object
@@ -865,7 +870,7 @@ func preprocessWindowsPolicyText*(text: string): string =
       result.add raw & "\n"
     else:
       let first = line.split(Whitespace, 1)[0]
-      if first in ["allow", "deny", "readonly", "ask"]:
+      if first in RuleVerbs:
         let rest = line[first.len .. ^1].strip()
         if rest.len > 0:
           result.add first & " " & winPolicyTargetForSandwall(rest) & "\n"
@@ -1147,6 +1152,14 @@ proc checkRawPath*(path: string; needsWrite: bool): tuple[allowed: bool, reason:
           "can only be changed by the user, :sandbox edit)")
       else:
         (false, util.SandboxChangeIcon & " " & shown & " is read-only (" & policyHint() & ")")
+  of akReadAsk:
+    # Reads are what the fence already granted; a write is what the ask
+    # gate redeems (the bash and file-tool ask flows intercept it before
+    # this message, so it only surfaces where nobody can be asked).
+    if not needsWrite: (true, "")
+    else:
+      (false, util.SandboxChangeIcon & " " & shown &
+        " is read-only, a write needs an approval (" & policyHint() & ")")
   of akDeny, akAsk:
     # akAsk denies identically here; only the bash tool's ask flow
     # redeems it (see the ask-gate section below).
@@ -1158,7 +1171,7 @@ proc ensureRepoPolicy*(dir: string): bool =
   ## when one already exists) from the effective policy text (the
   ## nearest ancestor policy, else the user file when one exists, else
   ## the built-in default). Runs before the first policy edit
-  ## (`:sandbox allow|readonly|deny|ask|clear|edit`, or accepting/denying
+  ## (`:sandbox allow|readonly|readask|deny|ask|clear|edit`, or accepting/denying
   ## an ask) so project rules start from the inherited baseline instead
   ## of modifying an ancestor or user policy file.
   let path = repoPolicyPath(dir)
@@ -1222,7 +1235,7 @@ proc upsertRule(text, target, verb: string; projectDir: string): string =
     var isMatch = false
     if line.len > 0 and line[0] != '#':
       let first = line.split(Whitespace, 1)[0]
-      if first in ["allow", "deny", "readonly", "ask"]:
+      if first in RuleVerbs:
         let rest = line[first.len .. ^1].strip(leading = true, trailing = false)
         if targetKey(rest, projectDir) == key:
           isMatch = true
@@ -1249,7 +1262,7 @@ proc replaceRuleAtEnd(text, target, verb: string; projectDir: string): string =
     var isMatch = false
     if line.len > 0 and line[0] != '#':
       let first = line.split(Whitespace, 1)[0]
-      if first in ["allow", "deny", "readonly", "ask"]:
+      if first in RuleVerbs:
         let rest = line[first.len .. ^1].strip(leading = true, trailing = false)
         if targetKey(rest, projectDir) == key:
           isMatch = true
@@ -1294,7 +1307,7 @@ proc noteRuleChange(before, after: seq[string]) =
 proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
                  atEnd = false): bool =
   ## Set a rule in the repo policy file, materializing it from the user
-  ## file first when absent. Used by `:sandbox allow|readonly|deny|ask`.
+  ## file first when absent. Used by `:sandbox allow|readonly|readask|deny|ask`.
   ## A rule for the same target keeps its line's position (upsertRule);
   ## a new target appends at the end. Either way, reload so the change
   ## is live for the next check. The edit's diff lands in `lastRuleDiff`
@@ -1315,6 +1328,7 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
     case access
     of akDeny: "deny"
     of akReadOnly: "readonly"
+    of akReadAsk: "readask"
     of akWritable: "allow"
     of akAsk: "ask"
   var t = argPath
@@ -1401,29 +1415,40 @@ proc removeRule*(sandboxFile, argPath: string): bool =
 # (runBashWithViewport), which owns the tool viewport the question
 # renders into.
 
-proc askCoveredPath*(rawPath: string): bool =
-  ## Whether `rawPath`'s effective access is `ask` (not a plain deny):
-  ## the ask flow must only fire for paths the policy explicitly marked
-  ## ask, never for hard denies or the deny-by-default fallthrough.
+proc askCoveredPath*(rawPath: string; forWrite = true): bool =
+  ## Whether the ask flow must fire for `rawPath`: the policy marked it
+  ## `ask` (denied until approved) or `readask` (the read-only fence
+  ## already lets a read through, so only a write asks). `forWrite =
+  ## false` is for an operation that only reads, which a `readask` path
+  ## allows outright. Never true for hard denies or the deny-by-default
+  ## fallthrough.
   if not active or not sandboxEnabled: return false
   let resolved = resolveRawPath(rawPath)
   if resolved.len == 0: return false
-  canonicalRules(current).checkPath(resolved) == akAsk
+  let access = canonicalRules(current).checkPath(resolved)
+  access == akAsk or (forWrite and access == akReadAsk)
+
+proc coveringAskRule(rawPath: string): Rule =
+  ## The ask-flagged path rule that covers `rawPath`: the last `ask` or
+  ## `readask` rule covering the canonical path (last-match-wins, like
+  ## checkPath). The zero Rule (empty path) when nothing covers it.
+  let resolved = resolveRawPath(rawPath)
+  if resolved.len == 0: return
+  for r in canonicalRules(current):
+    if r.kind == rkPath and r.access in {akAsk, akReadAsk} and
+        isPathUnder(resolved, r.path):
+      result = r
 
 proc askRuleRoot*(rawPath: string): string =
-  ## The ask rule root that denies `rawPath`: the last `ask` path rule
-  ## covering the canonical path (last-match-wins, like checkPath).
-  ## This is also the (f) folder offer's target when the rule names a
-  ## directory: on Linux an ask DIRECTORY under an allowed root is
+  ## The ask rule root that denies `rawPath`: the last `ask` or `readask`
+  ## path rule covering the canonical path (last-match-wins, like
+  ## checkPath). This is also the (f) folder offer's target when the rule
+  ## names a directory: on Linux an ask DIRECTORY under an allowed root is
   ## enforced with a mount mask over the whole subtree, and no subpath
   ## allow can pierce a mask, so a grant on the root itself is the
   ## narrowest one that lifts the fence. Empty when nothing covers the
   ## path.
-  let resolved = resolveRawPath(rawPath)
-  if resolved.len == 0: return ""
-  for r in canonicalRules(current):
-    if r.kind == rkPath and r.access == akAsk and isPathUnder(resolved, r.path):
-      result = r.path
+  coveringAskRule(rawPath).path
 
 proc askPathDisplay*(rawPath: string): string =
   ## The user-facing form of an ask candidate: canonical, then
@@ -1646,8 +1671,9 @@ type
     host*: string
     port*: uint16
     readOnly*: bool
-      ## True when the denied access only needs read/execute (`readonly`),
-      ## not write (`allow`).
+      ## True when the denied access only needs read/execute, not write:
+      ## the grant lands as `readask`, which allows the read and asks
+      ## again for a write instead of denying it.
     hardDenied*: bool
       ## True when a real denial hit a hard-deny or readonly rule: no
       ## ask can redeem it.
@@ -2019,7 +2045,7 @@ proc tryCandidateDir(t: string; looksLikePath, quoted: bool;
     if not exists and not (quoted and hasQuotedArgInDir(t, stmts, dir)):
       return ""
   let access = rules.checkPath(resolved)
-  if access == akAsk:
+  if access in {akAsk, akReadAsk}:
     if dir == initialCwd and looksLikePath: return t
     return resolved
   if access == akDeny:
@@ -2257,7 +2283,7 @@ proc extractWindowsEisdirPath*(rawOut: string; cmd = ""):
         let resolved = resolveRawPath(t, d)
         if resolved.len > 0 and fileExists(resolved) and not dirExists(resolved):
           let access = rules.checkPath(resolved)
-          if access == akAsk:
+          if access in {akAsk, akReadAsk}:
             let shown =
               if d.len == 0 or (d == initialCwd and looksLikePath): t
               else: resolved
@@ -2316,7 +2342,9 @@ proc pathExistsOnHost*(path: string): bool =
 
 proc hardDeniedEvent*(e: DenyEvent): bool =
   ## Whether `e` hit a rule no grant can lift: a write on a
-  ## hard-deny or read-only path, or a read/exec on a hard-deny path.
+  ## hard-deny or read-only path, or a read/exec on a hard-deny path. A
+  ## `readask` write is not hard-denied: that fence is what raises the
+  ## next ask.
   if e.op == doMeta: return false
   let r = resolveRawPath(e.path)
   if r.len == 0: return false
@@ -2816,6 +2844,7 @@ proc applySessionGrantRule*(ruleLine: string): bool =
     case word
     of "allow": akWritable
     of "readonly": akReadOnly
+    of "readask": akReadAsk
     of "deny": akDeny
     of "ask": akAsk
     else: return false
@@ -2858,7 +2887,8 @@ proc grantAskAccess*(target: string; access: AccessKind;
   if not fileExists(f):
     if not ensureRepoPolicy(cwd): return false
   let resolved = resolveRawPath(target)
-  let root = if resolved.len > 0: askRuleRoot(resolved) else: ""
+  let rootRule = coveringAskRule(resolved)
+  let root = rootRule.path
   let exact = resolved.len > 0 and pathRuleKey(root) == pathRuleKey(resolved)
   # An allow or readonly grant under a directory ask rule must land on
   # the root itself: on Linux the ask DIRECTORY is enforced with a mount
@@ -2867,11 +2897,14 @@ proc grantAskAccess*(target: string; access: AccessKind;
   # chosen, access still denied. The root is the narrowest grant that
   # lifts the fence, so a grant whose target sits strictly inside the ask
   # root widens to the root (the deny answer keeps its file scope: a hard
-  # file deny needs no fence to lift). A filesystem root (`ask /`,
+  # file deny needs no fence to lift). `readask` needs no such
+  # widening: its fence is a read-only grant the backends let a subpath
+  # rule pierce. A filesystem root (`ask /`,
   # `ask *:\`, `ask C:\`, `ask \\host\share`) is exempt: widening to it
   # would grant the whole drive or machine.
   var grantPath = target
-  if not exact and access in {akWritable, akReadOnly} and
+  if not exact and rootRule.access == akAsk and
+      access in {akWritable, akReadOnly, akReadAsk} and
       not isFilesystemRoot(root) and dirExists(root):
     grantPath = root
   elif widenMissing and not exact and access == akWritable and
@@ -2884,7 +2917,8 @@ proc grantAskAccess*(target: string; access: AccessKind;
     # ancestor directory instead (never to a filesystem root, and never
     # over an explicit readonly/deny parent).
     let parent = nearestExistingParentDir(resolved)
-    if parent.len > 0 and canonicalRules(current).checkPath(parent) == akAsk:
+    if parent.len > 0 and
+        canonicalRules(current).checkPath(parent) in {akAsk, akReadAsk}:
       grantPath = parent
   let before = policyLinesOf(f)
   # A grant whose target IS the rule that denied - the exact answer, or
@@ -2907,6 +2941,7 @@ proc grantAskAccess*(target: string; access: AccessKind;
     let word = case access
       of akDeny: "deny"
       of akReadOnly: "readonly"
+      of akReadAsk: "readask"
       of akWritable: "allow"
       of akAsk: "ask"
     let landed = grantRuleLine(f, cwd, word, grantPath)
@@ -2941,6 +2976,7 @@ proc grantAskHostAccess*(target: string; access: AccessKind;
     let word = case access
       of akDeny: "deny"
       of akReadOnly: "readonly"
+      of akReadAsk: "readask"
       of akWritable: "allow"
       of akAsk: "ask"
     let landed = grantRuleLine(f, cwd, word, target)
@@ -2958,10 +2994,12 @@ proc grantAskAllow*(target: string; widenMissing = false): bool =
   ## not-yet-existing path) becomes writable.
   grantAskAccess(target, akWritable, widenMissing = widenMissing)
 
-proc grantAskReadOnly*(target: string): bool =
-  ## `grantAskAccess` for a read-only ask: the denied path (or its
-  ## covering non-root directory ask root) becomes read-only.
-  grantAskAccess(target, akReadOnly)
+proc grantAskReadAsk*(target: string): bool =
+  ## `grantAskAccess` for a read ask - the default answer when a read
+  ## was what the fence blocked: the denied path (or its covering
+  ## non-root directory ask root) becomes readable, and a later write
+  ## there asks again instead of hitting a hard readonly denial.
+  grantAskAccess(target, akReadAsk)
 
 proc grantAskDeny*(target: string): bool =
   ## `grantAskAccess` for the deny answer: an explicit `deny` rule for
@@ -3027,7 +3065,7 @@ proc ruleKeys*(f: string): seq[string] =
     if line.len == 0 or line[0] == '#': continue
     let sp = line.find(Whitespace)
     let verb = if sp < 0: line else: line[0 ..< sp]
-    if verb notin ["allow", "deny", "readonly", "ask"]: continue
+    if verb notin RuleVerbs: continue
     let target = if sp < 0: "" else: line[sp+1 .. ^1].strip
     result.add verb & "\x00" & targetKey(target, dir)
 
@@ -3052,9 +3090,11 @@ proc addedAllowRule*(before, after: seq[string]): bool =
   addedRuleWithPrefix(before, after, "allow\x00")
 
 proc addedReadOnlyRule*(before, after: seq[string]): bool =
-  ## Whether `after` holds more `readonly` rules than `before`, matched by
-  ## identity and multiplicity.
-  addedRuleWithPrefix(before, after, "readonly\x00")
+  ## Whether `after` holds more read-flavoured rules (`readonly` or
+  ## `readask`) than `before`, matched by identity and multiplicity: both
+  ## are the grant a read ask's card takes.
+  addedRuleWithPrefix(before, after, "readonly\x00") or
+    addedRuleWithPrefix(before, after, "readask\x00")
 
 proc resolveSandboxArg*(arg: string; askShown: string):
     tuple[ok: bool, path, error: string] =
@@ -3145,6 +3185,7 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
     case cmd.verb
     of svAllow: akWritable
     of svReadonly: akReadOnly
+    of svReadAsk: akReadAsk
     of svAsk: akAsk
     of svDeny: akDeny
     else: akDeny

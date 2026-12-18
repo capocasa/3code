@@ -25,6 +25,7 @@ env:
 
 jobs:
   build:
+    timeout-minutes: 5
     runs-on: ubuntu-22.04
 
     steps:
@@ -208,6 +209,7 @@ jobs:
           path: 3code-termux-arm64.tar.gz
 
   smoke:
+    timeout-minutes: 5
     # Run the cross-built binary inside an emulated Termux (qemu-aarch64
     # + bionic, provided by termux/termux-docker). The x86 runner can't
     # execute the binary natively, so this container is the only way to
@@ -279,10 +281,7 @@ jobs:
     # shipped binary), after the dependencies were installed with the
     # stable toolchain like every other job.
     runs-on: ubuntu-22.04
-    # A healthy run takes 13-17 min (devel builds from source, the tests
-    # run under qemu). The default 360 would let a hung dependency install
-    # hold a runner for six hours (observed 2026-11-25).
-    timeout-minutes: 45
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 
@@ -326,9 +325,8 @@ jobs:
         run: |
           nimble install -y --depsOnly
 
-      # Devel goes on PATH ahead of the stable toolchain for the
-      # cross-compiles; cached weekly so pushes avoid rebuilding Nim devel
-      # from source (~11 min) on every single run.
+      # Cache the official nightly weekly. Building devel from source
+      # takes ~11 minutes, so a cold cache could never fill in this job.
       - name: Compute Nim devel cache week
         id: devel-week
         run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
@@ -340,16 +338,17 @@ jobs:
           path: /home/runner/nim-devel
           key: nim-devel-v1-${{ steps.devel-week.outputs.week }}-${{ runner.os }}-${{ runner.arch }}
 
-      - uses: jiro4989/setup-nim-action@v2
+      - name: Download Nim devel nightly
         if: steps.cache-nim-devel.outputs.cache-hit != 'true'
-        with:
-          nim-version: devel
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          parent-nim-install-directory: $HOME
-          nim-install-directory: nim-devel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/nim-lang/nightlies/releases --jq '[.[] | select(.tag_name | contains("-devel-"))][0].tag_name')
+          gh release download "$tag" -R nim-lang/nightlies -p 'nim-*-linux_x64.tar.xz' -O "$RUNNER_TEMP/nim.tar.xz"
+          mkdir -p "$HOME/nim-devel"
+          tar -xJf "$RUNNER_TEMP/nim.tar.xz" -C "$HOME/nim-devel" --strip-components=1
 
-      - name: Add Nim devel to PATH on cache hit
-        if: steps.cache-nim-devel.outputs.cache-hit == 'true'
+      - name: Add Nim devel to PATH
         run: |
           echo "$HOME/nim-devel/bin" >> "$GITHUB_PATH"
           "$HOME/nim-devel/bin/nim" --version | head -1
@@ -468,6 +467,7 @@ jobs:
   # The dev-server upload is its own job (see linux-amd64.yml): a deploy
   # endpoint hiccup must not skip the yrc stress suite that gates on smoke.
   deploy:
+    timeout-minutes: 5
     needs: [smoke, yrc-stress]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

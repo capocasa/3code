@@ -76,6 +76,44 @@ suite "ask coverage":
       let rd = sandbox.checkRawPath(proj / "vault" / "k.txt", needsWrite = false)
       check not rd.allowed
 
+suite "readask (read allowed, write asks)":
+  test "reads pass the in-process gate, a write asks":
+    let (base, proj) = newFixture("readask")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "deny /\nallow ./\nreadask ./vault\n")
+    withPolicy(proj):
+      let k = proj / "vault" / "k.txt"
+      check sandbox.checkRawPath(k, needsWrite = false).allowed
+      let wr = sandbox.checkRawPath(k, needsWrite = true)
+      check not wr.allowed
+      # the write is ask-redeemable, never a hard denial
+      check sandbox.askCoveredPath(k)
+      check not sandbox.askCoveredPath(k, forWrite = false)
+      check sandbox.askRuleRoot(k) == expandFilename(proj / "vault")
+      check not sandbox.hardDeniedEvent(
+        sandbox.DenyEvent(op: doWrite, call: "openat", path: k))
+      # a plain ask still asks for a read, and a hard deny asks for nothing
+      check sandbox.askCoveredPath("/etc/passwd", forWrite = false) == false
+      check not sandbox.askCoveredPath(proj / "locked" / "x")
+  test "resolve fences a readask like a readonly rule":
+    let (base, proj) = newFixture("readask_resolve")
+    defer: removeDir(base)
+    writeFile(proj / ".sandbox", "deny /\nallow ./\nreadask ./vault/\n")
+    withPolicy(proj):
+      let r = sandbox.resolve(sandbox.current)
+      check (proj / "vault").normalizedPath in r.readonly
+      check (proj / "vault").normalizedPath notin r.writable
+  test "`:sandbox readask P` writes the rule and renders it":
+    let (base, proj) = newFixture("readask_cmd")
+    defer: removeDir(base)
+    withPolicy(proj):
+      let cmd = parseSandboxCmd(":sandbox readask ./vault")
+      check cmd.kind == sckRule and cmd.verb == svReadAsk
+      let res = sandbox.applySandboxCmd(cmd, "./vault")
+      check res.ok and res.message == "sandbox readask ./vault"
+      check "readask ./vault" in readFile(proj / ".sandbox")
+      check "readask   ./vault" in sandbox.renderSandbox(sandbox.current)
+
 suite "denied path extraction":
   test "redirect mutation target wins":
     let (base, proj) = newFixture("mut")
@@ -1088,16 +1126,16 @@ suite "ask necessity":
       check sandbox.hardDeniedEvent(
         sandbox.DenyEvent(op: doWrite, call: "openat", path: k))
 
-  test "grantAskReadOnly flips directory ask in place and keeps ask / exact":
+  test "grantAskReadAsk flips directory ask in place and keeps ask / exact":
     let (base, proj) = newFixture("grant_ro")
     defer: removeDir(base)
     writeFile(proj / ".sandbox",
       "deny /\nallow ./\nask ./vault\ndeny ./vault/secret.txt\n")
     withPolicy(proj):
-      check sandbox.grantAskReadOnly(proj / "vault" / "k.txt")
+      check sandbox.grantAskReadAsk(proj / "vault" / "k.txt")
       check sandbox.lastGrantDisplayPath() == "./vault"
       check readFile(proj / ".sandbox") ==
-        "deny /\nallow ./\nreadonly ./vault\ndeny ./vault/secret.txt\n"
+        "deny /\nallow ./\nreadask ./vault\ndeny ./vault/secret.txt\n"
     let outside = base / "outside"
     createDir(outside)
     let extFile = outside / "info.txt"
@@ -1107,11 +1145,11 @@ suite "ask necessity":
       # The grant takes the canonical target, as the ask gate passes it: the
       # rule it writes is then the display form the receipt shows, even when
       # the raw path reaches through a symlink (macOS /var -> /private/var).
-      check sandbox.grantAskReadOnly(sandbox.askCanonical(extFile))
+      check sandbox.grantAskReadAsk(sandbox.askCanonical(extFile))
       let shown = sandbox.askPathDisplay(extFile)
       check sandbox.lastGrantDisplayPath() == shown
-      check ("readonly " & shown & "\n") in readFile(proj / ".sandbox")
-      check "readonly /\n" notin readFile(proj / ".sandbox")
+      check ("readask " & shown & "\n") in readFile(proj / ".sandbox")
+      check "readask /\n" notin readFile(proj / ".sandbox")
       check sandbox.checkRawPath(extFile, needsWrite = false).allowed
       check not sandbox.checkRawPath(extFile, needsWrite = true).allowed
 
@@ -1936,7 +1974,7 @@ suite "the ask gate without a terminal":
         "tool", readOnly = true)
       check roGate.fired and not roGate.granted
       check roRows.anyIt(
-        ("▤ readonly " & relVault & relSep & "k.txt?") in it and
+        ("▤ readask " & relVault & relSep & "k.txt?") in it and
         it.startsWith(util.MagentaFg))
 
 proc captureStdout(body: proc()): string =

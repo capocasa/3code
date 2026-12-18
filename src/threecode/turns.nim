@@ -627,7 +627,8 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
   ## wait for the decision. A bare answer arrives as a submission (a key
   ## press, or the command the input hook parsed) and this - the waiting
   ## owner - is the one that applies it: allow persists a grant via
-  ## `sandbox.grantAskReadOnly` (when `readOnly` is true) or
+  ## `sandbox.grantAskReadAsk` (when `readOnly` is true, so a later write
+  ## to the path asks again instead of hitting a readonly denial) or
   ## `sandbox.grantAskAllow` / `sandbox.grantAskAllowHost`, flipping an
   ## ask rule that names the target exactly in place; deny (explicit or
   ## the timeout) changes no rule at all, so the ask rule keeps its
@@ -682,7 +683,7 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
   if cmd.len > 0:
     renderLine(BrightWhiteFg & "$ " & cmd & Reset)
     renderLine("")
-  let askVerb = if readOnly: "readonly" else: "allow"
+  let askVerb = if readOnly: "readask" else: "allow"
   renderLine(display.sandboxAskRow(
     display.SandboxChangeIcon & " " & askVerb & " " & shown & "?"))
   proc askLine(remainS: int): string =
@@ -761,7 +762,7 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
                 granted = sandbox.grantAskAllowHost(allowTarget,
                   askTarget.host, askTarget.port)
               elif readOnly:
-                granted = sandbox.grantAskReadOnly(allowTarget)
+                granted = sandbox.grantAskReadAsk(allowTarget)
               else:
                 granted = sandbox.grantAskAllow(allowTarget,
                   widenMissing = retryNoun in ["command", "launch"])
@@ -875,7 +876,11 @@ proc toolAskGateApplies(act: Action): bool =
   # to enforce (otherwise the first file-tool call could deny without asking).
   discard sandbox.reloadIfChanged(getCurrentDir())
   case act.kind
-  of akRead, akWrite, akPatch:
+  of akRead:
+    # A read needs no question under a `readask` rule: that fence is a
+    # read grant, so only an `ask` path asks for one.
+    sandbox.askCoveredPath(act.path, forWrite = false)
+  of akWrite, akPatch:
     sandbox.askCoveredPath(act.path)
   of akApplyPatch:
     # A parse error or zero ops asks nothing: the plain run surfaces

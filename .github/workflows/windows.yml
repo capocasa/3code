@@ -17,6 +17,8 @@ concurrency:
 
 jobs:
   build:
+    # Only release tags wait for manual SignPath approval.
+    timeout-minutes: ${{ startsWith(github.ref, 'refs/tags/') && 80 || 5 }}
     # Builds on every push so signing runs continuously (test certificate on
     # main and branches, release certificate on tags). Packaging and upload
     # stay limited to main, dev and tags, so other branch pushes sign but ship
@@ -115,7 +117,6 @@ jobs:
             pacman -Sy --noconfirm perl make || true
             command -v perl make
             bash -x tests/tools/fetch_openssl.sh 3.5 mingw64"
-        timeout-minutes: 90
 
       - name: Compute build flags
         run: |
@@ -331,24 +332,20 @@ jobs:
           path: 3code-windows-amd64.zip
 
   test:
+    # Eight, not five: a cold push (nimble.lock or src changed) spends
+    # two minutes in the cache-restore and dependency steps before the
+    # first compile, and a healthy tty shard still needs four.
+    timeout-minutes: 8
     # Runs in parallel with `build` (and alone on branch pushes).
     runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
-        # Both shards get the same 8-minute watchdog (cap, seconds): a shard
-        # that cannot finish inside it is a FAILURE, reported by the watchdog
-        # with attribution. A healthy shard takes 2-4 minutes here; before
-        # the cap, runs whose tty tests failed slowly (each one waits out its
-        # own expects, then is retried serially) burned 20 minutes before the
-        # job reported anything.
         include:
           - suite: tty-1
             tty_shard: 1/2
-            cap: 480
           - suite: tty-2
             tty_shard: 2/2
-            cap: 480
     name: ${{ matrix.suite }}
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -437,7 +434,6 @@ jobs:
             pacman -Sy --noconfirm perl make || true
             command -v perl make
             bash -x tests/tools/fetch_openssl.sh 3.5 mingw64"
-        timeout-minutes: 90
 
       - name: Point the build at static OpenSSL
         run: |
@@ -468,7 +464,8 @@ jobs:
           key: ccache-tool-4.14.4-${{ runner.os }}-${{ runner.arch }}
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        id: compiler-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.sha }}
@@ -522,20 +519,24 @@ jobs:
           done
 
       - name: Run tests
-        # The step timeout only has to lose to the 480s global watchdog (which
-        # exits 1 with attribution), so a shard that hangs past 8 minutes
-        # fails on the watchdog's report, never on GitHub's step kill.
         run: |
           which gcc && gcc --version | head -1
-          OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") sh tests/tools/ci_tests.sh ${{ matrix.cap }}
-        timeout-minutes: 15
+          OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 360
 
       - name: ccache stats
         if: always()
         run: ccache -s || true
 
+      - name: Save ccache
+        if: github.ref == 'refs/heads/main' && steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
   # Deploy only once build AND both tty shards are green.
   deploy:
+    timeout-minutes: 5
     needs: [build, test]
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
