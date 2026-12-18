@@ -227,7 +227,7 @@ long-build shop can default `max_timeout`, a kiosk setup can default
 
 Defaultable keys: the booleans (`notify`, `streaming`, `sandbox`,
 `patient_retry`, `sandbox_wall_warn`, `browserfetch`,
-`allow-empty-prompt`, `tab-title`, `computer`), the integers
+`allow-empty-prompt`, `tab-title`), the integers
 (`max_timeout`, `force_timeout`, `banner_lines`), `tone`/`mode`
 (`auto|dark|light`), and the strings (`bash`, `bash_path`,
 `user_agent`). Provider selection (`current`) and provider sections

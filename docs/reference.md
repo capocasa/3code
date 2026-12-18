@@ -35,7 +35,6 @@ usage: 3code [options] [prompt...]
 | `-x`, `--experimental` | allow combinations outside the known-good list |
 | `-p`, `--private` | private mode: only allow-private providers/models run and transcripts save under `sessions-private/` (see [Private mode](index.html#private-mode)) |
 | `--no-sandbox` | disable sandbox enforcement for this run (bash runs unconfined) |
-| `--computer` | enable X11 computer use (only active in builds compiled with `-d:computerUse`) |
 | `-D`, `--debug` | colored debug trace to stderr |
 | `--acp` | speak [ACP v1](index.html#agent-client-protocol) on stdio as the agent, for editors and custom clients (must be first arg; takes no prompt) |
 | `--rpc[=PORT]` | serve the plain-text [HTTP RPC](index.html#headless-http-rpc) surface on loopback (`127.0.0.1`, ephemeral port if omitted; must be first arg; one session per process) |
@@ -74,7 +73,7 @@ the conversation (`:clear`, `:summarize`, `:resume`, `:! CMD`), the session
 `:goal cancel`, `:goal!`, `:goal edit` — the editor opens immediately on a
 snapshot and applies at the turn boundary), `:cmd [N] edit`, the sandbox
 policy (except when an ask card waits, where answers and rule commands apply
-on the spot), or the turn's own conduct (`:streaming`, `:retry`, `:computer`,
+on the spot), or the turn's own conduct (`:streaming`, `:retry`,
 `:plugin`).
 
 | command | effect |
@@ -327,7 +326,7 @@ Keys under `[settings]`:
 | `allow-empty-prompt` | `on`/`off` (default on) | submitting an empty prompt continues the ongoing session: a turn runs on the messages as they stand, appending no user message; `off` restores the old reject-everywhere behavior (the terminal prompt ignores Enter, the library raises `AgentError`, ACP answers invalid params, the HTTP surface answers 400); `allow_empty_prompt` spelling accepted |
 | `user_agent` | template (default `3code $version`) | User-Agent header sent on every model request. Variables: `$version` (the full build version, e.g. `0.9.0-main-a1b2c3d4`), `$branch` (`-main`), `$commit` / `$hash` (`-a1b2c3d4`), `$stage` (`-unstaged` when the build's sources differed from HEAD; each empty when not applicable), `$os`, `$arch`, and `$$` for a literal `$`. Unknown `$names` pass through verbatim; `user-agent` spelling accepted |
 | `limitproviders` | comma-separated provider names (default empty) | the provider whitelist: when set, only the named providers may run turns, serve `:provider`/`:model` picks, completion and the verifier pool in this session; a configured `current` outside the list falls back to the first allowed provider. Provider management (`:provider add/edit/rm`, the CLI) always sees the full list, and the key is never written by 3code itself; `limit-providers`/`limit_providers` spellings accepted |
-| `browserfetch` / `computer` | `on`/`off` (default off) | enable optional headless-Chrome `web_fetch` or X11 computer use (inert unless compiled with `-d:browserFetch` / `-d:computerUse`) |
+| `browserfetch` | `on`/`off` (default off) | enable optional headless-Chrome `web_fetch` (inert unless compiled with `-d:browserFetch`) |
 
 Every `[settings]` key resolves through the cascade: compiled default <
 user config < the nearest `.3code/config` up the parent chain (or its twin

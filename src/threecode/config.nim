@@ -588,11 +588,16 @@ type
     ## appeared on. Collected during the streaming parse so `validateConfig`
     ## can report `path:line:` for a bad section/key/value without re-reading.
 
+when computerUseBuild:
+  const ComputerSettingKeys: seq[string] = @["computer"]
+else:
+  const ComputerSettingKeys: seq[string] = @[]
+
 const
   PermittedSections = ["settings", "search", "colors", "provider",
                        "params", "shortcuts", "plugins", "test"]
   EditingModes = ["readline", "vim", "both"]
-  SettingsKeys = ["editing-mode", "editing_mode", "editing",
+  SettingsKeys = @["editing-mode", "editing_mode", "editing",
                   "current", "notify", "streaming", "sandbox",
                   "sandbox_enabled", "patient_retry", "patient-retry",
                   "sandbox_wall_warn", "max_timeout", "max-timeout",
@@ -603,13 +608,14 @@ const
                   "bash", "auto-update", "tab-title",
                   "allow-empty-prompt", "allow_empty_prompt",
                   "verifier", "verifier_model", "verifier-model",
-                  "computer", "user_agent", "user-agent",
+                  "user_agent", "user-agent",
                   "dirconfig",
                   "system-command-prefixes", "system_command_prefixes",
                   "limitproviders", "limit-providers",
                   "limit_providers",
                   "allow_root", "trace_file", "debug_log",
-                  "force_sync_output", "termdbg", "ask_timeout_ms"]
+                  "force_sync_output", "termdbg", "ask_timeout_ms"] &
+    ComputerSettingKeys
   SearchKeys = ["exa-key", "brave-key", "key", "engine"]
   ColorKeys = ["bright-white", "off-white", "dim-white", "token-bar",
                "private-bar"]

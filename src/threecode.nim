@@ -616,7 +616,8 @@ proc main() =
       of "x", "experimental": experimentalEnabled = true
       of "p", "private": privateMode = true
       of "computer":
-        if computerUseBuild: computerUseEnabled = true
+        when computerUseBuild: computerUseEnabled = true
+        else: die("unknown option: --computer", ExitUsage)
       of "no-sandbox": sandboxEnabled = false
       of "D", "debug": debugEnabled = true
       of "i", "interactive": interactive = true
