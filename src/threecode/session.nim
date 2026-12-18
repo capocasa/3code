@@ -33,6 +33,7 @@ when defined(windows):
   import std/[widestrs, winlean]
 import types, prompts, util, actions, images
 import dirsettings
+import snapselect
 
 const SessionExt* = ".3log"
 
@@ -147,9 +148,15 @@ proc newSessionPath*(): string =
         discard close(fd)
         return path
     else:
-      if not fileExists(path):
-        writeFile(path, "")
+      let h = winlean.createFileW(newWideCString(path),
+        winlean.GENERIC_WRITE, 0'i32, nil, winlean.CREATE_NEW,
+        winlean.FILE_ATTRIBUTE_NORMAL, 0)
+      if h != winlean.INVALID_HANDLE_VALUE:
+        discard winlean.closeHandle(h)
         return path
+      let err = osLastError()
+      if err.int32 != winlean.ERROR_FILE_EXISTS and err.int32 != 183'i32:
+        raiseOSError(err, "cannot create session file " & path)
     inc n
 
 # ---------------------------------------------------------------------------
@@ -671,7 +678,7 @@ proc lockHeldDirError*(cwd, lockPath, owner, sessionId: string): ref DirLocked =
     " If no 3code is running, the lock is stale and the pid check failed —" &
     " delete it: " & lockPath)
 
-proc probeOsLockHeld(lockPath: string): bool =
+proc probeOsLockHeld*(lockPath: string): bool =
   ## True when someone holds the OS-level exclusive lock on `lockPath`.
   ## Probing ownership without stealing it: the file is never created,
   ## written, truncated, or deleted, and the probe never blocks.
@@ -1569,6 +1576,12 @@ proc indexTranscript(session: Session) =
   ## by the next save. Skipped for out-of-tree `-s` targets and when cwd
   ## is empty (always set in normal use, `session.cwd = safeCwd()`).
   if session.cwd == "" or not isInSessionDir(session.savePath): return
+  # A bare `3code snap` session waiting for its Turn-1 name is not the
+  # parent's history: until the workspace is entered it must not appear in
+  # the parent's resume index (the snap's index entry lands when `switchCwd`
+  # routes the conversation to the workspace).
+  if snapselect.pendingSnapActive() and
+      session.cwd == snapselect.pendingSnapParent(): return
   let id = sessionIdFromPath(session.savePath)
   if id in indexIdsAt(sessionPathIndexDir(), session.cwd): return
   if not appendSessionIndex(session.cwd, id):

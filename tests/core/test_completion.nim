@@ -190,3 +190,20 @@ suite "completionFor: dynamic directory tokens":
     check completionFor(":sandbox allow /tmp") == newSeq[string]()
     check completionFor(":sandbox allow ./x") == newSeq[string]()
     check completionFor(":a /tmp") == newSeq[string]()
+
+suite "completionFor: :snap command and snapshot names":
+  test ":snap is in the command word completion":
+    check ":snap" in completionFor(":")
+    check ":snap" in completionFor(":sn")
+
+  test ":snap <tab> lists existing snapshot directories, sorted":
+    withTempCwd:
+      check completionFor(":snap ") == newSeq[string]()
+      createDir(".3code" & $DirSep & "snaps")
+      createDir(".3code" & $DirSep & "snaps" & $DirSep & "zeta")
+      createDir(".3code" & $DirSep & "snaps" & $DirSep & "alpha")
+      # In-flight staging names (leading dot) never complete into a name.
+      createDir(".3code" & $DirSep & "snaps" & $DirSep & ".staging-1-2-0")
+      writeFile(".3code" & $DirSep & "snaps" & $DirSep & ".gitignore", "*\n")
+      check completionFor(":snap ") == @["alpha", "zeta"]
+      check completionFor(":snap al") == @["alpha", "zeta"]

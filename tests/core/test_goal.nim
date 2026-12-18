@@ -5,7 +5,7 @@
 ## `goalCheckHook` seam make the whole loop testable with canned
 ## verdicts and no provider.
 
-import std/[json, os, sequtils, strutils, tempfiles, unittest]
+import std/[json, os, sequtils, strutils, tables, tempfiles, unittest]
 import threecode/goal
 import threecode/display
 import threecode/util except dumpIssue
@@ -14,6 +14,9 @@ import threecode/session
 import threecode/types
 import threecode/turns
 import threecode/fatprompt
+import threecode/actions
+import threecode/dirsettings
+import threecode/snap
 
 proc withGoalDir(body: proc (dir: string)) =
   let dir = createTempDir("goal-test-", "")
@@ -696,3 +699,255 @@ suite "verifier token accounting":
     check fatPromptState.footer.barLabel ==
       contextLabel(30, 1_000) & "  ↑30  ↓5"
     check fatPromptState.footer.pendingHint.usage.totalTokens == 35
+
+suite "goal store layout (goal/prompt + goal/baseline)":
+  test "fresh dir: the goal prompt path is goal/prompt, never a goal file":
+    withGoalDir proc (dir: string) =
+      let p = modePathForName("goal.md", ".")
+      check absolutePath(p) == absolutePath(".3code/goal/prompt")
+      check p.lastPathPart == "prompt"
+      # Lookup arms nothing and creates nothing.
+      check not fileExists(p)
+      check not dirExists(".3code")
+      check modeLabelForName("goal.md", ".") == "goal.md"
+      check noMode(activeMode(".", %*[], @[]))
+
+  test "an empty goal directory does not arm a goal":
+    withGoalDir proc (dir: string) =
+      createDir(".3code/goal")
+      check not fileExists(modePathForName("goal.md", "."))
+      check noMode(activeMode(".", %*[], @[]))
+      check modeLabelForName("goal.md", ".") == "goal.md"
+      discard dirsettings.migrateGoalPrompt(".")
+      check not fileExists(".3code/goal/prompt")
+
+  test "legacy root goal.md stays readable and untouched":
+    withGoalDir proc (dir: string) =
+      writeFile("goal.md", "ship it\n")
+      check absolutePath(modePathForName("goal.md", ".")) ==
+        absolutePath("goal.md")
+      check modeLabelForName("goal.md", ".") == "goal.md"
+      # The upgrade never moves or deletes the hand-written root file.
+      discard dirsettings.migrateGoalPrompt(".")
+      check fileExists("goal.md")
+      check readFile("goal.md") == "ship it\n"
+      check not fileExists(".3code/goal/prompt")
+
+  test "armed upgrade moves the legacy goal file to goal/prompt":
+    withGoalDir proc (dir: string) =
+      createDir(".3code")
+      writeFile(".3code/goal", "ship the thing\n")
+      writeFile("work.txt", "w\n")
+      createDir(".3code/snapshot")
+      writeFile(".3code/snapshot/work.txt", "old\n")
+      # An old-layout armed goal reads from the legacy store file.
+      check fileExists(modePathForName("goal.md", "."))
+      check absolutePath(modePathForName("goal.md", ".")) ==
+        absolutePath(".3code/goal")
+      check modeLabelForName("goal.md", ".") == ".3code/goal"
+      # Arming upgrades the prompt into the goal store.
+      check startGoal("ship the thing").ok
+      check dirExists(".3code/goal")
+      check not fileExists(".3code/goal")  # the store dir, no longer a file
+      check fileExists(".3code/goal/prompt")
+      check readFile(".3code/goal/prompt") == "ship the thing\n"
+      check absolutePath(modePathForName("goal.md", ".")) ==
+        absolutePath(".3code/goal/prompt")
+      check modeLabelForName("goal.md", ".") == ".3code/goal/prompt"
+      check not fileExists(".3code/goal.prompt.tmp")
+      # The arm's baseline refresh lands beside the prompt, never on it,
+      # and retires the legacy mirror only once the new one is complete.
+      let cache = newReadCache()
+      check armManifest(cache, ".")
+      check fileExists(".3code/goal/baseline/work.txt")
+      check readFile(".3code/goal/baseline/work.txt") == "w\n"
+      check not dirExists(".3code/snapshot")
+      check readFile(".3code/goal/prompt") == "ship the thing\n"
+      # The goal armed in the conversation stays armed across the upgrade.
+      let msgs = %*[goalKickoffMessage("ship the thing")]
+      check activeMode(".", msgs, @[]).name == "goal"
+      check readModeText(goalMode, ".", msgs) == "ship the thing"
+
+  test "interrupted prompt migration keeps the goal armed and resumes":
+    withGoalDir proc (dir: string) =
+      # Crash after the legacy file was staged and removed, before the
+      # goal directory was created: only the staging copy remains.
+      createDir(".3code")
+      writeFile(".3code/goal.prompt.tmp", "half migrated\n")
+      check fileExists(modePathForName("goal.md", "."))
+      check absolutePath(modePathForName("goal.md", ".")) ==
+        absolutePath(".3code/goal.prompt.tmp")
+      check modeLabelForName("goal.md", ".") == ".3code/goal"
+      check dirsettings.migrateGoalPrompt(".")
+      check fileExists(".3code/goal/prompt")
+      check readFile(".3code/goal/prompt") == "half migrated\n"
+      check not fileExists(".3code/goal.prompt.tmp")
+
+  test "interrupted prompt migration: stale staging beside live prompt":
+    withGoalDir proc (dir: string) =
+      createDir(".3code/goal")
+      writeFile(".3code/goal/prompt", "live\n")
+      writeFile(".3code/goal.prompt.tmp", "stale\n")
+      # The published prompt wins and the stale copy is dropped.
+      check absolutePath(modePathForName("goal.md", ".")) ==
+        absolutePath(".3code/goal/prompt")
+      discard dirsettings.migrateGoalPrompt(".")
+      check readFile(".3code/goal/prompt") == "live\n"
+      check not fileExists(".3code/goal.prompt.tmp")
+
+  test "interrupted prompt migration: legacy file plus staging copy":
+    withGoalDir proc (dir: string) =
+      createDir(".3code")
+      writeFile(".3code/goal", "newest text\n")
+      writeFile(".3code/goal.prompt.tmp", "older text\n")
+      # Both left by an interruption between copy and removal: the
+      # legacy file is still the armed source, and the upgrade takes
+      # its current bytes.
+      check absolutePath(modePathForName("goal.md", ".")) ==
+        absolutePath(".3code/goal")
+      check dirsettings.migrateGoalPrompt(".")
+      check readFile(".3code/goal/prompt") == "newest text\n"
+      check not fileExists(".3code/goal.prompt.tmp")
+
+  test "interrupted baseline migration resumes from the legacy mirror":
+    withGoalDir proc (dir: string) =
+      createDir(".3code/snapshot/sub")
+      writeFile(".3code/snapshot/sub/a.txt", "a\n")
+      # A previous run died mid-copy: staging dir present, baseline absent.
+      createDir(".3code/goal/baseline.tmp")
+      writeFile(".3code/goal/baseline.tmp/partial.txt", "partial\n")
+      check dirsettings.migrateGoalBaseline(".")
+      check fileExists(".3code/goal/baseline/sub/a.txt")
+      check readFile(".3code/goal/baseline/sub/a.txt") == "a\n"
+      check not fileExists(".3code/goal/baseline/partial.txt")
+      check not dirExists(".3code/goal/baseline.tmp")
+      check not dirExists(".3code/snapshot")
+
+  test "interrupted baseline migration: legacy left after publish":
+    withGoalDir proc (dir: string) =
+      createDir(".3code/goal/baseline")
+      writeFile(".3code/goal/baseline/keep.txt", "keep\n")
+      createDir(".3code/snapshot")
+      writeFile(".3code/snapshot/stale.txt", "stale\n")
+      check dirsettings.migrateGoalBaseline(".")
+      # The published baseline is authoritative; the legacy leftover goes.
+      check readFile(".3code/goal/baseline/keep.txt") == "keep\n"
+      check not fileExists(".3code/goal/baseline/stale.txt")
+      check not dirExists(".3code/snapshot")
+
+  test "the prompt survives baseline refresh and disarm cleanup":
+    withGoalDir proc (dir: string) =
+      createDir(".3code/goal")
+      writeFile(".3code/goal/prompt", "keep me\n")
+      writeFile("f.txt", "f\n")
+      let cache = newReadCache()
+      # fresh arm, re-arm and disarm all own only goal/baseline/
+      check armManifest(cache, ".")
+      check fileExists(".3code/goal/baseline/f.txt")
+      writeFile("g.txt", "g\n")
+      check armManifest(cache, ".")
+      check fileExists(".3code/goal/baseline/g.txt")
+      syncManifest(cache, ".", "", false)
+      check not dirExists(".3code/goal/baseline")
+      check fileExists(".3code/goal/prompt")
+      check readFile(".3code/goal/prompt") == "keep me\n"
+      # Re-arm through syncManifest's mode-active gate too.
+      syncManifest(cache, ".", "", true)
+      check fileExists(".3code/goal/baseline/f.txt")
+      check fileExists(".3code/goal/prompt")
+
+  test "legacy mirror stays a readable fallback for before-bytes":
+    withGoalDir proc (dir: string) =
+      writeFile("a.txt", "before-a\n")
+      writeFile("b.txt", "before-b\n")
+      let cache = newReadCache()
+      check armManifest(cache, ".")
+      check fileExists(".3code/goal/baseline/a.txt")
+      check fileExists(".3code/goal/baseline/b.txt")
+      # Simulate arm-time copies that only the legacy mirror still holds,
+      # and a published baseline copy that must win over the legacy one.
+      removeDir(".3code/goal/baseline")
+      createDir(".3code/snapshot")
+      writeFile(".3code/snapshot/a.txt", "legacy before\n")
+      writeFile(".3code/snapshot/b.txt", "legacy b\n")
+      createDir(".3code/goal/baseline")
+      writeFile(".3code/goal/baseline/b.txt", "published\n")
+      writeFile("a.txt", "after-a\n")
+      writeFile("b.txt", "after-b\n")
+      foldManifest(cache)
+      check cache.changes["a.txt".absolutePath()].before == "legacy before\n"
+      check cache.changes["b.txt".absolutePath()].before == "published\n"
+
+  test "external user store holds goal/prompt and goal/baseline":
+    withGoalDir proc (dir: string) =
+      let oldLoc = dirsettings.dirConfigLocation
+      let oldXdg = getEnv("XDG_CONFIG_HOME")
+      let oldData = getEnv("XDG_DATA_HOME")
+      putEnv("XDG_CONFIG_HOME", dir / "cfg")
+      putEnv("XDG_DATA_HOME", dir / "data")
+      dirsettings.dirConfigLocation = "user"
+      defer:
+        dirsettings.dirConfigLocation = oldLoc
+        if oldXdg.len > 0: putEnv("XDG_CONFIG_HOME", oldXdg)
+        else: delEnv("XDG_CONFIG_HOME")
+        if oldData.len > 0: putEnv("XDG_DATA_HOME", oldData)
+        else: delEnv("XDG_DATA_HOME")
+      let store = dirsettings.storeDirFor(dir)
+      check store.startsWith(dir / "cfg" / "3code" / "dirs")
+      check absolutePath(modePathForName("goal.md", dir)) ==
+        absolutePath(store / "goal" / "prompt")
+      # Legacy files in the project store upgrade into the external store.
+      createDir(dir / ".3code")
+      writeFile(dir / ".3code" / "goal", "external goal\n")
+      writeFile(dir / "w.txt", "w\n")
+      createDir(dir / ".3code" / "snapshot")
+      writeFile(dir / ".3code" / "snapshot" / "w.txt", "legacy\n")
+      check startMode(goalMode, "external goal", dir = dir).ok
+      check fileExists(store / "goal" / "prompt")
+      check readFile(store / "goal" / "prompt") == "external goal\n"
+      check absolutePath(modePathForName("goal.md", dir)) ==
+        absolutePath(store / "goal" / "prompt")
+      check absolutePath(snapshotDir(dir)) ==
+        absolutePath(store / "goal" / "baseline")
+      let cache = newReadCache()
+      check armManifest(cache, dir)
+      check fileExists(store / "goal" / "baseline" / "w.txt")
+      check not dirExists(dir / ".3code" / "snapshot")
+      check not dirExists(dir / ".3code" / "goal")
+      syncManifest(cache, dir, "", false)
+      check not dirExists(store / "goal" / "baseline")
+      check readFile(store / "goal" / "prompt") == "external goal\n"
+
+  test "a goal inside a snap never replaces the snap's merge base":
+    withGoalDir proc (dir: string) =
+      let snapRoot = dir / ".3code" / "snaps" / "s1"
+      createDir(snapRoot / ".3code" / "snapshot")
+      writeFile(snapRoot / ".3code" / "snapshot" / "w.txt", "merge base\n")
+      writeFile(snapRoot / "w.txt", "arm\n")
+      # A goal armed inside the snap upgrades its own store only.
+      writeFile(snapRoot / ".3code" / "goal", "snap goal\n")
+      check dirsettings.insideSnapWorkspace(snapRoot)
+      check startMode(goalMode, "snap goal", force = true,
+                      dir = snapRoot).ok
+      check fileExists(snapRoot / ".3code" / "goal" / "prompt")
+      check readFile(snapRoot / ".3code" / "goal" / "prompt") ==
+        "snap goal\n"
+      let cache = newReadCache()
+      check armManifest(cache, snapRoot)
+      # Goal baseline is its own directory; the merge base stays put.
+      check fileExists(snapRoot / ".3code" / "goal" / "baseline" / "w.txt")
+      check readFile(snapRoot / ".3code" / "goal" / "baseline" / "w.txt") ==
+        "arm\n"
+      check fileExists(snapRoot / ".3code" / "snapshot" / "w.txt")
+      check readFile(snapRoot / ".3code" / "snapshot" / "w.txt") ==
+        "merge base\n"
+      # Fold before-bytes come from the goal baseline, not the base.
+      writeFile(snapRoot / "w.txt", "after\n")
+      foldManifest(cache)
+      check cache.changes[snapRoot / "w.txt"].before == "arm\n"
+      # Disarm cleanup owns only goal/baseline/.
+      syncManifest(cache, snapRoot, "", false)
+      check not dirExists(snapRoot / ".3code" / "goal" / "baseline")
+      check fileExists(snapRoot / ".3code" / "goal" / "prompt")
+      check readFile(snapRoot / ".3code" / "snapshot" / "w.txt") ==
+        "merge base\n"

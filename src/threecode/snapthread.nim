@@ -30,6 +30,7 @@ when defined(linux):
 import types
 import api
 import snap
+import cwdtrans
 
 type
   SnapArmState* = enum
@@ -114,3 +115,17 @@ proc reapSnapArm*() =
     dealloc(snapArmArgs)
     snapArmJob = nil
     snapArmArgs = nil
+
+proc snapArmIdle(): bool {.gcsafe.} =
+  ## True when no arming worker is walking or copying: the goal baseline
+  ## is anchored at the session root and the job holds the session's
+  ## ReadCache, so a working-directory transition waits for it to land.
+  if snapArmJob == nil: return true
+  var state: SnapArmState
+  {.cast(gcsafe).}:
+    acquire(snapArmJob.lock)
+    state = snapArmJob.state
+    release(snapArmJob.lock)
+  state != saRunning
+
+registerCwdWorkerGuard("goal snapshot arm", snapArmIdle)

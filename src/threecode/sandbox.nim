@@ -924,6 +924,18 @@ proc arm*(projectDir: string) =
       if relay.len > 0:
         setRelayExe(relay)
 
+proc retargetRoot*(projectDir: string) =
+  ## Re-anchor the armed policy at `projectDir` after a working-directory
+  ## transition: which policy file is nearest, the paths the cascade
+  ## guards and the root `./` targets resolve against all belong to the
+  ## directory the session runs in, and the destination tree may carry a
+  ## different policy entirely. `active` and the resolved fence backend
+  ## stay as they are — the same binary runs either way, so no re-probe.
+  if not active: return
+  hiddenRules = guardRules(projectDir)
+  current = loadPolicy(projectDir)
+  syncWallProxyPolicy(projectDir)
+
 proc disarm*() =
   ## Lift enforcement for the running session (`:sandbox off`): the
   ## in-process checks pass through, no further bash launch is fenced,

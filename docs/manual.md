@@ -1553,6 +1553,418 @@ but two releases cannot be made fully mutually exclusive through
 advisory locking alone. Don't run mixed old/new 3code versions against
 the same session or directory.
 
+## Snapshots
+
+A snapshot is an isolated working copy of the tree you are in, kept under
+`.3code/snaps/<name>/`. Ordinary tools run in the copy — shell commands,
+`write`, `patch`, `:!` — while the parent tree stays untouched. `:apply`
+later merges the snapshot's edits back into the parent three-way and
+returns the same conversation to the parent; `:drop` discards the copy.
+The session itself moves: the same process, the same `.3log`, the same
+prompt state, one conversation continuing in the copy.
+
+Nothing needs configuring to start. `.3code/` stays committable, and the
+snapshot store is fenced from version control by its own
+`.3code/snaps/.gitignore` (containing `*`) and `CACHEDIR.TAG`, so working
+in it never adds noise to `git status`.
+
+### Entering a snapshot
+
+Three ways in, all rooted at `.3code/snaps/<name>/` under the directory
+you start from:
+
+- **In the session: `:snap [name]`.** `:snap NAME` creates or reopens
+  that snapshot and moves the running conversation into it; bare `:snap`
+  takes the next free auto name (`a`, `b`, ... `z`, `aa`, ...). The
+  parent directory lock is released and the snapshot's lock taken in the
+  same transition, so a second 3code process may work in the parent while
+  this one works in the copy.
+- **From the shell, named: `3code snap NAME`.** Creates the workspace on
+  first use (printing nothing) and starts the session in it. Reusing the
+  name prints `Continuing existing snap 'NAME' (created <age> ago)` and
+  keeps its edits and creation time; `cd .3code/snaps/NAME && 3code`
+  identifies the same workspace and prints the same notice.
+- **Lazily: bare `3code snap`.** Nothing is created up front. Turn 1's
+  instruction asks the model to open its reply with
+  `<snap name="NAME" title="WHAT" />`; 3code strips the tag from the
+  display and the `.3log`, creates the workspace under that name (or the
+  lowest free auto name if the tag is missing, malformed, unsafe or
+  already taken) and enters it before any tool call of that turn runs.
+  A one-shot prompt with a lazy snap needs the `--` separator, because
+  the first bare word after `snap` is the snapshot's name:
+
+  ```
+  3code snap -- "add the feature"
+  ```
+
+  Until the workspace exists, bare `3code snap` holds no parent
+  directory lock, and `-r` / `-l` / `-f` refuse rather than showing the
+  parent's history (`3code: no saved sessions for a new snap`).
+
+Names are 1-20 characters of `a-z`, `0-9` and `-` (matched
+case-insensitively and stored lowercase; leading/trailing `-` and Windows
+device names such as `con` or `nul` are refused). Only an explicit name
+reopens an existing snapshot — an auto name always allocates a fresh one.
+`:snap` refuses inside a snapshot (`snap: already in snap '<name>'`),
+during an active turn, while a goal or cybernetic mode is armed, and
+while an unnamed pending snap waits to be named. `:sn` is the shortest
+unambiguous prefix for `:snap`.
+
+<!-- verified: lazy-entry -->
+```
+❯ create lazy.txt
+● I'll write lazy.txt in the new snapshot.
+...
+● Wrote lazy.txt inside the snapshot.
+❯ :drop
+snap 'lazy' discarded; working in /home/you/proj
+```
+
+The `<snap ... />` tag never reaches the screen or the `.3log`. From the
+shell, the same lazy entry is one command:
+
+<!-- verified: lazy-cli -->
+```
+$ 3code snap -- "create cli.txt"
+● I'll write cli.txt.
+...
+● Wrote cli.txt inside the snapshot.
+```
+
+### What gets copied: selection policy and ignore flags
+
+The copy is a complete, byte-exact capture of the files selected from the
+parent: every selected file's before-bytes land in
+`<snap>/.3code/snapshot/` (the merge base) and are copied again as the
+working tree of `<snap>/` — real copies, never hardlinks to the parent,
+with executable bits preserved. Symlinks and special files are skipped,
+`.3code/` is never selected, and there is no per-file or total size
+budget; only a tree past 20,000 entries is refused (`snap: tree has too
+many files to snapshot`). The workspace carries its own `.3code/` state:
+`manifest.json` (name, title, created time, parent, selection policy,
+base reference), the base, and its own goal and sub stores.
+
+Selection is a single ordered policy, last match wins across tiers and
+deeper directories win inside a tier:
+
+1. global defaults (`~/p/nimignore` when present, else the built-in
+   list: `.git/`, `.hg/`, `node_modules/`, `__pycache__/`, `target/`,
+   `nimcache/`, `.nimcache/`, `.3code/`);
+2. nested `.ignore` files;
+3. nested `.gitignore` files (skipped entirely with `--no-gitignore`);
+4. the alternate ignore file named by `--ignore-file PATH`
+   (root-scoped, read after `.gitignore`);
+5. the legacy `.3code/ignore`, then the committable `.3code/snap`
+   overrides.
+
+`.3code/` is excluded at every depth by the evaluator itself: no rule,
+reinclusion included, selects it. The `.3code/snap` override file is a
+conf file whose `[ignore]` section takes `exclude = PAT`, `include =
+PAT` (the same as `!PAT`) and bare gitignore-style lines; lines before
+any header also count as `[ignore]`, so other settings need their own
+`[section]`. Entries are kept in file order:
+
+```
+[ignore]
+exclude = *.tmp
+!keep.log
+```
+
+The two ignore flags belong to snapshot entry on the command line
+(`3code snap NAME --no-gitignore`, `3code snap NAME --ignore-file
+EXTRA`):
+
+<!-- verified: ignore-flags -->
+```
+$ 3code snap default -- "check selection"
+$ ls -A .3code/snaps/default | grep -v '^.3code$'
+.gitignore
+app.txt
+notes.txt
+$ 3code snap nogit --no-gitignore -- "check selection"
+$ ls -A .3code/snaps/nogit | grep -v '^.3code$'
+.gitignore
+app.txt
+debug.log
+notes.txt
+$ 3code snap alt --ignore-file .3code/alt-ignore -- "check selection"
+$ ls -A .3code/snaps/alt | grep -v '^.3code$'
+.gitignore
+app.txt
+$ 3code snap includelog -- "check selection"
+$ ls -A .3code/snaps/includelog | grep -v '^.3code$'
+.gitignore
+app.txt
+debug.log
+notes.txt
+```
+
+(`draft.tmp` is excluded by `.3code/snap`; `debug.log` is excluded by
+`.gitignore` unless `--no-gitignore` is passed; `.3code/alt-ignore`
+excludes `notes.txt`; adding `!debug.log` to `.3code/snap` re-includes
+it because the override tier is evaluated last, while `!.3code` cannot
+select the store.) The resolved policy is persisted in the manifest, so
+later edits to `.gitignore` or `.3code/snap` do not change what `:apply`
+selects for an existing snapshot; create a new snapshot to pick up the
+edit.
+
+### Sessions inside a snapshot
+
+Every snapshot is its own directory with its own session history. `-r`,
+`-l` and `-f` inside a snapshot see only that snapshot's sessions; the
+parent's sessions are never offered or resumed from inside the copy, and
+snapshot sessions never show up in the parent's listings. `3code snap
+NAME -r` resumes the snapshot's latest session, `3code snap NAME -r --
+"prompt"` resumes and runs the prompt, and `cd .3code/snaps/NAME &&
+3code -r` does the same after direct entry. A bare `3code snap -r` has no
+workspace to resolve against and refuses:
+
+<!-- verified: resume -->
+```
+$ 3code snap alpha -l
+Continuing existing snap 'alpha' (created <age> ago)
+    <id>   (2 msgs)  start alpha work
+$ 3code -l
+3code: no saved sessions for /home/you/proj
+$ 3code snap -r
+3code: no saved sessions for a new snap: name it to resume history (3code snap <name> -r)
+$ cd .3code/snaps/alpha && 3code -l
+Continuing existing snap 'alpha' (created <age> ago)
+    <id>   (2 msgs)  start alpha work
+$ 3code snap alpha -r -- "follow up in alpha"
+Continuing existing snap 'alpha' (created <age> ago)
+...
+● resumed <id>
+❯ start alpha work
+● Noted alpha work.
+❯ follow up in alpha
+● Follow-up reply inside alpha.
+```
+
+`-r` without a snap prefix in the parent lists and resumes the parent's
+own sessions; the snapshot's stay out of sight.
+
+### Applying a snapshot
+
+`:apply` plans a deterministic three-way merge over base (the captured
+before-bytes), snapshot (the copy as it is now) and parent (the tree as
+it is now):
+
+- parent-only edits, additions, deletions and type changes are
+  preserved untouched;
+- changes that already agree converge with nothing to do;
+- identical and disjoint text hunks merge automatically;
+- conflicting text hunks go to the provider for one toolless side call
+  that answers only `RESOLVE <hunk-id> snap|parent` decisions — never
+  file bytes. 3code reconstructs the candidate locally and prints a
+  proposal; nothing is written and no parent lock is taken until you
+  approve with `:apply yes`;
+- binary, type, add/add, edit/delete, delete/edit and mode conflicts are
+  refused before any call (`apply: unsupported conflict(s): ...`), never
+  guessed.
+
+The commit runs under the parent directory lock, keeps that lock across
+the return, and then retires the snapshot directory through the same
+path as `:drop`. The conversation, `.3log`, prompt state and pending
+draft all stay with you. A busy parent refuses with nothing applied:
+
+```
+apply: directory "/home/you/proj" is already open (pid ..., session ...)
+in another running 3code process. ... (nothing applied; retry :apply
+when the parent is free)
+```
+
+Parent drift between plan and commit replans and revalidates; only when
+the conflict set itself changed does it ask for approval again.
+
+Here is the whole loop on a Git fixture (commit a project, start a
+session, enter a snapshot, edit in the copy, edit the parent in
+parallel, apply, and keep prompting in the same session):
+
+<!-- verified: worked-example -->
+```
+❯ :snap feature
+snap 'feature' created; working in /home/you/proj/.3code/snaps/feature
+❯ change line two and add feature.txt
+● I'll change line two and add feature.txt in the snapshot.
+...
+● Updated app.txt inside the snapshot.
+# in the parent tree, from another terminal:
+$ printf 'line one\nline two-parent\nline three\n' > app.txt
+$ printf 'parent only\n' > parent_only.txt
+...
+❯ :apply
+proposed resolutions:
+  app.txt
+    hunk app.txt#1 (base line 2) -> snap
+  base:
+    |line two
+  snap:
+    |line two-feature
+  parent:
+    |line two-parent
+    candidate: 37 bytes, sha1 fb0a14027dd896bdc04b621e1fc5c421b571b97e
+apply these resolutions? run :apply yes to approve (nothing changed yet)
+❯ :apply yes
+snap 'feature' applied (2 files); working in /home/you/proj
+❯ anything else?
+● Post-apply follow-up in the parent.
+$ git status --porcelain
+ M app.txt
+?? feature.txt
+?? parent_only.txt
+$ git diff
+diff --git a/app.txt b/app.txt
+index 0c2aa38..c18a436 100644
+--- a/app.txt
++++ b/app.txt
+@@ -1,3 +1,3 @@
+ line one
+-line two
++line two-feature
+ line three
+```
+
+The diff carries only the intended parent edits: the snapshot's `app.txt`
+hunk merged and its `feature.txt` addition landed, the parent's own
+`parent_only.txt` addition survived, and nothing from the snapshot store
+appears in `git status` (`.3code/snaps/.gitignore` keeps it out). The
+same session is still usable afterwards — the follow-up reply landed in
+the original `.3log` and the session lists under the parent's history.
+
+#### Busy retry
+
+Another 3code process working in the parent holds the parent directory
+lock; `:apply` refuses without touching anything, and the same command
+succeeds once that process exits:
+
+<!-- verified: busy-retry -->
+```
+❯ :snap retry
+snap 'retry' created; working in /home/you/proj/.3code/snaps/retry
+❯ edit busy.txt
+● Editing busy.txt in the snapshot.
+...
+● Edited busy.txt inside the snapshot.
+❯ :apply
+apply: directory "/home/you/proj" is already open (pid <pid>, session <id>) in another running 3code process. Lock file: /tmp/3code/dirlock/<lock> (last modified <time>). If no 3code is running, the lock is stale and the pid check failed — delete it: /tmp/3code/dirlock/<lock> (nothing applied; retry :apply when the parent is free)
+# the other 3code exits, then:
+❯ :apply
+snap 'retry' applied (1 file); working in /home/you/proj
+$ git status --porcelain
+?? busy.txt
+```
+
+#### Failed cleanup and recovery
+
+A committed apply is marked inside the workspace before cleanup starts
+(`<snap>/.3code/applied`), so a retry can only finish cleanup and can
+never replay the merge. When removal fails, the session is already back
+in the parent and the message names the retained directory:
+
+<!-- verified: cleanup-recovery -->
+```
+❯ :snap recover
+snap 'recover' created; working in /home/you/proj/.3code/snaps/recover
+❯ write recover.txt
+● Writing recover.txt in the snapshot.
+...
+● Wrote recover.txt inside the snapshot.
+$ chmod 500 .3code/snaps/recover
+❯ :apply
+apply: snap 'recover' committed, but cleanup remains at /home/you/proj/.3code/snaps/recover: Permission denied
+Additional info: /home/you/proj/.3code/snaps/recover/recover.txt (reopen with :snap recover and run :drop to finish cleanup)
+$ chmod 700 .3code/snaps/recover
+❯ :snap recover
+continuing existing snap 'recover' (created <age> ago)
+❯ :apply
+snap 'recover' already committed; cleanup complete; working in /home/you/proj
+$ git status --porcelain
+?? recover.txt
+```
+
+After the permission is fixed, `:snap recover` reopens the retained
+workspace and `:apply` reports `already committed; cleanup complete`
+without merging anything again; `:drop` finishes the same cleanup when
+you would rather discard it. If the retained directory was damaged so
+that it no longer validates, `:snap recover` refuses (`could not reopen
+snap 'recover'`) and the reported path can be removed manually.
+
+#### Discarding a snapshot
+
+`:drop` stops and reaps session-owned child processes, releases the
+snapshot lock, moves the session back to the parent (taking and keeping
+the parent lock), and removes only this snapshot's directory. The parent
+tree is byte-identical afterwards:
+
+<!-- verified: discard -->
+```
+❯ :snap scratch
+snap 'scratch' created; working in /home/you/proj/.3code/snaps/scratch
+❯ write scratch.txt
+● Writing scratch.txt in the snapshot.
+...
+● Wrote scratch.txt inside the snapshot.
+❯ :drop
+snap 'scratch' discarded; working in /home/you/proj
+$ git status --porcelain
+```
+
+A busy parent leaves the session safely in the snapshot (`drop: ...
+(still in snap '<name>')`); retry `:drop` once the parent is free. A
+removal failure after the session moved back reports the retained path:
+`drop: snap 'NAME' discarded, but cleanup remains at <path>: <error>`.
+
+### Goal store upgrade
+
+Goal mode's verifier baseline and prompt live in the goal store:
+`<store>/goal/prompt` and `<store>/goal/baseline/`. (With `dirconfig =
+user` the store is the per-user directory store, so both follow it; a
+snapshot's own goal store is always in-tree at
+`<snap>/.3code/goal/`.) Goal mode itself is transcript state — arming a
+fresh goal writes nothing, and a root `goal.md` left on disk arms
+nothing. The old layout is still read, and the first goal arm upgrades
+it in place, crash-safely (the text is staged in `goal.prompt.tmp`, the
+baseline copy in `goal/baseline.tmp`, and legacy files are removed only
+after the new copies are complete; an interrupted upgrade stays readable
+and finishes on the next arm):
+
+- the legacy `.3code/goal` prompt file becomes `.3code/goal/prompt`;
+- the legacy `.3code/snapshot/` mirror becomes `.3code/goal/baseline/`.
+
+A goal armed *inside* a snapshot keeps its baseline at
+`<snap>/.3code/goal/baseline/`; `<snap>/.3code/snapshot/` is the
+snapshot's merge base and is never treated as a legacy goal mirror.
+Disarming or re-arming cleans up only `goal/baseline/`.
+
+<!-- verified: goal-upgrade -->
+```
+$ find .3code -maxdepth 3
+.3code/goal
+.3code/snapshot/app.txt
+❯ :goal finish the snapshot work
+⚑ finish the snapshot work
+...
+● goal work started
+❯ :goal abort
+...
+goal cancelled
+$ find .3code -maxdepth 3
+.3code/goal/baseline/app.txt
+.3code/goal/prompt
+$ cat .3code/goal/prompt
+finish the snapshot work
+```
+
+### Platform notes
+
+Snapshots work on Linux, macOS and Windows; deep Windows paths use
+extended-length paths for snapshot I/O. The interactive REPL contract for
+`:snap`, `:drop` and `:apply` is exercised by the Linux PTY suite; that
+tty test is unavailable on macOS and Windows (see
+`docs/windows-testing.md`), where the core suites
+cover the same commands and entries instead.
+
 ## Attach, detach, and the orchestrator
 
 A running interactive session can be observed and driven from another
@@ -1779,8 +2191,10 @@ it, like any other detail of the collapsed turns.)
 File edits from `write`, `patch`, and `apply_patch` are easy to track, but
 real work also runs shell commands that generate, rename, or delete files.
 While a goal is armed, 3code maintains a cross-platform workspace snapshot in
-`.3code/snapshot/` so the verifier sees the true net per-path diff of the
-session, shell mutations included:
+the goal store, `.3code/goal/baseline/` (an older layout under
+`.3code/snapshot/` is read and upgraded on the next goal arm; see
+[Snapshots](#snapshots)), so the verifier sees the true net per-path diff of
+the session, shell mutations included:
 
 - **Gitignore and worktree aware:** the tree walk applies `.gitignore`
   cascades, `.3code/ignore`, and built-in skips (`.git/`, `.hg/`,
@@ -1795,7 +2209,8 @@ session, shell mutations included:
   by file identity, and folds net diffs with `nimdiff`.
 - **Bounded:** workspaces past 20,000 files or 512 MB refuse snapshotting
   with a notice and fall back to tool-write tracking instead of stalling.
-  When the goal retires, `.3code/snapshot/` is cleaned up automatically.
+  When the goal retires, `.3code/goal/baseline/` is cleaned up automatically
+  (the goal prompt and a snapshot's merge base are never touched).
 
 ### Verifier models
 

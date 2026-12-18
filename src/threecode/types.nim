@@ -412,9 +412,15 @@ type
       ## The goal-mode tree manifest: the detection signature per path at
       ## the last observation (arm or fold). The before-bytes live in the
       ## snapshot store on disk (`snap.nim`), not in memory: arming copies
-      ## the walked set under `.3code/snapshot/` and the fold reads
+      ## the walked set under `.3code/goal/baseline/` and the fold reads
       ## originals back from there.
     manifestRoot*: string
+    manifestPolicy*: string
+      ## The resolved selection policy that produced `manifest`, in
+      ## `ignore.policyText` form. Re-parsed by every later walk so
+      ## capture, fold and diff/apply select the same paths even after
+      ## `.3code/snap`, the alternate ignore file or the global defaults
+      ## change mid-session.
     manifestArmed*: bool  ## false outside a harness mode: no walk, no fold
     manifestTime*: Time  ## arming moment; a newer mode file re-arms
     snapshotRefused*: bool

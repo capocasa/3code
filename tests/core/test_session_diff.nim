@@ -255,10 +255,10 @@ suite "working-tree manifest (goal-mode COW snapshot)":
       writeFile("goal.md", "g\n")
       let cache = newReadCache()
       syncManifest(cache, ".", "goal.md", true)
-      check fileExists(".3code/snapshot/s.txt")
-      check readFile(".3code/snapshot/s.txt") == "s\n"
+      check fileExists(".3code/goal/baseline/s.txt")
+      check readFile(".3code/goal/baseline/s.txt") == "s\n"
       syncManifest(cache, ".", "goal.md", false)
-      check not dirExists(".3code/snapshot")
+      check not dirExists(".3code/goal/baseline")
       check not cache.manifestArmed
 
   test "re-arm copies only the delta":
@@ -267,13 +267,13 @@ suite "working-tree manifest (goal-mode COW snapshot)":
       writeFile("drop.txt", "d\n")
       let cache = newReadCache()
       check armManifest(cache, ".")
-      let keepId = getFileInfo(".3code/snapshot/keep.txt").id
+      let keepId = getFileInfo(".3code/goal/baseline/keep.txt").id
       writeFile("fresh.txt", "f\n")
       removeFile("drop.txt")
       check armManifest(cache, ".")  # re-arm on a stale baseline
-      check getFileInfo(".3code/snapshot/keep.txt").id == keepId
-      check fileExists(".3code/snapshot/fresh.txt")
-      check not fileExists(".3code/snapshot/drop.txt")
+      check getFileInfo(".3code/goal/baseline/keep.txt").id == keepId
+      check fileExists(".3code/goal/baseline/fresh.txt")
+      check not fileExists(".3code/goal/baseline/drop.txt")
 
   test "a rename folds as one entry, not delete+create":
     withLogDir proc (dir: string) =
@@ -340,7 +340,7 @@ suite "working-tree manifest (goal-mode COW snapshot)":
       check "extra/x.txt".absolutePath notin cache.manifest
       check ".git/config".absolutePath notin cache.manifest  # still pruned:
         # a bare-name negation names no subtree, so pruning stands
-      check fileExists(".3code/snapshot/node_modules/pkg/junk.js")
+      check fileExists(".3code/goal/baseline/node_modules/pkg/junk.js")
 
   test "a dir ignored after its own whitelist negation prunes":
     withLogDir proc (dir: string) =
@@ -360,7 +360,7 @@ suite "working-tree manifest (goal-mode COW snapshot)":
       check "tests/testdata/output/deep/x.nim".absolutePath notin cache.manifest
       check "tests/testdata/fixture.txt".absolutePath in cache.manifest
       check "top.txt".absolutePath in cache.manifest
-      check not fileExists(".3code/snapshot/tests/testdata/output/deep/x.nim")
+      check not fileExists(".3code/goal/baseline/tests/testdata/output/deep/x.nim")
 
   test "a nested worktree is excluded like ignored content":
     withLogDir proc (dir: string) =
@@ -375,7 +375,7 @@ suite "working-tree manifest (goal-mode COW snapshot)":
       check armManifest(cache, ".")
       check "wt/file.txt".absolutePath notin cache.manifest
       check "top.txt".absolutePath in cache.manifest
-      check not fileExists(".3code/snapshot/wt/file.txt")
+      check not fileExists(".3code/goal/baseline/wt/file.txt")
       check not fileExists(".3code/ignore")
 
   test "a gitfile matching the session's own gitdir is not excluded":

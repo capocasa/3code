@@ -14,7 +14,7 @@ import types, util, prompts, session, config, api, compact, display, minline,
   fatprompt, streamexec, sandbox, sandboxcmd, actions, tabtitle, engine as termengine,
   auth_xai, auth_anthropic, auth_openai, oauth, turns, plugins,
   images, goal, cyber, screen, dirsettings, btwthread, terminal as termui,
-  transcript
+  transcript, workspace, cwdtrans, snapselect, snaplanner, snapresolve
 
 export sandboxcmd
 
@@ -123,6 +123,24 @@ proc classifyCommand*(cmd: string): CommandKind =
     # Bare `:goal` shows the goal; bare `:goal!` cancels (a rename), and
     # any text arms or replaces (a write). Same grammar for `:cyber`.
     if parts.len == 0 and not forced: ckSafeImmediate else: ckMutating
+  of ":snap":
+    # Bare `:snap` enters a snapshot under the next free name and is
+    # dispatched at once (the handler itself refuses the unsafe cases: an
+    # active turn, an armed mode, an unnamed pending snap); `:snap NAME`
+    # names the workspace, so it queues behind a running turn like other
+    # work.
+    if parts.len == 0 and not forced: ckSafeImmediate else: ckMutating
+  of ":drop":
+    # `:drop` retires the snapshot (children stopped, cwd returned,
+    # workspace directory removed). It mutates the session cwd and disk
+    # state, so it queues behind a running turn like other work.
+    ckMutating
+  of ":apply":
+    # `:apply` merges the snapshot into the parent (resolving conflicts
+    # through the provider, awaiting `:apply yes` approval) and returns
+    # the session to the parent. It mutates the parent tree and disk
+    # state, so it queues behind a running turn like other work.
+    ckMutating
   of ":plugins":
     ckSafeImmediate
   of ":plugin":
@@ -358,6 +376,20 @@ proc completionFor*(line: string): seq[string] =
         for m in curatedFor(pr.name):
           if pr.findModel(m) < 0: result.add shortModel(m)
       return
+  if words[0] == ":snap" and words.len == 2:
+    # Existing snapshot names under this tree's `.3code/snaps/`. Staging
+    # entries start with `.` and never complete into a name.
+    try:
+      let snaps = snapsDirFor(safeCwd())
+      if dirExists(snaps):
+        for kind, path in walkDir(snaps):
+          if kind == pcDir:
+            let n = path.lastPathPart
+            if n.len > 0 and n[0] != '.': result.add n
+        sort(result)
+    except CatchableError:
+      discard
+    return
   if words[0] == ":model" and words.len == 2:
     # `provider.model` spec: once the dot prefix names a provider,
     # complete that provider's models under the same spelling. A bare
@@ -3080,6 +3112,211 @@ proc sandboxRuleBody*(sc: SandboxCmd; messages: var JsonNode;
     return cmdResponseS(res.receipt)
   cmdResponseS("sandbox unchanged")
 
+# ---------------------------------------------------------------------------
+# Snapshot apply (:apply)
+# ---------------------------------------------------------------------------
+
+var pendingApply: ConflictResolution
+var pendingApplyActive = false
+var pendingApplySnap = ""
+
+proc clearPendingApply() =
+  pendingApplyActive = false
+  pendingApplySnap = ""
+  pendingApply = ConflictResolution()
+
+proc buildApplyReconfirm(res: ConflictResolution): ApplyReconfirmProc =
+  ## Reuse the user's approved decisions when a parent drift leaves the
+  ## conflicts byte-for-byte the same; any changed conflict asks for a
+  ## fresh `:apply` review instead of auto-applying.
+  result = proc (newPlan: SnapPlan; previousOps: seq[PlanOp]):
+      ApplyReconfirmResult {.closure.} =
+    if not conflictsEqual(res.plan, newPlan):
+      return ApplyReconfirmResult(ok: false, error: "parent changed after " &
+        "approval; run :apply again to review the new conflict(s)")
+    var ops = newPlan.ops
+    for fc in res.files:
+      var conf: PlanConflict
+      var found = false
+      for c in newPlan.conflicts:
+        if c.kind == ckTextHunks and c.path == fc.path:
+          conf = c
+          found = true
+          break
+      if not found:
+        return ApplyReconfirmResult(ok: false,
+          error: "approved conflict for " & fc.path &
+            " is gone; run :apply again")
+      var sides = initTable[string, HunkSide]()
+      for d in fc.decisions:
+        sides[d.hunkId] = if d.choice == hcSnap: hsSnap else: hsParent
+      let rec = reconstructResolved(newPlan, conf, sides)
+      if not rec.ok:
+        return ApplyReconfirmResult(ok: false, error: rec.error)
+      var tgt: TargetRecord
+      var tgtFound = false
+      for t in newPlan.targets:
+        if t.path == fc.path:
+          tgt = t
+          tgtFound = true
+          break
+      if not tgtFound:
+        return ApplyReconfirmResult(ok: false,
+          error: "target disappeared from the plan: " & fc.path)
+      if not (rec.hash == tgt.parent.hash and
+          rec.executable == tgt.parent.executable):
+        ops.add PlanOp(path: fc.path, kind: poWrite, content: rec.content,
+          hash: rec.hash, executable: rec.executable)
+    ops.sort(proc (x, y: PlanOp): int = cmp(x.path, y.path))
+    ApplyReconfirmResult(ok: true, ops: ops, error: "")
+
+type
+  ApplyRunResult = object
+    ok: bool
+    committed: bool
+    alreadyCommitted: bool
+    noChanges: bool
+    movedOut: bool
+    removed: bool
+    name: string
+    parent: string
+    snapPath: string
+    retained: string
+    error: string
+    appliedCount: int
+    markerFailed: bool
+
+proc finishApplyRetire(session: var Session; ws, name, parent: string;
+    parentLockHeld: bool; committed: bool; changed: int): ApplyRunResult =
+  ## Shared retirement step after a successful commit/no-op. The parent
+  ## lock retained by the commit (`parentLockHeld`) stays held across the
+  ## transition so the session owns the parent it returns to; if the
+  ## session stays in the snapshot the retained lock is released so a
+  ## later retry re-acquires it cleanly.
+  result = ApplyRunResult(name: name, parent: parent, snapPath: ws,
+    committed: committed, noChanges: not committed, appliedCount: changed)
+  let r = retireSnapForSession(session, ws, parentLockHeld = parentLockHeld)
+  result.movedOut = r.movedOut
+  result.removed = r.removed
+  result.retained = r.retained
+  result.error = r.error
+  result.ok = r.ok
+  if not r.movedOut and parentLockHeld:
+    releaseDirLock(parent)
+
+proc runApplyCommit(session: var Session; ws, name, parent: string;
+    plan: SnapPlan; ops: seq[PlanOp]; reconfirm: ApplyReconfirmProc):
+    tuple[commit: ApplyCommitResult; run: ApplyRunResult] =
+  let c = commitSnapApply(ws, plan, ops, ApplyCommitOptions(
+    sessionPath: session.savePath, parentLockHeld: false,
+    holdLockOnSuccess: true, reconfirm: reconfirm))
+  result.commit = c
+  if not c.ok:
+    result.run = ApplyRunResult(name: name, parent: parent, snapPath: ws,
+      error: c.error, appliedCount: ops.len)
+    return
+  let committed = c.outcome == aoCommitted
+  let changed = if committed: c.applied.len else: 0
+  var markerOk = true
+  if committed:
+    markerOk = markApplyCommitted(ws, "files=" & $changed)
+  var run = finishApplyRetire(session, ws, name, parent,
+    parentLockHeld = c.lockHeld, committed = committed, changed = changed)
+  run.markerFailed = not markerOk
+  result.run = run
+
+proc cleanupCommittedApply(session: var Session; ws, name, parent: string):
+    ApplyRunResult =
+  ## Finish a committed apply whose earlier cleanup failed: retire the
+  ## workspace only, never replan or replay the merge.
+  result = ApplyRunResult(name: name, parent: parent, snapPath: ws,
+    committed: true, alreadyCommitted: true)
+  let r = retireSnapForSession(session, ws, parentLockHeld = false)
+  result.movedOut = r.movedOut
+  result.removed = r.removed
+  result.retained = r.retained
+  result.error = r.error
+  result.ok = r.ok
+
+proc formatApplyRun(run: ApplyRunResult):
+    tuple[ok: bool; text: string; isErr: bool] =
+  let name = "'" & run.name & "'"
+  if run.ok:
+    if run.alreadyCommitted:
+      return (true, "snap " & name &
+        " already committed; cleanup complete; working in " & run.parent, false)
+    if run.committed:
+      return (true, "snap " & name & " applied (" & $run.appliedCount &
+        " file" & (if run.appliedCount == 1: "" else: "s") &
+        "); working in " & run.parent, false)
+    return (true, "snap " & name & " had no changes; working in " &
+      run.parent, false)
+  if run.movedOut:
+    let state =
+      if run.alreadyCommitted: "already committed"
+      elif run.committed: "committed"
+      else: "had no changes"
+    var line = "apply: snap " & name & " " & state &
+      ", but cleanup remains at "
+    line.add (if run.retained.len > 0: run.retained else: run.snapPath)
+    if run.error.len > 0: line.add ": " & run.error
+    line.add " (reopen with :snap " & run.name &
+      " and run :drop to finish cleanup)"
+    return (false, line, true)
+  if run.alreadyCommitted:
+    var line = "apply: snap " & name &
+      " already committed; cleanup is pending: "
+    if run.error.len > 0: line.add run.error & " "
+    line.add "(still in snap " & name &
+      "; run :apply again to finish cleanup)"
+    return (false, line, true)
+  if run.committed:
+    var line = "apply: snap " & name & " committed, but cleanup is pending: "
+    if run.error.len > 0: line.add run.error & " "
+    line.add "(still in snap " & name &
+      "; run :apply again to finish cleanup)"
+    if run.markerFailed:
+      line.add " [warning: the committed marker could not be written]"
+    return (false, line, true)
+  var line = "apply: "
+  if run.error.len > 0: line.add run.error
+  else: line.add "could not return to the parent"
+  line.add " (still in snap " & name & ")"
+  (false, line, true)
+
+proc formatApplyCommitFailure(c: ApplyCommitResult):
+    tuple[text: string; keepPending: bool] =
+  case c.outcome
+  of aoBusy:
+    result.text = "apply: " & c.error &
+      " (nothing applied; retry :apply when the parent is free)"
+    result.keepPending = true
+  of aoLockFailed:
+    result.text = "apply: " & c.error & " (nothing applied)"
+    result.keepPending = true
+  of aoDrift:
+    result.text = "apply: " & c.error &
+      " (nothing applied; run :apply again)"
+  of aoUnapproved:
+    result.text = "apply: " & c.error &
+      " (nothing applied; run :apply again)"
+  of aoInvalid:
+    result.text = "apply: " & c.error & " (nothing applied)"
+  of aoFailed:
+    var line = "apply: " & c.error
+    if c.backupDir.len > 0:
+      line.add " (backups kept at " & c.backupDir & ")"
+    if c.restored:
+      line.add " (parent restored to its pre-apply state; nothing " &
+        "committed; rerun :apply)"
+    else:
+      line.add " (rollback incomplete; nothing committed; inspect the " &
+        "backups before retrying)"
+    result.text = line
+    result.keepPending = c.restored
+  of aoCommitted, aoNoChanges:
+    result.text = "apply: unexpected commit outcome"
+
 proc handleCommand*(cmd: string, messages: var JsonNode, session: var Session,
                    prof: var Profile, editor: var minline.LineEditor): bool =
   ## returns true if the input was a recognised command
@@ -3237,6 +3474,227 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
         armText = r.armText
       elif r.line.len > 0:
         resp r.line
+    of ":snap":
+      # `:snap` enters a snapshot workspace of this tree under the next
+      # free name; `:snap NAME` creates that name or reopens it. The
+      # transition moves this live session (same process, same chat file)
+      # through the reversible cwd-transition routine, so the same
+      # conversation continues in the copy. Unsafe transitions are
+      # refused: an active turn, an armed mode (its state is anchored to
+      # the tree being left), an unnamed pending snap, or a session
+      # already inside a snapshot.
+      let insideSnap = discoverSnapWorkspace(safeCwd())
+      if parts.len > 1:
+        ok = false
+        respErr "usage: :snap [name]"
+      elif insideSnap.found:
+        ok = false
+        respErr "snap: already in snap '" & insideSnap.name & "'"
+      elif pendingSnapActive():
+        ok = false
+        respErr "snap: a pending snap is still waiting to be named"
+      elif turnActive():
+        ok = false
+        respErr "snap: cannot switch workspaces during an active turn"
+      elif not noMode(activeMode(".", messages, session.goalSteps)):
+        ok = false
+        respErr "snap: " &
+          activeMode(".", messages, session.goalSteps).name &
+          " mode is active; cancel or finish it first"
+      else:
+        try:
+          let res = enterNamedSnap(absoluteRoot(safeCwd()),
+            if parts.len == 0: "" else: parts[0])
+          if not res.ok:
+            ok = false
+            if res.nameTaken:
+              respErr "snap '" & res.name & "' already exists"
+            else:
+              case res.outcome
+              of coCancelled: respErr "snap: creation cancelled"
+              of coTooManyFiles:
+                respErr "snap: tree has too many files to snapshot"
+              else: respErr "snap: could not create snap '" & res.name & "'"
+          else:
+            let t = switchCwd(session, res.path)
+            if not t.ok:
+              ok = false
+              if res.created:
+                respErr "snap: " & t.error & " (created snap '" & res.name &
+                  "' stays at " & res.path & ")"
+              else:
+                respErr "snap: " & t.error
+            elif res.created:
+              clearPendingApply()
+              resp "snap '" & res.name & "' created; working in " & res.path
+            else:
+              clearPendingApply()
+              resp "continuing existing snap '" & res.name & "' (created " &
+                formatSnapAge(res.manifest.createdAt) & " ago)"
+        except CatchableError as e:
+          ok = false
+          respErr "snap: " & e.msg
+    of ":drop":
+      # `:drop` discards the snapshot this session is in: verify ownership
+      # and parent identity, acquire the parent lock (short bounded wait;
+      # a busy parent leaves the session safely in the snapshot), stop and
+      # reap session-owned children, close workspace handles, chdir out,
+      # then remove only the validated workspace directory. A deletion
+      # failure leaves the session in the parent and reports the retained
+      # cleanup path. The same conversation and chat file continue.
+      let insideSnap = discoverSnapWorkspace(safeCwd())
+      if parts.len > 0:
+        ok = false
+        respErr "usage: :drop"
+      elif not insideSnap.found:
+        ok = false
+        respErr "drop: not inside a snapshot"
+      elif pendingSnapActive():
+        ok = false
+        respErr "drop: a pending snap is still waiting to be named"
+      elif turnActive():
+        ok = false
+        respErr "drop: cannot change workspaces during an active turn"
+      elif not noMode(activeMode(".", messages, session.goalSteps)):
+        ok = false
+        respErr "drop: " &
+          activeMode(".", messages, session.goalSteps).name &
+          " mode is active; cancel or finish it first"
+      else:
+        try:
+          let res = retireSnapForSession(session, safeCwd())
+          if res.ok:
+            clearPendingApply()
+            ok = true
+            resp "snap '" & res.name & "' discarded; working in " & res.parent
+          elif res.movedOut:
+            clearPendingApply()
+            ok = false
+            respErr "drop: snap '" & res.name &
+              "' discarded, but cleanup remains at " & res.retained &
+              (if res.error.len > 0: ": " & res.error else: "")
+          elif res.stayedInSnap:
+            ok = false
+            respErr "drop: " & res.error & " (still in snap '" & res.name & "')"
+          else:
+            ok = false
+            respErr "drop: " & res.error
+        except CatchableError as e:
+          ok = false
+          respErr "drop: " & e.msg
+    of ":apply":
+      # `:apply` merges the snapshot's edits back into the parent
+      # three-way, resolves conflicting text hunks through the provider
+      # and asks for explicit approval (`:apply yes`), commits under the
+      # parent directory lock (retained across the transition) and
+      # returns the same conversation to the parent through the shared
+      # retirement path. A committed apply whose cleanup failed leaves a
+      # marker in the workspace so a retry can only finish cleanup and
+      # never replay the merge; an unapplied failure leaves no marker
+      # and can be retried normally.
+      let insideSnap = discoverSnapWorkspace(safeCwd())
+      let confirmMode = parts.len == 1 and parts[0].toLowerAscii() == "yes"
+      if parts.len > 1 or (parts.len == 1 and not confirmMode):
+        ok = false
+        respErr "usage: :apply [yes]"
+      elif not insideSnap.found:
+        ok = false
+        respErr "apply: not inside a snapshot"
+      elif pendingSnapActive():
+        ok = false
+        respErr "apply: a pending snap is still waiting to be named"
+      elif turnActive():
+        ok = false
+        respErr "apply: cannot apply during an active turn"
+      elif not noMode(activeMode(".", messages, session.goalSteps)):
+        ok = false
+        respErr "apply: " &
+          activeMode(".", messages, session.goalSteps).name &
+          " mode is active; cancel or finish it first"
+      else:
+        let ws = insideSnap.root
+        let name = insideSnap.name
+        let parent = insideSnap.parent
+        try:
+          if applyCommitted(ws):
+            # Already committed: never replan or replay the merge. Finish
+            # cleanup when the workspace holds no newer edits; otherwise
+            # leave the workspace intact and refuse.
+            clearPendingApply()
+            let plan = planSnap(ws)
+            if plan.ops.len > 0 or plan.conflicts.len > 0:
+              ok = false
+              respErr "apply: snap '" & name & "' was already committed; " &
+                "the workspace has newer edits that were not merged " &
+                "(run :drop to discard them)"
+            else:
+              let run = cleanupCommittedApply(session, ws, name, parent)
+              let f = formatApplyRun(run)
+              ok = f.ok
+              if f.isErr: respErr f.text else: resp f.text
+          elif confirmMode:
+            if not (pendingApplyActive and pendingApplySnap == ws):
+              ok = false
+              respErr "apply: no proposed resolutions to confirm; run " &
+                ":apply first"
+            else:
+              let res = pendingApply
+              if not approveResolution(res,
+                  proc (proposal: string): bool = true):
+                ok = false
+                clearPendingApply()
+                respErr "apply: resolutions were not approved"
+              else:
+                let rc = runApplyCommit(session, ws, name, parent,
+                  res.plan, res.ops, buildApplyReconfirm(res))
+                if not rc.commit.ok:
+                  let f = formatApplyCommitFailure(rc.commit)
+                  ok = false
+                  if not f.keepPending: clearPendingApply()
+                  respErr f.text
+                else:
+                  clearPendingApply()
+                  let f = formatApplyRun(rc.run)
+                  ok = f.ok
+                  if f.isErr: respErr f.text else: resp f.text
+          else:
+            clearPendingApply()
+            let plan = planSnap(ws)
+            let res = resolveSnapPlan(prof, plan)
+            if not res.ok:
+              ok = false
+              case res.outcome
+              of roRefused: respErr "apply: " & res.error
+              of roInterrupted:
+                respErr "apply: resolution interrupted (nothing applied)"
+              of roMalformed:
+                respErr "apply: " & res.error & " (nothing applied)"
+              of roCallFailed:
+                respErr "apply: resolution call failed: " & res.error &
+                  " (nothing applied)"
+              else: respErr "apply: " & res.error
+            elif res.outcome == roProposed:
+              pendingApply = res
+              pendingApplyActive = true
+              pendingApplySnap = ws
+              ok = true
+              resp renderResolutionProposal(res)
+              resp "apply these resolutions? run :apply yes to approve " &
+                "(nothing changed yet)"
+            else:
+              let rc = runApplyCommit(session, ws, name, parent,
+                res.plan, res.ops, nil)
+              if not rc.commit.ok:
+                ok = false
+                let f = formatApplyCommitFailure(rc.commit)
+                respErr f.text
+              else:
+                let f = formatApplyRun(rc.run)
+                ok = f.ok
+                if f.isErr: respErr f.text else: resp f.text
+        except CatchableError as e:
+          ok = false
+          respErr "apply: " & e.msg
     of ":detach":
       detachReq = true
       detachHeadless = arg.strip.toLowerAscii in ["headless", "--headless", "-h"]

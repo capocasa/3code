@@ -1790,6 +1790,97 @@ proc applyDirSettingsOverlay*(cwd: string) =
   if verifierModelSpec != "" and not verifierExplicitSeen:
     verifierEnabled = true
 
+type SettingsSnapshot* = object
+  ## Every process global a `[settings]` value or the directory store
+  ## cascade can move, captured so a reversible operation (a working-
+  ## directory transition that fails to initialize) can put the previous
+  ## settings back exactly — including keys only the directory being left
+  ## carried, which re-applying the source overlay alone would leave at
+  ## the failed destination's value. Same list `writeConfigFile`
+  ## snapshots around its disk-state re-parse, plus the keys the store
+  ## overlay applies.
+  editingMode: vim.EditingMode
+  notifyEnabled, tabTitleEnabled, streamingEnabled, showReasoningEnabled: bool
+  verifierEnabled, verifierExplicitSeen: bool
+  verifierModelSpec: string
+  sandboxEnabled, sandboxWallWarn: bool
+  computerUseEnabled, allowEmptyPromptEnabled: bool
+  patientRetryEnabled, browserFetchEnabled: bool
+  maxTimeoutSetting, forceTimeoutSetting, bannerLinesSetting: int
+  colorModePref: ColorMode
+  bashPathOverride, bashSourcePref, userAgentTemplate: string
+  commandPrefixes: string
+  providerWhitelist: seq[string]
+  dirSandboxOverridden, dirWallWarnOverridden: bool
+  globalSandboxEnabled, globalWallWarn: bool
+  projectLayer: string
+  storeOverlayKeys: HashSet[string]
+
+proc snapshotSettings*(): SettingsSnapshot =
+  ## Capture the settings globals as they stand.
+  SettingsSnapshot(
+    editingMode: vim.editingMode,
+    notifyEnabled: notifyEnabled,
+    tabTitleEnabled: tabTitleEnabled,
+    streamingEnabled: streamingEnabled,
+    showReasoningEnabled: showReasoningEnabled,
+    verifierEnabled: verifierEnabled,
+    verifierExplicitSeen: verifierExplicitSeen,
+    verifierModelSpec: verifierModelSpec,
+    sandboxEnabled: sandboxEnabled,
+    sandboxWallWarn: sandboxWallWarn,
+    computerUseEnabled: computerUseEnabled,
+    allowEmptyPromptEnabled: allowEmptyPromptEnabled,
+    patientRetryEnabled: patientRetryEnabled,
+    browserFetchEnabled: browserFetchEnabled,
+    maxTimeoutSetting: maxTimeoutSetting,
+    forceTimeoutSetting: forceTimeoutSetting,
+    bannerLinesSetting: bannerLinesSetting,
+    colorModePref: colorModePref,
+    bashPathOverride: bashPathOverride,
+    bashSourcePref: bashSourcePref,
+    userAgentTemplate: userAgentTemplate,
+    commandPrefixes: commandPrefixes,
+    providerWhitelist: providerWhitelist,
+    dirSandboxOverridden: dirsettings.dirSandboxOverridden,
+    dirWallWarnOverridden: dirsettings.dirWallWarnOverridden,
+    globalSandboxEnabled: dirsettings.globalSandboxEnabled,
+    globalWallWarn: dirsettings.globalWallWarn,
+    projectLayer: projectLayer,
+    storeOverlayKeys: storeOverlayKeys)
+
+proc restoreSettings*(s: SettingsSnapshot) =
+  ## Put a `snapshotSettings` capture back, exactly.
+  vim.editingMode = s.editingMode
+  notifyEnabled = s.notifyEnabled
+  tabTitleEnabled = s.tabTitleEnabled
+  streamingEnabled = s.streamingEnabled
+  showReasoningEnabled = s.showReasoningEnabled
+  verifierEnabled = s.verifierEnabled
+  verifierExplicitSeen = s.verifierExplicitSeen
+  verifierModelSpec = s.verifierModelSpec
+  sandboxEnabled = s.sandboxEnabled
+  sandboxWallWarn = s.sandboxWallWarn
+  computerUseEnabled = s.computerUseEnabled
+  allowEmptyPromptEnabled = s.allowEmptyPromptEnabled
+  patientRetryEnabled = s.patientRetryEnabled
+  browserFetchEnabled = s.browserFetchEnabled
+  maxTimeoutSetting = s.maxTimeoutSetting
+  forceTimeoutSetting = s.forceTimeoutSetting
+  bannerLinesSetting = s.bannerLinesSetting
+  colorModePref = s.colorModePref
+  bashPathOverride = s.bashPathOverride
+  bashSourcePref = s.bashSourcePref
+  userAgentTemplate = s.userAgentTemplate
+  commandPrefixes = s.commandPrefixes
+  providerWhitelist = s.providerWhitelist
+  dirsettings.dirSandboxOverridden = s.dirSandboxOverridden
+  dirsettings.dirWallWarnOverridden = s.dirWallWarnOverridden
+  dirsettings.globalSandboxEnabled = s.globalSandboxEnabled
+  dirsettings.globalWallWarn = s.globalWallWarn
+  projectLayer = s.projectLayer
+  storeOverlayKeys = s.storeOverlayKeys
+
 proc tryLoadStateOrEmpty*(path: string): tuple[current: string,
     providers: seq[ProviderRec], colors: Table[string, string], err: string] =
   ## Tolerant twin of `loadStateOrEmpty` for callers that must not die on

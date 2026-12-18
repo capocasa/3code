@@ -37,7 +37,7 @@ import threecode/[types, util, prompts, shell, session, compact,
                   toolstream, turns, transcript, sandbox, box, wall,
                   auth_xai, auth_openai, auth_anthropic,
                   streamexec, cli, search, tabtitle, plugins, goal, cyber,
-                  dirsettings, snap]
+                  dirsettings, snap, workspace, snapselect]
 import threecode/acp
 import threecode/headless
 import threecode/pluginagent
@@ -131,6 +131,10 @@ proc usage() {.noreturn.} =
                                   # configure a provider without the wizard
        3code sandbox restrict DIR -- CMD   # run CMD sandboxed (alias: sb)
        3code setup                  # one-time elevated sandbox setup (Windows)
+       3code snap [name]            # work in an isolated copy of this tree
+                                  # (.3code/snaps/<name>): create or reopen
+                                  # the named copy, or name a bare `snap`
+                                  # on Turn 1; see :help for :snap/:apply/:drop
        3code --headless [opts] [prompt...]
                                   # run the agent with ZERO output (exit code only)
        3code --gui [opts]          # headless + an in-process plugin GUI frontend
@@ -156,6 +160,12 @@ proc usage() {.noreturn.} =
   -f, --find TERM...   search session transcripts for TERM... and exit
                       (case-insensitive; a quoted arg is a phrase)
       --page N         later screenful of --list / --find results
+      --ignore-file PATH
+                      with `3code snap`: extra root-scoped ignore file for
+                      the snapshot's selection policy (read after
+                      .gitignore, before .3code/snap)
+      --no-gitignore  with `3code snap`: select snapshot files without
+                      reading .gitignore files
   -g, --good           list known-good provider/variant combos and exit
   -x, --experimental   allow combos outside the known-good list
   -p, --private        private mode: only allow-private providers/models run
@@ -615,6 +625,12 @@ proc main() =
   var noRpc = false
   var promoted = false
   var continueOnStart = false
+  var snapRequested = false
+  var snapName = ""
+  var snapAwaitingName = false
+  var ignoreFile = ""
+  var noGitignore = false
+  var snapPending = false   # bare `3code snap`: workspace named at Turn 1
   var pluginOptVals: seq[(string, string)]  # plugin option name -> value
   var p = initOptParser(expandAttachedValues(commandLineParams()))
   for kind, k, v in p.getopt():
@@ -657,6 +673,11 @@ proc main() =
         resume = true
         if v != "": resumeId = v
         else: pending = "resume"
+      of "ignore-file":
+        if v != "": ignoreFile = v
+        else: pending = "ignore-file"
+      of "no-gitignore":
+        noGitignore = true
       of "l", "list":
         # Short flags accumulate, so `-la` / `-al` both set this true
         # (parseopt emits one cmdShortOption per clustered letter).
@@ -702,21 +723,31 @@ proc main() =
       elif pending == "resume":
         resumeId = k
         pending = ""
+      elif pending == "ignore-file":
+        ignoreFile = k
+        pending = ""
       elif pending.startsWith("plugin:"):
         pluginOptVals.add (pending[7 ..^ 1], k)
         pending = ""
+      elif snapAwaitingName:
+        snapName = k
+        snapAwaitingName = false
       else:
         # A LEADING bare word that names a plugin subcommand dispatches
         # verbatim: everything after it is the plugin's to parse (its
         # own flags, `--` and all), like `provider` above. Later bare
         # words stay prompt text, so `3code fix the deploy tool` only
         # dispatches when a plugin claimed the exact first word.
-        if args.len == 0 and pluginCliHasCommand(k):
-          pluginsDeliverCliOptions(pluginOptVals)
-          let (outp, code) = pluginCliRunCommand(k, p.remainingArgs())
-          if outp.len > 0: stdout.writeLine outp
-          quit code
-        args.add k
+        if args.len == 0 and not snapRequested and k == "snap":
+          snapRequested = true
+          snapAwaitingName = true
+        else:
+          if args.len == 0 and pluginCliHasCommand(k):
+            pluginsDeliverCliOptions(pluginOptVals)
+            let (outp, code) = pluginCliRunCommand(k, p.remainingArgs())
+            if outp.len > 0: stdout.writeLine outp
+            quit code
+          args.add k
     of cmdEnd: discard
   # --resume's value is optional: bare `-r` still means "resume the
   # latest session for this directory", so an unconsumed pending value
@@ -742,7 +773,67 @@ proc main() =
   applyPalette(cmDark)
   minline.CaretCellFg = OffWhiteFg
 
+  # Snapshot workspace entry, before any history selection (the -l/-f
+  # listings below and the session lookup/newSessionPath after them).
+  # `3code snap [name]` creates or reopens `.3code/snaps/<name>` under
+  # the invocation directory and roots the process there; a process
+  # already inside `.3code/snaps/<name>` identifies the same workspace.
+  # Outside a snap nothing is created and no directory lock is taken.
+  proc announceSnapReuse(res: SnapOpenResult) =
+    stdout.writeLine "Continuing existing snap '" & res.name &
+      "' (created " & formatSnapAge(res.manifest.createdAt) & " ago)"
+  if snapRequested:
+    requireLiveCwd()
+    if snapName.len > 0:
+      try: discard canonicalSnapName(snapName)
+      except ValueError as e: die(e.msg, ExitUsage)
+    let parentRoot = absoluteRoot(safeCwd())
+    if snapName.len == 0:
+      # Bare `3code snap`: lazy creation. No workspace directory exists and
+      # no directory lock is held yet; the model's Turn-1 `<snap ... />`
+      # tag names the workspace, and runTurns creates and enters it before
+      # any tool call runs (snapselect.nim).
+      snapPending = true
+      beginPendingSnap(parentRoot, honourGitignore = not noGitignore,
+                       alternateIgnoreFile = ignoreFile)
+    else:
+      try:
+        let res = enterNamedSnap(parentRoot, snapName,
+                                 honourGitignore = not noGitignore,
+                                 alternateIgnoreFile = ignoreFile)
+        if not res.ok:
+          if res.nameTaken:
+            die("snap '" & res.name & "' already exists", ExitConfig)
+          case res.outcome
+          of coCancelled: die("snap creation cancelled", ExitConfig)
+          of coTooManyFiles:
+            die("tree has too many files to snapshot", ExitConfig)
+          else:
+            die("could not create snap '" & res.name & "'", ExitConfig)
+        if not res.created:
+          announceSnapReuse(res)
+        setCurrentDir(res.path)
+        projectLayer = discoverProjectConfig(safeCwd())
+      except ValueError as e:
+        die(e.msg, ExitConfig)
+      except OSError as e:
+        die(e.msg, ExitConfig)
+  else:
+    let direct = enterDirectSnap(safeCwd())
+    if direct.found:
+      requireLiveCwd()
+      if not direct.ws.ok:
+        die("could not reopen snap '" & direct.ws.name & "'", ExitConfig)
+      announceSnapReuse(direct.ws)
+      if absoluteRoot(safeCwd()) != direct.ws.path:
+        setCurrentDir(direct.ws.path)
+        projectLayer = discoverProjectConfig(safeCwd())
+
   if findSessions:
+    if snapPending:
+      # A pending snap has no history yet, and the parent's is not its own.
+      stderr.writeLine "3code: no sessions for a new snap"
+      quit ExitConfig
     for a in args: findTerms.add a
     var terms: seq[string]
     for t in findTerms:
@@ -764,6 +855,11 @@ proc main() =
     return
 
   if listSessions:
+    if snapPending:
+      # Same rule as `-f`: listing the parent's history here would offer
+      # sessions the pending snap has no claim to.
+      stderr.writeLine "3code: no saved sessions for a new snap"
+      quit ExitConfig
     let paths =
       if allDirs: listSessionPaths()
       else: listSessionPathsForCwd(safeCwd())
@@ -796,6 +892,12 @@ proc main() =
   # (run it once resumed), so only the id is checked here.
   var resolved = ""
   if resume:
+    if snapPending:
+      # Bare `3code snap` has no workspace yet: `-r` can only ever resolve
+      # against the snap Turn 1 selects, which is freshly created and so
+      # has no history. The parent's sessions are never consulted.
+      die("no saved sessions for a new snap: name it to resume history " &
+          "(3code snap <name> -r)", ExitConfig)
     # A running 3code wins over session availability: when another live
     # process holds this directory, `-r` must report the holder even if
     # the holder has not saved its first session yet (which would
@@ -959,7 +1061,10 @@ proc main() =
     startupTrace("sandbox-setup-warn")
 
   try:
-    acquireDirLock(session.cwd, session.savePath)
+    # A bare `3code snap` holds no directory lock until Turn 1 names the
+    # workspace: the parent may keep running its own session meanwhile.
+    if not snapPending:
+      acquireDirLock(session.cwd, session.savePath)
   except DirLocked as e:
     die(e.msg, ExitConfig)
 

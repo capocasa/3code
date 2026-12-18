@@ -110,24 +110,50 @@ proc storeBaseName*(name: string): string =
   ## so store and legacy families stay one rule.
   if name.endsWith(".md"): name[0 ..< name.len - 3] else: name
 
+proc modeStoreEntry*(fileName: string): string =
+  ## The store-relative path of a mode's file. `cybernetic.md` ->
+  ## `cybernetic`. The goal store is a directory (`<store>/goal/prompt`
+  ## plus `<store>/goal/baseline/`), so `goal.md` maps to `goal/prompt`:
+  ## a `<store>/goal` FILE would collide with that directory.
+  let base = storeBaseName(fileName)
+  if base == dirsettings.GoalStoreDirName:
+    dirsettings.GoalStoreDirName / dirsettings.GoalPromptName
+  else:
+    base
+
 proc modePathForName*(fileName, dir: string): string =
-  ## Where a mode's trigger file lives in `dir`: the settings store's
-  ## copy (`.3code/goal`, or the per-dir directory under the config
-  ## root) when one exists, else a legacy root-level `goal.md`, else
-  ## the store path — the write target when the mode is first armed.
-  let store = dirsettings.storeFileFor(dir, storeBaseName(fileName))
+  ## Where a mode's file lives in `dir`: the settings store's copy
+  ## (`.3code/cybernetic`, `.3code/goal/prompt`, or the per-dir store
+  ## under the config root) when one exists, else the legacy goal family
+  ## (`<store>/goal` file, the staging copy of an interrupted upgrade,
+  ## then a root-level `goal.md`), else the store path — the write
+  ## target when the mode is first armed. Every legacy location stays
+  ## readable, so an armed legacy goal never reads as unarmed.
+  let base = storeBaseName(fileName)
+  let store = dirsettings.storeFileFor(dir, modeStoreEntry(fileName))
   if fileExists(store): return store
+  if base == dirsettings.GoalStoreDirName:
+    let legacyStore = dirsettings.legacyGoalPromptFileFor(dir)
+    if legacyStore.len > 0: return legacyStore
+    let pending = dirsettings.legacyGoalPromptTmpFor(dir)
+    if fileExists(pending): return pending
   let legacy = dir / fileName
   if fileExists(legacy): return legacy
   store
 
 proc modeLabelForName*(fileName: string; dir = "."): string =
-  ## The name detection and receipts speak: the store-relative form
-  ## when the store copy is live, else the legacy root-level name.
-  if fileExists(dirsettings.storeFileFor(dir, storeBaseName(fileName))):
-    StoreDirName / storeBaseName(fileName)
-  else:
-    fileName
+  ## The name detection and receipts speak: the store-relative form when
+  ## the store copy is live (`.3code/goal/prompt`), the legacy store form
+  ## while a legacy goal file or upgrade staging copy is live, else the
+  ## legacy root-level name.
+  let entry = modeStoreEntry(fileName).replace('\\', '/')
+  if fileExists(dirsettings.storeFileFor(dir, entry)):
+    return StoreDirName & "/" & entry
+  if storeBaseName(fileName) == dirsettings.GoalStoreDirName and
+      (dirsettings.legacyGoalPromptFileFor(dir).len > 0 or
+       fileExists(dirsettings.legacyGoalPromptTmpFor(dir))):
+    return StoreDirName & "/" & storeBaseName(fileName)
+  fileName
 
 const
   VerdictSatWords = ["VERDICT", ":", "SATISFIED"]
@@ -723,6 +749,11 @@ proc startMode*(m: ModeDesc; text: string; force = false; dir = ".";
   let verr = m.validate(body)
   if verr.len > 0:
     return (false, verr)
+  if m.name == "goal":
+    # Arm-upgrade: a legacy `<store>/goal` prompt file moves into the
+    # goal store before the baseline needs `<store>/goal/` to be a
+    # directory (a file there would block creating it).
+    discard dirsettings.migrateGoalPrompt(dir)
   if m.transcript:
     return (true, "")
   try:
@@ -738,9 +769,18 @@ proc retireTarget*(m: ModeDesc; dir, legacyName: string): string =
   ## store file renames within the store (`cybernetic` ->
   ## `cybernetic-confirmed`), a legacy root-level file keeps the legacy
   ## names, so a session armed before the store existed retires the way
-  ## it always did.
+  ## it always did. A store entry in a subdirectory (`goal/prompt`)
+  ## retires beside itself, never out of its store directory.
+  let entry = modeStoreEntry(m.fileName)
   let active = modePathForName(m.fileName, dir)
-  if fileExists(active) and active ==
+  if fileExists(active) and active == dirsettings.storeFileFor(dir, entry):
+    let parent = entry.parentDir
+    let base = storeBaseName(legacyName)
+    if parent.len == 0 or parent == ".":
+      dirsettings.storeFileFor(dir, base)
+    else:
+      dirsettings.storeFileFor(dir, parent / base)
+  elif fileExists(active) and active ==
       dirsettings.storeFileFor(dir, storeBaseName(m.fileName)):
     dirsettings.storeFileFor(dir, storeBaseName(legacyName))
   else:
