@@ -47,7 +47,7 @@ proc canonicalCommandName*(name: string): tuple[canon, ambig: string] =
 
 type
   SandboxVerb* = enum
-    svAllow, svDeny, svReadonly, svAsk, svClear, svEdit, svShow, svOn, svOff
+    svAllow, svDeny, svReadonly, svAsk, svReadAsk, svClear, svEdit, svShow, svOn, svOff
   SandboxAnswer* = enum
     ## A bare decision: the waiting ask consumes it, nothing else.
     saAllow, saAllowDir, saDeny
@@ -72,6 +72,7 @@ proc `$`*(v: SandboxVerb): string =
   of svAllow: "allow"
   of svDeny: "deny"
   of svReadonly: "readonly"
+  of svReadAsk: "readask"
   of svAsk: "ask"
   of svClear: "clear"
   of svEdit: "edit"
@@ -85,7 +86,7 @@ proc parseSandboxCmd*(text: string): SandboxCmd =
   ## Bare `:a` / `:f` / `:d` (and `:allow`, `:allow-dir`, `:deny`, plus
   ## their `:sandbox`-prefixed twins) are decisions, not rule writes: the
   ## waiting ask consumes them. The same names with an argument are
-  ## ordinary rule operations. `:sandbox readonly|ask|clear|edit` are
+  ## ordinary rule operations. `:sandbox readonly|readask|ask|clear|edit` are
   ## always operations, `:sandbox show|on|off` never write a rule.
   result = SandboxCmd(kind: sckNone)
   let c = colonForm(text).strip
@@ -155,10 +156,11 @@ proc parseSandboxCmd*(text: string): SandboxCmd =
         result.kind = sckRule
         result.verb = svDeny
         result.arg = rest
-    of "readonly", "ask", "clear":
+    of "readonly", "readask", "ask", "clear":
       result.kind = sckRule
       result.verb =
         if parts[0] == "readonly": svReadonly
+        elif parts[0] == "readask": svReadAsk
         elif parts[0] == "ask": svAsk
         else: svClear
       result.arg = rest
