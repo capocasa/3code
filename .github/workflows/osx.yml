@@ -24,7 +24,8 @@ env:
 
 jobs:
   build:
-    timeout-minutes: 5
+    # Seven, not five: a healthy cold build lands at 4:59 (run 50258471558).
+    timeout-minutes: 7
     # Share a runner with core: a fourth macOS runner queued for 303s
     # in run 50253005405. Package before rebuilding ./3code for testing.
     env:
@@ -498,7 +499,9 @@ jobs:
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
   test:
-    timeout-minutes: 5
+    # Eight, not five: two tty shards plus the shared standalone tests
+    # already run 4:16-4:44 on a warm runner, and a cold one needs more.
+    timeout-minutes: 8
     if: github.event_name != 'workflow_dispatch' || inputs.run-tests
     runs-on: macos-15
     strategy:
@@ -635,7 +638,7 @@ jobs:
           TTY_EXPECT_DEBUG_LOG: '1'
         run: >-
           mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags &&
-          PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 285
+          PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 400
 
       - *stats
       - *save-ccache
