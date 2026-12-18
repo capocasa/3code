@@ -4273,6 +4273,15 @@ else:
   const CyberHelp* = ""
   const CyberAbbrev* = ""
 
+when computerUseBuild:
+  const ComputerHelp* = """  :computer          show computer use (screenshot + shot; off by default)
+  :computer on|off   let the model see and drive this desktop for the
+                      session (vision models only; a one-time note enters
+                      the chat)
+"""
+else:
+  const ComputerHelp* = ""
+
 const HelpText* = """
 3code the economical coding agent
 
@@ -4312,11 +4321,7 @@ commands:
   :private on|off     toggle private mode for this session (bar recolors)
   :private allow X    trust provider X (optionally one model: allow X M) with
                       private data; persists as [params] allow-private
-  :computer          show computer use (screenshot + shot; off by default)
-  :computer on|off   let the model see and drive this desktop for the
-                      session (vision models only; a one-time note enters
-                      the chat)
-  :goal               show the active goal
+""" & ComputerHelp & """  :goal               show the active goal
   :goal TEXT          arm the goal and start working toward it at once: a
                       read-only verifier checks at every turn end and
                       sends the agent back until the goal is satisfied.
