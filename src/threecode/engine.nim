@@ -173,6 +173,46 @@ proc tailJournalSnapshot*(): seq[TailJournalRecord] {.gcsafe.} =
     termio.withTerminalWriteLock:
       result = tailJournal
 
+var
+  liveProseAnchor = -1
+  liveProseRows: seq[string]
+  ## The reply currently streaming: its lines reach scrollback before the
+  ## assistant message exists (the message lands at end of stream), so
+  ## unlike every other item in the tail they cannot be re-rendered from
+  ## the model. A mid-turn repaint (Ctrl-O expanding a finished block)
+  ## would otherwise erase prose still on screen. `liveProseAnchor` is the
+  ## messages length the rows belong to; once the reply becomes a message
+  ## the length moves past it and the snapshot goes empty, so the message
+  ## renders those rows instead of a duplicate.
+
+const LiveProseRowsMax = 512
+
+proc noteLiveProseTail*(bytes: string; anchor: int) {.gcsafe.} =
+  if not engineOutputEnabled: return
+  if bytes.len == 0: return
+  {.cast(gcsafe).}:
+    termio.withTerminalWriteLock:
+      if anchor != liveProseAnchor:
+        liveProseAnchor = anchor
+        liveProseRows = @[]
+      for row in bytes.split("\r\n"):
+        liveProseRows.add row
+      let overflow = liveProseRows.len - LiveProseRowsMax
+      if overflow > 0:
+        liveProseRows = liveProseRows[overflow .. ^1]
+
+proc liveProseTailSnapshot*(atMessagesLen: int):
+    seq[TailJournalRecord] {.gcsafe.} =
+  ## The streaming reply's committed rows as one journal unit (one
+  ## separator above the block, none between its lines), or empty when
+  ## there is none for the current messages length.
+  {.cast(gcsafe).}:
+    termio.withTerminalWriteLock:
+      if liveProseRows.len == 0 or liveProseAnchor != atMessagesLen:
+        return @[]
+      result = @[TailJournalRecord(atMessagesLen: atMessagesLen,
+                                   rows: liveProseRows)]
+
 proc noteCommittedRows*(e: var TerminalEngine; bytes: string;
                         separator = true) =
   if separator:

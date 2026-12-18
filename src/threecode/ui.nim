@@ -2455,6 +2455,8 @@ proc paintBtwReply(r: BtwReply; window: int) =
   termengine.noteNonMessageTail(bytes, inputMessages[].len)
   commitTranscriptBytes(bytes, restoreEditor = true, reserveFooter = true)
 
+proc expandTailBlock*()
+
 proc deliverFinishedBtw*() =
   ## Commit finished `:btw` side answers to scrollback.
   ##
@@ -2531,6 +2533,11 @@ proc deliverFinishedBtw*() =
     if replies.len > 0:
       debugOut &"btw deliver: parked={replParkedAtInput.load(moAcquire)} " &
         &"replies={replies.len}"
+    # Ctrl-O on a finished bash view: the input thread hands the repaint
+    # over (it may not read the live messages), so the controller runs it
+    # here at its beat - parked at the prompt or mid-turn alike.
+    if consumeTailExpandRequest():
+      expandTailBlock()
 
 proc installAsideTicks*() =
   ## Hand `:btw` the controller's in-turn beats. A turn holds the prompt
@@ -2542,14 +2549,17 @@ proc installAsideTicks*() =
   setToolWaitTickHook(deliverFinishedBtw)
 
 proc expandTailBlock*() =
-  ## Ctrl-O at the idle prompt: switch the newest bash view to expanded, in
-  ## place. The committed rows cannot be edited one by one, so the screen
-  ## above the prompt is re-rendered from the model - the rebreak window a
-  ## resize already uses - with that one block's fold open. Every other
-  ## block re-renders exactly as it was, so the newest bash view is the only
-  ## one that changes. With no bash call to grow, the key keeps its old
-  ## meaning: the `:show` detail block.
+  ## Ctrl-O on a finished bash view, at the idle prompt or while a turn
+  ## streams: switch the newest bash view to expanded, in place. The
+  ## committed rows cannot be edited one by one, so the screen above the
+  ## prompt is re-rendered from the model - the rebreak window a resize
+  ## already uses - with that one block's fold open. Every other block
+  ## re-renders exactly as it was, so the newest bash view is the only one
+  ## that changes. With no bash call to grow, the idle key keeps its old
+  ## meaning, the `:show` detail block; mid-turn there is nothing stable to
+  ## append, so the press is a no-op.
   if inputSession == nil: return
+  let parked = replParkedAtInput.load(moAcquire)
   let log = inputSession[].toolLog
   var bashIdx = 0
   for i in countdown(log.len - 1, 0):
@@ -2557,6 +2567,7 @@ proc expandTailBlock*() =
       bashIdx = i + 1
       break
   if bashIdx == 0:
+    if not parked: return
     let body = showToolS("", log)
     if body.len > 0:
       let bytes = plainCommandBodyBytes(body)
@@ -2565,8 +2576,14 @@ proc expandTailBlock*() =
       commitTranscriptBytes(bytes, restoreEditor = true)
     return
   noteExpandedToolIdx(bashIdx)
-  termengine.renderFooter(footerFrame(fatPromptState), inputThreadRunning,
-                          inputEditor, forceRebreak = true)
+  # This thread holds the live messages, so the rebreak provider may read
+  # them here though it is not parked at the prompt.
+  beginOwnedTailRebreak()
+  try:
+    termengine.renderFooter(currentFrameFromModel(), inputThreadRunning,
+                            inputEditor, forceRebreak = true)
+  finally:
+    endOwnedTailRebreak()
 
 proc readInput*(editor: var minline.LineEditor, done: var bool,
                  emptySubmit: var bool): string =
@@ -2601,11 +2618,6 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
     # where a mid-turn settings command's deferred config write runs.
     deliverFinishedBtw()
     flushSettingConfig()
-    # Ctrl-O on a finished bash view: one of the rests between keystrokes
-    # where the controller owns the transcript, so the expand repaints here
-    # rather than in the input thread's key handler.
-    if consumeTailExpandRequest():
-      expandTailBlock()
     if not inputThreadRunning and inputEditor != nil:
       ensureInputThreadStarted()
     var line = ""
