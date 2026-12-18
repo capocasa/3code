@@ -309,7 +309,8 @@ jobs:
           cat nimble.paths
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        id: compiler-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.sha }}
@@ -366,6 +367,13 @@ jobs:
       - name: ccache stats
         if: always()
         run: ccache -s || true
+
+      - name: Save ccache
+        if: github.ref == 'refs/heads/main' && steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
   # The dev-server upload is its own job, not a build step: a
   # deploy-endpoint hiccup (a mid-migration web root 404ing upload.nim,

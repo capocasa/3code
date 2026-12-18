@@ -22,12 +22,13 @@ concurrency:
 jobs:
   build:
     timeout-minutes: 5
-    # Binary build + packaging on main, the dev channel branch, and tags,
-    # as linux-amd64.yml; on other branches the sandbox matrix runs in the
-    # core-1 test shard (a tenth macOS job here queued past the 15-minute
-    # acquisition limit while the test shards took the runners, run
-    # 46929886657).
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # Share a runner with core: a fourth macOS runner queued for 303s
+    # in run 50253005405. Package before rebuilding ./3code for testing.
+    env:
+      CACHE_SUITE: core
+      TTY_SHARD: none
+      PACKAGE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' }}
+      RUN_CORE: ${{ github.event_name != 'workflow_dispatch' || inputs.run-tests }}
     # Pinned label (macos-latest rolls to new macOS releases); the image
     # still receives weekly tool updates under the label, recorded in the
     # artifact's BUILD_INFO.
@@ -132,7 +133,52 @@ jobs:
         if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')) && steps.cache-openssl-x86_64.outputs.cache-hit != 'true'
         run: sh tests/tools/fetch_openssl.sh 3.5 darwin64-x86_64
 
+      - &ccache-tool
+        name: Restore ccache binary cache
+        id: cache-ccache-tool
+        uses: actions/cache@v4
+        with:
+          path: ~/ccache-tool
+          key: ccache-tool-4.14.4-${{ runner.os }}-${{ runner.arch }}
+
+      - &restore-ccache
+        name: Restore ccache
+        id: compiler-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CACHE_SUITE }}-${{ github.sha }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CACHE_SUITE }}-
+
+      - &enable-ccache
+        name: Enable ccache
+        run: |
+          if [ ! -x "$HOME/ccache-tool/ccache" ]; then
+            CCACHE_SHA256=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+              -o /tmp/ccache.tar.gz \
+              https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz
+            echo "${CCACHE_SHA256}  /tmp/ccache.tar.gz" | shasum -a 256 -c -
+            tar -xzf /tmp/ccache.tar.gz -C /tmp
+            mkdir -p "$HOME/ccache-tool"
+            cp /tmp/ccache-4.14.4-darwin/ccache "$HOME/ccache-tool/ccache"
+            chmod +x "$HOME/ccache-tool/ccache"
+          fi
+          mkdir -p "$HOME/ccache-bin"
+          for tool in ccache clang clang++ cc; do
+            ln -sf "$HOME/ccache-tool/ccache" "$HOME/ccache-bin/$tool"
+          done
+          echo "$HOME/ccache-bin" >> "$GITHUB_PATH"
+          {
+            echo "CCACHE_DIR=$HOME/.ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_NOHASHDIR=1"
+            echo "CCACHE_MAXSIZE=400M"
+          } >> "$GITHUB_ENV"
+
       - name: Compute build flags
+        if: env.PACKAGE == 'true'
         # POSIX sh, not bash: the linux jobs run the same step under a
         # container's `sh -e`, where [[ ]] silently fails the condition
         # and releases build without -d:autoUpdate (issue #49). Keep the
@@ -145,6 +191,7 @@ jobs:
           esac
 
       - name: Fetch pinned cacert.pem for embedding
+        if: env.PACKAGE == 'true'
         # Pinned by checksum: cacert.pem is a mutable URL, so an upstream
         # refresh must be a conscious pin bump, not silent drift. The
         # bundle is embedded into the binary at compile time
@@ -157,6 +204,7 @@ jobs:
           echo "${CACERT_SHA256}  cacert.pem" | shasum -a 256 -c -
 
       - name: Build
+        if: env.PACKAGE == 'true'
         run: |
           case "${GITHUB_REF}" in
             refs/tags/*) [ -n "${BUILD_FLAGS:-}" ] || {
@@ -175,11 +223,12 @@ jobs:
           java-version: '21'
 
       - name: Verify sandbox matrix (seatbelt + wall proxy)
+        if: env.PACKAGE == 'true'
         # End-to-end enforcement check of the shipped binary, mirroring
         # the manual stefani VM verification: the wall proxy fences
         # egress behind an allowlist, the box subprocess applies the
         # Seatbelt profile, and the policy's path denies punch through.
-        run: |
+        run: &sandbox |
           set -e
           BIN="$PWD/3code"
           SB="$(mktemp -d)/sb"
@@ -303,12 +352,7 @@ jobs:
           # both here also covers the x86_64 slice, which ld never signs.
           codesign --force --sign - "$SLICE_DIR/3code-arm64"
           codesign --force --sign - "$SLICE_DIR/3code-x86_64"
-          # The fat binary must stay outside the workspace: the next step
-          # (the test job) rebuilds ./3code natively via ci_tests.sh ->
-          # build_binary.sh on its own runner, and a fat binary parked at
-          # ./3code would get silently replaced by that arm64 rebuild before
-          # Package copies it if the two ever share a workspace again. That
-          # is how 0.8.0 shipped an arm64-only "universal" tarball.
+          # Keep the universal binary separate from the native test binary.
           lipo -create "$SLICE_DIR/3code-arm64" "$SLICE_DIR/3code-x86_64" -output "$SLICE_DIR/3code-universal"
           file "$SLICE_DIR/3code-universal"
           lipo -archs "$SLICE_DIR/3code-universal" | grep -qw arm64   || { echo "missing arm64 slice" >&2; exit 1; }
@@ -404,12 +448,34 @@ jobs:
           name: 3code-macos-universal
           path: 3code-macos-universal.tar.gz
 
-  # The suite moved out of the build job so it can split into shards
-  # (see linux-amd64.yml): on this 3-core runner the serial tty run was 9
-  # of the 15 test minutes. Each job sets itself up the way the build job
-  # does (same pinned Xcode and Nim, same static OpenSSL) and compiles
-  # its own ./3code; the core jobs run balanced subsets of the non-tty
-  # units, the tty jobs one balanced subset each.
+      - name: Run core tests
+        if: env.RUN_CORE == 'true'
+        env:
+          OPENSSL_STATIC: ${{ github.workspace }}/openssl-static/darwin64-arm64
+          CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,file_macro
+        run: |
+          rm -f ./3code
+          mkdir -p build
+          printf '%s\n' '-d:staticSsl' > build/test-nimflags
+          PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 285
+
+      - name: Verify sandbox matrix on the native test binary
+        if: env.PACKAGE != 'true' || (github.ref == 'refs/heads/dev' && github.event_name == 'push')
+        run: *sandbox
+
+      - &stats
+        name: ccache stats
+        if: always()
+        run: ccache -s || true
+
+      - &save-ccache
+        name: Save ccache
+        if: github.ref == 'refs/heads/main' && steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
   test:
     timeout-minutes: 5
     if: github.event_name != 'workflow_dispatch' || inputs.run-tests
@@ -417,23 +483,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One unified parallel `core` job + two balanced `tty` shards (with
-        # parallel_tty --run-jobs 3 on the 3-core runner). Keeping OSX at 3
-        # test jobs (4 total macOS jobs on main with `build`) fits MacCloud's
-        # concurrent runner pool in a single wave instead of paying a 5-9m
-        # second-wave queue wait.
         include:
-          - suite: core
-            tty_shard: none
-            core_shard: ""
           - suite: tty-1
             tty_shard: 1/2
           - suite: tty-2
             tty_shard: 2/2
     name: test (${{ matrix.suite }})
     env:
+      CACHE_SUITE: ${{ matrix.suite }}
       TTY_SHARD: ${{ matrix.tty_shard }}
-      CORE_SHARD: ${{ matrix.core_shard }}
+      CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,file_macro
 
     steps:
       - uses: actions/checkout@v4
@@ -506,12 +565,6 @@ jobs:
         if: steps.cache-openssl-arm64.outputs.cache-hit != 'true'
         run: sh tests/tools/fetch_openssl.sh 3.5 darwin64-arm64
 
-      - uses: actions/setup-java@v4
-        if: startsWith(matrix.suite, 'core')
-        with:
-          distribution: temurin
-          java-version: '21'
-
       - name: Generate nimble.paths for direct nim invocations
         run: |
           { echo '--noNimblePath'
@@ -519,57 +572,14 @@ jobs:
           } > nimble.paths
           cat nimble.paths
 
-      - name: Restore ccache binary cache
-        id: cache-ccache-tool
-        uses: actions/cache@v4
-        with:
-          path: ~/ccache-tool
-          key: ccache-tool-4.14.4-${{ runner.os }}-${{ runner.arch }}
-
-      - name: Restore ccache
-        uses: actions/cache@v4
-        with:
-          path: ~/.ccache
-          key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.sha }}
-          restore-keys: |
-            ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-
-            ccache-v1-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Enable ccache for test builds
-        run: |
-          if [ ! -x "$HOME/ccache-tool/ccache" ]; then
-            CCACHE_SHA256=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
-            curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
-              -o /tmp/ccache.tar.gz \
-              https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz
-            echo "${CCACHE_SHA256}  /tmp/ccache.tar.gz" | shasum -a 256 -c -
-            tar -xzf /tmp/ccache.tar.gz -C /tmp
-            mkdir -p "$HOME/ccache-tool"
-            cp /tmp/ccache-4.14.4-darwin/ccache "$HOME/ccache-tool/ccache"
-            chmod +x "$HOME/ccache-tool/ccache"
-            rm -rf /tmp/ccache.tar.gz /tmp/ccache-4.14.4-darwin
-          fi
-          mkdir -p "$HOME/ccache-bin"
-          ln -sf "$HOME/ccache-tool/ccache" "$HOME/ccache-bin/ccache"
-          ln -sf "$HOME/ccache-tool/ccache" "$HOME/ccache-bin/clang"
-          ln -sf "$HOME/ccache-tool/ccache" "$HOME/ccache-bin/clang++"
-          ln -sf "$HOME/ccache-tool/ccache" "$HOME/ccache-bin/cc"
-          echo "$HOME/ccache-bin" >> "$GITHUB_PATH"
-          {
-            echo "CCACHE_DIR=$HOME/.ccache"
-            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
-            echo "CCACHE_NOHASHDIR=1"
-            echo "CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,file_macro"
-            echo "CCACHE_MAXSIZE=400M"
-          } >> "$GITHUB_ENV"
-          "$HOME/ccache-bin/ccache" --version | head -1
-          "$HOME/ccache-bin/ccache" -z
+      - *ccache-tool
+      - *restore-ccache
+      - *enable-ccache
 
       - name: Restore tty stub binaries cache
         # Stub 3code variants (default, fastStubRetries, release; names carry
         # Nim's hash of the defines) are rebuilt from identical sources when a
         # push touches only tests. Keyed on the sources they are built from.
-        if: matrix.tty_shard != 'none'
         id: cache-stubs
         uses: actions/cache@v4
         with:
@@ -582,7 +592,7 @@ jobs:
       - name: Keep restored stubs newer than the checkout
         # checkout dates every source file to now; parallel_tty.py and
         # build_binary.sh decide "up to date" by mtime.
-        if: matrix.tty_shard != 'none' && steps.cache-stubs.outputs.cache-hit == 'true'
+        if: steps.cache-stubs.outputs.cache-hit == 'true'
         run: |
           for f in build/3code_stub_660b33d9ec263e99 build/3code_stub_601b442af4130ff3 build/3code_stub_dd0fdc66f6369b39; do
             if [ -f "$f" ]; then touch "$f"; fi
@@ -606,115 +616,8 @@ jobs:
           mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags &&
           PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 285
 
-      - name: ccache stats
-        if: always()
-        run: ccache -s || true
-
-  # Deploy only once build AND all test shards are green, matching linux-*.yml.
-      - name: Verify sandbox matrix (seatbelt + wall proxy)
-        # The build job's check, on the binary ci_tests.sh built for this
-        # shard (same sources and sandbox code; the release build is
-        # checked on main and tags).
-        if: matrix.suite == 'core' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch'
-        # End-to-end enforcement check of the shipped binary, mirroring
-        # the manual stefani VM verification: the wall proxy fences
-        # egress behind an allowlist, the box subprocess applies the
-        # Seatbelt profile, and the policy's path denies punch through.
-        run: |
-          set -e
-          BIN="$PWD/3code"
-          SB="$(mktemp -d)/sb"
-          mkdir -p "$SB/subdir"
-          cd "$SB"
-          fail() { echo "SANDBOX MATRIX FAIL: $1" >&2; exit 1; }
-
-          # 1. fenced network: allowlist proxy lets google.com through
-          MACOS_BASE='readonly /usr\nreadonly /bin\nreadonly /sbin\nreadonly /etc\nreadonly /System\nreadonly /Library\nreadonly /opt\nreadonly /Applications\nreadonly /private/var/db/timezone\nreadonly /private/var/db/dyld\nreadonly /private/etc\nreadonly /private/tmp\nreadonly /private/var/tmp\nreadonly /dev/zero\nreadonly /dev/random\nreadonly /dev/urandom\nallow /dev/null\nallow /dev/ptmx\n'
-          printf "deny /\n${MACOS_BASE}allow ./\ndeny ./subdir/\nallow *\ndeny 1.1.1.1\n" > .sandbox
-          "$BIN" wall proxy --policy .sandbox --port 0 > /tmp/wallport.txt 2>&1 &
-          WALL_PID=$!
-          sleep 2
-          PORT=$(awk '{print $2}' /tmp/wallport.txt)
-          [ -n "$PORT" ] || fail "wall proxy did not start"
-          printf '[wall]\nport = %s\n' "$PORT" > wall.conf
-          export http_proxy="http://127.0.0.1:$PORT" https_proxy="http://127.0.0.1:$PORT"
-
-          code=$("$BIN" sandbox --config wall.conf --policy .sandbox restrict -- curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://www.google.com) \
-            || fail "curl google.com through the wall proxy"
-          [ "$code" = 200 ] || fail "google.com expected 200, got $code"
-
-          # 2. denied host: the proxy must refuse 1.1.1.1. For a plain
-          # http:// URL the 403 arrives as a regular response, so curl
-          # exits 0; only the status code tells the deny.
-          out=$("$BIN" sandbox --config wall.conf --policy .sandbox restrict -- curl -sS -o /dev/null -w '%{http_code}' --max-time 20 http://1.1.1.1) \
-            || fail "curl 1.1.1.1 through the wall proxy errored"
-          [ "$out" = 403 ] || fail "1.1.1.1 expected 403, got $out"
-
-          # 3. writable root: bash write into the project dir works
-          "$BIN" sandbox --policy .sandbox restrict -- sh -c 'echo hi > ok.txt' \
-            || fail "write to the project root was denied"
-          [ "$(cat ok.txt)" = hi ] || fail "project-root write produced wrong content"
-
-          # 4. denied subdir: bash write under ./subdir must fail
-          if "$BIN" sandbox --policy .sandbox restrict -- sh -c 'echo bad > subdir/bad.txt' 2>/dev/null; then
-            fail "write into ./subdir was allowed"
-          fi
-          [ ! -e subdir/bad.txt ] || fail "./subdir/bad.txt exists despite the deny"
-
-          kill "$WALL_PID" 2>/dev/null || true
-          unset http_proxy https_proxy
-
-          # 5. open network: a policy without host rules must not block
-          # sockets (the (deny default) baseline covers network-* too;
-          # regression check for the bare (allow network-*) fix)
-          printf "deny /\n${MACOS_BASE}allow ./\ndeny ./subdir/\n" > .sandbox
-          code=$("$BIN" sandbox --policy .sandbox restrict -- curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://www.google.com) \
-            || fail "open-network curl google.com"
-          [ "$code" = 200 ] || fail "open-network google.com expected 200, got $code"
-
-          # 6. JVM under the seatbelt profile (issue #66): java needs
-          # operations no path rule can reach - the kernel classifies the
-          # JVM's kern.grade_cputype startup read as a sysctl-write, and
-          # its getpwuid user lookup goes through opendirectoryd's mach
-          # service. Both ride the sandwall profile, so a plain policy
-          # with zero java-specific rules must compile and run hello
-          # world (JDK from the setup-java step above).
-          command -v javac >/dev/null || fail "macos image no longer ships javac"
-          # printf, not a heredoc: a column-1 heredoc body (or its
-          # terminator) breaks out of the YAML block scalar and
-          # invalidates the whole workflow file - push runs then fail
-          # "workflow file issue" and workflow_dispatch 422s (exactly
-          # what run 38571243045 showed until this fix).
-          printf '%s\n' \
-            'public class Hello {' \
-            '  public static void main(String[] args) {' \
-            '    System.out.println("jvm-ok");' \
-            '  }' \
-            '}' > Hello.java
-          javac -version || fail "javac broken outside the sandbox"
-          # The JDK grant is toolchain-location bookkeeping, not a
-          # java-specific sandbox rule: the #66 profile work (sysctl,
-          # opendirectoryd) is unconditional. Exec follows the readable
-          # set, and setup-java's JDK lives under hostedtoolcache,
-          # outside the baseline (/usr, /Library, ...); a dev mac with
-          # java under /Library needs no grant.
-          # Bare `allow ./` = the project tree writable (the JVM needs cwd
-          # readable to bootstrap user.dir); the JDK grant is subtree.
-          printf "deny /\n${MACOS_BASE}allow ./\nreadonly %s/\n" "$JAVA_HOME" > .sandbox-java
-          "$BIN" sandbox --policy .sandbox-java restrict -- javac Hello.java \
-            || fail "javac under the sandbox"
-          out=$("$BIN" sandbox --policy .sandbox-java restrict -- java Hello) \
-            || fail "java under the sandbox"
-          [ "$out" = "jvm-ok" ] || fail "sandboxed java printed '$out'"
-          # gh #64 verbatim: the JVM's os::get_temp_directory() ->
-          # confstr resolves through the com.apple.bsd.dirhelper mach
-          # service; without the profile's allow the bootstrap lookup
-          # EPERMs and java hangs on mach_msg before main (the
-          # `-version` path hits the same startup sequence).
-          "$BIN" sandbox --policy .sandbox-java restrict -- java -version \
-            || fail "java -version under the sandbox (gh #64 dirhelper)"
-
-          echo "sandbox matrix: all checks passed"
+      - *stats
+      - *save-ccache
 
   deploy:
     timeout-minutes: 5

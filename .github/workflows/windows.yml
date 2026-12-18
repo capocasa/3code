@@ -461,7 +461,8 @@ jobs:
           key: ccache-tool-4.14.4-${{ runner.os }}-${{ runner.arch }}
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        id: compiler-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.ccache
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.sha }}
@@ -522,6 +523,13 @@ jobs:
       - name: ccache stats
         if: always()
         run: ccache -s || true
+
+      - name: Save ccache
+        if: github.ref == 'refs/heads/main' && steps.compiler-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
   # Deploy only once build AND both tty shards are green.
   deploy:

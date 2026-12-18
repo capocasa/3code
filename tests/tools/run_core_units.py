@@ -50,8 +50,8 @@ def default_jobs():
     cpus = os.cpu_count() or 2
     if os.environ.get("GITHUB_ACTIONS") == "true":
         # Non-tty folds are mostly I/O/subprocess-bound once ccache is warm,
-        # so 4 workers keeps 3-core macOS runners saturated without thrashing.
-        return max(4, cpus)
+        # overlap more waits on macOS where this job also builds both slices.
+        return max(6 if sys.platform == "darwin" else 4, cpus)
     return max(1, cpus - 1)
 
 
