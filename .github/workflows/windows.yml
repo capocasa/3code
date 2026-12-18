@@ -332,7 +332,10 @@ jobs:
           path: 3code-windows-amd64.zip
 
   test:
-    timeout-minutes: 5
+    # Eight, not five: a cold push (nimble.lock or src changed) spends
+    # two minutes in the cache-restore and dependency steps before the
+    # first compile, and a healthy tty shard still needs four.
+    timeout-minutes: 8
     # Runs in parallel with `build` (and alone on branch pushes).
     runs-on: windows-2025
     strategy:
@@ -518,7 +521,7 @@ jobs:
       - name: Run tests
         run: |
           which gcc && gcc --version | head -1
-          OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 285
+          OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 360
 
       - name: ccache stats
         if: always()

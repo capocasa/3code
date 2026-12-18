@@ -655,11 +655,15 @@ suite "sandbox ask prompt":
         # The write under the same rule asks: the fence denied it, and
         # the card offers the write rather than a readonly dead end.
         runShellCmd(tty, "touch " & quoteShell(extDir / "b.txt"))
-        tty.expectInHistory np("▤ allow "), 30_000
+        # Wait for THIS card's own row: the earlier `▤ readask ` line is
+        # already in the scrollback, so a prefix match would answer before
+        # the gate arms and `:a` would be dropped.
+        tty.expectInHistory "b.txt?", 30_000
         tty.answerAsk ":a"
-        tty.expectInHistory "command rerun", 30_000
+        # The retry writes the file; "command rerun" is already in history
+        # from the read grant's retry, so the file itself is the signal.
+        check waitForFileContent(tty, extDir / "b.txt", "", 30_000)
         tty.expectIdleCaret(30_000)
-        check fileExists(extDir / "b.txt")
         tty.expect "\u276f"
         echo "  PASS: a readask grant reads on and asks again for a write"
       else:

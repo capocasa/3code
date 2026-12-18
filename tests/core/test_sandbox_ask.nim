@@ -89,7 +89,7 @@ suite "readask (read allowed, write asks)":
       # the write is ask-redeemable, never a hard denial
       check sandbox.askCoveredPath(k)
       check not sandbox.askCoveredPath(k, forWrite = false)
-      check sandbox.askRuleRoot(k) == (proj / "vault").normalizedPath
+      check sandbox.askRuleRoot(k) == expandFilename(proj / "vault")
       check not sandbox.hardDeniedEvent(
         sandbox.DenyEvent(op: doWrite, call: "openat", path: k))
       # a plain ask still asks for a read, and a hard deny asks for nothing
