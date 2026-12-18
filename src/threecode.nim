@@ -25,9 +25,8 @@
 ##     ├── types        shared types + globals
 ##     └── minline      readline-style input
 
-import std/[json, locks, os, parseopt, strformat, strutils, tables, terminal, times]
-when not defined(windows):
-  import std/atomics
+import std/[atomics, json, locks, os, parseopt, strformat, strutils, tables,
+  terminal, times]
 import std/exitprocs
 when defined(posix):
   import std/posix
@@ -1590,29 +1589,29 @@ proc main() =
     # the current width when Ctrl-O opens a finished block in place. Only
     # while the thread owning the live messages says it may be read: parked
     # in the input wait, or inside its own forced repaint - and never while
-    # a modal wizard owns the screen. Windows stays frozen-rows: ConPTY's
-    # resize model already full-repaints, and the walk math would
-    # double-paint there.
-    when not defined(windows):
-      proc tailRowsAt(width, budget: int): seq[string] {.closure, gcsafe.} =
-        if not fatprompt.tailRowsReadable(): return @[]
-        if inputModalActive.load(moAcquire): return @[]
-        if inputMessages == nil or inputSession == nil or
-            inputProfile == nil:
-          return @[]
-        {.cast(gcsafe).}:
-          # The reply still streaming committed rows the model cannot
-          # re-render yet (its message lands at end of stream); they ride
-          # the journal as one unit at the current messages length.
-          var journal = termengine.tailJournalSnapshot()
-          journal.add termengine.liveProseTailSnapshot(inputMessages[].len)
-          result = renderTailRows(inputMessages[], inputSession[].toolLog,
-            contextWindowFor(inputProfile[]), inputProfile[].family,
-            journal, width, budget,
-            inputSession[].goalSteps,
-            btwAsides = inputSession[].btwAsides,
-            expandedToolIdx = fatprompt.expandedToolIdxNow())
-      termengine.transcriptTailRows = tailRowsAt
+    # a modal wizard owns the screen. Windows stays frozen-rows for a width
+    # change (ConPTY's resize model already full-repaints, and the walk math
+    # would double-paint there); the engine only calls this provider for a
+    # forced rebreak there.
+    proc tailRowsAt(width, budget: int): seq[string] {.closure, gcsafe.} =
+      if not fatprompt.tailRowsReadable(): return @[]
+      if inputModalActive.load(moAcquire): return @[]
+      if inputMessages == nil or inputSession == nil or
+          inputProfile == nil:
+        return @[]
+      {.cast(gcsafe).}:
+        # The reply still streaming committed rows the model cannot
+        # re-render yet (its message lands at end of stream); they ride
+        # the journal as one unit at the current messages length.
+        var journal = termengine.tailJournalSnapshot()
+        journal.add termengine.liveProseTailSnapshot(inputMessages[].len)
+        result = renderTailRows(inputMessages[], inputSession[].toolLog,
+          contextWindowFor(inputProfile[]), inputProfile[].family,
+          journal, width, budget,
+          inputSession[].goalSteps,
+          btwAsides = inputSession[].btwAsides,
+          expandedToolIdx = fatprompt.expandedToolIdxNow())
+    termengine.transcriptTailRows = tailRowsAt
     while true:
       # Parked: the input wait is the one window where the session
       # messages are stable, so the rebreak provider may read them.

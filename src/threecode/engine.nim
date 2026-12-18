@@ -762,7 +762,11 @@ proc paintVolatileRegion*(e: var TerminalEngine; width: int;
   # keeps the walk at the volatile-only geometry — the frozen behavior.
   var windowRows: seq[string] = @[]
   var windowCover = 0
-  if resized and transcriptTailRows != nil:
+  # Windows stays frozen-rows on a width change (ConPTY full-repaints the
+  # screen itself), so there the window is replayed only for the Ctrl-O
+  # forced rebreak.
+  if resized and transcriptTailRows != nil and
+      (forceRebreak or not defined(windows)):
     let termH = termRows()
     if termH > blockH + 1:
       windowRows = transcriptTailRows(width, termH - 1 - blockH)
