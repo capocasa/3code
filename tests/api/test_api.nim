@@ -1382,6 +1382,20 @@ suite "api request shaping":
     check knownGoodReasoning("google", "gemini-4-neon") == "medium"
     check knownGoodReasoning("google", "gemini-4-hydrogen") == "medium"
 
+  test "gemini-helium is known-good on google under both spellings":
+    # Dec 18, Hydrogen's successor, served as `gemini-helium` (the
+    # modelVersion Google answers with) plus the `gemini-4-helium` alias
+    # its siblings' naming suggests; the alias folds onto the row. Same
+    # 1M/64k wire surface, medium default.
+    for model in ["gemini-helium", "gemini-4-helium"]:
+      check isKnownGood(Profile(name: "google." & model, model: model))
+      check knownGoodFamily("google", model) == "gemini"
+      check knownGoodContextWindow("google", model) == 1_048_576
+      check maxOutputTokensFor(Profile(name: "google." & model,
+                                       model: model)) == 65_536
+    check knownGoodReasoning("google", "gemini-helium") == "medium"
+    check knownGoodWireModel("google", "gemini-4-helium") == "gemini-helium"
+
   test "gemma-4 pair rides family other with no knob":
     # Open weights on the same endpoint: 262k window, 32k architectural
     # output, no thinking surface — no reasoning level offered or sent.
@@ -1422,6 +1436,10 @@ suite "api request shaping":
       @["low", "medium", "high", "xhigh"]
     check knownGoodReasonings("google", "gemini-4-hydrogen") ==
       @["low", "medium", "high", "xhigh"]
+    # Helium takes `minimal` too (200 on the native wire; the other 4
+    # rows 400 on MINIMAL) on top of xhigh.
+    check knownGoodReasonings("google", "gemini-helium") ==
+      @["minimal", "low", "medium", "high", "xhigh"]
     block effort:
       var body = %*{"stream": true}
       let p = Profile(name: "google.gemini-3.8-flash", family: "gemini",

@@ -50,6 +50,11 @@ const ModelAliases* = [
   # resolves. Both parse to the same weights on api.mistral.ai.
   ("mistral-5-0", "mistral-5"),
   ("mistral-5.0", "mistral-5"),
+  # Google serves Gemini Helium under a sibling-named alias
+  # (`gemini-4-helium` for `gemini-helium`, which is what generateContent
+  # reports as modelVersion); both parse to the same weights, so the
+  # alias folds onto the curated row.
+  ("gemini-4-helium", "gemini-helium"),
   ("ox-alpha", "0xalpha-1"),
   ("x-preview-f", "0xalpha-1-f"),
 ]

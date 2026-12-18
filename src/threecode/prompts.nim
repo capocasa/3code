@@ -429,10 +429,17 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # `xhigh` level on top and default to medium. Carbon/Argon's
     # ListModels outputTokenLimit reads 32768 — the non-streaming cap;
     # 3code always streams, and Argon already pinned 64k against it.
+    # Helium (Dec 18, Hydrogen's successor, same $1.50/$7.50 rate) keeps
+    # the 1M/64k window and adds `minimal` back on top of xhigh: the only
+    # row of the 4 line that takes all five levels (the siblings 400 on
+    # MINIMAL, Carbon/Argon on XHIGH). Google answers both ids with
+    # modelVersion `gemini-helium`, so the canonical spelling is the bare
+    # one and the 4-family alias folds onto it (see ModelAliases).
     ("google", "gemini-4-carbon", "gemini", "4", "carbon", "high", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-4-neon", "gemini", "4", "neon", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-4-hydrogen", "gemini", "4", "hydrogen", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-4-argon", "gemini", "4", "argon", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
+    ("google", "gemini-helium", "gemini", "4", "helium", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-3.8-flash", "gemini", "3", "8-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-3.7-flash", "gemini", "3", "7-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-3.6-flash", "gemini", "3", "6-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -4858,7 +4865,7 @@ proc maxOutputTokensFor*(p: Profile): int =
   # mistral 5 caps a generation at 256K inside its 1M window
   if "mistral-5" in m: return 262_144
   if "gpt-6" in m: return 128_000
-  if "gemini-3" in m or "gemini-4" in m: return 65_536
+  if "gemini-3" in m or "gemini-4" in m or "gemini-helium" in m: return 65_536
   # gemma-4 caps a generation at 32k inside its 262k window
   if "gemma-4" in m: return 32_768
   # ergo-1.0: 131,072 output cap inside the 1M window
@@ -5051,6 +5058,10 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
         # 4 Argon drops `minimal` entirely (levels low/medium/high,
         # default medium). 4 Carbon matches Argon (default high);
         # 4 Neon/Hydrogen add `xhigh` on top (default medium).
+        # Helium is the odd one out: `minimal` answers 200 there, so it
+        # offers the full five-rung ladder (default medium).
+        if combo.variant == "helium":
+          return @["minimal", "low", "medium", "high", "xhigh"]
         if combo.variant in ["neon", "hydrogen"]:
           return @["low", "medium", "high", "xhigh"]
         if combo.variant in ["8-flash", "argon", "carbon"]:

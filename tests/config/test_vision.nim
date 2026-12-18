@@ -50,10 +50,11 @@ suite "vision: known-good curation":
     # 411 with the four Mistral 5 rows and their two OpenRouter twins;
     # 412 with the three rows Mistral hosts (GLM 5.3 Flash, GLM 5.4, the
     # image-probed DeepSeek 4.1 Flash snapshot).
+    # 413 with Gemini Helium, which read a solid-color probe.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 412
+    check visionRows == 413
 
   test "sference curates vision from its own catalog":
     # GLM-5.3-Flash is multimodal upstream and sference reports
