@@ -423,6 +423,7 @@ proc completionFor*(line: string): seq[string] =
     result.add "off"
     result.add "allow"
     result.add "readonly"
+    result.add "readask"
     result.add "deny"
     result.add "ask"
     result.add "edit"

@@ -616,11 +616,12 @@ proc askGateDecide(deniedPath: string; cmd: string;
   ## deadline down on the countdown row, and wait for the decision. A
   ## bare answer arrives as a submission (a key press, or the command the
   ## input hook parsed) and this - the waiting owner - is the one that
-  ## applies it: allow persists a grant via `sandbox.grantAskReadOnly`
-  ## (when `readOnly` is true) or `sandbox.grantAskAllow`, flipping an
-  ## ask rule that names the target exactly in place; deny (explicit or
-  ## the timeout) changes no rule at all, so the ask rule keeps its
-  ## meaning and the command is simply not retried.
+  ## applies it: allow persists a grant via `sandbox.grantAskReadAsk`
+  ## (when `readOnly` is true, so a later write to the path asks again
+  ## instead of hitting a readonly denial) or `sandbox.grantAskAllow`,
+  ## flipping an ask rule that names the target exactly in place; deny
+  ## (explicit or the timeout) changes no rule at all, so the ask rule
+  ## keeps its meaning and the command is simply not retried.
   ##
   ## A policy operation typed at the card (`:sandbox readonly P`, `:d @^`,
   ## `:sandbox edit`, ...) is applied here too, through the same executor
@@ -663,7 +664,7 @@ proc askGateDecide(deniedPath: string; cmd: string;
   if cmd.len > 0:
     renderLine(BrightWhiteFg & "$ " & cmd & Reset)
     renderLine("")
-  let askVerb = if readOnly: "readonly" else: "allow"
+  let askVerb = if readOnly: "readask" else: "allow"
   renderLine(display.sandboxAskRow(
     display.SandboxChangeIcon & " " & askVerb & " " & shown & "?"))
   let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
@@ -748,7 +749,7 @@ proc askGateDecide(deniedPath: string; cmd: string;
                 else: sandbox.dirComponent(target)
               granted =
                 if readOnly:
-                  sandbox.grantAskReadOnly(allowTarget)
+                  sandbox.grantAskReadAsk(allowTarget)
                 else:
                   sandbox.grantAskAllow(allowTarget,
                     widenMissing = retryNoun in ["command", "launch"])
@@ -837,7 +838,11 @@ proc toolAskGateApplies(act: Action): bool =
   # to enforce (otherwise the first file-tool call could deny without asking).
   discard sandbox.reloadIfChanged(getCurrentDir())
   case act.kind
-  of akRead, akWrite, akPatch:
+  of akRead:
+    # A read needs no question under a `readask` rule: that fence is a
+    # read grant, so only an `ask` path asks for one.
+    sandbox.askCoveredPath(act.path, forWrite = false)
+  of akWrite, akPatch:
     sandbox.askCoveredPath(act.path)
   of akApplyPatch:
     # A parse error or zero ops asks nothing: the plain run surfaces

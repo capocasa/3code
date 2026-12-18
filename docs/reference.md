@@ -136,8 +136,9 @@ on the spot), or the turn's own conduct (`:streaming`, `:retry`, `:computer`,
 | `:sandbox on/off` | toggle sandbox enforcement live and save `sandbox` into the current directory's settings store |
 | `:sandbox allow T` | add/rewrite a writable/connectable rule |
 | `:sandbox readonly P` | add/rewrite a read-only rule |
+| `:sandbox readask P` | add/rewrite a read rule: reads pass, a write offers the one-key approval card |
 | `:sandbox deny T` | add/rewrite a deny rule |
-| `:sandbox ask P` | deny P, offering a one-key approval card when a sandboxed command or file tool lands on P |
+| `:sandbox ask P` | deny P, offering a one-key approval card when a sandboxed command or file tool lands on P; approving a read grants `readask` (writes ask again), approving a write grants `allow` |
 | `:sandbox clear T` | remove every rule matching target T regardless of verb |
 | `:sandbox edit` | open the policy file in `$VISUAL`/`$EDITOR`, reload on quit; typed at a waiting ask, a rule change ends the question (an added allow retries it) |
 | `:a` / `:allow` / `:sandbox allow` | answer the waiting ask: allow the asked path |
