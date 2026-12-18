@@ -520,12 +520,16 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # dense, Modified MIT). Large 4 serves 524K ctx per /v1/models (the
     # docs page advertises 1M; the API figure is the safe one) and carries
     # reasoning_effort none/high like Medium 3.5; Large 3 has no advertised
-    # knob. The platform also hosts third-party GLM (`zai-glm-5-2`,
-    # `zai-glm-5-3`, 1M ctx) on its own reasoning_effort ladder; the strict
-    # input validator rejects `reasoning_content` on replayed assistant
-    # messages, so everything here is tbNone. 5.3 is forced thinking (no
-    # none on the ladder) and takes the 64k output cap like every other
-    # 5.3 host.
+    # knob. The platform also hosts third-party models we curate on their
+    # own hosts: Z.ai's GLM line (`zai-glm-5-2`, `zai-glm-5-3`,
+    # `zai-glm-5-3-flash`, `zai-glm-5-4`, 1M ctx) on its own
+    # reasoning_effort ladder, and DeepSeek's dated 4.1 Flash snapshot
+    # (`deepseek-v4-1-flash-1017`). The strict input validator rejects
+    # `reasoning_content` on replayed assistant messages, so everything
+    # here is tbNone. 5.3 and 5.4 are forced thinking (no none on the
+    # ladder) and take the 64k output cap like every other 5.3 host; 5.3
+    # Flash and 5.4 take images like their z.ai rows, the dated DeepSeek
+    # snapshot stays unmarked until probed.
     # Mistral maxTokens raised 8192 -> 32768 (Oct 2026): unlike Z.ai,
     # Mistral's max_tokens caps TOTAL output (reasoning + answer), so
     # 8192 could be exhausted by reasoning alone on hard problems,
@@ -548,23 +552,16 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("mistral", "mistral-large-4", "mistral", "4", "large", "high", 0.2, 32768, tbNone, false, 524_288, false, true),
     ("mistral", "mistral-large-2512", "mistral", "", "large", "", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("mistral", "mistral-medium-3-5", "mistral", "", "medium", "high", 0.7, 32768, tbNone, false, 262_144, false, false),
-    # Vibe CLI routing aliases (what `mistral-vibe` sends by default):
-    # `-latest` routes Medium 3.5 with thinking high, `-fast` routes
-    # Small 4 with thinking off by default. Same endpoint, same key,
-    # same none/high ladder; temperature 1.0 is what the Vibe CLI
-    # sends (and the platform default), so it rides here too.
-    ("mistral", "mistral-vibe-cli-latest", "mistral", "", "vibe", "high", 1.0, 32768, tbNone, false, 262_144, false, false),
-    ("mistral", "mistral-vibe-cli-fast", "mistral", "", "vibe-fast", "none", 1.0, 8192, tbNone, false, 262_144, false, false),
     ("mistral", "zai-glm-5-2", "glm", "5", "2", "high", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("mistral", "zai-glm-5-3", "glm", "5", "3", "high", 0.2, 65536, tbNone, false, 1_000_000, false, false),
+    ("mistral", "zai-glm-5-3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    ("mistral", "zai-glm-5-4", "glm", "5", "4", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
+    ("mistral", "deepseek-v4-1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
 
-    # mistralvibe was the Vibe Code coding-plan twin of `mistral`
-    # (vibe-cli routing aliases over Medium 3.5 / Small 4: same endpoint,
-    # none/high ladder, tbNone, `mistral-vibe-cli-with-tools` skipped as
-    # connector-tools-only). Parked: the plan has no key of its own,
-    # one Mistral API key covers both, so the vibe-cli ids are curated
-    # under plain `mistral` above. Re-add the twin when the plan gets a
-    # separate credential.
+    # mistralvibe was the Vibe Code coding-plan twin of `mistral` (same
+    # endpoint, none/high ladder, tbNone). Parked: the plan has no key of
+    # its own and one Mistral API key covers both. Re-add the twin when
+    # the plan gets a separate credential.
     ("openrouter", "mistralai/mistral-medium-3-5", "mistral", "", "medium", "high", 0.7, 32768, tbNone, false, 262_144, false, false),
     # Mistral 5 Flash/Nano on OpenRouter: same weights and ladder, 1.05M
     # context, 262K max output, text+image input.
@@ -5021,14 +5018,12 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
         if combo.version == "4": return @["no_think", "high"]
         return @["no_think", "low", "high"]
       if fam == "mistral":
-        # Mistral Medium 3.5, Large 4, and the Vibe CLI routing aliases
-        # expose reasoning_effort none/high (400 on anything else);
-        # Large 3 has no advertised knob. Mistral 5 Flash/Nano always
-        # reason on the low/high (default)/max ladder.
+        # Mistral Medium 3.5 and Large 4 expose reasoning_effort none/high
+        # (400 on anything else); Large 3 has no advertised knob. Mistral
+        # 5 Flash/Nano always reason on the low/high (default)/max ladder.
         if combo.version == "5": return @["low", "high", "max"]
         if combo.variant.startsWith("medium"): return @["none", "high"]
         if combo.version == "4": return @["none", "high"]
-        if combo.variant.startsWith("vibe"): return @["none", "high"]
         return @[]
       if fam == "claude":
         # `:reasoning` maps onto the model's thinking surface (see

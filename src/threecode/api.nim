@@ -2710,12 +2710,12 @@ proc applyGlmReasoning(p: Profile, body: JsonNode) =
   ##   and their GLM line is thinking-only: `reasoning_effort: none` and
   ##   `chat_template_kwargs.enable_thinking: false` are both hard errors,
   ##   so `off` is a silent no-op there (like cerebras).
-  ## - Top-level `reasoning_effort` on Mistral's hosting of `zai-glm-5-2`
-  ##   and `zai-glm-5-3`: the platform ladder none/minimal/low/medium/
-  ##   high/xhigh/max (out-of-ladder values are rejected live). `off` maps
-  ##   to `none` on 5.2; 5.3 is forced thinking (the ladder stops at
-  ##   low/high/max) so `off` is dropped there; the z.ai-native
-  ##   `thinking` object is extra_forbidden on both.
+  ## - Top-level `reasoning_effort` on Mistral's hosting of `zai-glm-5-2`,
+  ##   `zai-glm-5-3` and `zai-glm-5-4`: the platform ladder none/minimal/
+  ##   low/medium/high/xhigh/max (out-of-ladder values are rejected live).
+  ##   `off` maps to `none` on 5.2; 5.3 and 5.4 are forced thinking (the
+  ##   ladder stops at low/high/max) so `off` is dropped there; the
+  ##   z.ai-native `thinking` object is extra_forbidden on all three.
   ## - `chat_template_kwargs.enable_thinking` (bool) on vLLM stacks (nvidia,
   ##   hetzner); other vLLM GLM providers (nebius, deepinfra, fireworks)
   ##   accept the same knob but always think when it's omitted.
@@ -2797,7 +2797,7 @@ proc applyGlmReasoning(p: Profile, body: JsonNode) =
       of "max": body["reasoning_effort"] = %"max"
       else: body["reasoning_effort"] = %"high"
   of "mistral":
-    if glm53:
+    if glm53 or glm54:
       case p.reasoning
       of "low", "high", "max": body["reasoning_effort"] = %p.reasoning
       else: discard

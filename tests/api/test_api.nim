@@ -589,25 +589,18 @@ suite "api request shaping":
     check knownGoodReasonings("openrouter", "mistralai/mistral-medium-3-5") == @["none", "high"]
     check knownGoodReasonings("mistral", "mistral-large-4") == @["none", "high"]
     check knownGoodReasonings("mistral", "mistral-large-2512").len == 0
-    check knownGoodReasonings("mistral", "mistral-vibe-cli-latest") == @["none", "high"]
-    check knownGoodReasonings("mistral", "mistral-vibe-cli-fast") == @["none", "high"]
     check knownGoodReasoning("mistral", "mistral-large-4") == "high"
-    check knownGoodReasoning("mistral", "mistral-vibe-cli-latest") == "high"
-    check knownGoodReasoning("mistral", "mistral-vibe-cli-fast") == "none"
-    block vibeGeneration:
-      # The Vibe CLI sends temperature 1.0 (platform default) and
-      # 32768 output tokens; the curated rows carry both so
-      # `:temperature`-less profiles match what mistral-vibe itself
-      # sends (b59d1e6 mined the bump from the CLI).
-      let g = knownGoodGeneration("mistral", "mistral-vibe-cli-latest")
-      check g.temperature == 1.0
-      check g.maxTokens == 32768
-    block vibePreamble:
+    # The Vibe CLI routing aliases are not curated: the plain Mistral keys
+    # over Medium 3.5 and Large 4 are what a user configures.
+    check knownGoodWireModel("mistral", "mistral-vibe-cli-latest") == ""
+    check knownGoodWireModel("mistral", "mistral-vibe-cli-fast") == ""
+    check knownGoodReasonings("mistral", "mistral-vibe-cli-latest").len == 0
+    block mistralPreamble:
       # The Mistral preamble is the economical 3code prompt: terse
       # discipline sections, 3code tool surface, thinking-channel
       # awareness for the none/high reasoning_effort ladder.
-      let p = Profile(name: "mistral.mistral-vibe-cli-latest", family: "mistral",
-                      variant: "vibe", model: "mistral-vibe-cli-latest")
+      let p = Profile(name: "mistral.mistral-medium-3-5", family: "mistral",
+                      variant: "medium", model: "mistral-medium-3-5")
       let (prompt, _) = setup(p)
       check "Instruction hierarchy" in prompt
       check "Blast radius" in prompt
@@ -617,7 +610,6 @@ suite "api request shaping":
       check "read(path, offset?, limit?)" in prompt
       check "# Knowledge" in prompt
       check "# Long context" in prompt
-      check "524K window" in prompt
       check "{{skills}}" in prompt  # spliced at build time
       check "{{header}}" notin prompt  # no header splice anymore
       check "{{reasoning}}" notin prompt  # no reasoning splice anymore
@@ -715,35 +707,6 @@ suite "api request shaping":
     check maxOutputTokensFor(Profile(name: "mistral.mistral-5-flash",
       family: "mistral", model: "mistral-5-flash")) == 262_144
 
-  # mistralvibe (parked with the provider; see KnownGoodCombos): the
-  # vibe-cli aliases are usable through plain `mistral` in user config,
-  # so the twin has no catalog rows to test until the plan gets its own
-  # key. Blocks kept for the re-add.
-  # test "mistralvibe rides the vibe-cli aliases on Medium's none/high ladder":
-  #   # The Vibe Code coding-plan twin: same api.mistral.ai/v1 endpoint,
-  #   # plan-billed usage, vibe-cli routing aliases over Medium 3.5
-  #   # (`-latest`) and Small 4 (`-fast`). Both keep the platform
-  #   # reasoning_effort ladder at exactly none/high (400 otherwise).
-  #   check knownGoodReasonings("mistralvibe", "mistral-vibe-cli-latest") ==
-  #     @["none", "high"]
-  #   check knownGoodReasonings("mistralvibe", "mistral-vibe-cli-fast") ==
-  #     @["none", "high"]
-  #   block latestHigh:
-  #     var body = %*{"stream": true}
-  #     let p = Profile(name: "mistralvibe.mistral-vibe-cli-latest",
-  #                     family: "mistral", variant: "vibe",
-  #                     model: "mistral-vibe-cli-latest", reasoning: "high")
-  #     applyReasoning(p, body)
-  #     check body{"reasoning_effort"}.getStr == "high"
-  #   block fastNone:
-  #     var body = %*{"stream": true}
-  #     let p = Profile(name: "mistralvibe.mistral-vibe-cli-fast",
-  #                     family: "mistral", variant: "vibe-fast",
-  #                     model: "mistral-vibe-cli-fast", reasoning: "none")
-  #     applyReasoning(p, body)
-  #     check body{"reasoning_effort"}.getStr == "none"
-  #     check "reasoning" notin body
-
   test "mistral-hosted glm-5.2 rides the platform reasoning_effort ladder":
     # api.mistral.ai serves `zai-glm-5-2` with its own top-level
     # reasoning_effort (none/minimal/low/medium/high/xhigh/max; the z.ai
@@ -793,6 +756,36 @@ suite "api request shaping":
       let p = Profile(name: "mistral.zai-glm-5-3", family: "glm",
                       version: "5", variant: "3",
                       model: "zai-glm-5-3", reasoning: "off")
+      applyReasoning(p, body)
+      check "reasoning_effort" notin body
+      check "thinking" notin body
+
+  test "mistral hosts the GLM and DeepSeek models curated elsewhere":
+    # Mistral's platform serves Z.ai's GLM 5.4 and 5.3 Flash and DeepSeek's
+    # dated 4.1 Flash snapshot, so the rows curated on their first-party
+    # hosts exist under `mistral` too: same windows, tbNone like every
+    # first-party row, and the forced-thinking ladder on 5.4.
+    check knownGoodFamily("mistral", "zai-glm-5-4") == "glm"
+    check knownGoodFamily("mistral", "zai-glm-5-3-flash") == "glm"
+    check knownGoodFamily("mistral", "deepseek-v4-1-flash-1017") == "deepseek"
+    for m in ["zai-glm-5-4", "zai-glm-5-3-flash", "deepseek-v4-1-flash-1017"]:
+      check knownGoodContextWindow("mistral", m) == 1_000_000
+      check knownGoodThinkBack("mistral", m) == tbNone
+    check knownGoodReasonings("mistral", "zai-glm-5-3-flash") == @["low", "high", "max"]
+    check knownGoodReasonings("mistral", "zai-glm-5-4") == @["low", "high", "max"]
+    block glm54Effort:
+      var body = %*{"stream": true}
+      let p = Profile(name: "mistral.zai-glm-5-4", family: "glm",
+                      version: "5", variant: "4",
+                      model: "zai-glm-5-4", reasoning: "high")
+      applyReasoning(p, body)
+      check body{"reasoning_effort"}.getStr == "high"
+      check "thinking" notin body
+    block glm54OffDropped:
+      var body = %*{"stream": true}
+      let p = Profile(name: "mistral.zai-glm-5-4", family: "glm",
+                      version: "5", variant: "4",
+                      model: "zai-glm-5-4", reasoning: "off")
       applyReasoning(p, body)
       check "reasoning_effort" notin body
       check "thinking" notin body
