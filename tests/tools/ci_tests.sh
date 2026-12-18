@@ -28,9 +28,6 @@
 #   tty category across jobs this way; unset runs the whole suite here.
 #   CORE_SHARD=i/n runs only balanced subset i of the non-tty units
 #   (config fold, core fold groups, pooled files; shard_units.py).
-#   CORE_UNIT_SECS caps one non-tty unit (a fold group's whole run, or
-#   one solo file); on a job whose hard cap is five minutes a hung fold
-#   must be killed early enough to still print a report.
 set -u
 
 # build/test-nimflags: extra nim flags for the test binary, one line.
@@ -193,7 +190,7 @@ run_testament() {
     if [ -n "$all_units" ]; then
       # Word-splitting is intentional: unit names and test paths contain no spaces.
       python3 tests/tools/run_core_units.py \
-        --timeout "${CORE_UNIT_SECS:-${PER_TEST_SECS:-420}}" $all_units || rc_all=1
+        --timeout "${PER_TEST_SECS:-420}" $all_units || rc_all=1
     fi
     if [ "$tty_skip" = 0 ] && [ -n "$(ls tests/tty/t*.nim 2>/dev/null)" ]; then
       # The four stress tests (tests/tools/tty_soak.txt) ride along like
