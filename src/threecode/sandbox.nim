@@ -59,6 +59,7 @@ import types
 import util
 import sandboxcmd
 import dirsettings
+import hostroots
 import config
 import terminal
 from shell import bashMutationInStmt, shellTokens, splitStatements
@@ -646,8 +647,18 @@ proc backendWorks*(exe: string): bool =
       # OSError traceback never leaks into the parent's output (tests
       # assert no "unhandled exception" appears). Redirects stay off
       # the argv: they would reach the probe child as arguments.
-      var p = startProcess(exe,
-        args = ["sandbox", "restrict", tmp, "--", "true"],
+      # The probe runs the effective policy, the same one the bash tool
+      # launches with (streamexec passes `--policy`): a bare
+      # `sandbox restrict` would check only the static FHS baseline and
+      # report "backend unavailable" on hosts whose binaries live in a
+      # package store, even though a real launch would work.
+      var probePolicy = ""
+      try: probePolicy = defaultPolicyFilePath(getCurrentDir())
+      except CatchableError: discard
+      var probeArgs = @["sandbox"]
+      if probePolicy.len > 0: probeArgs.add ["--policy", probePolicy]
+      probeArgs.add ["restrict", tmp, "--", "true"]
+      var p = startProcess(exe, args = probeArgs,
         options = {poStdErrToStdOut})
       let deadline = epochTime() + ProbeTimeoutMs / 1000
       var code = -1
@@ -819,13 +830,17 @@ func preprocessWindowsPolicyText*(text: string): string =
 
 proc loadPolicy*(projectDir: string): Policy =
   ## Load the active policy file and remember its path and mtime for
-  ## reloadIfChanged. Guard rules (`hiddenRules`) are appended last so
-  ## no rule in the file can weaken them.
+  ## reloadIfChanged. Host roots (the package store this machine's
+  ## binaries live in) are injected ahead of any narrower file rule so
+  ## `exec` of the shell and its commands stays granted; guard rules
+  ## (`hiddenRules`) are appended last so no rule in the file can
+  ## weaken them.
   let p = activePolicyPath(projectDir)
   lastPolicyPath = p
   lastMtime = mtimeOf(p)
   result = sandwall.parsePolicy(readPolicyText(projectDir),
                                 activePolicyRoot(projectDir))
+  injectHostRoots(result)
   result.add hiddenRules
 
 proc reloadIfChanged*(projectDir: string): bool =
