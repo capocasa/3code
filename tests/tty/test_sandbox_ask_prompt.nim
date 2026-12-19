@@ -638,6 +638,9 @@ suite "sandbox ask prompt":
         writeConfiguredProvider(root)
         let tty = startAskSession(root, 20_000)
         defer: tty.close()
+        # macOS temp paths wrap a 120-column card mid-filename and split
+        # `b.txt?` across rows. A wider pty keeps the write card whole.
+        discard tty.resize(220, 40)
 
         tty.expectIdleCaret(30_000)
         runShellCmd(tty, "cat " & quoteShell(extDir / "a.txt"))
