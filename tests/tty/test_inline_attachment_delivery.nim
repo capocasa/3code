@@ -8,6 +8,7 @@ import std/[atomics, base64, json, locks, net, os, strutils, times, unittest]
 when defined(posix):
   import posix except SocketHandle
 import tty_expect
+import stub_helpers
 import threecode/images
 
 type
@@ -141,6 +142,9 @@ proc bodies(server: CaptureServer): seq[string] =
 proc releaseFirst(server: CaptureServer) =
   server.releaseFirstResponse.store(true, moRelease)
 
+proc ensureDeliveryBinary(): string =
+  buildBinary("-d:ssl -d:testPlainHttp --threads:on", "3code_real")
+
 proc newFixture(name: string): string =
   result = getTempDir() / "3code_tty_fixture" / (name & "_" & $getCurrentProcessId())
   if dirExists(result): removeDir(result)
@@ -249,8 +253,7 @@ suite "interactive inline attachment delivery":
     copyFile(getCurrentDir() / "testdata/images/tiny.gif", other)
     let mentioned = root / "run" / "mentioned.jpg"
     copyFile(getCurrentDir() / "testdata/images/tiny.jpg", mentioned)
-    let binary = getEnv("THREECODE_TASK14_BINARY")
-    doAssert binary.len > 0 and fileExists(binary), "set THREECODE_TASK14_BINARY to the isolated runtime binary"
+    let binary = ensureDeliveryBinary()
     let tty = newTtySession(binary, args = ["-x", "-i"], cwd = root / "run",
       env = env(root), cols = 120, rows = 40)
     defer:
@@ -350,8 +353,7 @@ suite "interactive inline attachment delivery":
     writeProvider(root, server.url())
     let fixture = root / "queued.png"
     copyFile(getCurrentDir() / "testdata/images/tiny.png", fixture)
-    let binary = getEnv("THREECODE_TASK14_BINARY")
-    doAssert binary.len > 0 and fileExists(binary)
+    let binary = ensureDeliveryBinary()
     let tty = newTtySession(binary, args = ["-x", "-i", "-D"], cwd = root / "run",
       env = env(root), cols = 120, rows = 40)
     defer:
@@ -398,8 +400,7 @@ suite "interactive inline attachment delivery":
     writeProvider(root, server.url(), vision = "off")
     let fixture = root / "text only model.png"
     copyFile(getCurrentDir() / "testdata/images/tiny.png", fixture)
-    let binary = getEnv("THREECODE_TASK14_BINARY")
-    doAssert binary.len > 0 and fileExists(binary)
+    let binary = ensureDeliveryBinary()
     let tty = newTtySession(binary, args = ["-x", "-i"], cwd = root / "run",
       env = env(root), cols = 120, rows = 40)
     defer:
@@ -446,8 +447,7 @@ suite "interactive inline attachment delivery":
     writeProvider(root, server.url(), vision = "off")
     let fixture = root / "queued-refused.png"
     copyFile(getCurrentDir() / "testdata/images/tiny.png", fixture)
-    let binary = getEnv("THREECODE_TASK14_BINARY")
-    doAssert binary.len > 0 and fileExists(binary)
+    let binary = ensureDeliveryBinary()
     let tty = newTtySession(binary, args = ["-x", "-i", "-D"], cwd = root / "run",
       env = env(root), cols = 120, rows = 40)
     defer:
@@ -490,8 +490,7 @@ suite "interactive inline attachment delivery":
     writeProvider(root, server.url())
     let fixture = root / "recalled.png"
     copyFile(getCurrentDir() / "testdata/images/tiny.png", fixture)
-    let binary = getEnv("THREECODE_TASK14_BINARY")
-    doAssert binary.len > 0 and fileExists(binary)
+    let binary = ensureDeliveryBinary()
     let tty = newTtySession(binary, args = ["-x", "-i"], cwd = root / "run",
       env = env(root), cols = 120, rows = 40)
     defer:
@@ -540,8 +539,7 @@ suite "interactive inline attachment delivery":
     writeProvider(root, server.url())
     let fixture = root / "interrupted.png"
     copyFile(getCurrentDir() / "testdata/images/tiny.png", fixture)
-    let binary = getEnv("THREECODE_TASK14_BINARY")
-    doAssert binary.len > 0 and fileExists(binary)
+    let binary = ensureDeliveryBinary()
     let tty = newTtySession(binary, args = ["-x", "-i"], cwd = root / "run",
       env = env(root), cols = 120, rows = 40)
     defer:
@@ -605,8 +603,7 @@ suite "interactive inline attachment delivery":
     writeProvider(root, server.url())
     let fixture = root / "unsent.png"
     copyFile(getCurrentDir() / "testdata/images/tiny.png", fixture)
-    let binary = getEnv("THREECODE_TASK14_BINARY")
-    doAssert binary.len > 0 and fileExists(binary)
+    let binary = ensureDeliveryBinary()
     let tty = newTtySession(binary, args = ["-x", "-i"], cwd = root / "run",
       env = env(root), cols = 120, rows = 40)
     defer:
