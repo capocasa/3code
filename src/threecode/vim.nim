@@ -312,7 +312,7 @@ proc rangeForMotion(ed: var LineEditor; kind: char, arg: Rune): tuple[a, b: int]
   ## Byte range an operator covers when applied to motion `kind`.
   ## Line motions (0 ^ $ and cc/dd/yy) cover the whole logical line;
   ## 'e'/'E' extend one rune so the word's last char is included.
-  let (start, stop) = ed.lineBounds()
+  let (_, stop) = ed.lineBounds()
   block:
     let target = runMotion(ed, kind, arg)
     if target < 0: return (-1, -1)

@@ -1632,8 +1632,9 @@ proc main() =
         "); session saved. If you ran 3code from a pipe or a now-closed " &
         "terminal, reattach before sending more prompts."
       result = true   # treat as quit so the REPL loop exits cleanly
-    except CatchableError as e:
+    except CatchableError:
       when defined(release):
+        let e = getCurrentException()
         let trace = e.getStackTrace()
         stderr.writeLine "3code: internal error during turn: " & e.msg
         if trace.len > 0:
@@ -2196,8 +2197,9 @@ proc main() =
     stderr.writeLine "3code: output stream broken (" & e.msg &
       "); session saved."
     quit(0)
-  except CatchableError as e:
+  except CatchableError:
     when defined(release):
+      let e = getCurrentException()
       let trace = e.getStackTrace()
       stderr.writeLine "3code: internal error: " & e.msg
       if trace.len > 0:

@@ -271,10 +271,6 @@ proc hookProgress(baseLabel: string; slurped: int) =
   if apiStreamHooks.progress != nil:
     apiStreamHooks.progress(baseLabel, slurped)
 
-proc hookSetStatusLabel(label: string) =
-  if apiStreamHooks.setStatusLabel != nil:
-    apiStreamHooks.setStatusLabel(label)
-
 proc hookStartSpinner(label: string) =
   if apiStreamHooks.startSpinner != nil: apiStreamHooks.startSpinner(label)
 
@@ -738,7 +734,7 @@ proc cachedConnClosedByPeer(): bool =
     if cachedStreamConn == nil: return true
     let fd = cachedStreamConn.getFd
     var buf: array[1, char]
-    let n = posix.recv(posix.SocketHandle(fd), addr buf[0], 1,
+    let n = posix.recv(fd, addr buf[0], 1,
                        (posix.MSG_PEEK or MSG_DONTWAIT).cint)
     if n == 0: return true
     if n > 0: return false

@@ -19,7 +19,8 @@ when defined(windows):
   import sandwall
   import sandwall/wall as sandwallWall
 
-var wallWarnShown = false  ## one Windows wall warning per run
+when defined(windows):
+  var wallWarnShown = false  ## one Windows wall warning per run
 
 var toolWaitTickHook: proc() {.closure.}
   ## The controller's in-turn beat while a tool runs: called once per
@@ -1165,7 +1166,6 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     if not gate.ok:
       return ("error: " & gate.error, 1, bashTimeoutSecs(0))
   let cmd = act.body.strip
-  let mutPath = bashMutationPath(cmd)
   let (readPath, fullRead) = bashReadPath(cmd)
 
   if cache != nil and readPath != "" and fullRead:

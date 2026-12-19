@@ -3268,7 +3268,7 @@ proc runTurnsInteractive*(p: Profile, messages: var JsonNode,
     try: saveSessionReported(session, messages) except CatchableError: discard
     commitTranscriptBytes(errLnS("working directory gone: " & e.msg), true)
     quit()
-  except CatchableError as e:
+  except CatchableError:
     # Last-resort safety net: anything else that escapes `runTurns`
     # (JsonError, ValueError, KeyError, IOError subtypes, library
     # defects wrapped as CatchableError, etc.). The session was saved
@@ -3286,6 +3286,7 @@ proc runTurnsInteractive*(p: Profile, messages: var JsonNode,
     # developer sees the full stack via Nim's unhandled-exception
     # printer.
     when defined(release):
+      let e = getCurrentException()
       let trace = e.getStackTrace()
       try: saveSessionReported(session, messages) except CatchableError: discard
       stderr.writeLine "3code: internal error during turn: " & e.msg

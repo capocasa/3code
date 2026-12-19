@@ -35,7 +35,7 @@
 ## no mode, no walk, no copy, no diff.
 
 import std/[algorithm, os, sequtils, tables, times]
-import types, ignore, dirsettings, workspace
+import types, ignore, dirsettings
 
 from workspace import ManifestMaxEntries, SnapshotRefuseFiles, localSig,
   walkTree, copyBeforeBytes, CaptureOutcome, CompleteCapture, captureComplete

@@ -411,10 +411,10 @@ proc writeStoreLine(path, key, value: string) =
       inSettings = t[1 ..< t.len - 1].strip.toLowerAscii == "settings"
       if inSettings: sawSettings = true
     if inSettings and not replaced:
-      let (k, v) = block:
+      let k = block:
         let eq = t.find('=')
-        if eq < 0: ("", "")
-        else: (t[0 ..< eq].strip, t[eq + 1 ..^ 1].strip)
+        if eq < 0: ""
+        else: t[0 ..< eq].strip
       if k.toLowerAscii == key:
         outLines.add key & " = \"" & value & "\""
         replaced = true

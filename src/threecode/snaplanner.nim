@@ -171,8 +171,6 @@ proc scanRawTree(root: string): Table[string, TargetFingerprint] =
         result[rel] = fileFingerprint(root, rel)
       of pcLinkToFile, pcLinkToDir:
         result[rel] = linkFingerprintAt(p)
-      else:
-        discard
 
 proc scanSelectedTree(root: string;
                       policy: SnapshotPolicy): Table[string, TargetFingerprint] =

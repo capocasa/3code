@@ -1740,7 +1740,7 @@ proc historyAddEntry*(ed: var LineEditor; s: string) =
     log.add s
     dirty = true
   if log.len > h[].max:
-    log.delete(0, log.len - h[].max - 1)
+    log.delete(0 .. log.len - h[].max - 1)
     dirty = true
   # The disk log is the shared truth: walking Up shows what is about to be
   # saved, not a snapshot that another instance has already superseded.

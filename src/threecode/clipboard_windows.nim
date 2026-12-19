@@ -10,8 +10,6 @@
 ## UTF-8 image bytes, CRLF text, and Unicode paths are not console-encoded or
 ## shell-interpolated. No temporary file or mandatory external helper is used.
 
-import std/base64
-
 const
   WindowsClipboardTimeoutMs* = 10_000
     ## Cold Windows PowerShell and GDI+ initialization takes 2–3 seconds on

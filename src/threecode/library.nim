@@ -213,9 +213,6 @@ proc emitPtr(s: ptr AgentSessionObj; ev: AgentEvent) =
   if s[].onEvent != nil:
     s[].onEvent(ev)
 
-proc emit(s: AgentSession; ev: AgentEvent) =
-  emitPtr(addr s[], ev)
-
 # ---------- init / close ----------
 
 proc combinedSubscriptionTokenFor(provider: string): string =

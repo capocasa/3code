@@ -1036,9 +1036,6 @@ var apiLiveStream: LiveMarkdownStream
 proc setSpinLabel(s: string) {.gcsafe.} =
   setAnimLabel(s)
 
-proc getSpinLabel(): string {.gcsafe.} =
-  getFrameModel().label
-
 proc setSpinTicker(s: string) {.gcsafe.} =
   setAnimTicker(s)
   {.cast(gcsafe).}:
@@ -1046,9 +1043,6 @@ proc setSpinTicker(s: string) {.gcsafe.} =
       emitFatPromptEvent clearTickerEvent()
     else:
       emitFatPromptEvent setTickerEvent(s)
-
-proc getSpinTicker(): string {.gcsafe.} =
-  getFrameModel().ticker
 
 proc setSpinFrame(frame: string; elapsed: int) {.gcsafe.} =
   setAnimSpinner(frame, elapsed)
@@ -1294,54 +1288,11 @@ proc finishForegroundEditorRedraw*() =
 
 # ---------- Bar+prompt state helpers ----------
 
-proc paintBarPrompt(label: string) =
-  ## Paint bar + prompt at the cursor's current row, parking cursor
-  ## at col 0 of the bar row. Caches `label` in the frame model so
-  ## later repaints draw the same content. Clears `currentBarHasGap`
-  ## — during streaming the bar slides flush with content; only
-  ## `endTurn` paints a gap.
-  debugOut "paintBarPrompt label=" & label[0..min(30, label.len-1)]
-  emitFatPromptEvent setBarEvent(label)
-  if liveEditorFooterAnchored():
-    termengine.renderFooter(footerFrame(fatPromptState),
-                             inputThreadRunning, inputEditor,
-                             currentTermW())
-  else:
-    termengine.syncWrite(barFooterBytes(label, currentTermW()))
-
-
 proc setBarPromptState*(label: string) =
   ## Update the logical bar label without painting immediately. Used when a
   ## completed response still needs to be committed to scrollback first; the
   ## subsequent transcript append repaints the footer with this final label.
   emitFatPromptEvent setBarEvent(label)
-
-proc paintBarBelowAtCol(label: string; col: int) =
-  emitFatPromptEvent setBarEvent(label)
-  if liveEditorFooterAnchored():
-    termengine.renderFooter(footerFrame(fatPromptState),
-                             inputThreadRunning, inputEditor,
-                             currentTermW())
-  else:
-    termengine.syncWrite(barFooterBelowAtColBytes(label, col, currentTermW()))
-
-proc clearBarBelowAtCol(col: int) =
-  if liveEditorFooterAnchored():
-    termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
-                             inputEditor)
-  else:
-    termengine.syncWrite(clearBarBelowAtColBytes(col))
-
-proc clearBarPrompt() =
-  ## Erase the bar + prompt rows in place. Cursor parks at col 0 of
-  ## the bar row so the caller can write content there (which then
-  ## pushes the next bar repaint one row down).
-  if liveEditorFooterAnchored():
-    termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
-                             inputEditor,
-                             currentTermW())
-  else:
-    termengine.syncWrite(ClearBarPromptBytes)
 
 proc resetEditorRowModel*(ed: ptr minline.LineEditor) =
   ## Clear the live editor's text and row geometry so it presents as a single
@@ -2294,56 +2245,6 @@ proc startLiveContent(started: var bool) =
 
 proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
   startLiveContent(s.started)
-
-proc advanceLiveCol(s: var LiveMarkdownStream, text: string) =
-  let termW = max(1, try: termui.terminalWidth() except CatchableError: 80)
-  s.liveCol += visibleWidth(text)
-  while s.liveCol >= termW:
-    s.liveCol -= termW
-
-proc writeLiveSegment(s: var LiveMarkdownStream, text: string) =
-  if text.len == 0: return
-  if s.liveBarAtCursor:
-    if liveEditorFooterAnchored():
-      termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
-                              inputEditor, currentTermW())
-    else:
-      termengine.syncWrite(ClearBarPromptBytes)
-    s.liveBarAtCursor = false
-  elif s.liveBarBelow:
-    clearBarBelowAtCol(s.liveCol)
-    s.liveBarBelow = false
-  stdout.write text
-  s.advanceLiveCol(text)
-  s.liveLineEmitted = true
-
-proc writeRendered(s: var LiveMarkdownStream, bytes: string,
-                   slurpedNow: int) =
-  if bytes.len == 0: return
-  s.startContent(slurpedNow)
-  var i = 0
-  while i < bytes.len:
-    if bytes[i] == '\n':
-      if s.liveBarBelow:
-        clearBarBelowAtCol(s.liveCol)
-        s.liveBarBelow = false
-      stdout.write "\n"
-      s.liveCol = 0
-      if s.liveLineEmitted:
-        paintBarPrompt(s.currentLabel(slurpedNow))
-        s.liveBarAtCursor = true
-      inc i
-    else:
-      let start = i
-      while i < bytes.len and bytes[i] != '\n':
-        inc i
-      s.writeLiveSegment(bytes[start ..< i])
-  if s.started:
-    if s.liveBarAtCursor:
-      paintBarPrompt(s.currentLabel(slurpedNow))
-    else:
-      paintBarBelowAtCol(s.currentLabel(slurpedNow), s.liveCol)
-      s.liveBarBelow = true
 
 proc suppressLiveAssistantStream(): bool =
   ## Streaming assistant text writes to the scrollback area while the live

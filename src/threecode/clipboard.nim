@@ -287,12 +287,8 @@ proc clipboardWriteOsc52*(s: string): string =
   osc52Wrap(t)
 
 when defined(posix):
-  from std/osproc import Process, close, errorHandle, outputHandle, peekExitCode,
-    kill, processID, startProcess, poUsePath
   include threecode/clipboard_process
 elif defined(windows):
-  from std/osproc import Process, close, errorHandle, outputHandle, peekExitCode,
-    kill, processID, startProcess
   include threecode/clipboard_process_windows
 
 when defined(windows):
