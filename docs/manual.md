@@ -820,7 +820,7 @@ applies it on the spot:
 | `:a P`, `:f P`, `:d P` | the ordinary rule write, under the ordinary rule semantics |
 | `:d @^`, `:sandbox deny @^` | a persistent deny of the path the card names (`@d` is the old spelling) |
 | `:sandbox readonly @^` | grant read-only access to the asked path instead of read-write |
-| `:sandbox readask @^` | grant reads of the asked path, with a write asking again |
+| `:sandbox read @^` | grant reads of the asked path, with a write asking again |
 | `:sandbox readonly P`, `ask P`, `clear P` | the policy change, applied now |
 | `:sandbox edit` | `$VISUAL`/`$EDITOR` opens on the policy file with the countdown paused |
 
@@ -1868,10 +1868,10 @@ Press Ctrl-G (or type `:a`) to
 allow the denied path itself, Ctrl-O (or `:f`) for the parent directory
 (omitted when the asked target is already that directory), and Esc (or `:d`)
 to decline once without writing a rule. A card a read raised asks for
-`readask`: the read is allowed from then on, and a write to the same path
+`read`: the read is allowed from then on, and a write to the same path
 asks again instead of being denied. To grant read-only access instead of
 read-write, type `:sandbox readonly @^` while the card waits (`@^` expands
-to the asked path), or `:sandbox readask @^` for reads only. Esc answers
+to the asked path), or `:sandbox read @^` for reads only. Esc answers
 the question, not the turn: the turn goes on,
 and Ctrl+C is still the interrupt. The keys are the plain ones every terminal
 delivers; Ctrl+1/2/4 and `Ctrl-X` then the digit stay bound to the same
@@ -1965,7 +1965,7 @@ inspectable. A project file replaces the user file. 3code never creates the
 user file; create it yourself to set defaults for projects without a project
 policy.
 
-The first `:sandbox allow`, `:sandbox readonly`, `:sandbox readask`,
+The first `:sandbox allow`, `:sandbox readonly`, `:sandbox read`,
 `:sandbox deny`, `:sandbox ask`, `:sandbox edit`, or ask-gate grant in a
 directory copies the effective
 policy to that directory's own `.3code/sandbox` (or updates an existing
@@ -1985,7 +1985,7 @@ Word            Meaning
 ``allow``       read and write a path, or connect to a host
 ``ask``         deny, plus a one-key approval offer when a call
                 lands on it (paths only)
-``readask``     read and execute, and a write offers the same
+``read``     read and execute, and a write offers the same
                 one-key approval instead of a hard denial (paths
                 only)
 ==============  ==============================================

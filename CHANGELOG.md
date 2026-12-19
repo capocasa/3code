@@ -1,15 +1,15 @@
 Changelog
 
-0.9.3  readask grants, finished-block Ctrl-O, Nix host roots,
-       Mistral 5, Gemini Helium, sandwall 0.5.39
+0.9.3  read grants, finished-block Ctrl-O, Nix host roots,
+       Mistral 5, Gemini Helium, sandwall 0.5.40
 
-- **Read asks grant `readask`, not readonly.**
+- **Read asks grant `read`, not readonly.**
 - **Ctrl-O expands the newest finished bash block.**
 - **Sandbox grants Nix and custom prefix roots.**
 - **Mistral 5 Flash and Nano added.**
 - **Gemini Helium known-good, alias folds in.**
 - **Dropped vibe aliases, curated GLM and DeepSeek.**
-- **sandwall 0.5.39 fixes the Windows fence probe.**
+- **sandwall 0.5.40 fixes the Windows fence probe.**
 
 0.9.2  Ctrl-O live-follow toggle, parallel tool calls on the Gemini wire,
        local-only ask cards, idle :! keeps its draft, sandwall 0.5.36

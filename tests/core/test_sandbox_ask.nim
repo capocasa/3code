@@ -76,11 +76,11 @@ suite "ask coverage":
       let rd = sandbox.checkRawPath(proj / "vault" / "k.txt", needsWrite = false)
       check not rd.allowed
 
-suite "readask (read allowed, write asks)":
+suite "read (read allowed, write asks)":
   test "reads pass the in-process gate, a write asks":
-    let (base, proj) = newFixture("readask")
+    let (base, proj) = newFixture("read")
     defer: removeDir(base)
-    writeFile(proj / ".sandbox", "deny /\nallow ./\nreadask ./vault\n")
+    writeFile(proj / ".sandbox", "deny /\nallow ./\nread ./vault\n")
     withPolicy(proj):
       let k = proj / "vault" / "k.txt"
       check sandbox.checkRawPath(k, needsWrite = false).allowed
@@ -95,24 +95,24 @@ suite "readask (read allowed, write asks)":
       # a plain ask still asks for a read, and a hard deny asks for nothing
       check sandbox.askCoveredPath("/etc/passwd", forWrite = false) == false
       check not sandbox.askCoveredPath(proj / "locked" / "x")
-  test "resolve fences a readask like a readonly rule":
-    let (base, proj) = newFixture("readask_resolve")
+  test "resolve fences a read like a readonly rule":
+    let (base, proj) = newFixture("read_resolve")
     defer: removeDir(base)
-    writeFile(proj / ".sandbox", "deny /\nallow ./\nreadask ./vault/\n")
+    writeFile(proj / ".sandbox", "deny /\nallow ./\nread ./vault/\n")
     withPolicy(proj):
       let r = sandbox.resolve(sandbox.current)
       check (proj / "vault").normalizedPath in r.readonly
       check (proj / "vault").normalizedPath notin r.writable
-  test "`:sandbox readask P` writes the rule and renders it":
-    let (base, proj) = newFixture("readask_cmd")
+  test "`:sandbox read P` writes the rule and renders it":
+    let (base, proj) = newFixture("read_cmd")
     defer: removeDir(base)
     withPolicy(proj):
-      let cmd = parseSandboxCmd(":sandbox readask ./vault")
+      let cmd = parseSandboxCmd(":sandbox read ./vault")
       check cmd.kind == sckRule and cmd.verb == svReadAsk
       let res = sandbox.applySandboxCmd(cmd, "./vault")
-      check res.ok and res.message == "sandbox readask ./vault"
-      check "readask ./vault" in readFile(proj / ".sandbox")
-      check "readask   ./vault" in sandbox.renderSandbox(sandbox.current)
+      check res.ok and res.message == "sandbox read ./vault"
+      check "read ./vault" in readFile(proj / ".sandbox")
+      check "read   ./vault" in sandbox.renderSandbox(sandbox.current)
 
 suite "denied path extraction":
   test "redirect mutation target wins":
@@ -1133,7 +1133,7 @@ suite "ask necessity":
       check sandbox.grantAskReadAsk(proj / "vault" / "k.txt")
       check sandbox.lastGrantDisplayPath() == "./vault"
       check readFile(proj / ".sandbox") ==
-        "deny /\nallow ./\nreadask ./vault\ndeny ./vault/secret.txt\n"
+        "deny /\nallow ./\nread ./vault\ndeny ./vault/secret.txt\n"
     let outside = base / "outside"
     createDir(outside)
     let extFile = outside / "info.txt"
@@ -1146,8 +1146,8 @@ suite "ask necessity":
       check sandbox.grantAskReadAsk(sandbox.askCanonical(extFile))
       let shown = sandbox.askPathDisplay(extFile)
       check sandbox.lastGrantDisplayPath() == shown
-      check ("readask " & shown & "\n") in readFile(proj / ".sandbox")
-      check "readask /\n" notin readFile(proj / ".sandbox")
+      check ("read " & shown & "\n") in readFile(proj / ".sandbox")
+      check "read /\n" notin readFile(proj / ".sandbox")
       check sandbox.checkRawPath(extFile, needsWrite = false).allowed
       check not sandbox.checkRawPath(extFile, needsWrite = true).allowed
 
@@ -1972,7 +1972,7 @@ suite "the ask gate without a terminal":
         "tool", readOnly = true)
       check roGate.fired and not roGate.granted
       check roRows.anyIt(
-        ("▤ readask " & relVault & relSep & "k.txt?") in it and
+        ("▤ read " & relVault & relSep & "k.txt?") in it and
         it.startsWith(util.MagentaFg))
 
 proc captureStdout(body: proc()): string =
