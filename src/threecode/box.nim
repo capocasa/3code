@@ -38,6 +38,7 @@ import sandwall
 import sandwall/baseline
 import sandbox
 import dirsettings
+import hostroots
 
 when defined(linux):
   import sandwall/mask
@@ -471,7 +472,13 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
               guards.add g
           else:
             guards.add g
-    let pol = sandbox.parsePolicy(combined, projectDir) & guards
+    var pol = sandbox.parsePolicy(combined, projectDir)
+    # Host roots (the package store this machine's binaries live in)
+    # ride as hidden read-only rules so a real launch grants exactly
+    # what the bash tool needs to exec; a file rule naming the root or
+    # a path under it still lands after and narrows them.
+    injectHostRoots(pol)
+    pol.add guards
     # Canonicalize path rule roots before last-wins resolution so
     # symlink-equivalent rules (macOS `/tmp/x` vs `/private/tmp/x`, or a
     # symlinked dir and its target) match and supersede each other the
@@ -518,6 +525,12 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
               if resolveRawPath(sd) == resolveRawPath(w): break notARoot
             except CatchableError: discard
           maskRo.add sd
+  # Bare `3code sandbox restrict DIR -- CMD` takes no policy file, so
+  # its grants are the static FHS baseline plus the discovered host
+  # roots (the policy-driven path above carries them as hidden rules).
+  if a.policies.len == 0:
+    for r in hostRoots():
+      if r notin readonly: readonly.add r
   # Explicit --deny args union with the policy's denies: the backends
   # enforce both against the writable roots (mask/Seatbelt/ACL).
   denied.add a.denied

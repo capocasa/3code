@@ -685,7 +685,7 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
   if cmd.len > 0:
     renderLine(BrightWhiteFg & "$ " & cmd & Reset)
     renderLine("")
-  let askVerb = if readOnly: "readask" else: "allow"
+  let askVerb = if readOnly: "read" else: "allow"
   renderLine(display.sandboxAskRow(
     display.SandboxChangeIcon & " " & askVerb & " " & shown & "?"))
   proc askLine(remainS: int): string =
@@ -879,7 +879,7 @@ proc toolAskGateApplies(act: Action): bool =
   discard sandbox.reloadIfChanged(getCurrentDir())
   case act.kind
   of akRead:
-    # A read needs no question under a `readask` rule: that fence is a
+    # A read needs no question under a `read` rule: that fence is a
     # read grant, so only an `ask` path asks for one.
     sandbox.askCoveredPath(act.path, forWrite = false)
   of akWrite, akPatch:

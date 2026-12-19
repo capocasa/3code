@@ -33,761 +33,311 @@ Unreleased
   the session log has always kept next to its assistant message. No
   `:command`; `show-reasoning` spelling accepted.
 
-0.9.2  Ctrl-O live-follow toggle, parallel tool calls on the Gemini wire,
-       local-only ask cards, idle :! keeps its draft, sandwall 0.5.38
+0.9.3  read grants, finished-block Ctrl-O, Nix host roots,
+       Mistral 5, Gemini Helium, sandwall 0.5.40
 
-- **New `readask` permission.** A read ask no longer grants `readonly`:
-  the new `readask` value allows the read and asks again for a write
-  instead of turning it into a hard readonly denial. Ask cards raised by
-  a read now offer `readask <path>?` and grant it, and
-  `:sandbox readask P` writes the rule by hand. `readonly` stays the
-  read-only fence it was.
-- **Ctrl-O toggles the live follow.** One press follows the running call
-  live, the next collapses it back to the capped viewport (`:unshow`), so
-  the follow's stop hint names Ctrl-O instead of a Ctrl-8 chord half the
-  terminals never report.
-- **Parallel tool calls on the Gemini wire.** A turn with several tool calls
-  is answered by one `user` content; the native translation sent each
-  result as its own `user` message (which the API rejects), so batched calls
-  failed with a 400.
-- **Ask cards only for local fence denials.** Denial-shaped text scraped from
-  a command's output raises no card when the command is a remote session
-  (`ssh`, `vmssh`, `mosh`, ...) or when the line was merely printed and the
-  path does not exist on this host: no local grant could lift it.
-- **An idle `:!` command keeps its draft.** ESC cancels the running shell
-  command and leaves the typed line in the editor, the way a turn cancel
-  does, and Ctrl-O follows the command live while it runs.
-- **Polish:** stale sandwall mask scratch is swept at startup, and
-  `sandwall` is pinned to 0.5.38.
+- **Read asks grant `read`, not readonly.**
+- **Ctrl-O expands the newest finished bash block.**
+- **Sandbox grants Nix and custom prefix roots.**
+- **Mistral 5 Flash and Nano added.**
+- **Gemini Helium known-good, alias folds in.**
+- **Dropped vibe aliases, curated GLM and DeepSeek.**
+- **sandwall 0.5.40 fixes the Windows fence probe.**
 
-0.9.1  readonly sandbox grants, :resume replay, and sandbox/prompt fixes
+0.9.2  Ctrl-O live follow, Gemini parallel tools, local ask cards,
+       idle `:!` draft, sandwall 0.5.36
 
-- **Read-only asks grant `readonly`.** An ask card raised by a read-only
-  access (listing a directory, `cat`, a pure read probe) now grants
-  `readonly` on the target (or on its covering ask root), so a later write
-  still asks instead of riding a writable rule; the answer card shows the
-  verdict for the actual access asked for.
-- **Quieter ask gate.** Uncorroborated directory enumerations and `/run`
-  read probes stay skipped notices instead of popping ask cards.
-- **macOS directory probes ask for the file:** Seatbelt denies the
-  metadata lookup of the parent directory before the read inside it, so
-  a `cat ext/b.txt` could raise a card for `ext` (a grant that wide would
-  cover the whole directory). The question now names the path the command
-  asked for, the one the shell's denial line names.
-- **Sandbox cascade reload:** reloading a cascade policy now resolves the
-  owning directory the way `loadPolicy` does, including a
-  `dirconfig = "user"` store under the config root, so `./` targets land
-  on the right ancestor. Store guards now cover every loadable policy slot
-  in both the cwd cascade and the policy owner's cascade.
-- **`:resume` plays the session history.** `:resume <id>` inside a
-  running REPL now replays the loaded conversation into scrollback, the
-  same `❯`/`●`/tool rows a startup `-r` paints, committed below the
-  command's own output and above the live footer.
-- **Ask card and cancel:** `Ctrl-D` quits at the ask card, and `ESC` cancel
-  flushes every queued prompt instead of dropping the rest of the queue
-  while a repeated press is ignored.
-- **Polish:** the command rerun hint renders off-white, not bright white.
-- **DeepSeek prompt:** orient only until the next concrete action, treat
-  CLIs, tools, and libraries as black boxes (use their `--help`, read their
-  source only to edit or debug), and bound searches to the task's
-  directory.
-- **DeepSeek V4.1 Flash `-1214` catalog rows:** the `-1214` snapshot is now
-  selectable on sference, engy, cortecs, and entrim (plus the uncensored
-  variant on entrim); the `-1017` rows stay for pinned configs and are
-  marked deprecated.
-- **Test fixes:** the `-r` value-form probe waits for the dir lock's owner
-  record rather than the bare file, killing a race that showed up as an
-  empty session id.
+- **Ctrl-O toggles the live follow.**
+- **Parallel tool calls on the Gemini wire.**
+- **Ask cards only for local fence denials.**
+- **An idle `:!` keeps its draft.**
+- **Stale sandwall mask scratch is swept.**
 
-0.9.0  sandbox ask gate, Windows 32-slot isolation and OS baselines in default
-       rules, goal mode and snapshots, :btw side questions, ACP and --rpc,
-       vision, vi mode, plugins, layered .3code config, and refreshed catalogs
+0.9.1  readonly grants, `:resume` replay, quieter asks, DeepSeek rows
 
-Sandbox and security:
-- **Interactive sandbox ask gate:** `ask /` is now the default floor across bash, `read`, `write`, `patch`, and `apply_patch`, offering one-key approval (`Ctrl-G`/`:a` allow, `Ctrl-O`/`:f` allow dir, `ESC`/`:d` deny, `:r` read-only, `@^` asked-path token) with live silence-only countdown (`ask_timeout_ms`), desktop notifications, and automatic command rerun.
-- **OS baselines in default rules:** Linux, macOS, and Windows OS baseline paths now live directly in the built-in default policy instead of being silently auto-added by `sandwall`, with strict literal enforcement for `--policy` runs.
-- **Windows 32-slot sandbox isolation (`sandwall 0.5.30`):** concurrent and sequential sessions isolate across `sandwall-0..31` restricted-token slot groups with per-slot temp dirs and grant ledgers, fast non-inheriting ACLs, read-only-under-writable enforcement, root/`Users`/`Public`/`ProgramData` listing blocks (temporarily lifted when granted), and `3code setup` upgrade detection and legacy ACE cleanup.
-- **Windows sandbox polish:** native drive paths in asks and policies, `HOME` kept at the real user profile with `GIT_CONFIG_GLOBAL` seeding, HKCU wall-proxy registry publishing for schannel tools, MSYS drive-spelling and `EISDIR` ask detection, and authority-config guards.
-- **Linux and macOS sandbox hardening:** sandboxed Linux commands run as your own uid/gid (no longer `nobody`), mask ungranted `/dev` device nodes, enforce read-only rule files, read macOS Seatbelt denials live, support sandboxed SSH (aliases, keys, ProxyCommand) and `.NET`/Java builds, and strip unreliable heuristic `sandbox deny:` hints.
-- **Per-directory `:sandbox` controls:** `:sandbox on|off` persists per-directory and toggles live mid-session, `:sandbox allow|readonly|deny|ask` rewrites rules in place without stranding turns, policy files are read-only guarded, and bare `:sandbox` reports state cleanly.
+- **Read asks grant `readonly`, writes still ask.**
+- **Uncorroborated directory probes stay quiet.**
+- **macOS probes ask for the named file.**
+- **Cascade reload finds the owning directory.**
+- **`:resume` replays history into scrollback.**
+- **Ctrl-D quits, ESC flushes the queue.**
+- **Command rerun hint renders off-white.**
+- **DeepSeek treats tools as black boxes.**
+- **DeepSeek V4.1 Flash `-1214` rows added.**
 
-Modes, sessions, and agent workflow:
-- **Goal mode and mode registry:** `:goal` / `goal.md` arms a mode-registered goal loop with cross-platform filesystem snapshots (`nimdiff` diff engine), fast gitignore/worktree-aware tree folds, verification-class model checks rendered as dim quote blocks, `:goal edit` editor handoff, and auto-arm on launch.
-- **`:btw` side questions:** ask non-blocking side questions without polluting conversation context, with resume replay, token receipts, and ChatGPT streaming support (`:btw` and `:summarize`).
-- **Mid-turn queueing and retries:** prompts and `:commands` queue while a turn runs (hourglass echo, backspace join), empty prompts continue the session (`allow-empty-prompt`), stream cuts mid-reply auto-retry, and `Ctrl-G` triggers immediate retry during backoff while standing down during ask cards.
-- **Session lifecycle and persistence:** atomic transcript saves, kernel-owned session/directory locks, named sessions, positional `--resume` (`-r1`), `:clear <text>` follow prompts, `:show N` live tool following, and session net change logs.
-- **Private mode:** `-p` / `--private` / `:private on` suppresses session transcript persistence.
-- **Prompt reliability and flail guard:** bounded directory searches, progress-gated flail detection, blocked-goal stopping, hung-provider timeouts, 400-recovery tail clamping, and system prompt overrides without an experimental gate.
+0.9.0  ask gate, goal mode, `:btw`, ACP, vision, vi mode, plugins
 
-Frontends, tools, and extensibility:
-- **ACP and `--rpc`:** `3code --acp` exposes 3code as an editor-native Agent Client Protocol agent; `3code --rpc[=PORT]` exposes a headless REST surface for GUI clients.
-- **Vision:** vision-capable models accept and display image attachments (`🖼` marker) across curated providers.
-- **Native plugin ABI:** native plugins can hook turns, override default config values, register CLI subcommands/options, and host an in-process GUI.
-- **Layered `.3code/config` store:** project-local `.3code/config` and ancestor directory cascades replace env-var knobs, with per-directory provider stickiness, configurable `system-command-prefixes`, `user_agent`, `max_timeout`, and unknown-key warnings.
-- **Shell and diff improvements:** `nimdiff` replaces O(n*m) LCS, bash inherits the host shell/env and strips wrapper prefixes from bash/zsh diagnostics, cancels kill SIGTERM-ignoring children, and optional headless-Chrome `web_fetch` and X11 computer use are compile-time gated out of releases.
+- **Ask gate is the default sandbox floor.**
+- **OS baselines live in the default policy.**
+- **Windows isolates across 32 sandwall slots.**
+- **Windows keeps HOME and native drive paths.**
+- **Linux runs as you, macOS reads denials live.**
+- **`:sandbox` toggles persist per directory.**
+- **`:goal` loops against filesystem snapshots.**
+- **`:btw` asks without polluting context.**
+- **Prompts queue while a turn runs.**
+- **Named sessions lock, save, and resume.**
+- **Private mode skips saving the transcript.**
+- **Flail guard stops a wedged goal.**
+- **`--acp` and `--rpc` expose headless fronts.**
+- **Vision models take image attachments.**
+- **Native plugins hook turns and commands.**
+- **`.3code/config` cascades up the tree.**
+- **`nimdiff` replaces the old line diff.**
+- **Vi mode sits beside the Emacs keys.**
+- **Windows console reads native key chords.**
+- **Elision rows name `:show` and Ctrl-O.**
+- **`@` mentions stop before punctuation.**
+- **Bedrock, Meta, Relace, and sference added.**
+- **GPT-6, Gemini 4, and GLM-5.4 added.**
+- **Kimi K3, MiniMax-M4, and Qwen4 added.**
+- **`:model provider.model` selects across providers.**
+- **`3code update` replaces a renamed binary.**
 
-Terminal UI, editor, and keybindings:
-- **Vi editing mode:** readline-style modal editing alongside Emacs defaults.
-- **Expanded keyboard and Windows console support:** native Windows console input (`Ctrl+digit`, `Shift+Enter`, single-draft paste), `Ctrl-X` digit fallback, kitty `Cmd+A` / `Shift+Space` / `Ctrl-Z` suspend-and-repaint, and `Ctrl-R` arrow-key recall.
-- **Viewport and transcript rendering:** `Ctrl-5` expands the live shell viewport, elision rows name `:show N` and `Ctrl-O` (dropping temp dump links), long lines clip cleanly without row wrapping, width changes re-break committed scrollback, vertical cursor movement avoids full repaints, diff rows link to file lines, and crash/quit exits restore terminal echo and output discipline.
-- **Prompt tokens:** `@` file mentions and splice tokens (`@.` `@>` `@!` `@$` `@?`) stop at trailing punctuation instead of swallowing it, and system commands record in prompt history.
+0.8.4  macOS signing, static OpenSSL, in-app wrap, kitty keys, `:resume`
 
-Providers and model catalog:
-- **New providers:** Amazon Bedrock (region-shaped), Meta (Muse family), Relace, Neuralwatt, Jarvislabs Token Factory, sference, and `entrim` uncensored builds.
-- **Model additions and updates:** GPT-6.2/6.3 Astra, Ergo (native prompt, 32k output, full effort ladder), Meta Muse line (Meta, OpenRouter, cheaperinference, Together, DeepInfra), DeepSeek V4 + vision, Gemini 4 (Carbon, Neon, Hydrogen) and Gemma 4, GLM-5.4 (z.ai, OpenCode Go), Kimi K3.1 Pro, MiniMax-M4, Qwen4-Max and Qwen4 hostings, and Tencent Hy4 GA (retiring and folding `hy4-preview`).
-- **Catalog and provider cleanup:** live-checked known-good catalog sweep, `:model provider.model` syntax, clearer provider/auth errors, `vercel` parked, and discontinued `geminicli` twin removed.
+- **macOS release binaries are ad-hoc signed.**
+- **OpenSSL is static, CA bundle embedded.**
+- **Release archives extract flat, no wrapper.**
+- **`javac` compiles inside the macOS fence.**
+- **Overlong lines wrap inside the app.**
+- **Kitty keys bind on Mac keyboards.**
+- **`:resume` swaps sessions without restarting.**
+- **Elided output links the full log.**
+- **`:!` streams in the live viewport.**
+- **The network fence is HTTP(S) only.**
+- **gemini-4-argon joins the known-good set.**
+- **Resize mid-stream no longer crashes.**
+- **`/help` is a synonym for `:help`.**
+- **Unique completion appends a trailing space.**
 
-Distribution and CI:
-- **Installers and releases:** flat checksum-verified release archives, `3code update` in-place replacement of renamed binaries, `dev` channel builds (`dev/builds`), `--ic:on` debug linking, and sharded ccache CI across Linux amd64/arm64, macOS universal, Windows amd64, and Termux arm64 (Windows SignPath signing temporarily disabled pending activation).
+0.8.3  flail guard, toolchain defaults, OAuth re-login, auto-update,
+       patch field synonyms
 
-0.8.4  macOS startup crash fixed (ad-hoc signing), OpenSSL static-linked
-       with the CA bundle embedded, javac compiles in the macOS sandbox,
-       output wraps in-app instead of relying on terminal luck, kitty
-       Cmd keys, :resume, linked full tool output, gemini-4-argon
+- **Wedged thinking is cut mid-stream.**
+- **Flail guard arms for every model family.**
+- **Defaults keep git and toolchains working.**
+- **`:provider edit` can re-login OAuth.**
+- **GPT-5.3 Codex and 5.6 Pro known-good.**
+- **Haiku 5.5 known-good, with an effort knob.**
+- **Tesseracted collapses before the message cap.**
+- **Unknown Gemini ids ride the Gemini wire.**
+- **The tab title shows turn state.**
+- **Mistral preamble rewritten, one prompt.**
+- **`patch` accepts other harnesses' field names.**
+- **Linux and Windows auto-update works again.**
+- **The setting is `auto-update`, hyphen only.**
 
-- **The macOS binary starts again (#50, #56).** Release binaries are
-  ad-hoc signed (`codesign --force --sign -`, every slice before
-  lipo); the unsigned x86_64 slice was the startup crash. OpenSSL is
-  now static-linked at 3.5-LTS on mac/win, the bundled dylibs/DLLs
-  are gone, and the CA bundle is embedded in the binary - nothing to
-  re-sign, nothing to mismatch with Homebrew. Release archives extract
-  flat: no wrapper directory inside the tarballs or the zip.
-- **`javac` compiles under the macOS seatbelt by default (#66).** JDK
-  homes under your home (`~/Library/Java`, `~/.jdks`,
-  `~/.sdkman/candidates`) are read-only inside the fence, and the JVM's
-  own startup needs (a `kern.grade_cputype` sysctl the kernel classifies
-  as a write, plus opendirectoryd user lookups) ride the sandbox
-  profile, so Java builds need no policy edits. Token-bearing files
-  stay fenced.
-- **Own your line breaks; wrap in-app, not by terminal luck (#58).**
-  Overlong words are character-wrapped by 3code itself, so a frame
-  renders identically on terminals whose wrap semantics disagree with
-  the app's model, and a single newline in model output is a line
-  break, not a paragraph - the initial-setup output no longer scrolls
-  up and partly vanishes (kitty).
-- **Kitty-protocol keys for Mac keyboards (#61).** On kitty-protocol
-  terminals (kitty, Ghostty, iTerm2, WezTerm, foot) 3code enables the
-  protocol automatically: Cmd/Super chords (`CmdE`, `CmdLeft`,
-  `AltBackspace`, ...) become bindable keys for keyboards whose
-  Option key composes characters. Defaults stay Ctrl everywhere; the
-  manual ships the Mac block to paste. Shortcut values now mix plain
-  keys and `A>B` chords.
-- **`:resume` swaps sessions without a restart (#62).** `--resume`/`-r`
-  takes its value attached, `=`/`:`-separated, or space-separated
-  (`3code -r abc123`, `-rabc123`, `-r=abc123`), and every other
-  value-taking option accepts the same forms. `:resume` lists this
-  directory's sessions; `:resume abc123` moves the running REPL onto
-  that session (scrollback is not replayed, scroll up or `:show`).
-- **Truncated tool output keeps a linked full copy (#64).** The full
-  text is dumped to `$TMPDIR/3code_out_<pid>/T<N>.log` and the elision
-  row names the file and hyperlinks it (OSC 8); `:show N` prints the
-  whole capture.
-- **`:!` streams through the live bash viewport** instead of looking
-  hung: output appears while the command runs. The fenced-network
-  docs now state the fence honestly - REST over HTTP(S) only, `ping`
-  (ICMP) and `host`/`dig` (own DNS) ignore the proxy vars and fail.
-- **Fixed:** resize-paint use-after-free during a live viewport stream;
-  tab completion appends the space after a unique command; `/help`
-  works as a synonym for `:help`; gemini-4-argon joins the known-good
-  combos (google, openrouter, zen, nanogpt).
+0.8.2  Mistral Large 4, vibe-cli aliases, Mistral prompt
 
-0.8.3  flail guard cuts wedged thinking mid-stream and arms for every
-       family, sandbox defaults keep git and toolchains working, oauth
-       re-login, gpt-5.3-codex / 5.6 pro / haiku-5.5 rows, auto-update
-       restored in linux and windows releases, patch folds other
-       harnesses' field spellings
+- **Mistral Large 4 is known-good.**
+- **Vibe CLI aliases curated under Mistral.**
+- **Mistral prompt mined from the Vibe CLI.**
 
-- **The thinking loop guard: wedged reasoning gets cut mid-stream.**
-  Reasoning models have their own version of getting stuck: the
-  thinking stream re-emits one phrase until the output budget dies or
-  you interrupt, and no tool call ever fires, so the flailing detector
-  watched in vain. While a reply is still pure thinking, the recent
-  tail is scanned for a repeating phrase, and a wedged stream is cut
-  mid-flight. What lands instead is an empty turn plus a `»` re-prompt
-  naming what happened - "your reasoning kept repeating itself" - and
-  two re-prompts that both re-wedge end the turn with a notice
-  instead of burning retries. Calibrated against 63,479 recorded
-  reasoning passes: thinking that merely repeats a topic phrase, or
-  quotes dense tables, sails under it; every recorded loop trips it.
+0.8.1  provider refresh, Kolibri, transcript search, text selection,
+       macOS universal binary, Windows console keys
 
-- **The flailing detector is armed for every family, with an
-  escalation ladder.** It was glm-only before; mistral loops too. The
-  streak now arms on output staleness, so windowed scans over many
-  files don't read as loops; novel calls are fresh by definition and a
-  batch escalates one rung at a time. A reply that dies on output
-  length retries one rung down the model's own reasoning ladder
-  instead of repeating the same budget mistake. Flagged calls still
-  execute: they show in the transcript with the note riding on the
-  result, `»` items are the harness-voice tier (bold marker, no
-  magenta), and the old `auto:` context rows are gone - the `»` item
-  carries the story.
+- **`:provider update` refreshes the model list.**
+- **`:provider pull` adds models you lack.**
+- **macOS universal tarball includes Intel.**
+- **Tesseracted hosts Kolibri-1, no local GPU.**
+- **The provider wizard masks API keys.**
+- **Kolibri-1 known-good, Hermes tool calls.**
+- **Stealth models left the known-good table.**
+- **Markdown links render as OSC 8.**
+- **The spinner no longer blinks a caret.**
+- **`-f` searches transcripts across sessions.**
+- **Windows reads console keys as records.**
+- **Shift-arrows select text in the prompt.**
+- **Oversized requests collapse and retry.**
+- **Flail guard ignores a changing subject.**
+- **`3code provider` manages providers headless.**
+- **Sonnet 5.5 and GPT-6 Sol known-good.**
+- **`browserfetch` renders JS pages in Chrome.**
+- **Submit no longer eats the line above.**
+- **Wrapped commands no longer leave stale rows.**
 
-- **Sandbox defaults keep git and toolchains working.** The default
-  policy now reads version-control config (`readonly ~/.gitconfig`,
-  `~/.config/git`, the matching mercurial paths - git aborts every command
-  when its config exists but is unreadable) and grants writable
-  access to the caches mainstream toolchains keep under the home:
-  `~/go`, `~/.cache`, `~/.npm`, the cargo registry and git checkouts,
-  `~/Library/Caches` on macOS, the npm/pip caches on Windows (cargo
-  bin, config, and rustup stay read-only). Ruby moved from the
-  default list to a recipe. Windows rules also stop path resolution
-  at bare drive prefixes, and sandbox asserts show the contracted
-  `./` form (sandwall 0.5.9).
+0.8.0  private mode, per-model params, cache-hot resume,
+       Anthropic, commandcode, platte, PortableGit
 
-- **`:provider edit` can re-login an oauth provider.** The edit wizard
-  skips the api-key prompt for subscription twins and offers the
-  browser login instead; a dead refresh token now ends the turn
-  pointing at `:provider edit <name>` instead of `:provider rm` +
-  add. `geminicli` re-marks as an oauth twin like the other
-  subscription logins.
+- **Anthropic speaks the native Messages wire.**
+- **Xiaomi provider, MiMo 2.6 Pro and Flash.**
+- **Editor buffer hard-capped at 512KB.**
+- **Wrapped-prompt crash in release builds fixed.**
+- **Think-back is configurable per provider.**
+- **A dead OAuth token hints at re-login.**
+- **Autosends show their exact text.**
+- **Grok 4.7 known-good on the main hosts.**
+- **MiMo 2.6 known-good on DeepInfra and nano-gpt.**
+- **Retry notice boxed, absorbed on reconnect.**
+- **`-c` reads an alternate config file.**
+- **`max_timeout` raises the bash ceiling.**
+- **Model names canonicalize after the slash.**
+- **Prompt caret uses the palette white.**
+- **Token bar survives a usage-less turn end.**
+- **Catalog sweep drops the dead combos.**
+- **Session files are mode 0600 again.**
+- **The Windows installer bundles PortableGit.**
+- **Bash detection covers Git, MSYS2, and legacy.**
+- **Missing bash drops the tool and warns.**
+- **`sandbox = off` silences the host warning.**
+- **Startup warns when the net fence is gone.**
+- **New commandcode provider, one key.**
+- **SSE parser accepts a spaceless `data:`.**
+- **New platte provider, GLM 5.3 in the EU.**
+- **union-alpha stealth preview on OpenRouter.**
+- **GLM-5.3 on Mistral, thinking-only ladder.**
+- **Sessions store the skills catalog, not the prompt.**
+- **OpenCode Zen takes top-level reasoning effort.**
+- **Startup errors when bash cannot be confined.**
+- **JSON errors pick the longest string leaf.**
+- **A dead host says "not responding", not TLS.**
+- **Windows sandboxed bash no longer wedges.**
+- **Caret parks at the right margin.**
+- **Empty patch edits are rejected.**
+- **Caret steps over typed trailing spaces.**
+- **Drawn caret, physical cursor stays hidden.**
+- **Termux no longer writes a freed frame.**
+- **Retry waits show an hourglass.**
+- **Long-session SSL and thread leaks fixed.**
+- **GLM-5.2 on Mistral folds chunked thinking.**
+- **Windows sandbox survives another account's setup.**
+- **Bash falls back to Git for Windows.**
+- **Esc clears the draft, not the turn.**
+- **Hy4 and Mistral join the known-good registry.**
+- **DeepSeek V4.1 Flash known-good on five hosts.**
+- **Typing no longer resets the turn clock.**
+- **Private mode is `-p`, with a magenta bar.**
+- **Per-model params override temperature and tokens.**
+- **Retry notices stay on one row.**
+- **Resume re-sends a byte-identical history.**
+- **GPT-6 Astra known-good on openai and chatgpt.**
 
-- **`gpt-5.3-codex` and the GPT-5.6 pro tiers known-good.** The 5.6/6
-  `-pro` selections are not model ids on first-party /responses: the
-  base model rides with a pro reasoning mode instead, while pre-5.6
-  Pro ids (`gpt-5.5-pro` and older) are real models and pass through
-  untouched.
+0.7.0  key rebinding, editor handoff, stuck-loop guard
 
-- **`claude-haiku-5-5` known-good.** The first Haiku with the adaptive
-  effort knob (low..max): plain `disabled` thinking is accepted with
-  no between_tools mapping, 1M context, 128k output.
-
-- **Tesseracted requests collapse before the vLLM message-count
-  cap.** The tesseracted gateway (vLLM serving Kolibri-1) rejects a
-  request with more than 80 `messages` entries with an opaque 400,
-  far under the token window, so the same history collapse the byte
-  guard uses now fires on message count for that route. Self-hosted
-  kolibri carries no such cap and stays unguarded.
-
-- **Uncurated google/geminicli models default to the gemini family.**
-  A model id the curated registry doesn't know rides the gemini wire
-  shape instead of failing dispatch.
-
-- **The terminal tab title carries state.** A `3` brand plus a spinner
-  glyph while a turn runs, a checkmark (or an ✗ when you cancelled)
-  when it ends, and the project directory for wide tabs. Toggle with
-  `:tab-title on|off` or the `tab-title` setting.
-
-- **The Mistral preamble was rewritten economical, terse by example.**
-  24% smaller than the Vibe-mined version it replaced, compressed
-  against Mistral's own CLI prompt and the best sibling preambles,
-  and one prompt for all family members now (the family split is
-  gone). The anti-flailing sections it gained set the terse-budget
-  test's 7.6KB watermark.
-
-- **`patch` now folds other harnesses' field spellings.** Models
-  trained on Claude-Code-style tools emit `old_string`/`new_string`/
-  `file_path` (and `old_str`, `oldText`, ...) instead of 3code's
-  `search`/`replace`/`path`, and the patch action silently produced
-  empty edits. Exact synonyms are now accepted, with the canonical
-  spelling winning any conflict so a mixed pair is never a coin flip.
-
-- **CI toolchain downloads die on transient connect failures.** The
-  pinned-download curls had no retry, and plain `--retry` doesn't cover
-  curl exit 7 (couldn't connect) anyway, so one network blip failed
-  the whole job (linux-amd64, Oct 12). All sha256-pinned downloads now
-  use `--retry 5 --retry-all-errors`.
-
-- **Green CI runs were dropping whole categories' failures.** The test
-  harness's exit code came from the last testament dispatch only (the
-  tty category, run alone at the end); any failure in the parallel
-  api/config/core/shell/stream batch was silently discarded. Five real
-  failures rode under green checkmarks since mid-October: the mistral
-  terse-budget test (the preamble passed 7000 bytes at 7506), a stale
-  vibe-cli max_tokens assertion (the curated row moved to 32768), two
-  sandbox tests compiling against a September sandwall pin that
-  predated the `./` path-contraction and Seatbelt writable-rule fixes,
-  and the memory-leak test's mock reasoning stream (`word1 word2 ...`)
-  tripped the new repetition guard's digit folding on every turn,
-  stretching 120 turns into a watchdog kill on Linux.
-  Every category dispatch now contributes to the exit code, the deps
-  are re-locked (sandwall 0.5.9, ttty 0.5.4, tinotify 0.1.5, ws
-  pinned), and the two test assertions match the curated rows. The
-  mistral terse budget rides to 7.6KB with the anti-flailing sections
-  that grew the preamble.
-
-- **Release binaries shipped with auto-update dead.** Every linux and
-  windows release since 0.8.0 was built without `-d:autoUpdate`, so the
-  background self-update worker never ran; macOS and Termux were
-  unaffected. Two CI faults stacked: the linux jobs moved into
-  containers whose default step shell is POSIX `sh`, where the `[[ ]]`
-  test in the compute-build-flags step fails silently and the flag never
-  reaches the compiler, and the windows job packaged the test-phase
-  rebuild, which compiles without the flag, instead of the release
-  build. The flag steps are now POSIX `sh`, a tag build with empty build
-  flags fails loudly, and windows packages before the test phase.
-  Verified with real release assets on a real Mac and a real Windows
-  box: a flagged build fetches the latest release and swaps itself in.
-  Existing installs cannot self-heal, their worker is dead; update
-  manually once.
-
-- **The setting is `auto-update`, hyphen only.** The underscore spelling
-  `auto_update` is no longer accepted and now fails config validation;
-  it was the only multi-word settings key without its hyphen spelling.
-  A config that still carries `auto_update` must drop or respell the
-  line before it will load.
-
-0.8.2  mistral large 4 known-good, mistral-vibe-cli model aliases,
-       mistral system prompt mined from the vibe cli
-
-- **Mistral Large 4 known-good.** Mistral's new frontier open-weight
-  model ("le Chonk", 1.05T total / 49B active MoE, multimodal, public
-  preview since Oct 6; weights promised end of month) is served as
-  `mistral-large-4` on api.mistral.ai with a 524,288-token window per
-  `/v1/models` (the docs page advertises 1M; the API figure is the
-  safe one). It carries the same `reasoning_effort` ladder as Medium
-  3.5 — exactly `none`/`high`, 400 on anything else — and streams
-  thinking as chunked `thinking` content, the shape the Mistral-native
-  parser already folds, so no wire changes were needed. Known-good
-  row: reasoning high, temperature 0.2, 8192 output, tbNone (the
-  platform's strict validator rejects `reasoning_content` on replayed
-  assistant messages).
-
-- **The Vibe CLI routing aliases are curated under `mistral`.**
-  `mistral-vibe-cli-latest` (routes Medium 3.5, thinking high) and
-  `mistral-vibe-cli-fast` (routes Small 4, thinking off) — the ids
-  Mistral's own `mistral-vibe` CLI sends by default — are known-good
-  rows on the plain `mistral` provider (one API key covers both, so
-  the parked `mistralvibe` twin stays parked). Both ride the none/high
-  ladder with temperature 1.0, what the Vibe CLI itself sends.
-
-- **The Mistral system prompt is now Mistral's own, 3codified.**
-  Mined from the open-source Vibe CLI (mistral-vibe 2.26.0,
-  `vibe/core/prompts/cli.md`): the structure and content are Vibe's —
-  instruction hierarchy (critical vs overridable, AGENTS.md
-  precedence, external data as data), blast-radius rules (one-time
-  approval doesn't generalize; state action and radius in one line),
-  ambiguity handling (one question, no strategy menus, no silent
-  partial completion), stop-when-stuck tripwires (same error twice,
-  no-op edit, three edits to one file → re-read fresh, change
-  strategy after two failures), and the voice rules (concise is not
-  curt, no filler words, phase-transition signaling) — with 3code's
-  tool surface and rules substituted and the phrasing tightened for
-  density. Per-model variation is two splices on the shared body
-  (header, reasoning section) instead of replace chains against GLM
-  wording; Large 4, Large 3/Medium 3.5, and the vibe-cli aliases all
-  render from it.
-
-0.8.1  prompt text selection and transcript search, provider refresh
-       commands and CLI, kolibri-1 and tesseracted providers, macOS
-       universal tarball and Windows console keys fixed
-
-- **`:provider update <name>`.** Re-runs just the models step of the
-  provider wizard: the offered list refreshes (curated registry in
-  regular mode, the provider's `/models` endpoint under
-  `--experimental`), Enter keeps the current selection, and the key,
-  url, and name pass through untouched. `:provider edit` remains the
-  full wizard.
-
-- **`:provider new` / `:provider pull`.** `new` lists the models a
-  provider serves that its config doesn't list yet (curated registry
-  growth in regular mode, the `/models` endpoint under
-  `--experimental`), across every configured provider or just one by
-  name. `pull` brings those models into the stored list, scoped the
-  same way or down to named models (`pull nvidia glm-5.4`); nothing
-  is removed, and under `--experimental` each addition is verified
-  with a one-token call first.
-
-- **The macOS universal tarball was arm64-only.** The OSX workflow
-  lipos the arm64 and x86_64 slices into `./3code`, then the test
-  suite runs, and its first step rebuilds `./3code` natively, silently
-  replacing the fat binary before packaging. Every macos-universal
-  tarball since the workflow appeared, including the 0.8.0 release,
-  was thin arm64: fine on Apple Silicon, `bad CPU type in executable`
-  on Intel Macs. The fat binary now lives outside the workspace where
-  the test rebuild cannot touch it, and the build fails loudly if
-  either slice is missing. Intel users of the 0.8.0 release asset stay
-  broken until the next release; a fresh install from main works once
-  CI has rebuilt.
-
-- **Tesseracted: Kolibri-1 without the GPUs.** Tesseracted Labs (Munich)
-  is hosting Kolibri-1 behind an OpenAI-compatible gateway at
-  api.tesseracted.com/v1 (free during launch week, key via
-  tesseracted.com/kolibri-1-chat/developers); `:provider add tesseracted`
-  prefills the url. The known-good row reuses the kolibri family
-  (same prompts, same Hermes tool surface, tbCurrentTurn, 262144
-  window per the gateway's own input+output cap), with two gateway
-  differences: `applyKolibriReasoning` sends top-level
-  `reasoning_effort` (true `none` for off) instead of
-  `chat_template_kwargs`, and `allowPrivate` is off (third party,
-  usage metadata retained ~31 days) so private mode stays opt-in.
-  Output is capped at 16,384 tokens by the gateway (not the model).
-  `tl_live_` joins the key-prefix catalog, so pasting the key names
-  the provider.
-
-- **The provider wizard masks api keys in its multipurpose field.**
-  The first field (provider name, url, or key) echoes as typed so
-  names and urls stay readable, but the moment the buffer reads as a
-  key (a recognized key prefix from the first character, an
-  unrecognized secret once it outgrows any provider name) the line
-  repaints masked, so at most the pre-detection prefix ever reaches
-  the screen. The dedicated api-key fields remain fully hidden reads.
-
-- **Kolibri-1 known-good: first harness with curated support for Aleph
-  Alpha's open-weight model.** Kolibri-1 (78B MoE, 3.46B active,
-  German/English, Apache 2.0) is served self-hosted on vLLM with the
-  official aleph-alpha-inference plugin; `:provider add kolibri`
-  prefills `http://localhost:8000/v1` and the known-good rows cover both
-  weight ids (FP8 and BF16) under the `kolibri` family (alias
-  `alephalpha`). Reasoning is the model's own graded chat-template knob:
-  `:reasoning` offers off/low/medium/high mapped to
-  `chat_template_kwargs.reasoning_effort` / `enable_thinking: false`,
-  matching what the `kolibri1` reasoning parser reads server-side.
-  Thinking replay is tbCurrentTurn, exactly the chat template's own
-  contract (a turn's tool loop keeps its thinking, older turns drop
-  it). Sampling follows the model card (temperature 1.0; top_p/top_k
-  come from the repo's generation_config server-side), context window
-  curated at the recommended 262144, allowPrivate on (self-hosted).
-  The XML tool-call fallback now also parses Hermes-style JSON bodies
-  (`<tool_call>{"name": ..., "arguments": ...}</tool_call>`), Kolibri's
-  native emission, alongside GLM's arg_key markup. Dedicated Kolibri
-  system prompt, tightened to the output-contract style and grounded
-  in the model card; the model was RL-trained across randomized
-  harnesses and prompts, so it takes the house style without a
-  special recipe.
-
-- **Stealth models left the known-good registry.** The curated table no
-  longer carries anonymous/stealth mounts: `stealth/space-bunny-alpha`
-  (OpenRouter), `space-bunny-free` (Zen), and `omen-alpha` (OpenCode Go)
-  join 0xalpha and union-alpha off the table; a different mechanism will
-  cover stealth models. They stay runnable via `--experimental` with a
-  family override, and their context-window / output-cap substring
-  fallbacks and the OpenRouter `include_reasoning` streaming fix remain,
-  so an experimental run behaves as before.
-
-- **Markdown links are OSC 8 hyperlinks.** `[text](url)` now renders
-  as a clickable span instead of raw syntax. The target stays visible
-  in the text (bare `url` when the text is the url, `text - url`
-  otherwise), so terminals without OSC 8 support still show, and
-  regex-detect, the address; width/wrap math skips OSC sequences like
-  it already skipped CSI, and the library's plain-text surface strips
-  them.
-
-- **Caret flicker in the spinner, finished.** The drawn-caret rework
-  left one `?25h` at every turn end: nothing ever re-hid the cursor,
-  so from the second turn on the terminal's own blinking caret sat
-  parked on the bar row, in and around the braille spinner. The
-  physical cursor now stays hidden for the whole session as designed
-  (one hide at startup, one show at exit). Two masked bugs surfaced
-  once it really was hidden: after a queued autosend the idle prompt
-  drew no caret at all (a leftover `pendingCaret` suppressed the drawn
-  cell; the visible cursor had been standing in for it), and the
-  frame-artifact renderer drew the caret from the physical cursor, so
-  it now draws the reverse-video cell instead.
-
-- **Space Bunny stealth model known-good on OpenRouter and OpenCode
-  Zen.** `stealth/space-bunny-alpha` (OpenRouter) and `space-bunny-free`
-  (Zen) are a free anonymous preview (1M context, 524k output cap,
-  text+image+video input) whose tokenizer and reasoning wire shape
-  match the MiniMax M-series, so it rides the minimax family:
-  enable_thinking + reasoning_split are accepted on both routes and
-  thinking comes back split from content. Reasoning is mandatory:
-  upstream offers an effort ladder minimal..max but rejects `none`
-  ("Reasoning is mandatory for this endpoint and cannot be disabled")
-  and ignores enable_thinking=false, so `:reasoning` offers no knob
-  (same rule as kimi-k2.7-code). The OpenRouter stealth route also
-  omits reasoning deltas from the stream unless `include_reasoning` is
-  sent; 3code sends it for that mount only. OpenRouter banners the
-  model as going away October 5, so expect that row to vanish then;
-  Zen's free mount has no listed end date.
-
-- **Session listing scope, transcript search, and paging.** `-l` still
-  lists this directory's 20 newest sessions; `-a`/`--all` now widens it
-  (and the new search) to every directory, printing each session's cwd.
-  New `-f`/`--find TERMS...` searches saved `.3log` transcripts:
-  case-insensitive, whitespace-agnostic phrases (a quoted argument is a
-  phrase that matches across line breaks), OR across terms, ranked by
-  match frequency with newest-first ties, one snippet per hit with the
-  3log formatting stripped. The scan reads each file once and matches
-  through libc `memmem` (the grep -F engine), so ~500 MB of history
-  searches in about a second; only displayed pages pay for snippet
-  extraction. `--page N` pages both listings and search results, and
-  `:sessions all` now lists everything instead of refusing.
-
-- **Windows: console keys are read as records and translated to the VT
-  grammar in-process.** `ReadFile` under `ENABLE_VIRTUAL_TERMINAL_INPUT`
-  wedges forever when the record-queue head is a charless event (a
-  key-up): later keys pile up behind it and never wake the read, and the
-  bytes it has already translated sit in a kernel-side buffer invisible
-  to every readiness probe - Ctrl-C went dead mid-turn and the prompt
-  could not be quit. The editor now consumes `INPUT_RECORD`s with
-  `ReadConsoleInputW` (which handles every event type) and emits the
-  same CSI/Alt-chord grammar itself; the ESC-tail probe and the startup
-  drain work on the same byte view, and the drain only drops structural
-  bytes inside a sequence that began with ESC (it used to eat typed
-  hex letters `a`-`f` that landed in its window). Selection and
-  modifier keys still arrive as full VT sequences.
-
-- **Keyboard text selection and standard edit ops in the prompt (#44).**
-  The input buffer is now a real text widget: Shift+Arrows / Shift+Home
-  / Shift+End extend a reverse-video selection (Ctrl+Shift+Arrows by
-  word, Ctrl+Shift+Home/End to the buffer ends), typing or any delete
-  replaces it, plain motion drops it, Ctrl+X cuts, Alt+W copies (OSC 52
-  to the system clipboard where the terminal allows), Ctrl+V pastes
-  from the system clipboard (pbpaste / wl-paste / xclip / xsel /
-  PowerShell, kill-ring fallback), Ctrl+Y yanks the last cut. New edit
-  commands: Ctrl+K delete-to-eol, Alt+D / Ctrl+Delete delete-word-right
-  (ctrl+delete used to delete the word on the LEFT), Ctrl+T transpose
-  chars, Ctrl+Left/Right word jumps are now first-class configurable
-  bindings. Every command is rebindable in `[shortcuts]`, with
-  modified-key names (ShiftLeft, CtrlShiftLeft, CtrlDelete, ...).
-  Windows enables ENABLE_VIRTUAL_TERMINAL_INPUT so the console speaks
-  the same VT key grammar as every other platform (legacy conhost
-  keeps the `_getch` pair codes); the modified-key CSI decoding and
-  selection rendering are shared verbatim. Keys are read via ReadFile
-  under VT input: `_getch` decodes the console's key records and on
-  live consoles still emits the legacy 224/0 pair encoding with the
-  flag set, silently stripping modifiers.
-
-- **Byte-envelope 400 recovery (issue #48).** Gateways reject oversized
-  request bodies with an opaque 400 (`inference_failed` on OpenCode Zen)
-  while the token count is still far under the advertised context window,
-  so the token-based summarize threshold never fired: every resend
-  carried the same history and 400'd again, and `:summarize` could not
-  rescue either because its meta-call replayed the same oversized
-  payload (upstream anomalyco/opencode#35013 documents the same
-  envelope tripping OpenCode's own TUI). A turn that dies on a 400 with
-  enough history now collapses it once and retries: a real recap when
-  the summarizer call succeeds, otherwise the middle is dropped
-  locally so the session still recovers instead of dead-ending
-  forever. The summarizer payload is also clipped to ~768KB of message
-  text, so the rescue call itself fits the envelope that killed the
-  main request. On top of the reactive recovery, a proactive guard
-  measures the exact serialized request body after every call and, for
-  the Zen-family providers only (`opencode`, `opencodego`), collapses
-  the history once it crosses 1MB — under the tightest route envelope
-  observed — so the oversized request is never sent at all; token
-  counts cannot predict a byte limit, but the body size 3code just
-  sent can. Cached transport connections that the server closed
-  (`Connection: close`) are no longer reused: a non-blocking peek
-  drops the dead socket before `send` can wedge in an unobservable
-  spin, which the recovery retry could hit when the gateway closed
-  the rejected connection.
-
-- **Flail guard: streak signal no longer flags verification retries.**
-  The stuck-streak signal read a long same-tool run of near-identical
-  calls as a doom loop even when the run was legitimate
-  output-capture debugging: retrying one pytest command with cycling
-  capture tails (`| tail -2`, `| grep -E 'passed|failed' | tail -2`,
-  redirect-to-file) tokenizes to the same subject set, because the
-  varying tails fall under the 6-char token minimum, so a converging
-  retry sequence and a cosmetic-variant doom loop were shape-identical
-  (20260930 astropy session; escalations landed mid-diagnosis and the
-  step-2 message forbade the retry the work needed). The ring behind
-  the signal now restarts on a subject change: a call sharing no
-  distinctive token with the ring's consensus (the tokens a majority
-  of ring members carry, so prose `#` comments cannot bridge a subject
-  change) empties it. An uninterrupted run of near-identical calls
-  still fills the ring and still escalates; interleaved genuinely
-  different work no longer accumulates into one. Replayed against
-  400 recorded sessions: the mergepdf doom loop, ssh-boilerplate loop
-  regions, and spaced failed repeats all still fire.
-
-- **`3code provider` subcommand.** Non-interactive provider management
-  for scripts and keyless first setup: `provider add <name|url|api-key>
-  [--key KEY] [--models "a b c"]`, `provider models <name> <model...>`
-  (replace the list), `provider rm <name>`, and `provider list`. Same
-  first-field resolution as the wizard (catalog name, URL under
-  --experimental, API key, subscription login via browser OAuth);
-  without `--models` the provider's full known-good list is stored. No
-  verification ping; a bad key surfaces on the first turn.
-
-- **Claude Sonnet 5.5, GPT-6 Sol / Luna, GPT-6.1 Sol.** `claude-sonnet-5-5`
-  is known-good for `anthropic` (API key) and `claudecode` (Pro/Max
-  subscription): 1M context, 128k output, adaptive thinking with effort
-  low..max. Its `off` knob maps to Anthropic's new `between_tools`
-  setting (Sonnet 5.5 rejects `disabled`), and its thinking blocks ride
-  the drop_block fallback like Opus 5.5's. `gpt-6-sol`, `gpt-6-luna`,
-  and `gpt-6.1-sol` are known-good for `openai` and `chatgpt` plus the
-  openrouter / opencode / nanogpt / venice gateways: 1.05M context,
-  128k output cap; Sol/Luna keep `none` on the effort ladder, 6.1 Sol
-  always thinks (low..max like Astra). Live-verified: gpt-6-sol,
-  gpt-6-luna, and gpt-6.1-sol on openrouter; gpt-6-luna on the chatgpt
-  subscription (the Codex backend serves a per-account model list and
-  may not offer sol yet); opencode and venice reached upstream (402
-  balance); anthropic and nanogpt keys here lack credit/a valid
-  session, so those rows stay table-verified.
-
-- **Test build: browser-backed `web_fetch` behind `browserfetch = on`.**
-  When the plain fetch survives tag-stripping as almost nothing (a JS
-  shell, e.g. a Reddit profile), the fetch is redone in a shared headless
-  Chrome and the rendered page text is returned instead. One browser per
-  machine (own throwaway profile, 127.0.0.1:9223, launched by the first
-  3code that needs it and reused by every later one), one tab per fetch.
-  Default off; `ws` is a new dependency. Anti-bot walls still apply: a
-  fresh headless profile gets Reddit's "Prove your humanity" challenge.
-
-- **The occasional "submit deletes the line above the prompt" is fixed.**
-  A multi-row draft in the buffered mid-turn editor (history recall,
-  shift+enter, typing during the stream) made the answer-start erase
-  leave the cursor on the erased block top with the chrome row model
-  wiped; the repaint after it then re-anchored up to `editor rows - 1`
-  rows too high and overwrote the wrapped tail of the just-committed
-  prompt echo. Single-row drafts canceled the arithmetic out, which is
-  why it only showed sometimes. The content-start transition now parks
-  the cursor back on the editor caret row and keeps the painted-chrome
-  count. The multiline golden fixture is regenerated: it had recorded
-  the bug (the first echo's `second line` row missing).
-
-- **Wrapped `:commands` no longer strand stale rows above their echo.**
-  Both command submit paths cleared the editor's row model before the
-  commit walked up (the idle path via its beforeRepaint hook, the
-  mid-turn path in the submit handler itself), so a command wrapping
-  the editor to three or more rows erased from inside its own block:
-  the resting bar and the editor's top rows survived as junk between
-  the previous content and the committed echo. The model reset now
-  happens inside the commit, after the walk-up has consumed the
-  pre-submit geometry (`clearEditor`). Single-row commands were never
-  affected.
-
-0.8.0  private mode, per-model params, cache-hot resume, commandcode and
-       platte providers, PortableGit in the Windows installer
-  - anthropic provider: Claude on the native Messages wire (Opus 5.5,
-    Sonnet 5, Fable 5.1, Haiku 4.5) with an sk-ant- key — system prompt
-    as a top-level field, tool_use/tool_result content blocks, and the
-    `:reasoning` knob on the model's thinking surface (adaptive effort
-    low/medium/high/xhigh/max on 4.6+/5.x, the legacy token budget on
-    4.5; Opus 5.5+ and Fable cannot disable thinking). Thinking blocks
-    replay across tool loops with their signatures; the prefix-binding
-    models (Opus 5.5+, Fable) request drop_block so an interrupted or
-    compacted history degrades instead of 400ing. No sampling params
-    (the 4.6+ generations reject them). `claudecode` is the Claude
-    Pro/Max subscription twin: browser OAuth on the Claude Code public
-    client, Bearer + oauth beta against api.anthropic.com, the Claude
-    Code line leading the system prompt
-  - xiaomi provider; MiMo 2.6 Pro/Flash on xiaomi, OpenRouter, OpenCode Zen/Go
-  - editor buffer hard-capped at 512KB: oversized inserts and pastes cut
-    at a rune boundary and ring the bell instead of growing forever
-  - release-build crash typing large wrapped prompts fixed (caret past a
-    wrap gap built a negative slice); the wrap walk can no longer spin on
-    terminals too narrow for the prompt plus a rune, nor slice past the
-    buffer when a raw paste ends mid-rune
-  - thinking replay (think-back) is configurable per provider in [params]
-  - dead oauth refresh token ends the turn with a re-login hint, not a crash
-  - harness autosends (steer, flail prods) show exact text in scrollback
-  - Grok 4.7 known-good: xai, OpenRouter, OpenCode Zen (same shape as 4.6)
-  - MiMo 2.6 known-good on DeepInfra and nano-gpt; Grok 4.7 on nano-gpt
-    and Venice (flattened grok-4-7 id)
-  - retry-backoff notice boxed by blank rows, absorbed on reconnect
-  - -c/--config switch reads an alternate config file (docs always promised it)
-  - [settings] max_timeout raises the bash timeout ceiling; THREECODE_MAX_TIMEOUT wins per run
-  - reference: env-var section (XDG roots, diagnostics); -c and max_timeout documented
-  - shortModel canonicalizes after slash-strip; zai-glm-5-3 shows glm-5.3
-  - prompt caret carries the palette's white tone, not the terminal default
-  - token bar survives usage-less turn ends (repainted from last label)
-  - catalog sweep: crof dropped, dead combos gone, stragglers added
-  - session reservations 0600 again (decimal 0644 parsed as 0o1204)
-  - Windows installer bundles PortableGit; resolveBash prefers it
-  - Windows bash detection: bash_path, Git for Windows, MSYS2, legacy
-  - no bash found: tool dropped with a warning instead of a hard fail
-  - sandbox = off silences the Windows host-rules warning at launch too
-  - Windows net-fence state resolved at startup; warns when it is gone
-  - new commandcode provider: one key for the open-model lineup
-  - SSE parser strips the optional space; Hetzner data:{...} streams
-  - new platte provider: GLM 5.3 on EU infrastructure
-  - union-alpha stealth preview on OpenRouter; generic other family
-  - GLM-5.3 on Mistral: 1M context, thinking-only low/high/max
-  - session files store the skills catalog, not the verbatim prompt
-  - OpenCode zen gateways take top-level reasoning_effort
-  - startup error line when the OS sandbox cannot confine bash
-  - JSON error bodies: detail convention read, longest string leaf picked
-  - pre-TLS connect failures say "host is not responding", not TLS
-  - Windows sandboxed bash no longer wedges (env-passed cmd, bounded reap)
-  - caret parks at the right margin instead of wrapping to the next row
-  - patch edits with empty search/replace rejected, file untouched
-  - caret steps over typed trailing spaces
-  - drawn caret, hidden physical cursor: no flicker, fewer bytes
-  - payload-fresh frame-model copies end the Termux write-after-free
-  - retry waits show an hourglass; braille spinner is in-flight only
-  - long-session memory leaks fixed (SSL ctx cache, thread-local frees)
-  - GLM-5.2 on Mistral: reasoning_effort ladder, chunked thinking folded
-  - Windows sandbox works when setup ran as another account (sandwall)
-  - resolveBash falls back to Git for Windows; installer bundle optional
-  - Esc clears the draft; only an empty prompt cancels the turn
-  - Hy4 and Mistral join the known-good registry
-  - DeepSeek V4.1 Flash known-good on all five providers serving it
-  - typing no longer flickers the turn clock to 0s
-  - private mode: -p/--private, allow-private providers, magenta bar
-  - [params] per-(provider, model) overrides: temperature, max-tokens...
-  - retry notices live on one row instead of stacking in scrollback
-  - resume re-sends byte-identical history (prompt-cache friendly)
-  - GPT-6 Astra known-good on openai and chatgpt
-
-0.7.0  key rebinding, editor integration, smarter stuck-loop guard
-  - [shortcuts] config rebinding for every key command
-  - Alt+E edits the draft in $EDITOR; :! runs a shell command yourself
-  - flail guard: nudges a spinning model twice, then aborts the turn
-  - faster rendering: frame skip, diff-painted keystrokes, ghostty fix
-  - Kimi K3 first-party reasoning knobs; GLM-5.3 effort ladder, 32k cap
-  - User-Agent on every request; opencode gateways get session header
-  - catalog: Qwen 3.5-3.8, DashScope, Omen-alpha, Aki, GreenPT, Lyceum
-  - resume replays through shared transcript formatters
-  - Termux release tarball with autoupdate
-  - transcript: checkpoint markers stripped, empty replies skipped
+- **Every key command is rebindable.**
+- **Alt-E edits the draft in `$EDITOR`.**
+- **`:!` runs a shell command yourself.**
+- **Flail guard nudges twice, then aborts.**
+- **Frames skip, keystrokes paint as diffs.**
+- **Kimi K3 and GLM-5.3 get reasoning knobs.**
+- **Requests send a User-Agent header.**
+- **Catalog adds Qwen, DashScope, and more.**
+- **Resume replays through shared formatters.**
+- **Termux release tarball can auto-update.**
+- **Checkpoint markers stripped from transcripts.**
 
 0.6.3  catalog sweep
-  - catalog: GLM-5.3, Qwen 3.8, DeepSeek V4 on 15 more providers
+
+- **GLM-5.3, Qwen 3.8, and DeepSeek V4 widened.**
 
 0.6.2  GLM-5.3-Flash
-  - catalog: GLM-5.3-Flash on zai/zaicode; GLM-5.3 on regular z.ai API
 
-0.6.1  --no-sandbox, paste-aware input, catalog refresh
-  - --no-sandbox flag; pasted newlines kept as one draft
-  - wizard experimental mode lists the full /models output
-  - catalog: 0xalpha stealth preview, current free tiers
-  - terminal: late OSC 11 replies, Windows startup keys, macOS openpty
+- **GLM-5.3-Flash on z.ai, GLM-5.3 on the API.**
+
+0.6.1  `--no-sandbox`, paste-aware input, catalog refresh
+
+- **`--no-sandbox` turns the fence off.**
+- **Pasted newlines stay one draft.**
+- **Experimental wizard lists every model.**
+- **Catalog adds stealth previews and free tiers.**
+- **Late OSC replies and startup keys fixed.**
 
 0.6.0  filesystem sandbox, subscription logins, network wall
-  - filesystem sandbox: one policy, deny/readonly/allow per line
-  - kernel enforcement: Landlock, Seatbelt, Windows restricted tokens
-  - network wall: host rules proxy bash egress (netns, Seatbelt, WFP)
-  - ChatGPT and SuperGrok subscription logins via browser OAuth
-  - OpenAI requests move to the Responses API; :reasoning lists levels
-  - patient retry: 429/5xx/network backoff, up to ~36 hours
-  - provider wizard: one field, parallel checks, known-good registry
-  - Windows: in-process bash capture; macOS: Seatbelt, own workflow
-  - AgentSession blocking API; example/webserve.nim web frontend
-  - Termux arm64 release archive
-  - terminal/input fixes: shared geometry, resize, ctrl-c/esc/ctrl-d
 
-0.5.2  search engine overhaul: Exa, Brave, and Parallel backends
-  - search: Exa MCP default, Brave and Parallel REST engines
-  - per-engine keys (exa-key, brave-key); Exa runs keyless
+- **Each policy line is deny, readonly, or allow.**
+- **Landlock, Seatbelt, and Windows tokens enforce it.**
+- **A network wall proxies bash egress.**
+- **ChatGPT and SuperGrok log in via the browser.**
+- **OpenAI requests use the Responses API.**
+- **Retries back off for hours, not seconds.**
+- **The provider wizard offers known-good models.**
+- **Windows captures bash output in-process.**
+- **Blocking `AgentSession` API, example web UI.**
+- **Termux arm64 release archive shipped.**
+- **Ctrl-C, Esc, and Ctrl-D behave consistently.**
 
-0.5.1  new providers, GLM-5.2 reasoning fixes, Qwen family
-  - new providers: OpenCode Zen/Go, Kimi, nano-gpt, zaicode
-  - GLM-5.2 reasoning fixed on Together/OpenRouter; variant bug fixed
-  - Qwen3.x first-class family (vLLM enable_thinking)
-  - provider config: shared keys/URLs allowed, clear dup-name error
-  - internals: KnownGoodCombos named fields replace tuple indices
+0.5.2  Exa, Brave, and Parallel search
 
-0.5.0  Windows support, new providers, big stability push
-  - Windows support: MSYS2 bash, session locking, color palette
-  - new providers: Ollama, Eurouter, Lyceum, Regolo, TensorX, Novita
-  - streaming: network-quiet timeout, truncated SSE retry, ctrl-c
-  - resume: O(1) per-cwd index, full replay, stale lock reclaim
-  - rendering: resize redraw, single GUI thread, one byte-path renderer
-  - bash tool: native timeout and computeDiff, no GNU tools needed
-  - robustness: UTF-8 sanitize, binary diff guard, graceful exits
-  - packaging: --version provenance, nightly branch+commit strings
+- **Search runs on Exa, Brave, or Parallel.**
+- **Exa runs keyless, other engines need a key.**
 
-0.4.0  error icons for failed tools, bottom-pinned bar, no raw JSON
+0.5.1  new providers, GLM-5.2 reasoning, Qwen family
 
-0.3.5  $/r/w tool bullets, bright cyan receipts, bar ticks
+- **OpenCode, Kimi, nano-gpt, and zaicode added.**
+- **GLM-5.2 reasoning fixed on Together.**
+- **Qwen is a first-class model family.**
+- **Shared provider keys and URLs are allowed.**
 
-0.3.4  initial docs site, -i/--interactive flag, streaming ping test
+0.5.0  Windows support, new providers, stability
 
-0.3.3  icon-based tool banners, history fixes, display polish
+- **Windows support, with session locking.**
+- **Ollama, Eurouter, Lyceum, Regolo, and more.**
+- **A quiet stream times out and retries.**
+- **Resume uses a per-directory session index.**
+- **Resize redraws on a single GUI thread.**
+- **Bash timeout needs no GNU coreutils.**
+- **Bad UTF-8 and binary diffs fail softly.**
+- **`--version` names the branch and commit.**
 
-0.3.2  native read command, binary guard for bash, deepseek known-good
+0.4.0  error icons, pinned bar, no raw JSON
 
-0.3.1  update_plan tool, gpt-oss reasoning tuning
+- **Failed tools show an error icon.**
+- **The status bar stays pinned at the bottom.**
+- **Replies no longer dump raw JSON.**
 
-0.3.0  --good subcommand, ctrl-c cancel during stream, linux-arm64 builds
+0.3.5  tool bullets, cyan receipts, bar ticks
 
-0.2.7  inline receipts, gpt-oss grounding prompts
+- **Tool rows mark shell, read, and write.**
+- **Receipts render in bright cyan.**
+- **The token bar grows tick marks.**
 
-0.2.5  token bar with cache indicator, skill autoloader, web-research
+0.3.4  docs site, interactive flag, streaming ping
 
-0.2.1  per-model tool dispatch, multiline input, markdown table fit
+- **The initial docs site is published.**
+- **`-i` forces the interactive REPL.**
+- **A streaming ping checks the provider.**
+
+0.3.3  icon banners, history fixes, display polish
+
+- **Tool banners use icons, not labels.**
+- **Prompt history recall is fixed.**
+- **Display polish on receipts and the bar.**
+
+0.3.2  native read, binary bash guard, DeepSeek
+
+- **Native `read` tool, no shell required.**
+- **Bash refuses to dump a binary file.**
+- **DeepSeek joins the known-good set.**
+
+0.3.1  `update_plan`, gpt-oss reasoning
+
+- **The `update_plan` tool is added.**
+- **gpt-oss reasoning prompts are tuned.**
+
+0.3.0  `--good`, stream cancel, linux-arm64
+
+- **`--good` prints the known-good catalog.**
+- **Ctrl-C cancels a live stream.**
+- **Linux arm64 release builds added.**
+
+0.2.7  inline receipts, gpt-oss grounding
+
+- **Tool receipts render inline in scrollback.**
+- **gpt-oss prompts stay grounded in the repo.**
+
+0.2.5  token bar, skill autoloader, web research
+
+- **Token bar shows cache hits.**
+- **Skills autoload from the catalog.**
+- **A web research tool is added.**
+
+0.2.1  per-model tools, multiline input, table fit
+
+- **Tool dispatch varies per model.**
+- **The prompt accepts multiline input.**
+- **Markdown tables fit the terminal width.**
 
 0.2.0  initial public release
+
+- **First public release of 3code.**

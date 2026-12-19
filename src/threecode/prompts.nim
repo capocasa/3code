@@ -430,10 +430,17 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # `xhigh` level on top and default to medium. Carbon/Argon's
     # ListModels outputTokenLimit reads 32768 — the non-streaming cap;
     # 3code always streams, and Argon already pinned 64k against it.
+    # Helium (Dec 18, Hydrogen's successor, same $1.50/$7.50 rate) keeps
+    # the 1M/64k window and adds `minimal` back on top of xhigh: the only
+    # row of the 4 line that takes all five levels (the siblings 400 on
+    # MINIMAL, Carbon/Argon on XHIGH). Google answers both ids with
+    # modelVersion `gemini-helium`, so the canonical spelling is the bare
+    # one and the 4-family alias folds onto it (see ModelAliases).
     ("google", "gemini-4-carbon", "gemini", "4", "carbon", "high", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-4-neon", "gemini", "4", "neon", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-4-hydrogen", "gemini", "4", "hydrogen", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-4-argon", "gemini", "4", "argon", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
+    ("google", "gemini-helium", "gemini", "4", "helium", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-3.8-flash", "gemini", "3", "8-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-3.7-flash", "gemini", "3", "7-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("google", "gemini-3.6-flash", "gemini", "3", "6-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -4414,7 +4421,7 @@ commands:
                       bash unconfined)
   :sandbox allow T    add a writable/connectable rule (allow T)
   :sandbox readonly P  add a read-only rule (readonly P)
-  :sandbox readask P  allow reads of P, ask for a write (readask P)
+  :sandbox read P  allow reads of P, ask for a write (read P)
   :sandbox deny T     add a deny rule (deny T)
   :sandbox ask T      deny T, but a sandboxed command or web_fetch blocked
                       on T raises the timed ask card (see input): Ctrl-G
@@ -4422,7 +4429,7 @@ commands:
                       :f allows its parent directory or entire domain,
                       Esc or :d (or the countdown) denies it; a grant
                       persists as a rule (a write ask grants `allow`, a
-                      read ask grants `readask`), a denial writes none
+                      read ask grants `read`), a denial writes none
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on
@@ -4443,7 +4450,7 @@ commands:
   (T is a path or a host; P a path. Project paths write as ./foo,
   home paths as ~/foo; a bare word is a host; `%` means all hostnames
   (`*` is accepted as a deprecated alias). Policy words: allow,
-  readonly, readask, deny, ask; see .sandbox. `@^` is the target the ask
+  readonly, read, deny, ask; see .sandbox. `@^` is the target the ask
   named - the card's own target while it waits, else the most recent
   one; `@d` is the old spelling of the same token. Any rule command
   typed while a card waits applies to the new policy and ends the
@@ -4915,7 +4922,7 @@ proc maxOutputTokensFor*(p: Profile): int =
   # mistral 5 caps a generation at 256K inside its 1M window
   if "mistral-5" in m: return 262_144
   if "gpt-6" in m: return 128_000
-  if "gemini-3" in m or "gemini-4" in m: return 65_536
+  if "gemini-3" in m or "gemini-4" in m or "gemini-helium" in m: return 65_536
   # gemma-4 caps a generation at 32k inside its 262k window
   if "gemma-4" in m: return 32_768
   # ergo-1.0: 131,072 output cap inside the 1M window
@@ -5108,6 +5115,10 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
         # 4 Argon drops `minimal` entirely (levels low/medium/high,
         # default medium). 4 Carbon matches Argon (default high);
         # 4 Neon/Hydrogen add `xhigh` on top (default medium).
+        # Helium is the odd one out: `minimal` answers 200 there, so it
+        # offers the full five-rung ladder (default medium).
+        if combo.variant == "helium":
+          return @["minimal", "low", "medium", "high", "xhigh"]
         if combo.variant in ["neon", "hydrogen"]:
           return @["low", "medium", "high", "xhigh"]
         if combo.variant in ["8-flash", "argon", "carbon"]:

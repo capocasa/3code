@@ -18,7 +18,9 @@
 session: test_session test_session_diff test_session_name test_terminal_lock test_ticker_cleanup test_snapthread test_snap test_snaplanner
 
 # Sandbox policy, wall/cascade, per-language walls. Heavy fs + cwd + netns.
-sandbox: test_sandbox_ask test_sandbox_cascade test_sandbox_devices test_sandbox_dotnet test_sandbox_java test_sandbox_traversal test_sandbox_userns test_wall_bash test_sweep_stale_bash_dirs
+# test_hostroots first: its startup probe looks for ./3code in the cwd, so it
+# must run before any suite that could leave the process somewhere else.
+sandbox: test_hostroots test_sandbox_ask test_sandbox_cascade test_sandbox_devices test_sandbox_dotnet test_sandbox_java test_sandbox_traversal test_sandbox_userns test_wall_bash test_sweep_stale_bash_dirs
 
 # Argument parsing, command verbs, completion, headless mode.
 cli: test_cli_args test_command_prefixes test_command_prefix test_completion test_headless_cli test_modes test_mode_verb test_subcommands test_windows_keys

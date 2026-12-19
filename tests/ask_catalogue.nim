@@ -230,10 +230,10 @@ proc sessionLogText*(root: string): string =
     except CatchableError: discard
 
 proc hasAskCardText(s: string): bool =
-  "▤ allow " in s or "▤ readask " in s
+  "▤ allow " in s or "▤ read " in s
 
 proc cardAllowRow*(history, raw: string): string =
-  ## The card's allow/readask row, verbatim, so the report can show which
+  ## The card's allow/read row, verbatim, so the report can show which
   ## path the question actually named. The row usually lands in scrollback;
   ## a card that only ever painted (asked and answered between two
   ## history commits) is still in the raw byte log.
@@ -386,7 +386,7 @@ proc runAskCase*(c: AskCase; verbose = true): AskResult =
   # error, a grant as the retried call's result.
   let log = sessionLogText(root)
   const gateHints = ["[sandbox ask", "policy update failed",
-    "; not retried", "▤ allow ", "▤ readask ", "no in "]
+    "; not retried", "▤ allow ", "▤ read ", "no in "]
   for hint in gateHints:
     if hint in log:
       result.hintHits.add hint
@@ -584,12 +584,12 @@ proc askCases*(): seq[AskCase] =
   # --- read: the pre-emptive question, path known exactly.
   result.add askCase("read-allow", "read",
     toolCall("read", %*{"path": "./vault/k.txt"}),
-    allow("readask ./vault/k.txt",
-          policy = @["deny /", "allow ./", "readask ./vault", "deny ./locked"]),
-    note = "read asks readask before it reads")
+    allow("read ./vault/k.txt",
+          policy = @["deny /", "allow ./", "read ./vault", "deny ./locked"]),
+    note = "read asks read before it reads")
   result.add askCase("read-deny", "read",
     toolCall("read", %*{"path": "./vault/k.txt"}),
-    deny("readask ./vault/k.txt",
+    deny("read ./vault/k.txt",
          policy = @["deny /", "allow ./", "ask ./vault", "deny ./locked"]),
     note = "declined read keeps the denial")
 
