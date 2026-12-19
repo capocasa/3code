@@ -19,11 +19,12 @@ proc genImage(spec, dest: string) =
   doAssert code == 0, resizer & " failed: " & outp
 
 suite "images: dimension sniffing":
-  test "fixtures parse (png, jpeg, gif, webp)":
+  test "fixtures parse (png, jpeg, gif, webp, bmp)":
     check imageDimensions(Images / "tiny.png") == (16, 12)
     check imageDimensions(Images / "tiny.jpg") == (16, 12)
     check imageDimensions(Images / "tiny.gif") == (16, 12)
     check imageDimensions(Images / "tiny.webp") == (16, 12)
+    check imageDimensions(Images / "tiny.bmp") == (16, 12)
 
   test "missing and non-image files are (0, 0)":
     check imageDimensions(Images / "nope.png") == (0, 0)
@@ -36,6 +37,111 @@ suite "images: dimension sniffing":
     check isImagePath("x.webp") and isImagePath("x.gif") and isImagePath("x.bmp")
     check not isImagePath("readme.md")
     check not isImagePath("noext")
+
+suite "images: content identification":
+  let bmp = base64.decode(
+    "Qk1uAAAAAAAAAD4AAAAoAAAAEAAAAAwAAAABAAEAAAAAADAAAAAAAAAAAAAAAAIAAAACAAAA" &
+    "zGYzAP///wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" &
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+  let webpLossless = base64.decode(
+    "UklGRh4AAABXRUJQVlA4TBEAAAAvD8ACAAdQs86Uuf+BiOh/AAA=")
+  let webpExtended = base64.decode(
+    "UklGRh4AAABXRUJQVlA4WAoAAAAAAAAADwAACwAAuf+BiOh/AAA=")
+
+  test "magic bytes identify every supported format without a filename":
+    check imageFormatFromData(readFile(Images / "tiny.png")) == "png"
+    check imageFormatFromData(readFile(Images / "tiny.jpg")) == "jpeg"
+    check imageFormatFromData(readFile(Images / "tiny.gif")) == "gif"
+    check imageFormatFromData(readFile(Images / "tiny.webp")) == "webp"
+    check imageDimensionsFromData(webpLossless) == (16, 12)
+    check imageDimensionsFromData(webpExtended) == (16, 12)
+    # Dimension sniffing also receives decoded data-URI prefixes, so a
+    # complete header must not require the entire pixel chunk.
+    check imageDimensionsFromData(readFile(Images / "tiny.webp")[0 ..< 30]) == (16, 12)
+    check imageDimensionsFromData(webpLossless[0 ..< 25]) == (16, 12)
+    check imageDimensionsFromData(webpExtended[0 ..< 30]) == (16, 12)
+    check imageFormatFromData(bmp) == "bmp"
+    check imageFormatFromData("plain text, not an image") == ""
+    check imageFormatFromData("") == ""
+
+  test "BMP dimensions support Windows info and OS/2 core headers":
+    check imageDimensionsFromData(bmp) == (16, 12)
+    var core = bmp
+    core[14] = '\x0C'; core[15] = '\x00'; core[16] = '\x00'; core[17] = '\x00'
+    core[18] = '\x10'; core[19] = '\x00'; core[20] = '\x0C'; core[21] = '\x00'
+    check imageDimensionsFromData(core) == (16, 12)
+    var topDown = bmp
+    topDown[22] = '\xF4'; topDown[23] = '\xFF'; topDown[24] = '\xFF'; topDown[25] = '\xFF'
+    check imageDimensionsFromData(topDown) == (16, 12)
+
+  test "truncated headers and malformed dimensions are rejected":
+    let png = readFile(Images / "tiny.png")
+    let jpeg = readFile(Images / "tiny.jpg")
+    let gif = readFile(Images / "tiny.gif")
+    let webp = readFile(Images / "tiny.webp")
+    let fixtures = [png, jpeg, gif, webp, bmp]
+    for data in fixtures:
+      var completeAt = 0
+      for n in 1 .. data.len:
+        if imageDimensionsFromData(data[0 ..< n]) != (0, 0):
+          completeAt = n
+          break
+      require completeAt > 0
+      check imageDimensionsFromData(data[0 ..< completeAt]) == (16, 12)
+      for n in 0 ..< completeAt:
+        check imageDimensionsFromData(data[0 ..< n]) == (0, 0)
+    for data in [webpLossless, webpExtended]:
+      for n in 0 ..< (if data == webpLossless: 25 else: 30):
+        check imageDimensionsFromData(data[0 ..< n]) == (0, 0)
+
+    proc zeroed(data: string, first, last: int): string =
+      result = data
+      for i in first .. last: result[i] = '\x00'
+
+    for malformed in [
+      zeroed(png, 16, 19), zeroed(png, 20, 23),
+      zeroed(jpeg, 165, 166), zeroed(jpeg, 163, 164),
+      zeroed(gif, 6, 7), zeroed(gif, 8, 9),
+      zeroed(webp, 26, 27), zeroed(webp, 28, 29),
+      zeroed(bmp, 18, 21), zeroed(bmp, 22, 25)]:
+      check imageDimensionsFromData(malformed) == (0, 0)
+    var negativeWidth = bmp
+    negativeWidth[18] = '\xF0'; negativeWidth[19] = '\xFF'
+    negativeWidth[20] = '\xFF'; negativeWidth[21] = '\xFF'
+    check imageDimensionsFromData(negativeWidth) == (0, 0)
+    var shortInfoHeader = bmp
+    for i in 14 .. 17: shortInfoHeader[i] = '\x00'
+    check imageDimensionsFromData(shortInfoHeader) == (0, 0)
+    check imageDimensionsFromData("BM" & repeat('\x00', 100)) == (0, 0)
+    var badWebpChunkSize = webp
+    for i in 16 .. 19: badWebpChunkSize[i] = '\xFF'
+    check imageDimensionsFromData(badWebpChunkSize) == (0, 0)
+    check imageDimensionsFromData("not an image") == (0, 0)
+
+  test "file identification ignores misleading and missing extensions":
+    let work = getTempDir() / "3code-image-content-" & $getCurrentProcessId()
+    removeDir(work)
+    createDir(work)
+    defer: removeDir(work)
+    let fixtures = [
+      ("png", readFile(Images / "tiny.png")),
+      ("jpeg", readFile(Images / "tiny.jpg")),
+      ("gif", readFile(Images / "tiny.gif")),
+      ("webp", readFile(Images / "tiny.webp")),
+      ("bmp", bmp)]
+    for (format, data) in fixtures:
+      let misleading = work / (format & ".txt")
+      let extensionless = work / format
+      writeFile(misleading, data)
+      writeFile(extensionless, data)
+      check imageFormat(misleading) == format
+      check imageFormat(extensionless) == format
+      check imageDimensions(misleading) == (16, 12)
+      check imageDimensions(extensionless) == (16, 12)
+    writeFile(work / "fake.png", "plain text")
+    check imageFormat(work / "fake.png") == ""
+    check imageDimensions(work / "fake.png") == (0, 0)
+    check imageFormat(work / "missing") == ""
 
 suite "images: encodeForVision":
   let hasResizer = resizer.len > 0
@@ -130,6 +236,18 @@ suite "images: no resizer installed":
       check pass.format == "png"
       check (pass.deliveredWidth, pass.deliveredHeight) == (16, 12)
       check readFile(pass.path) == readFile(small)
+      let extensionless = work / "extensionless"
+      copyFile(Images / "tiny.png", extensionless)
+      let (noExt, noExtErr) = encodeForVision(extensionless, work / "out", 2)
+      check noExtErr == ""
+      check noExt.format == "png"
+      let misleading = work / "misleading.txt"
+      copyFile(Images / "tiny.bmp", misleading)
+      let (bmpPass, bmpErr) = encodeForVision(misleading, work / "out", 3)
+      check bmpErr == ""
+      check bmpPass.format == "bmp"
+      check (bmpPass.deliveredWidth, bmpPass.deliveredHeight) == (16, 12)
+      check readFile(bmpPass.path) == readFile(misleading)
       let (fail, ferr) = encodeForVision(big, work / "out", 1)
       check ferr.len > 0
       check "ImageMagick" in ferr

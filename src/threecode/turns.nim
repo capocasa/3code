@@ -1339,6 +1339,35 @@ proc eraseEphemeralStatus*(messages: JsonNode) =
   termengine.unnoteCommittedRows(2)
   termengine.dropTailRecords(messages.len)
 
+var briefNoticeUntil = 0.0
+  ## Deadline of the brief controller-side status line (a refused submission).
+  ## The idle read loop's poll is what erases it; a later notice overwrites
+  ## the deadline and reuses the same ephemeral slot.
+var briefNoticeMessages: JsonNode
+  ## The session's messages array, kept for the erase: `eraseEphemeralStatus`
+  ## anchors its walk-back and tail-journal cleanup on the current length.
+
+const BriefNoticeS = 4.0
+
+proc showBriefStatus*(messages: JsonNode; text: string) =
+  ## Brief, non-disruptive system line for a controller-side refusal (a
+  ## prompt whose images cannot be delivered). Reuses the ephemeral grey
+  ## slot: committed above the prompt, erased when `pumpBriefStatus` sees
+  ## the deadline pass, so it never accumulates in scrollback.
+  if text.len == 0: return
+  if briefNoticeUntil > 0.0: eraseEphemeralStatus(messages)
+  commitEphemeralStatus("· " & text, messages)
+  briefNoticeMessages = messages
+  briefNoticeUntil = epochTime() + BriefNoticeS
+
+proc pumpBriefStatus*() =
+  ## Idle-loop tick: retire the brief status line once its window passes.
+  if briefNoticeUntil <= 0.0 or epochTime() < briefNoticeUntil: return
+  briefNoticeUntil = 0.0
+  if briefNoticeMessages != nil:
+    eraseEphemeralStatus(briefNoticeMessages)
+    briefNoticeMessages = nil
+
 proc armSnapshotInteractive*(cache: ReadCache; root: string;
                              messages: JsonNode): SnapshotOutcome =
   ## The goal-mode arm that owns its UI: an ephemeral "Snapshotting..."

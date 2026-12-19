@@ -1632,7 +1632,7 @@ proc commitTranscriptItem(e: var TerminalEngine; transcript: string;
     # editor rows while the terminal still shows the multi-row command:
     # the erase starts inside the editor and strands its top rows (and
     # the bar) above the committed echo as stale scrollback.
-    edPtr[].line = minline.Line(text: "", position: 0)
+    edPtr[].clearEditorDraft()
     edPtr[].renderSuffix = ""
     edPtr[].renderSuffixCursor = false
     edPtr[].renderRow = 0

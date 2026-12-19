@@ -31,7 +31,7 @@ import std/exitprocs
 when defined(posix):
   import std/posix
 import threecode/runtime
-import threecode/[types, util, prompts, shell, session, compact,
+import threecode/[types, attachments, util, prompts, shell, session, compact,
                   config, actions, api, display, ui, update, fatprompt,
                   toolstream, turns, transcript, sandbox, box, wall,
                   auth_xai, auth_openai, auth_anthropic,
@@ -1420,7 +1420,8 @@ proc main() =
         if prof.name == "":
           editor.prefillText = ev.text
           return false
-        if ev.text.strip == "" and allowEmptyPromptEnabled:
+        if ev.text.strip == "" and ev.attachments.len == 0 and
+            allowEmptyPromptEnabled:
           # An empty submit that raced the drain at the turn boundary (the
           # input thread saw idle before this drain began): same contract
           # as the idle empty prompt — continue the session, append nothing.
@@ -1434,28 +1435,44 @@ proc main() =
         # or its text goes to the model as a second request the turn
         # never asked for, and a queued :q exits through the error path
         # instead of a clean quit.
-        if isQuitLine(ev.text):
+        if ev.attachments.len == 0 and isQuitLine(ev.text):
           return true
-        if startsWithCommandPrefix(ev.text):
+        if ev.attachments.len == 0 and startsWithCommandPrefix(ev.text):
           runDeferredCommand(ev.text)
           continue
         var promptText = ev.text
+        let displayText = if ev.displayText.len > 0: ev.displayText
+                          else: ev.text
+        let userContent = buildUserMessage(messages, promptText,
+          vision = prof.vision,
+          imgDir = sessionImageDir(session.savePath),
+          attachments = ev.attachments,
+          lastLLM = lastAssistantText(messages),
+          lastPrompt = session.lastPrompt,
+          lastCmd = lastBashCommand(session.toolLog),
+          lastBashOut = lastBashOutput(session.toolLog),
+          lastBtw = lastBtwInclude(session.lastBtwQ, session.lastBtwA))
+        if ui.lastDeliveryProblem.len > 0:
+          # Refused at the drain: an echoed item has left the editor, so put
+          # it back (one edit, images re-captured) and drop its hourglass
+          # rows; an un-echoed one is still in the buffer untouched.
+          if ev.echoed:
+            if not fatprompt.restoreRefusedSubmission(addr editor, ev.text,
+                ev.attachments, displayText):
+              # The draft could not be restored (store closed or a modal
+              # editor): keep the wording honest instead of pretending.
+              showBriefStatus(messages, ui.lastDeliveryProblem &
+                " (draft not restored)")
+            dropQueuedEcho()
+          showBriefStatus(messages, ui.lastDeliveryProblem)
+          continue
         pluginOnPrompt(promptText, session.savePath, prof.name, prof.model)
         if not ev.echoed:
           # A submit that raced the drain from the idle prompt never got a
           # queue-time echo; send it through the ordinary transition.
-          commitUserPromptTranscript(promptText & imageAttachEcho())
+          commitUserPromptTranscript(displayText & imageAttachEcho())
           resetEditorRowModel(addr editor)
-        messages.add %*{"role": "user",
-                        "content": buildUserMessage(messages, promptText,
-                          vision = prof.vision,
-                          imgDir = sessionImageDir(session.savePath),
-                          lastLLM = lastAssistantText(messages),
-                          lastPrompt = session.lastPrompt,
-                          lastCmd = lastBashCommand(session.toolLog),
-                          lastBashOut = lastBashOutput(session.toolLog),
-                          lastBtw = lastBtwInclude(session.lastBtwQ,
-                            session.lastBtwA))}
+        messages.add %*{"role": "user", "content": userContent}
         if ev.text.strip.len > 0:
           session.lastPrompt = ev.text
         refreshSystemPrompt(messages, prof, session.promptState)
@@ -1466,7 +1483,7 @@ proc main() =
           # that it runs); any further queued items stay pinned.
           # restoreEditor keeps the user's in-progress draft (if any)
           # painted and in the model.
-          commitQueuedEchoSend(ev.text & imageAttachEcho())
+          commitQueuedEchoSend(displayText & imageAttachEcho())
         clearDraft(session)
         discard runTurnsInteractive(prof, messages, session,
                                     pendingMessage = true)
@@ -1849,14 +1866,17 @@ proc main() =
       markReplParked(true)
       var done = false
       var emptySubmit = false
-      var line = readInput(editor, done, emptySubmit)
+      var submittedAttachments: seq[SubmittedAttachment]
+      var displayLine = ""
+      var line = readInput(editor, done, emptySubmit, submittedAttachments,
+        displayLine)
       markReplParked(false)
       exitIfPendingTermSignal()
       journalAnchorMessagesLen = messages.len
       if done:
         echo ""
         break
-      if line == "":
+      if line == "" and submittedAttachments.len == 0:
         # Empty prompt: continue the ongoing session. A turn runs on the
         # messages exactly as they stand — no user message appended, no
         # `❯` echo, nothing written to the .3log — with the previous turn's
@@ -1874,8 +1894,8 @@ proc main() =
           if runTurnWithSafetyNet(): break
         continue
       let t = line.strip
-      if isQuitLine(t): break
-      if startsWithCommandPrefix(line):
+      if isQuitLine(t) and submittedAttachments.len == 0: break
+      if submittedAttachments.len == 0 and startsWithCommandPrefix(line):
         # Unpark before the command runs: an idle `:!` can block in the
         # sandbox ask gate for the whole ask window, and the parked input
         # thread would never read the typed `:a`/`:d` that answers it.
@@ -1888,7 +1908,8 @@ proc main() =
       # announcement), then the text continues as an ordinary prompt on
       # the fresh context by replacing the line below.
       block:
-        let followText = clearFollowText(line)
+        let followText = if submittedAttachments.len > 0: ""
+                         else: clearFollowText(line)
         if followText.len > 0:
           let clearResult = handleCommandResult(":clear", messages, session,
                                                 prof, editor)
@@ -1901,7 +1922,10 @@ proc main() =
             clearEditor = true)
           releaseIdleSubmittedInput()
           line = followText
-      let commandResult = handleCommandResult(line, messages, session, prof, editor)
+      let commandResult = if submittedAttachments.len > 0:
+                            CommandResult(recognized: false)
+                          else:
+                            handleCommandResult(line, messages, session, prof, editor)
       if commandResult.recognized:
         if commandResult.detachRequested:
           performInteractiveDetach(commandResult.detachForce,
@@ -2006,14 +2030,23 @@ proc main() =
         releaseIdleSubmittedInput()
         continue
       let rawLine = line
-      pluginOnPrompt(line, session.savePath, prof.name, prof.model)
-      messages.add %*{"role": "user", "content": buildUserMessage(messages, line,
+      let userContent = buildUserMessage(messages, line,
         vision = prof.vision, imgDir = sessionImageDir(session.savePath),
+        attachments = submittedAttachments,
         lastLLM = lastAssistantText(messages),
         lastPrompt = session.lastPrompt,
         lastCmd = lastBashCommand(session.toolLog),
         lastBashOut = lastBashOutput(session.toolLog),
-        lastBtw = lastBtwInclude(session.lastBtwQ, session.lastBtwA))}
+        lastBtw = lastBtwInclude(session.lastBtwQ, session.lastBtwA))
+      if ui.lastDeliveryProblem.len > 0:
+        # Delivery cannot proceed: nothing has cleared the editor, so the
+        # draft (text and live attachments) is still there to edit. Say why
+        # above the prompt and stay at the prompt.
+        showBriefStatus(messages, ui.lastDeliveryProblem)
+        releaseIdleSubmittedInput()
+        continue
+      pluginOnPrompt(line, session.savePath, prof.name, prof.model)
+      messages.add %*{"role": "user", "content": userContent}
       if rawLine.strip.len > 0:
         session.lastPrompt = rawLine
       refreshSystemPrompt(messages, prof, session.promptState)
@@ -2026,7 +2059,8 @@ proc main() =
       # echo the user's input as scroll-history content. Cursor lands
       # on the row directly after the last echo line, where callModel's
       # leading `\n` will set up the new spinner-footer scratch row.
-      emitUserSubmit(line & imageAttachEcho())
+      emitUserSubmit((if displayLine.len > 0: displayLine else: line) &
+        imageAttachEcho())
       interactiveRpcPushEvent("user", rawLine)
       resetEditorRowModel(addr editor)
       # The prompt is now a committed user turn: drop the draft sidecar so a

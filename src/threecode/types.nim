@@ -11,6 +11,7 @@ when defined(windows):
   import std/[os, locks, winlean]
 import runtime
 import images
+import attachments
 
 when defined(windows):
   # One client connection per pipe NAME, shared by every thread that fires
@@ -529,6 +530,11 @@ type
   InputEvent* = object
     kind*: InputEventKind
     text*: string
+    displayText*: string
+      ## Original editor text for transcript echo/history. Never model input.
+    attachments*: seq[SubmittedAttachment]
+      ## Payload-fresh captured images in prompt order. Offsets refer to the
+      ## original label-bearing editor text.
     echoRows*: int
     echoed*: bool ## mid-turn queue-time echo already committed (hourglass item); the drain must not echo again
 

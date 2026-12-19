@@ -1,0 +1,29 @@
+/* Best-effort pasteboard backup for the opt-in native test runner. */
+ObjC.import('AppKit');
+ObjC.import('Foundation');
+function run(argv) {
+  const dir = argv[0];
+  if (!dir) throw new Error('backup directory is required');
+  const pb = $.NSPasteboard.generalPasteboard;
+  const types = ObjC.deepUnwrap(pb.types) || [];
+  const manager = $.NSFileManager.defaultManager;
+  if (!manager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(
+      $(dir), true, $({}), null)) {
+    throw new Error('could not create backup directory');
+  }
+  const saved = [];
+  for (let i = 0; i < types.length; i++) {
+    const data = pb.dataForType($(types[i]));
+    if (data.isNil()) continue;
+    const name = 'type-' + saved.length;
+    if (!data.writeToFileAtomically($(dir).stringByAppendingPathComponent($(name)), true)) {
+      throw new Error('could not save pasteboard type');
+    }
+    saved.push(types[i]);
+  }
+  const json = $.NSJSONSerialization.dataWithJSONObjectOptionsError($(saved), 0, null);
+  if (json.isNil() || !json.writeToFileAtomically(
+      $(dir).stringByAppendingPathComponent($('types.json')), true)) {
+    throw new Error('could not save pasteboard type list');
+  }
+}

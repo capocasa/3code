@@ -14,7 +14,7 @@ import types, util, prompts, session, config, api, compact, display, minline,
   fatprompt, streamexec, sandbox, sandboxcmd, actions, tabtitle, engine as termengine,
   auth_xai, auth_anthropic, auth_openai, oauth, turns, plugins,
   images, goal, cyber, screen, dirsettings, btwthread, terminal as termui,
-  transcript
+  transcript, attachments
 
 export sandboxcmd
 
@@ -2316,7 +2316,8 @@ proc resolveMention(raw: string): tuple[name, path: string] =
 
 proc inlineAtFiles*(msg: string, vision: bool, imgDir: string,
     imgs: var seq[ImageInfo]; lastLLM = "", lastPrompt = "",
-    lastCmd = "", lastBashOut = "", lastBtw = ""): string =
+    lastCmd = "", lastBashOut = "",
+    lastBtw = ""): string =
   ## Find @path tokens (whitespace-delimited, must follow whitespace or start
   ## of input). For each that resolves to an existing regular file under cwd,
   ## append `\n\n=== {path} ===\n<content>` (capped) after the message text.
@@ -2420,9 +2421,16 @@ var lastImageAttachments*: seq[string] = @[]
   ## Source names attached by the most recent buildUserMessage; echo sites
   ## turn it into the image-mark suffix.
 
+var lastDeliveryProblem* = ""
+  ## Non-empty when the most recent buildUserMessage could not deliver a
+  ## pasted attachment (non-vision model, encoder failure, or more images
+  ## than one message can carry). Callers must then refuse the submission
+  ## instead of sending a message with the image silently missing.
+
 proc buildUserMessage*(messages: JsonNode, raw: string; cwd = safeCwd();
     vision = false, imgDir = ""; lastLLM = "", lastPrompt = "",
-    lastCmd = "", lastBashOut = "", lastBtw = ""): JsonNode =
+    lastCmd = "", lastBashOut = "", lastBtw = "",
+    attachments: seq[SubmittedAttachment] = @[]): JsonNode =
   ## Apply @file inlining always; prepend the session preamble (cwd, git
   ## state, AGENTS.md, ls) only on the first user message of a session so
   ## resumed conversations don't re-inject stale context. `cwd` lets
@@ -2434,15 +2442,41 @@ proc buildUserMessage*(messages: JsonNode, raw: string; cwd = safeCwd();
   ## when empty, the two variables (`@?`, `@^`) splice nothing.
   var imgs: seq[ImageInfo]
   lastImageAttachments.setLen 0
+  lastDeliveryProblem = ""
   let body = inlineAtFiles(raw, vision, imgDir, imgs, lastLLM, lastPrompt,
     lastCmd, lastBashOut, lastBtw)
+  var notes: seq[string]
+  if attachments.len > 0 and not vision:
+    lastDeliveryProblem = "this model cannot see images: " &
+      $attachments.len & " pasted " &
+      (if attachments.len == 1: "image" else: "images") & " not sent"
+  elif attachments.len > 0 and imgs.len + attachments.len > MaxAttachPerMessage:
+    lastDeliveryProblem = "one message carries at most " &
+      $MaxAttachPerMessage & " images (" & $(imgs.len + attachments.len) &
+      " attached)"
+  elif vision:
+    for attachment in attachments:
+      let (info, err) = encodeBytesForVision(attachment.data, imgDir,
+        nextImageIndex(imgDir), "Image #" & $attachment.id)
+      if err.len > 0:
+        if lastDeliveryProblem.len == 0:
+          lastDeliveryProblem = "image #" & $attachment.id &
+            " could not be encoded: " & err
+        notes.add "\n\n[image not attached: " & err & "]"
+      else:
+        imgs.add info
+  else:
+    for attachment in attachments:
+      notes.add "\n\n[image not attached: Image #" & $attachment.id &
+        " — this model cannot see images; a vision model (glm-5.4 on zai) can inspect it]"
   for im in imgs: lastImageAttachments.add im.name
   let text =
     if isFirstUserMessage(messages):
       sessionPreamble(cwd) & "\n\n" & body
     else:
       body
-  if imgs.len == 0: %text else: imageContentBlocks(text, imgs)
+  let deliveredText = text & notes.join("")
+  if imgs.len == 0: %deliveredText else: imageContentBlocks(deliveredText, imgs)
 
 proc imageAttachEcho*(): string =
   ## Suffix for the transcript echo of a submitted prompt when its @image
@@ -2612,7 +2646,20 @@ proc expandTailBlock*() =
     endOwnedTailRebreak()
 
 proc readInput*(editor: var minline.LineEditor, done: var bool,
+                 emptySubmit: var bool,
+                 attachments: var seq[SubmittedAttachment];
+                 displayText: var string): string
+
+proc readInput*(editor: var minline.LineEditor, done: var bool,
                  emptySubmit: var bool): string =
+  var attachments: seq[SubmittedAttachment]
+  var displayText = ""
+  readInput(editor, done, emptySubmit, attachments, displayText)
+
+proc readInput*(editor: var minline.LineEditor, done: var bool,
+                 emptySubmit: var bool,
+                 attachments: var seq[SubmittedAttachment];
+                 displayText: var string): string =
   ## Read a line submitted by the persistent input thread. The same
   ## ``minline.readLineWith`` path owns idle prompt input and active-turn
   ## buffered input; the controller only consumes completed lines here.
@@ -2644,16 +2691,20 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
     # where a mid-turn settings command's deferred config write runs.
     deliverFinishedBtw()
     flushSettingConfig()
+    pumpBriefStatus()
     if not inputThreadRunning and inputEditor != nil:
       ensureInputThreadStarted()
     var line = ""
+    attachments.setLen 0
+    displayText = ""
     var echoRows = 0
     var cmdWasQuit = false
     var wasInterrupt = false
-    if consumeQueuedInput(line, echoRows, cmdWasQuit, wasInterrupt):
+    if consumeQueuedInput(line, attachments, echoRows, cmdWasQuit, wasInterrupt,
+        displayText):
       navigatedUp = false
       editor.echoRows = echoRows
-      if line.strip == "":
+      if line.strip == "" and attachments.len == 0:
         # Empty submission must leave the prompt/footer on the same visual
         # floor instead of drifting downward. The input thread's editor
         # already repainted itself after Enter, so its row model is live;
@@ -2665,6 +2716,7 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
         releaseIdleSubmittedInput()
         emptySubmit = true
         return ""
+      if displayText.len == 0: displayText = line
       return line
     if wasInterrupt:
       # An idle Ctrl-C / ESC: the input thread already repainted the empty

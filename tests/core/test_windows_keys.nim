@@ -17,8 +17,8 @@
 ## the Windows-only key paths (Ctrl+digit chords included) are pinned on
 ## every host instead of only inside a Windows CI run.
 
-import std/[unittest, deques, critbits, tables]
-import threecode/minline
+import std/[unittest, deques, critbits, options, tables, os]
+import threecode/[attachments, clipboard, minline]
 import threecode/sandboxcmd
 import threecode/fatprompt/runtime
 import ttty
@@ -33,17 +33,6 @@ proc wire(ed: var LineEditor, terminal: Terminal) =
     terminal.write s
   ed.getWidth = proc(): int = 80
 
-proc setupWindowsLikeKEYSEQS() =
-  # Mirror Windows console codes for nav keys.
-  KEYSEQS["up"]     = @[224, 72]
-  KEYSEQS["down"]   = @[224, 80]
-  KEYSEQS["left"]   = @[224, 75]
-  KEYSEQS["right"]  = @[224, 77]
-  KEYSEQS["home"]   = @[224, 71]
-  KEYSEQS["end"]    = @[224, 79]
-  KEYSEQS["delete"] = @[224, 83]
-  KEYSEQS["insert"] = @[224, 82]
-
 proc seedHistory(ed: var LineEditor, entries: seq[string]) =
   for e in entries: ed.history.entries.addLast e
   ed.history.cursor = -1
@@ -56,9 +45,23 @@ proc resetEditorBuffer(ed: var LineEditor, text: string) =
   ed.width = 80
   ed.renderRow = 0
 
+var savedWindowsKeyseqs: CritBitTree[KeySeq]
+
 suite "windows console key dispatch":
   setup:
-    setupWindowsLikeKEYSEQS()
+    initKeyTables()
+    savedWindowsKeyseqs = KEYSEQS
+    KEYSEQS["up"]     = @[224, 72]
+    KEYSEQS["down"]   = @[224, 80]
+    KEYSEQS["left"]   = @[224, 75]
+    KEYSEQS["right"]  = @[224, 77]
+    KEYSEQS["home"]   = @[224, 71]
+    KEYSEQS["end"]    = @[224, 79]
+    KEYSEQS["delete"] = @[224, 83]
+    KEYSEQS["insert"] = @[224, 82]
+
+  teardown:
+    KEYSEQS = savedWindowsKeyseqs
 
   test "Windows up arrow [224, 72] triggers history previous":
     var ed = initEditor()
@@ -266,6 +269,122 @@ suite "windows console Enter chords":
     check d.run(ed, prompt = "") == "one\ntwo"
 
 suite "windows console pasted line breaks":
+  test "a complete console burst is framed once for image-path capture":
+    let source = getTempDir() / ("imgpaste task13 " & $getCurrentProcessId() & ".png")
+    writeFile(source, readFile("testdata/images/tiny.png"))
+    defer: removeFile(source)
+    let payload = "\"" & source & "\""
+    var accumulator: ConsolePasteAccumulator
+    var latched = false
+    var framed: seq[int]
+    for index, c in payload:
+      let queued = (payload.len - index - 1).int32
+      let bytes = consoleQueuedRecordVtBytes(accumulator, latched, queued,
+        vk = 0, ch = c.ord.int32, mods = 0, down = true)
+      if index < payload.len - 1:
+        check bytes.len == 0
+      framed.add bytes
+    check asStr(framed) == "\e[200~" & payload & "\e[201~"
+
+    var ed = initEditor()
+    ed.attachmentsEnabled = true
+    var mutations = 0
+    ed.onMutate = proc(_: var LineEditor) = inc mutations
+    let d = mtu.newDriver()
+    d.push framed
+    d.push mtu.Enter
+    check d.run(ed, prompt = "> ") == attachmentLabel(1)
+    check ed.attachments.len == 1
+    check mutations == 1
+
+  test "one console image paste does not submit before Enter":
+    let source = getTempDir() / ("imgpaste task13 eof " & $getCurrentProcessId() & ".png")
+    writeFile(source, readFile("testdata/images/tiny.png"))
+    defer: removeFile(source)
+    let payload = "\"" & source & "\""
+    var accumulator: ConsolePasteAccumulator
+    var latched = false
+    var framed: seq[int]
+    for index, c in payload:
+      framed.add consoleQueuedRecordVtBytes(accumulator, latched,
+        queued = (payload.len - index - 1).int32, vk = 0,
+        ch = c.ord.int32, mods = 0, down = true)
+    var ed = initEditor()
+    ed.attachmentsEnabled = true
+    var mutations = 0
+    ed.onMutate = proc(_: var LineEditor) = inc mutations
+    let d = mtu.newDriver()
+    d.push framed
+    expect EOFError:
+      discard d.run(ed, prompt = "> ")
+    check not ed.submitted
+    check ed.line.text == attachmentLabel(1)
+    check ed.attachments.len == 1
+    check mutations == 1
+    check ed.undoStack.len == 1
+
+  test "console down-up records flush one paste before a real Enter":
+    let payload = "first\r\nsecond\tthird"
+    var records: seq[tuple[vk, ch: int32; down: bool]]
+    for c in payload:
+      let vk = if c == '\r' or c == '\n': vkReturn
+               elif c == '\t': vkTab
+               else: 0'i32
+      records.add (vk, c.ord.int32, true)
+      records.add (vk, c.ord.int32, false)
+    var accumulator: ConsolePasteAccumulator
+    var latched = false
+    var framed: seq[int]
+    for index, record in records:
+      let queued = (records.len - index - 1).int32
+      let bytes = consoleQueuedRecordVtBytes(accumulator, latched, queued,
+        record.vk, record.ch, 0, record.down)
+      if index < records.len - 1:
+        check bytes.len == 0
+      framed.add bytes
+    check asStr(framed) == "\e[200~first\nsecond\tthird\e[201~"
+    check asStr(consoleQueuedRecordVtBytes(accumulator, latched, 0,
+      vkReturn, 13, 0, true)) == "\r"
+
+    var ed = initEditor()
+    let d = mtu.newDriver()
+    d.push framed
+    d.push mtu.Enter
+    check d.run(ed, prompt = "") == "first\nsecond\tthird"
+
+  test "LF-only and control bytes retain their pasted-record meaning":
+    var accumulator: ConsolePasteAccumulator
+    var latched = false
+    var framed: seq[int]
+    let records = [(4'i32, 4'i32), (10'i32, 10'i32), (9'i32, 9'i32)]
+    for index, record in records:
+      framed.add consoleQueuedRecordVtBytes(accumulator, latched,
+        queued = (if index == 0: consolePasteBurstDepth.int32 else: 1'i32),
+        vk = record[0], ch = record[1], mods = 0, down = true)
+    framed.add consoleQueuedRecordVtBytes(accumulator, latched,
+      queued = 0, vk = 0, ch = 0, mods = 0, down = false)
+    check asStr(framed) == "\e[200~\x04\n\t\e[201~"
+
+  test "a trailing key-up flushes the complete paste and Unicode survives":
+    let down = [0xD83D'i32, 0xDE00'i32, ord('x').int32]
+    var accumulator: ConsolePasteAccumulator
+    var latched = false
+    var framed: seq[int]
+    framed.add consoleQueuedRecordVtBytes(accumulator, latched,
+      queued = consolePasteBurstDepth.int32, vk = 0, ch = down[0],
+      mods = 0, down = true)
+    framed.add consoleQueuedRecordVtBytes(accumulator, latched,
+      queued = 2, vk = 0, ch = down[0], mods = 0, down = false)
+    for ch in down[1 ..^ 1]:
+      framed.add consoleQueuedRecordVtBytes(accumulator, latched,
+        queued = 2, vk = 0, ch = ch, mods = 0, down = true)
+      framed.add consoleQueuedRecordVtBytes(accumulator, latched,
+        queued = 1, vk = 0, ch = ch, mods = 0, down = false)
+    check framed.len == 0
+    framed.add consoleQueuedRecordVtBytes(accumulator, latched,
+      queued = 0, vk = 0, ch = ord('x').int32, mods = 0, down = false)
+    check asStr(framed) == "\e[200~😀x\e[201~"
+
   test "a pasted CR is a line break in the paste grammar, not a submit":
     check asStr(consoleKeyVtBytes(vk = vkReturn, ch = 13, mods = 0,
                                   down = true, pasted = true)) ==
@@ -384,6 +503,47 @@ suite "windows console Ctrl+digit records drive the editor":
     d.push digitRecord('3', ch = 27, down = false)
     d.push mtu.Enter
     check d.run(ed, prompt = "> ") == "keep"
+
+suite "windows console clipboard paste chords":
+  test "Ctrl-V and Alt-V records translate to their editor key encodings":
+    check asStr(consoleKeyVtBytes(vk = ord('V').int32, ch = 22,
+      mods = leftCtrlPressed, down = true)) == "\x16"
+    check consoleKeyVtBytes(vk = ord('V').int32, ch = 22,
+      mods = leftCtrlPressed, down = false).len == 0
+    check asStr(consoleKeyVtBytes(vk = ord('V').int32, ch = 0,
+      mods = leftCtrlPressed, down = true)) == "\x16"
+    check asStr(consoleKeyVtBytes(vk = ord('V').int32, ch = ord('v').int32,
+      mods = leftAltPressed, down = true)) == "\e[118;3u"
+    check asStr(consoleKeyVtBytes(vk = ord('V').int32, ch = 0,
+      mods = rightAltPressed, down = true)) == "\e[118;3u"
+    check consoleKeyVtBytes(vk = ord('V').int32, ch = 0,
+      mods = leftAltPressed, down = false).len == 0
+    discard consoleKeyVtBytes(vk = ord('V').int32, ch = ord('v').int32,
+      mods = leftAltPressed, down = true)
+    check consoleKeyVtBytes(vk = ord('V').int32, ch = ord('v').int32,
+      mods = leftAltPressed, down = false).len == 0
+    check asStr(consoleKeyVtBytes(vk = ord('B').int32, ch = ord('b').int32,
+      mods = leftAltPressed, down = true)) == "\eb"
+
+  test "a literal square-root rune in a pasted record stays text":
+    check asStr(consoleKeyVtBytes(vk = 0, ch = 0x221A, mods = 0,
+      down = true, pasted = true)) == "√"
+    check asStr(consoleKeyVtBytes(vk = ord('V').int32, ch = 0x221A,
+      mods = leftAltPressed, down = true, pasted = true)) == "√"
+
+  test "Windows Ctrl-V and Alt-V records drive the configured paste command":
+    for keys in [@[22], consoleKeyVtBytes(vk = ord('V').int32,
+        ch = 0, mods = leftAltPressed, down = true)]:
+      var reads = 0
+      var ed = initEditor()
+      ed.clipboardBackend = proc(): ClipboardSnapshot {.closure, gcsafe, raises: [].} =
+        inc reads
+        ClipboardSnapshot(text: some(ClipboardOutcome(kind: ckText, text: "windows")))
+      let d = mtu.newDriver()
+      d.push keys
+      d.push mtu.Enter
+      check d.run(ed, prompt = "> ") == "windows"
+      check reads == 1
 
 suite "windows console input mode":
   test "the prompt's console mode clears VT input, line, echo and processed":
