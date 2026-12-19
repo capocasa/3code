@@ -24,13 +24,13 @@ sandbox: test_sandbox_ask test_sandbox_cascade test_sandbox_devices test_sandbox
 cli: test_cli_args test_command_prefixes test_command_prefix test_completion test_headless_cli test_modes test_mode_verb test_subcommands test_windows_keys
 
 # Display, screen, input line, vim keys, history, search, minline parser.
-ui: test_display test_screen test_vim test_search test_history test_minline test_parser test_compact_extra test_btw test_spinner_join test_sync_frames test_rebreak_window
+ui: test_display test_screen test_vim test_search test_history test_minline test_inline_attachments test_pastedpaths test_parser test_compact_extra test_btw test_spinner_join test_sync_frames test_rebreak_window
 
 # Goal, attach, plugins, rpc, update, web/dmail, oauth, prompt persistence.
-agent: test_goal test_cyber test_attach test_attach_detach test_handoff_state test_orchestrator test_acp test_plugins test_plugin_cli test_update test_rpc test_web test_webfetch_gate test_example_webserve test_oauth_loopback test_dmail test_ignore test_oneshot_prompt_persist test_draft_debounce test_runner
+agent: test_goal test_cyber test_attach test_attachment_contracts test_attachment_lifecycle test_attachment_storage test_attach_detach test_handoff_state test_orchestrator test_acp test_plugins test_plugin_cli test_update test_rpc test_web test_webfetch_gate test_example_webserve test_oauth_loopback test_dmail test_ignore test_oneshot_prompt_persist test_draft_debounce test_runner
 
 # Pure helpers and the local stores: auth, images, prompt cache, flail.
-util: test_util test_util_extra test_auth_store test_images test_images_persist test_prompt_cache test_flail test_repro_read_banner test_orchservice test_peers test_rpcclient
+util: test_util test_util_extra test_auth_store test_clipboard test_linux_clipboard test_macos_clipboard test_windows_clipboard test_images test_images_persist test_prompt_cache test_flail test_repro_read_banner test_orchservice test_peers test_rpcclient
 
 # Kept per-file in the pool: it drives build_binary.sh with out-of-tree
 # probes and asserts provenance behavior. Nothing in it needs folding, and

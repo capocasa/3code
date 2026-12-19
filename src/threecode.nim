@@ -2027,6 +2027,9 @@ proc main() =
             clearEditor = true)
           releaseIdleSubmittedInput()
           line = followText
+          # The typed command line is not what gets echoed: the follow
+          # text is, and it carries no attachment labels.
+          displayLine = ""
       let commandResult = if submittedAttachments.len > 0:
                             CommandResult(recognized: false)
                           else:
