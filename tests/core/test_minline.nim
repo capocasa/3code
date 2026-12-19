@@ -3041,14 +3041,15 @@ suite "minline editor: Ctrl-L and Ctrl-V":
     check "\x1b[2J" notin d.terminal.output
     check rowText(d.grid, 0) == "> ab"
 
-  test "Ctrl-V quoted-inserts the next key":
+  test "Ctrl-V pastes the clipboard instead of consuming the next key":
     var ed = initEditor()
+    ed.clipboardRead = proc(): string = "clipboard"
     let d = newDriver()
     d.pushString "a"
     d.push CtrlV
-    d.push @[9]       # a literal tab, not the completion key
+    d.push @[9]       # ordinary completion after paste, not quoted input
     d.push Enter
-    check d.run(ed, prompt = "> ") == "a\t"
+    check d.run(ed, prompt = "> ") == "aclipboard"
 
   test "Ctrl-Q still quoted-inserts":
     var ed = initEditor()
@@ -3058,6 +3059,47 @@ suite "minline editor: Ctrl-L and Ctrl-V":
     d.push @[9]
     d.push Enter
     check d.run(ed, prompt = "> ") == "a\t"
+
+suite "minline editor: clipboard failure recovery":
+  test "empty and failed clipboard reads never insert stale kill-ring text":
+    var ed = initEditor()
+    ed.line = Line(text: "draft", position: 5)
+    ed.lastKill = "stale kill-ring contents"
+    ed.write = proc(_: string) = discard
+    var reads = 0
+    ed.clipboardRead = proc(): string =
+      inc reads
+      ""
+
+    ed.pasteClipboard()
+    check ed.line.text == "draft"
+    check ed.lastKill == "stale kill-ring contents"
+
+    ed.clipboardRead = proc(): string = "fresh clipboard text"
+    ed.pasteClipboard()
+    check ed.line.text == "draftfresh clipboard text"
+    check reads == 1
+
+    ed.clipboardRead = proc(): string = ""
+    ed.pasteClipboard()
+    check ed.line.text == "draftfresh clipboard text"
+    check "stale kill-ring contents" notin ed.line.text
+
+  test "clipboard acquisition runs outside the mutation critical section":
+    var ed = initEditor()
+    ed.write = proc(_: string) = discard
+    var locked = false
+    var readWhileLocked = false
+    ed.preMutate = proc(_: var LineEditor) = locked = true
+    ed.postMutate = proc(_: var LineEditor) = locked = false
+    ed.clipboardRead = proc(): string =
+      readWhileLocked = locked
+      "clipboard"
+
+    ed.pasteClipboard()
+    check not readWhileLocked
+    check locked
+    check ed.line.text == "clipboard"
 
 suite "minline editor: mark and exchange":
   test "NUL (Ctrl-@) sets the mark":

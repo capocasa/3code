@@ -24,7 +24,7 @@ when defined(windows):
   proc c_isatty(fd: cint): cint {.header: "<io.h>", importc: "_isatty".}
 import ../runtime
 import ../types, ../util, ../sandboxcmd, ../compact, ../display, ../minline,
-  ../signals, ../terminal as termui, ../session
+  ../signals, ../terminal as termui, ../session, ../attachments
 import ../tabtitle
 import ../snapselect
 import ../engine as termengine
@@ -1075,11 +1075,30 @@ proc liveEditorFooterAnchored*(): bool =
   inputThreadRunning and inputEditor != nil and termui.terminalHeight() > 0 and
     termui.stdoutIsTty()
 
+proc freshInputEvent(ev: InputEvent): InputEvent =
+  ## Deep-copy every payload byte while the queue lock excludes destruction
+  ## on the other thread. Plain ORC assignments would share refcount cells.
+  result.kind = ev.kind
+  result.text = freshString(ev.text)
+  result.displayText = freshString(if ev.displayText.len > 0 or
+    ev.attachments.len == 0: ev.displayText else: ev.text)
+  result.echoRows = ev.echoRows
+  result.echoed = ev.echoed
+  for attachment in ev.attachments:
+    result.attachments.add SubmittedAttachment(
+      id: attachment.id,
+      offset: attachment.offset,
+      data: freshString(attachment.data),
+      mimeType: freshString(attachment.mimeType),
+      sourceName: freshString(attachment.sourceName))
+
 proc pushInputEvent*(ev: InputEvent) =
   ## Called by the input thread to queue a completed line/command/interrupt.
+  ## The queue gets a private deep copy; the caller retains its own payload.
+  var owned = freshInputEvent(ev)
   acquire inputStateLock
   try:
-    inputState.eventQueue.add ev
+    inputState.eventQueue.add move(owned)
   finally:
     release inputStateLock
 
@@ -1104,7 +1123,9 @@ proc pollInputEvent*(): InputEvent =
   acquire inputStateLock
   try:
     if inputState.eventQueue.len > 0:
-      result = inputState.eventQueue[0]
+      # The producer made a private queue copy. Move that sole ownership to
+      # the controller instead of incrementing/destroying its ORC cells here.
+      result = move(inputState.eventQueue[0])
       inputState.eventQueue.delete(0)
     else:
       result = InputEvent(kind: ieNone)
@@ -1121,15 +1142,18 @@ proc hasQueuedAutosend*(): bool =
   ## nothing and must not stop the turn — the drain skips those same events.
   acquire inputStateLock
   try:
-    for ev in inputState.eventQueue:
-      if ev.kind == ieLine: return true
-      if ev.kind == ieCommand and ev.echoed: return true
+    for i in 0 ..< inputState.eventQueue.len:
+      let ev = addr inputState.eventQueue[i]
+      if ev[].kind == ieLine: return true
+      if ev[].kind == ieCommand and ev[].echoed: return true
   finally:
     release inputStateLock
 
-proc consumeQueuedInput*(line: var string; echoRows: var int;
-                         cmdWasQuit: var bool;
-                         wasInterrupt: var bool): bool =
+proc consumeQueuedInput*(line: var string;
+                         attachments: var seq[SubmittedAttachment];
+                         echoRows: var int; cmdWasQuit: var bool;
+                         wasInterrupt: var bool;
+                         displayText: var string): bool =
   ## Drain the next line, command, interrupt, or quit event from the queue.
   ## Returns true when a line or command was consumed. ``wasInterrupt`` is
   ## set when an idle Ctrl-C / ESC was handled entirely by the input thread
@@ -1139,10 +1163,14 @@ proc consumeQueuedInput*(line: var string; echoRows: var int;
   case ev.kind
   of ieLine:
     line = ev.text
+    displayText = ev.displayText
+    attachments = ev.attachments
     echoRows = ev.echoRows
     return true
   of ieCommand:
     line = ev.text
+    displayText = ev.displayText
+    attachments = ev.attachments
     echoRows = ev.echoRows
     return true
   of ieQuit:
@@ -1321,7 +1349,7 @@ proc resetEditorRowModel*(ed: ptr minline.LineEditor) =
   ## atomically with the transcript append, so background repainters cannot
   ## observe a stale multi-row editor after a prompt is committed as scrollback.
   if ed == nil: return
-  ed[].line = minline.Line(text: "", position: 0)
+  ed[].clearEditorDraft()
   ed[].renderSuffix = ""
   ed[].renderSuffixCursor = false
   # The deferred-submit marker is gone, so its caret suppression must go
@@ -1332,6 +1360,29 @@ proc resetEditorRowModel*(ed: ptr minline.LineEditor) =
   ed[].echoRows = 0
   ed[].prevRowSpans = @[]
 
+proc restoreRefusedSubmission*(ed: ptr minline.LineEditor; text: string;
+    attachments: seq[SubmittedAttachment]; displayText: string): bool =
+  ## Put a refused, already-echoed submission back into the editable prompt
+  ## as one editor operation. Runs on the controller (the post-turn drain),
+  ## mirroring `resetEditorRowModel`: the editor belongs to the input thread,
+  ## but its fields are shared and the terminal write lock is what makes the
+  ## hand-off atomic.
+  if ed == nil: return false
+  withTerminalWriteLock:
+    result = ed[].restoreSubmissionAttachments(text, attachments, displayText)
+    if result:
+      # The refused prompt is the whole draft again (the echo cleared the
+      # buffer), so the caret belongs at its end, not at the prepend join.
+      ed[].line.position =
+        ed[].nearestAttachmentBoundary(ed[].line.text.len)
+      ed[].selAnchor = -1
+      ed[].renderSuffix = ""
+      ed[].renderSuffixCursor = false
+      ed[].pendingCaret = false
+      ed[].renderRow = 0
+      ed[].echoRows = 0
+      ed[].prevRowSpans = @[]
+
 proc echoedQueueTexts(): seq[string] =
   ## Texts of the queue events that have a queue-time echo, in FIFO order.
   ## These are the prompts/commands the engine paints pinned at the bottom;
@@ -1339,9 +1390,11 @@ proc echoedQueueTexts(): seq[string] =
   ## set can never drift from what the drain will actually run.
   acquire inputStateLock
   try:
-    for ev in inputState.eventQueue:
-      if ev.kind in {ieLine, ieCommand} and ev.echoed:
-        result.add ev.text
+    for i in 0 ..< inputState.eventQueue.len:
+      let ev = addr inputState.eventQueue[i]
+      if ev[].kind in {ieLine, ieCommand} and ev[].echoed:
+        result.add freshString(if ev[].displayText.len > 0:
+          ev[].displayText else: ev[].text)
   finally:
     release inputStateLock
 
@@ -1666,7 +1719,7 @@ proc popQueuedEchoTail*(ed: ptr minline.LineEditor): bool =
   ## racing the turn-end drain impossible - the two can never interleave
   ## between the queue mutation and the repaint it must match.
   withTerminalWriteLock:
-    var text = ""
+    var event: InputEvent
     acquire inputStateLock
     try:
       if inputState.eventQueue.len == 0:
@@ -1674,19 +1727,25 @@ proc popQueuedEchoTail*(ed: ptr minline.LineEditor): bool =
       let last = addr inputState.eventQueue[inputState.eventQueue.high]
       if last[].kind notin {ieLine, ieCommand} or not last[].echoed:
         return false
-      text = last[].text
+      # Move the queue's sole payload into this critical section. If editor
+      # restoration fails, move the same event back without copying ORC cells.
+      event = move(last[])
+      if event.attachments.len > 0 and
+          not ed[].restoreSubmissionAttachments(event.text, event.attachments,
+                                                event.displayText):
+        last[] = move(event)
+        return false
       inputState.eventQueue.delete(inputState.eventQueue.high)
     finally:
       release inputStateLock
-    # The model must hold the joined buffer before the repaint: the block
-    # shrink-blanks the popped rows and paints the editor rows from the
-    # model it finds, caret at the join point.
-    ed[].line.text = text & ed[].line.text
-    ed[].line.position = text.len
+    if event.attachments.len == 0:
+      let candidate = ed[].replaceCandidate(0, 0, event.text)
+      ed[].commitCandidate(candidate)
+      ed[].line.position = event.text.len
     termengine.setPinnedEchoItems(echoedQueueTexts())
     termengine.renderFooter(liveFatPromptFrame(), inputThreadRunning,
                             ed, currentTermW())
-    result = true
+  true
 
 proc guiLoop(unused: string) {.thread.} =
   ## The single background painter of `renderFooter`. Replaces the two-
@@ -2026,7 +2085,7 @@ proc snapshotAndSaveDraft() =
   if tryAcquire(termui.terminalLock):
     try:
       if inputEditor != nil:
-        text = freshString(inputEditor[].line.text)
+        text = freshString(inputEditor[].submissionText())
     finally:
       release termui.terminalLock
   if sessionPtr != nil and sessionPtr[].savePath != "":
@@ -3196,8 +3255,10 @@ proc editBufferInExternalEditor(ed: var minline.LineEditor) =
   if text.endsWith("\n"):
     text.setLen(text.len - 1)
   if text != ed.line.text:
-    ed.line.text = text
-    ed.line.position = text.len
+    if ed.attachments.len > 0:
+      ed.write "\a"  # external text cannot preserve attachment identity
+    else:
+      ed.changeLine(text)
   minline.fullRedraw(ed)
 
 proc clearDraftSidecar() =
@@ -3221,15 +3282,35 @@ proc clearDraftSidecar() =
     try: clearDraft(sessionPtr[])
     except CatchableError: discard
 
+proc submissionEvent*(ed: var minline.LineEditor, echoRows = 0): InputEvent {.gcsafe.} =
+  ## One submission contract for idle, queued, and defensive direct paths.
+  ## Attachments make the buffer a prompt even when its caption starts with
+  ## ':'; commands never carry image payloads.
+  {.cast(gcsafe).}:
+    let displayText = freshString(ed.line.text)
+    if ed.attachments.len > 0 or not startsWithCommandPrefix(displayText):
+      let submitted = ed.submissionDraft()
+      InputEvent(kind: ieLine, text: submitted.text,
+        displayText: displayText, attachments: submitted.attachments,
+        echoRows: echoRows)
+    else:
+      InputEvent(kind: ieLine, text: displayText, displayText: displayText,
+        echoRows: echoRows)
+
 proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
   ## Hand the editor's line to the controller as an idle submit, exactly
   ## as Enter does: recorded in history, pushed as a line event with its
   ## row count, the input thread parked until the controller drains it.
   ## Input-thread context (the editor's own submit hook, `show-last`).
   {.cast(gcsafe).}:
-    # Capture the line first: the controller's echo commit clears the editor
-    # for a prompt, so the buffer may be gone by the time this returns.
+    # Capture text and fresh image bytes before any command cleanup or the
+    # controller clears the editor. Labels remain in the echo; delivery, history
+    # and the draft sidecar all use the stripped text. In particular, an
+    # attachment-bearing ':q' caption
+    # must not lose its image before submissionEvent classifies it.
+    var event = submissionEvent(ed)
     let line = ed.line.text
+    let historyText = ed.submissionText()
     let rows = minline.totalRows(line, ed.promptW,
                                  ed.contPromptW, max(2, ed.width))
     ed.line.position = line.len
@@ -3242,7 +3323,8 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     # text and never matches. Drop only the text: the row model stays for
     # the controller's echo commit walk-up over the rows the terminal
     # still shows.
-    if startsWithCommandPrefix(line):
+    if event.attachments.len == 0 and startsWithCommandPrefix(line):
+      ed.discardLiveAttachments()
       ed.line.text = ""
       ed.line.position = 0
       # A command is never a draft. The typed command's sidecar has to go
@@ -3253,9 +3335,10 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     # The entry is recorded the moment the line leaves the buffer, from the
     # text captured above: on disk before the request goes out, so a request
     # that fails or times out still leaves it recallable after a restart.
-    ed.historyAddEntry(line)
+    ed.historyAddEntry(historyText)
     # Publish last: the controller can release the park immediately.
-    pushInputEvent(InputEvent(kind: ieLine, text: line, echoRows: rows))
+    event.echoRows = rows
+    pushInputEvent(event)
 
 proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
   ## Ctrl-O / Ctrl+6: `:show` as a key, the newest bash view expanded.
@@ -3312,7 +3395,7 @@ proc inputThreadProc() {.thread.} =
       # sentence boundary (or is empty, clearing a stale sidecar). A nil or
       # lock-contended session leaves it armed for the next tick.
       if not draftArmed: return
-      let text = freshString(edPtr[].line.text)
+      let text = freshString(edPtr[].submissionText())
       if not draftSaveDue(draftArmed, epochTime() - draftLastKeyAt, text): return
       var sessionPtr: ptr Session = nil
       if tryAcquire(inputStateLock):
@@ -3447,6 +3530,7 @@ proc inputThreadProc() {.thread.} =
           # -1 so readLineWith raises EOFError; otherwise it was just a
           # poll timeout / SIGWINCH, so keep looping.
           maybeSaveDraft()
+          discard edPtr[].expireEditorNotice()
           if stdinEof:
             return -1
           # SIGWINCH is caught with SA_RESTART, so poll() is restarted
@@ -3546,6 +3630,7 @@ proc inputThreadProc() {.thread.} =
                 if b >= 0: noteAskByte()
                 return b
               maybeSaveDraft()
+              discard edPtr[].expireEditorNotice()
               sleep(50)
             return -1
           # Piped stdin: no readiness probe to poll. Tick the debounce
@@ -3598,7 +3683,9 @@ proc inputThreadProc() {.thread.} =
       let turnActive = inputTurnActive.load(moAcquire) or
                        commandStatusActive.load(moAcquire)
       let hasText = ed.line.text.len > 0
-      if (turnActive or askGateArmed()) and hasText and not modal and
+      let hasAttachments = ed.attachments.len > 0
+      if (turnActive or askGateArmed()) and hasText and
+          ed.attachments.len == 0 and not modal and
           startsWithCommandPrefix(ed.line.text):
         let cmd = ed.line.text
         # System commands are prompt-log content like any typed line:
@@ -3621,13 +3708,13 @@ proc inputThreadProc() {.thread.} =
         if activeCommandHook != nil:
           activeCommandHook(cmd)
         else:
-          ed.line = minline.Line(text: "", position: 0)
+          ed.clearEditorDraft()
           ed.renderSuffix = ""
           ed.renderSuffixCursor = false
           ed.renderRow = 0
           ed.echoRows = 0
         return
-      if hasText and not modal:
+      if (hasText or hasAttachments) and not modal:
         # A modal wizard owns the editor; bytes the input thread steals
         # from the wizard's readline must not surface as controller
         # events or the controller will treat them as the next prompt.
@@ -3640,11 +3727,11 @@ proc inputThreadProc() {.thread.} =
           # join semantics). History lands here because the echo commit
           # clears the buffer before readLineWith's own historyAdd runs.
           ed.historyAdd()
-          pushInputEvent(InputEvent(kind: ieLine, text: ed.line.text))
+          pushInputEvent(submissionEvent(ed))
           commitQueuedEcho(ed.line.text)
         else:
           submitIdleLine(ed)
-      elif not hasText and not modal and not turnActive and
+      elif not hasText and not hasAttachments and not modal and not turnActive and
           allowEmptyPromptEnabled:
         # Empty Enter at the idle prompt: an empty submit, queued and parked
         # exactly like a text submit so the controller can continue the
@@ -3881,6 +3968,8 @@ proc inputThreadProc() {.thread.} =
         # Flag the editor as wizard-owned so ctrl+c/ctrl+d/esc behave as
         # the provider wizard wants (clear line vs abort; ctrl+d ignored).
         edPtr[].wizardMode = true
+        let attachmentsWereEnabled = edPtr[].attachmentsEnabled
+        edPtr[].attachmentsEnabled = false
         # The wizard runs on the main prompt's editor, whose Up/Down
         # history navigation is global state. Reset the nav view so
         # arrow keys never leak prompt history into wizard fields
@@ -3917,7 +4006,7 @@ proc inputThreadProc() {.thread.} =
           # deferred-submit marker is irrelevant for an empty line
           # and the persistent prompt's next readLineWith repaints
           # with the restored marker via the `finally` below.
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].echoRows = 0
@@ -3932,6 +4021,7 @@ proc inputThreadProc() {.thread.} =
           edPtr[].deferSubmit = true
           edPtr[].submitIcon = DeferredSubmitMarker
           edPtr[].wizardMode = false
+          edPtr[].attachmentsEnabled = attachmentsWereEnabled
           # The wizard paints its field prompts flush at the cursor with
           # no reserved gap row, so the persistent prompt's gap count
           # (noteFooterPainted(1) from startup / command commits) is a
@@ -3983,19 +4073,12 @@ proc inputThreadProc() {.thread.} =
         # onSubmit already pushed the event and called activeCommandHook.
         # This path fires only when deferSubmit is false (idle Enter),
         # which never happens in practice; still handle it defensively.
-        if text.len == 0:
+        if text.len == 0 and edPtr[].attachments.len == 0:
           continue
-        if startsWithCommandPrefix(text):
-          # idle commands: push a line event since there's no
-          # activeCommandHook wired for idle mode; the controller handles it.
-          pushInputEvent(InputEvent(kind: ieLine, text: text,
-                                     echoRows: edPtr[].echoRows))
-        else:
-          pushInputEvent(InputEvent(kind: ieLine, text: text,
-                                     echoRows: edPtr[].echoRows))
+        pushInputEvent(submissionEvent(edPtr[], edPtr[].echoRows))
         # Submit reset: see the wizard-completion lock comment above.
         termui.withTerminalWriteLock:
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].renderRow = 0
@@ -4011,7 +4094,7 @@ proc inputThreadProc() {.thread.} =
         # own state; we only clear our outer-loop residue.
         # Wizard-switch reset: see the wizard-completion lock comment above.
         termui.withTerminalWriteLock:
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].renderRow = 0
@@ -4027,9 +4110,8 @@ proc inputThreadProc() {.thread.} =
           # An idle `:!` cancel keeps the draft like a turn cancel does:
           # the next readLineWith's resetForRead would otherwise wipe it.
           termui.withTerminalWriteLock:
-            if edPtr[].line.text.len > 0:
-              edPtr[].prefillText = edPtr[].line.text
-              edPtr[].line = minline.Line(text: "", position: 0)
+            if edPtr[].line.text.len > 0 or edPtr[].attachments.len > 0:
+              edPtr[].stashPrefill()
             edPtr[].renderSuffix = ""
             edPtr[].renderSuffixCursor = false
             edPtr[].renderRow = 0
@@ -4047,9 +4129,8 @@ proc inputThreadProc() {.thread.} =
           # retype the whole follow-up.
           # Cancel reset: see the wizard-completion lock comment above.
           termui.withTerminalWriteLock:
-            if edPtr[].line.text.len > 0:
-              edPtr[].prefillText = edPtr[].line.text
-              edPtr[].line = minline.Line(text: "", position: 0)
+            if edPtr[].line.text.len > 0 or edPtr[].attachments.len > 0:
+              edPtr[].stashPrefill()
             edPtr[].renderSuffix = ""
             edPtr[].renderSuffixCursor = false
             edPtr[].renderRow = 0
@@ -4072,7 +4153,7 @@ proc inputThreadProc() {.thread.} =
         # payload the gui tick's diff painter may be walking under this same
         # lock right now; unlocked it reassigns the seq mid-walk.
         termui.withTerminalWriteLock:
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].echoRows = 0
@@ -4132,7 +4213,7 @@ proc inputThreadProc() {.thread.} =
         # Transient-error retry reset: see the wizard-completion lock comment
         # above. The sleep stays outside the lock (retry backoff, not state).
         termui.withTerminalWriteLock:
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].renderRow = 0
@@ -4237,7 +4318,7 @@ proc wizardReadLine*(editor: var minline.LineEditor, prompt: string,
     wizardResponsePosted.store(false, moRelease)
     # Clear the editor's draft so the persistent prompt repaints
     # cleanly on its next readLineWith.
-    editor.line = minline.Line(text: "", position: 0)
+    editor.clearEditorDraft()
     editor.renderSuffix = ""
     editor.renderSuffixCursor = false
     editor.renderRow = 0

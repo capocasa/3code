@@ -1313,6 +1313,9 @@ proc welcome*(p: Profile; quiet = false): minline.LineEditor =
     stdout.flushFile
   installEditorTweaks()
   result = minline.initEditor(historyFile = historyFile())
+  # This is the conversation editor. Modal wizard reads temporarily disable
+  # attachment acquisition while they reuse it for names, URLs, and keys.
+  result.attachmentsEnabled = true
 
 proc printKnownGood*() =
   ## List every `(provider, variant)` combo in `KnownGoodCombos` along

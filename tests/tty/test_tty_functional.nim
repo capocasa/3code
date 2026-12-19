@@ -4605,6 +4605,12 @@ max-tokens = "8192"
     # The sandbox legs below need the setting to start off, like a session
     # launched before the sandbox was ever enabled.
     writeHarnessProviders(root, "sandbox = \"off\"\n")
+    # A pasted image needs a vision-capable profile: `[params] vision = "on"`
+    # tells the prompt builder this stub may receive image content, so an
+    # image-bearing prompt is delivered rather than refused.
+    let cfgPath = root / "xdg" / "3code" / "config"
+    writeFile(cfgPath, readFile(cfgPath) &
+      "\n[params]\nprovider = \"stub\"\nvision = \"on\"\n")
     # ... and a fixture-local policy, so the armed `:sandbox` dump is
     # deterministic: the cascade must pick the session dir's file, never
     # whatever policy happens to exist in an ancestor of the test tree
@@ -4689,7 +4695,22 @@ max-tokens = "8192"
       {"role": "assistant", "content": "post apply reply",
        "contentChunks": ["post apply reply"],
        "usage": {"promptTokens": 12, "completionTokens": 4,
-                  "totalTokens": 16, "cachedTokens": 0}}
+                  "totalTokens": 16, "cachedTokens": 0}},
+      # Turn 6: reply to a mixed text plus pasted image prompt.
+      {"role": "assistant", "content": "turn six reply",
+       "contentChunks": ["turn six reply"],
+       "usage": {"promptTokens": 10, "completionTokens": 3,
+                  "totalTokens": 13, "cachedTokens": 0}},
+      # Turn 7: reply after the token was deleted; ordinary text only.
+      {"role": "assistant", "content": "turn seven reply",
+       "contentChunks": ["turn seven reply"],
+       "usage": {"promptTokens": 10, "completionTokens": 3,
+                  "totalTokens": 13, "cachedTokens": 0}},
+      # Turn 8: reply to an image-only prompt.
+      {"role": "assistant", "content": "turn eight reply",
+       "contentChunks": ["turn eight reply"],
+       "usage": {"promptTokens": 10, "completionTokens": 3,
+                  "totalTokens": 13, "cachedTokens": 0}}
     ])
 
     let tty = startStub(root)
@@ -5133,6 +5154,48 @@ max-tokens = "8192"
     tty.expect "❯"
     tty.expectAlive()
 
+    # --- Turn 6: drag-and-drop of a quoted image path becomes one token in a
+    # mixed prompt. The path never paints; the submitted echo carries the
+    # token, never a temp or source path. ---
+    let shot = root / "run" / "shot image.png"
+    copyFile(getCurrentDir() / "testdata/images/tiny.png", shot)
+    tty.send "mixed text "
+    tty.send "\x1b[200~\"" & shot & "\"\x1b[201~"
+    tty.expect "[Image #1]"
+    tty.expectNeverInHistory "shot image.png"
+    tty.expectTypedAtPrompt "mixed text [Image #1]"
+    tty.send "\n"
+    tty.expectCount("turn six reply", 1, where = "screen")
+    tty.expect "❯"
+    tty.expectAlive()
+
+    # --- Turn 7: an image-only paste, then the token deleted as one unit.
+    # Backspace removes the whole label, and ordinary prose pasted through
+    # the same bracketed-paste path stays text. ---
+    tty.send "\x1b[200~" & shot & "\x1b[201~"
+    tty.expect "[Image #1]"
+    tty.send "\x7f"
+    tty.drain(120)
+    block:
+      var promptRow = ""
+      for row in tty.rows():
+        if "❯" in row: promptRow = row
+      check "[Image #" notin promptRow
+    tty.send "\x1b[200~plain words, not a path\x1b[201~"
+    tty.expect "plain words, not a path"
+    tty.expectNeverInHistory "plain words, not a path [Image #"
+    tty.send "\n"
+    tty.expectCount("turn seven reply", 1, where = "screen")
+    tty.expect "❯"
+    tty.expectAlive()
+
+    # --- Turn 8: image-only submission through the same paste path. ---
+    tty.send "\x1b[200~\"" & shot & "\"\x1b[201~"
+    tty.expect "[Image #1]"
+    tty.send "\n"
+    tty.expectCount("turn eight reply", 1, where = "screen")
+    tty.expect "❯"
+    tty.expectAlive()
     # Prompt is live and interactive at session end (the deferred close reaps
     # the child; a clean :q exit is not asserted because the harness's
     # shutdown frame-sync drain is known to hang, per the cwd-removed test).

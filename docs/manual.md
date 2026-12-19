@@ -583,7 +583,8 @@ The daily keys:
 | Esc | answer a sandbox ask with a denial; otherwise clear the input, or cancel when it is empty |
 | Ctrl+D | exit on an empty prompt; with text, delete the character under the cursor |
 | Ctrl+H / Ctrl+I | backspace / completion, the classic bytes for Backspace and Tab |
-| Ctrl+Q or Ctrl+V | insert the next key literally |
+| Ctrl+Q | insert the next key literally (`quoted-insert`) |
+| Ctrl+V or Alt+V | paste the clipboard through the attachment pipeline: an image, a copied image file, else text (`paste`) |
 | Ctrl+Space | set the mark; Ctrl+X x exchanges point and mark (press twice to swap back) |
 
 If you forget one, `:help` prints the keys in effect. The full table,
@@ -710,12 +711,13 @@ plain cursor motion drops it, the way every desktop text field behaves.
 Copy publishes to the system clipboard through OSC 52, which most modern
 terminals honor (xterm needs `allowWindowOps`), and the kill ring keeps
 every kill, so Ctrl+Y (and Alt+Y for older kills) bring text back inside
-3code. Cut, and the platform clipboard read (`paste`), ship unbound: Ctrl+X
-is the emacs chord prefix, and Ctrl+V is quoted-insert. Bind `cut = <key>`
-or `paste = <key>` in `[shortcuts]` if you want them on a key of their own;
-pasting from the clipboard otherwise arrives through the terminal's own
-paste (bracketed paste), which is what a mouse or Cmd+V/Ctrl+Shift+V
-sends.
+3code. Copy is Alt+W and paste is Ctrl+V (Alt+V is bound to the same
+command): the `paste` command reads the system clipboard through 3code
+itself, so it can carry an image or a copied file, not just text. Cut ships
+unbound because Ctrl+X is the emacs chord prefix; bind `cut = <key>` in
+`[shortcuts]` if you want it on a key. Whatever the terminal keeps for
+itself arrives as bracketed paste instead (a mouse paste, or Cmd+V /
+Ctrl+Shift+V), which is also what a multi-line paste uses to stay one draft.
 
 ### Rebinding keys
 
@@ -1392,9 +1394,12 @@ prompt until restart or profile change.
 
 ## Images
 
-Vision-capable models can see images. Two ways to get one in front of the
+Vision-capable models can see images. Three ways to get one in front of the
 model:
 
+- **Paste**: Ctrl+V (or Alt+V) a screenshot or a copied image file, or drop an
+  image file on the terminal window. See [Pasting an
+  image](#pasting-an-image) for the details, limits and platform notes.
 - **Attach**: put `@mockup.png` in your prompt. The image rides the message
   as an image block (not 64 KB of inlined binary), the echo shows
   `@mockup.png 🖼`, and the model answers about what it sees.
@@ -1451,6 +1456,74 @@ Resizing for the budget ladder uses ImageMagick (`magick` or `convert` on
 `PATH`, on any OS including Windows) or, on macOS, `sips`. Without a resizer
 installed, small originals under the 190 KB budget pass through unchanged
 and larger ones fail with an install hint.
+
+### Pasting an image
+
+Three ways to get an image into the prompt without typing a path:
+
+- **Ctrl+V / Alt+V** reads the clipboard through 3code itself, in priority
+  order: an image on the clipboard, then a file reference a file manager put
+  there (a Finder copy, an X11 or Wayland `text/uri-list`), then ordinary
+  text.
+- **Drag and drop** a file onto the terminal window, or paste a quoted path.
+  The terminal delivers it as a bracketed paste, and 3code recognizes it when
+  the whole payload is one local image path (a path with spaces needs its
+  quotes, in the form your shell would accept).
+- **Copy the file** in your file manager and press Ctrl+V: the copied file
+  reference attaches as the same token.
+
+An attached image shows as `[Image #N]` at the caret, numbered in the order
+you attached it. The label is metadata, not text: Backspace or Delete
+removes the whole token, word motion and selection treat it as one unit,
+cut, undo and redo keep its identity, and what reaches the model is the
+image blocks plus your words (`@file` images first, then pasted ones in
+editor order). Typing or pasting the literal characters `[Image #1]` is plain
+text and attaches nothing.
+
+Format is decided from the bytes, never the file name: PNG, JPEG, GIF, WebP
+and BMP are recognized whatever the extension says, and anything else stays
+text. Limits: 16 MiB per image, 32 attachments in one draft, and three
+images per message combined with `@file` mentions; the model must also be
+able to see images. A prompt that cannot be delivered is refused without
+losing the draft: the text and the `[Image #N]` tokens stay in the editor, no
+request goes out, and a line above the prompt says why (`this model cannot
+see images`, `one message carries at most 3 images`, `image #1 could not be
+encoded: ...`). Notices such as `clipboard is unavailable`, `clipboard is
+empty`, `clipboard read timed out` or `image not attached: <reason>` mean
+something was not captured; the draft and the clipboard are left as they
+were.
+
+The delivered bytes are stored with the session (`<session>.img/`, content
+addressed) and resume re-sends the same bytes. An *unsent* image belongs to
+the running process only: prompt history and the resume draft record your
+words without the token, so a recalled prompt never claims an image that is
+gone.
+
+#### Platform notes
+
+- **Helpers**: 3code reads the clipboard by running the platform helper.
+  Linux: `wl-paste` (wl-clipboard) on Wayland first, then `xclip`, then
+  `xsel` for text only. macOS: the native pasteboard through `osascript`
+  (JXA), using `pngpaste` when it is installed. Windows: PowerShell in STA
+  mode (`powershell.exe`), and `powershell.exe` from WSL2 for the Windows
+  clipboard. Writing to the clipboard uses OSC 52, which needs no helper.
+- **Windows Terminal**: it binds Ctrl+V to its own paste, so that key never
+  reaches 3code as a chord; its paste is text and arrives as a bracketed
+  paste, which is also how a path dropped on the window arrives. Use
+  **Alt+V** there to make 3code read an image or a copied file from the
+  clipboard itself.
+- **macOS Option**: Option+V either sends Alt+V (with Option as Meta) or
+  composes `√`. Both paste: a raw `√` keystroke is treated as Alt+V. Inside a
+  bracketed paste, or after Ctrl+Q, it stays a literal `√`.
+- **SSH**: the clipboard 3code reads is the clipboard of the machine it runs
+  on. Over SSH that machine has no display and no helper, so Ctrl+V reports
+  `clipboard is unavailable (no helper or display)`. Your terminal's own
+  paste still reaches the remote 3code as text, and a pasted local path can
+  only attach when that path exists on the remote host. An image on your own
+  machine's clipboard cannot cross SSH, because the terminal only sends text.
+- **Alacritty**: dragging a file onto the window inserts nothing, because
+  Alacritty has no drop-to-path insertion. Copy the image itself and press
+  Ctrl+V, or paste its quoted path as text.
 
 ## Sessions
 

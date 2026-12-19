@@ -203,7 +203,8 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Alt+R | revert to the recalled entry as recorded (empty draft at the prompt) |
 | Alt+T | transpose the words around the cursor |
 | Alt+U / Alt+L / Alt+C | upcase / downcase / capitalize the next word |
-| Ctrl+Q or Ctrl+V | insert the next key literally (a real tab, an escape byte) |
+| Ctrl+Q | insert the next key literally (a real tab, an escape byte) |
+| Ctrl+V or Alt+V | paste the system clipboard through 3code itself: an image or a copied image file attaches as `[Image #N]`, anything else pastes as text (`paste`; on macOS a raw Option+V `√` is the same command) |
 | Ctrl+] | jump to the next occurrence of the next typed character |
 | Ctrl+@ or Ctrl+Space or Alt+Space | set the mark |
 | Ctrl+X x | exchange point and mark (a second press swaps back) |

@@ -4498,7 +4498,30 @@ input:
   alt+.         insert the last word of the previous entry
   ctrl+_        undo (also ctrl+/); a typed run retracts in one step
   alt+r         revert to the recalled entry (or the empty draft)
-  ctrl+q        insert the next key literally (e.g. a real tab) [also ctrl+v]
+  ctrl+q        insert the next key literally (e.g. a real tab)
+  ctrl+v / alt+v
+                paste the clipboard: a clipboard image attaches as
+                [Image #N], a copied local image file attaches the same
+                way, and anything else pastes as text. The format comes
+                from the bytes (png, jpeg, gif, webp, bmp), never the
+                file name. Windows Terminal keeps Ctrl+V for itself (its
+                paste arrives as text), so alt+v is the key that reads
+                images and files there; on macOS Option+V either sends
+                Alt+V or composes √, which pastes too (ctrl+q √ types a
+                literal one). Over SSH this machine has no clipboard
+                helper: ctrl+v says so and terminal paste still delivers
+                text
+  drag / paste  one quoted local image path delivered by the terminal's
+                bracketed paste (a file dropped on the window, or a
+                pasted path) attaches as [Image #N]; prose, code and
+                several paths stay text. Alacritty inserts nothing for a
+                dropped file, so copy the image itself or paste its path
+                as text there
+  [Image #N]    one attachment at the caret: backspace, delete, word
+                motion, selection, cut, undo and redo treat it as one
+                unit. An unsent image never leaves this process, so a
+                recalled history entry or a resumed draft keeps only
+                your words
   ctrl+]        jump to the next occurrence of the next typed char
   ctrl+@        set the mark; ctrl+x x swaps point and mark (ctrl+space and alt+space too)
   up / down     visual-row up/down inside the buffer; on the top/bottom row recalls history

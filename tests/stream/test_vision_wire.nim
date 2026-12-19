@@ -7,8 +7,8 @@
 ##
 ## Compiled with `-d:httpStub` via test_http_nonstream.nims.
 
-import std/[json, os, strutils, unittest]
-import threecode/[api, types, runtime]
+import std/[base64, json, os, strutils, unittest]
+import threecode/[api, attachments, images, types, runtime, ui]
 
 suite "vision content on the wire (deepseek)":
 
@@ -66,6 +66,53 @@ suite "vision content on the wire (deepseek)":
     check "attached: tiny.png" in content[0]{"text"}.getStr
     check content[1]{"type"}.getStr == "image_url"
     check content[1]{"image_url"}{"url"}.getStr == dataUri
+
+  test "captured draft images reach the provider in exact order and format":
+    okReply("tc_vision_draft_attachments.json")
+    let work = getTempDir() / ("vision-draft-wire-" & $getCurrentProcessId())
+    removeDir(work)
+    createDir(work)
+    defer: removeDir(work)
+    let fixtureRoot = getCurrentDir() / "testdata/images"
+    let drafts = @[
+      SubmittedAttachment(id: AttachmentId(1), offset: 0,
+        data: readFile(fixtureRoot / "tiny.png"), mimeType: "image/png",
+        sourceName: work / "private-first.png"),
+      SubmittedAttachment(id: AttachmentId(2), offset: "[Image #1] compare ".len,
+        data: readFile(fixtureRoot / "tiny.gif"), mimeType: "image/gif",
+        sourceName: work / "private-second.gif")]
+    let built = buildUserMessage(
+      %*[%*{"role": "user", "content": "earlier"}], " compare ",
+      vision = true, imgDir = work / "delivered", attachments = drafts)
+    require built.kind == JArray
+    check built.len == 3
+    let p = Profile(name: "deepseek.deepseek-flash",
+      url: "https://api.deepseek.com/v1", key: "k",
+      model: "deepseek-flash", family: "deepseek", reasoning: "low")
+    var usage: Usage
+    discard callModel(p, %*[
+      {"role": "user", "content": "earlier"},
+      {"role": "user", "content": built}], usage, 0)
+    let content = parseJson(lastHttpStubBody){"messages"}[1]{"content"}
+    require content.kind == JArray
+    check content.len == 3
+    check content[0]{"type"}.getStr == "text"
+    check content[0]{"text"}.getStr == " compare "
+    for index, fixture in ["tiny.png", "tiny.gif"]:
+      let (expected, encodeError) = encodeForVision(
+        fixtureRoot / fixture, work / "expected", index + 1)
+      require encodeError == ""
+      let expectedUri = "data:image/" & expected.format & ";base64," &
+        encode(readFile(expected.path))
+      check content[index + 1]{"type"}.getStr == "image_url"
+      check content[index + 1]{"image_url"}{"url"}.getStr == expectedUri
+      let uri = content[index + 1]{"image_url"}{"url"}.getStr
+      check decode(uri[uri.find(',') + 1 ..^ 1]) == readFile(expected.path)
+    check work / "private-first.png" notin lastHttpStubBody
+    check work / "private-second.gif" notin lastHttpStubBody
+    check "3code-draft-" notin lastHttpStubBody
+    for path in walkFiles(work / "delivered" / "*"):
+      check not path.extractFilename.startsWith("3code-draft-")
 
   test "hosted deepseek (openrouter surface) sends image blocks too":
     # OpenRouter takes normalized reasoning.effort instead of thinking.type;

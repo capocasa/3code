@@ -36,6 +36,7 @@
 
 import
   critbits,
+  std/algorithm,
   std/terminal,
   unicode,
   deques,
@@ -52,6 +53,7 @@ import threecode/unicodewidth as ucwidth
 import threecode/readline
 import threecode/syncoutput
 import threecode/clipboard
+import threecode/[attachments, attachmentstorage, pastedpaths]
 
 # ShortcutNames is used by config.nim to validate [shortcuts] keys.
 # Keeping the dependency acyclic: minline imports nothing from config.
@@ -104,6 +106,7 @@ const ShortcutNames* = [
   "delete-to-bol",
   "transpose-chars",
   "undo",
+  "redo",
   "revert-line",
   "isearch-backward",
   "isearch-forward",
@@ -328,6 +331,8 @@ var pastedLastChar: int32 = 0
   ## Character of the last pasted key-DOWN record translated, so the LF that
   ## completes a CRLF paste pair is read as one line break.
 
+const MaxConsolePasteBytes* = 512 * 1024
+
 const consolePasteBurstDepth* = 4
   ## Records still queued behind the one just read before the reader calls
   ## the input a paste. A clipboard paste lands in the console queue as one
@@ -365,7 +370,7 @@ proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool;
   let hasAlt = (mods and (leftAltPressed or rightAltPressed)) != 0 and not isAltGr
   let hasCtrl = (mods and (leftCtrlPressed or rightCtrlPressed)) != 0 and
                 not isAltGr
-  if down and hasCtrl and not hasAlt and vk >= vkDigit0 and vk <= vkDigit9:
+  if down and not pasted and hasCtrl and not hasAlt and vk >= vkDigit0 and vk <= vkDigit9:
     # Ctrl+<digit> is a chord with no legacy encoding, so the console
     # hands it over with whatever character it has - 0 for most of the
     # row, the classic C0 fold (ESC for Ctrl+3) for the rest, and the
@@ -381,7 +386,7 @@ proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool;
     # swallow a printable key: no keyboard layout puts text on Ctrl+digit.
     lastSynthDownVk = vk
     return csiSeq($vk & ";" & $consoleModParam(mods) & "u")
-  if vk == vkReturn and down and not isAltGr and not hasCtrl and
+  if vk == vkReturn and down and not pasted and not isAltGr and not hasCtrl and
       (mods and (shiftPressed or leftAltPressed or rightAltPressed)) != 0:
     # Enter is the one control key whose chords have no console spelling:
     # the record carries a bare CR whether or not a modifier is held, so
@@ -393,6 +398,13 @@ proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool;
     # platform it has always submitted.
     lastSynthDownVk = vk
     return csiSeq("13;" & $consoleModParam(mods) & "u")
+  if down and not pasted and hasAlt and not hasCtrl and vk == ord('V').int32:
+    # Alt+V has no reliable legacy console character: conhost may report a
+    # composed character or no character at all. Preserve this one new
+    # binding as a kitty CSI-u chord; other Alt keys keep their legacy path.
+    # AltGr was excluded above because it types international printables.
+    lastSynthDownVk = vk
+    return csiSeq("118;" & $consoleModParam(mods) & "u")
   if down and pasted and ch != 0:
     # A paste reaches the editor as a batch of synthesized records -
     # conhost builds one key down/up pair per character with
@@ -413,7 +425,7 @@ proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool;
         if prev == 13: return @[]
         return pasteSeq("\n")
       if ch == 9: return pasteSeq("\t")
-  if down and hasCtrl and not hasAlt and vk == vkSpace and
+  if down and not pasted and hasCtrl and not hasAlt and vk == vkSpace and
       (ch == 0 or ch == 32):
     # Ctrl+Space sets the mark (readline's C-@; a legacy terminal sends
     # it as NUL). The console hands the chord over as a space character
@@ -436,7 +448,7 @@ proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool;
         return @[]  # stray unpaired low surrogate
     else:
       pendingHighSurrogate = 0
-    if hasAlt:
+    if hasAlt and not pasted:
       result = @[27]
       if codepoint > 0x7F:
         for b in toUTF8(Rune(codepoint)):
@@ -464,7 +476,7 @@ proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool;
       lastCtlDown = -1              # this up closes its down: already sent
       return @[]
     return @[ch.int]                # up without a down (conhost quirk)
-  if ch == 0 and down:
+  if ch == 0 and down and not pasted:
     # Charless Ctrl+<letter>: some conhost builds deliver the control
     # code only as the virtual key with Ctrl held (no UnicodeChar).
     # Reconstruct it; `lastCtlDown` keeps a later char-carrying up
@@ -474,6 +486,78 @@ proc consoleKeyVtBytes*(vk, ch, mods: int32; down: bool;
       return @[(vk - vkA + 1).int]
   if not down or ch != 0: return @[]  # never emit navSeq on key-up
   navSeq(vk, mods)
+
+type ConsolePasteAccumulator* = object
+  ## One conhost paste burst, retained until its record queue drains. The
+  ## byte grammar carries the complete payload so recognition happens once,
+  ## rather than independently for each character or pasted line break.
+  payload: string
+  active: bool
+  capped: bool
+  previousChar: int32
+  pendingHighSurrogate: int32
+
+proc appendConsolePasteChar(accumulator: var ConsolePasteAccumulator;
+    ch: int32) =
+  ## Translate one down record without bracket markers. A CR contributes a
+  ## line break; its following LF is paired locally within this burst.
+  let previous = accumulator.previousChar
+  accumulator.previousChar = ch
+  if ch == 10 and previous == 13: return
+  if ch == 13 or ch == 10:
+    accumulator.payload.add '\n'
+    return
+  if ch < 32:
+    # Preserve the legacy pasted-record behavior for controls other than
+    # line breaks and tabs; bracketed text insertion owns any later filtering.
+    accumulator.payload.add ch.chr
+    return
+  var codepoint = ch
+  if ch >= 0xD800 and ch <= 0xDBFF:
+    accumulator.pendingHighSurrogate = ch
+    return
+  if ch >= 0xDC00 and ch <= 0xDFFF:
+    if accumulator.pendingHighSurrogate == 0: return
+    codepoint = 0x10000 + ((accumulator.pendingHighSurrogate - 0xD800) shl 10) +
+      (ch - 0xDC00)
+    accumulator.pendingHighSurrogate = 0
+  else:
+    accumulator.pendingHighSurrogate = 0
+  for b in toUTF8(Rune(codepoint)): accumulator.payload.add b
+
+proc flushConsolePaste*(accumulator: var ConsolePasteAccumulator): seq[int] =
+  ## Close a completed console burst as exactly one bracketed-paste block.
+  if not accumulator.active: return @[]
+  result = csiSeq("200~")
+  for b in accumulator.payload: result.add b.ord
+  result.add csiSeq("201~")
+  accumulator = ConsolePasteAccumulator()
+
+proc consoleQueuedRecordVtBytes*(accumulator: var ConsolePasteAccumulator;
+    latched: var bool; queued: int32; vk, ch, mods: int32;
+    down: bool): seq[int] =
+  ## Translate one console record while retaining a paste burst. The caller
+  ## supplies the record count still queued after this record. No bytes are
+  ## released until the burst drains, when one complete paste is emitted.
+  if not accumulator.active and not latched:
+    consolePasteRun(queued, latched)
+    if not latched:
+      return consoleKeyVtBytes(vk, ch, mods, down, pasted = false)
+  # Once a burst starts, retain every subsequent record until the queue
+  # drains; falling below the initial depth must not leak ordinary key bytes.
+  accumulator.active = true
+  latched = true
+  if down and ch != 0 and not accumulator.capped:
+    let oldLen = accumulator.payload.len
+    accumulator.appendConsolePasteChar(ch)
+    if accumulator.payload.len > MaxConsolePasteBytes:
+      accumulator.payload.setLen(oldLen)
+      accumulator.capped = true
+  if queued <= 0:
+    latched = false
+    pastedLastChar = 0
+    return flushConsolePaste(accumulator)
+  @[]
 
 when defined(windows):
   import winlean
@@ -539,14 +623,20 @@ when defined(windows):
 
   var pasteRun = false
     ## Latch from `consolePasteRun`: this reader is inside a pasted run.
+  var consolePaste: ConsolePasteAccumulator
 
   proc recordBytesNow(rec: ptr ConsoleRecord): seq[int] =
-    ## Translate a record the caller has already consumed from the queue.
-    ## `consolePasteRun` reads the queue depth to tell a keystroke from a
-    ## run of pasted text.
-    if int32(uint16(rec[0])) != keyEventRecord: return @[]
-    consolePasteRun(consoleQueueDepth(), pasteRun)
-    recordVtBytes(rec, pasted = pasteRun)
+    ## Translate one consumed record. A non-key record still participates in
+    ## queue draining: if it is the last record, it must flush the paste.
+    let queued = consoleQueueDepth()
+    if int32(uint16(rec[0])) != keyEventRecord:
+      if queued <= 0 and consolePaste.active:
+        pasteRun = false
+        pastedLastChar = 0
+        return flushConsolePaste(consolePaste)
+      return @[]
+    consoleQueuedRecordVtBytes(consolePaste, pasteRun, queued,
+      recordVk(rec), recordChar(rec), recordModifiers(rec), recordKeyDown(rec))
 
   var vtPending: Deque[int]
     ## Translated console bytes not yet returned by `getchr`. Owned by
@@ -554,29 +644,14 @@ when defined(windows):
     ## in the app); records are consumed in batches and the bytes handed
     ## out one at a time, mirroring a POSIX read stream.
 
+  proc consoleFillVt(timeoutMs: int32): bool
+
   proc consoleVtByteReady*(): bool =
-    ## Honest "would `getchr` return a byte right now" probe for the
-    ## record reader: pending translated bytes, or a queued key-down record
-    ## that carries bytes. Charless records (key-ups, modifier presses,
-    ## focus/mouse events) do not count - `ReadFile` would wedge on exactly
-    ## those as queue head, which is why this reader never lets `ReadFile`
-    ## see the queue at all.
-    ## Records are peeked one at a time: INPUT_RECORD is 20 bytes, so a
-    ## batched buffer needs the exact ABI stride to stay aligned.
+    ## Whether translated input is ready, or can be made ready by draining
+    ## charless records. A final key-up/non-key record flushes the paste.
     if vtPending.len > 0: return true
-    var pending: int32 = 0
-    let h = getStdHandle(STD_INPUT_HANDLE_ML)
-    if h == 0 or getNumberOfConsoleInputEvents(h, addr pending) == 0 or
-        pending <= 0:
-      return false
-    for r in 0 ..< min(pending, 16):
-      var rec: ConsoleRecord
-      var got: int32 = 0
-      if peekConsoleInputW(h, addr rec[0], 1, addr got) == 0 or got == 0:
-        return false
-      if recordVtBytes(addr rec).len > 0: return true
-      discard readConsoleInputW(h, addr rec[0], 1, addr got)
-    false
+    discard consoleFillVt(0)
+    vtPending.len > 0
 
   proc consoleFillVt(timeoutMs: int32): bool =
     ## Wait up to `timeoutMs` for console records (-1 = forever), consume
@@ -732,6 +807,19 @@ type
   Line* = object
     text*: string
     position*: int
+  EditorAttachment* = object
+    ## One captured value and its exact display-byte span in `Line.text`.
+    ## Identity comes only from this metadata, never from parsing a label.
+    attachment*: DraftAttachment
+    start*: int
+    stop*: int
+  EditorSnapshot* = object
+    ## A reversible editor view. Every attachment in a stored snapshot holds
+    ## one recoverable store reference; the live view holds draft references.
+    text*: string
+    position*: int
+    selAnchor*: int
+    attachments*: seq[EditorAttachment]
   LineHistory* = object
     ## Two pieces of state, deliberately separate:
     ##
@@ -751,6 +839,8 @@ type
     cursor*: int
     drafts*: Table[int, string]
     cursorPos*: Table[int, int]
+    draftAttachments*: Table[int, seq[EditorAttachment]]
+      ## In-memory only. Persistent history remains plain text.
   WriteProc* = proc(s: string) {.closure.}
   GetChProc* = proc(): int {.closure.}
   WidthProc* = proc(): int {.closure.}
@@ -789,9 +879,23 @@ type
     renderSuffix*: string ## Transient suffix rendered after the buffer, not part of submitted text.
     renderSuffixCursor*: bool ## Place caret after renderSuffix instead of inside editable text.
     pendingCaret*: bool ## Hide native caret and show a drawn glyph (renderSuffix) as the caret.
+    notice*: string ## Active transient failure notice; empty when none. Rendered
+      ## as an editor-owned `renderSuffix` and cleared by the next key press,
+      ## expiry, or a submit reset. Never part of the buffer or submitted text.
+    noticeDeadline*: float ## epochTime() when the notice expires; 0 = none.
+
     prefillText*: string
+    prefillAttachments*: seq[EditorAttachment]
+      ## Recoverable ownership while a cancelled draft is stashed.
+    prefillCursor*: int       ## byte position, or -1 for the text end
     history*: LineHistory
     line*: Line
+    attachments*: seq[EditorAttachment]
+      ## Ordered display-byte spans; typed lookalike labels have no span.
+    attachmentStore*: DraftAttachmentStore
+      ## Disposable capture owner for this editor draft.
+    attachmentsEnabled*: bool
+      ## Hosts enable this only for conversation input, never secrets/wizards.
     mode*: LineEditorMode
     prompt*: string
     contPrompt*: string
@@ -836,9 +940,12 @@ type
     lastArgIdx*: int           ## history index the last yank-last-arg pulled from
     lastArgStart*: int         ## byte span yank-last-arg inserted, for replacement on repeat
     lastArgEnd*: int
-    undoStack*: Deque[tuple[text: string, position: int, selAnchor: int]]
+    undoStack*: Deque[EditorSnapshot]
       ## pre-mutation snapshots, oldest first; C-_ pops the newest
+    redoStack*: Deque[EditorSnapshot]
+      ## states popped by undo, newest first; redo pops the newest
     undoBytes*: int            ## total snapshot bytes, for the memory cap
+    redoBytes*: int
     undoGroupOpen*: bool       ## a run of single-rune inserts is extending the top group
     undoGroupEnd*: int         ## cursor seat that run must continue at, else a new group starts
     isearchActive*: bool       ## a history search (C-r/C-s, M-p/M-n) owns the keystrokes
@@ -852,12 +959,22 @@ type
     isearchSavedPos*: int
     isearchSavedCursor*: int
     isearchSavedAnchor*: int
+    isearchSavedAttachments*: seq[EditorAttachment]
+      ## Recoverable ownership for the exact pre-search draft.
     isearchPrompt*: string     ## the real prompt, hidden while the banner shows
     markPos*: int              ## emacs mark (C-@/M-SPC); -1 = unset. Survives plain motion, unlike a selection anchor.
     clipboardWrite*: proc(s: string) {.closure.}
       ## Set by the host app: publishes `s` to the system clipboard
       ## (OSC 52). Nil in tests and standalone use: cut/copy still
       ## populate `lastKill` for yank, they just don't reach the OS.
+    clipboardRead*: proc(): string {.closure.}
+      ## Optional legacy text-reader injection for hosts and tests. Production
+      ## paste uses `clipboardBackend`; this fallback cannot carry attachments.
+    clipboardBackend*: clipboard.ClipboardBackend
+      ## Optional typed acquisition injection. Nil selects the native backend.
+    pastedPathProbe*: PastedPathProbe
+      ## Optional local-file probe for deterministic bracketed-paste tests.
+      ## Nil uses the native stat-only probe; no clipboard backend is involved.
   InputCancelled* = object of CatchableError
   WizardSwitched* = object of CatchableError
     ## Raised by `readLineWith` when `getCh` returns the `wizardSentinel`
@@ -879,12 +996,15 @@ const
     ## it sees this; -1 keeps its existing EOFError meaning.
 when defined(windows):
   const
-    ESCAPES* = {0, 22, 224, 27}
+    # 0/224 introduce legacy console key pairs and 27 introduces VT sequences.
+    # 22 is Ctrl-V itself, not a prefix: it must reach the ordinary Ctrl
+    # dispatch so the clipboard binding works in native console record mode.
+    ESCAPES* = {0, 224, 27}
 else:
   const
     ESCAPES* = {27}
 
-const MaxBufferBytes* = 512 * 1024
+const MaxBufferBytes* = MaxConsolePasteBytes
   ## Hard cap on the editor buffer. Generous by any human measure (8x the
   ## @file inline cap; whole-file prompts pasted verbatim fit), yet the
   ## bound is real: the per-keystroke repaint walks every visual row, so
@@ -1389,12 +1509,18 @@ proc caretByteOffset*(ed: LineEditor): int =
   else: min(max(ed.line.position, 0), ed.line.text.len)
 
 proc selRange*(ed: LineEditor): tuple[a, b: int] =
-  ## The selection's ordered byte range, or (-1, -1) when none. The
-  ## anchor is one end; the cursor (`line.position`) is the other.
+  ## Ordered selection bytes, expanded to whole attachment units.
   if ed.selAnchor < 0: return (-1, -1)
   let a = ed.selAnchor
   let b = ed.line.position
-  (min(a, b), max(a, b))
+  if a == b: return (a, b)
+  var lo = min(a, b)
+  var hi = max(a, b)
+  for span in ed.attachments:
+    if span.stop > lo and span.start < hi:
+      lo = min(lo, span.start)
+      hi = max(hi, span.stop)
+  (lo, hi)
 
 proc hasSelection*(ed: LineEditor): bool =
   ed.selAnchor >= 0 and ed.selAnchor != ed.line.position
@@ -1523,6 +1649,7 @@ proc clearNav(h: var LineHistory) =
   h.cursor = -1
   h.drafts.clear()
   h.cursorPos.clear()
+  h.draftAttachments.clear()
 
 proc histReadLog(file: string): seq[string] =
   ## Decode the on-disk log, oldest entry first. A missing or unreadable
@@ -1623,21 +1750,30 @@ proc historyAddEntry*(ed: var LineEditor; s: string) =
   if dirty:
     histWriteLog(h[], log)
 
+proc submissionText*(ed: LineEditor): string
+
 proc historyAdd*(ed: var LineEditor) =
   ## Append the editor's current line: the convenience form of
-  ## `historyAddEntry` for callers whose buffer still holds the text.
-  ed.historyAddEntry(ed.line.text)
+  ## `historyAddEntry` for callers whose buffer still holds the text. It
+  ## records the stripped form, never the metadata-owned labels: a recalled
+  ## entry is plain text, so it must not show a live-looking `[Image #N]`
+  ## token with no image behind it.
+  ed.historyAddEntry(ed.submissionText())
+
+proc releaseViewAttachments(ed: var LineEditor, idx: int)
+proc releasePrefillAttachments*(ed: var LineEditor)
 
 proc historyFlush*(ed: var LineEditor) =
-  ## Reset the navigation view. Called once per submitted line so the
-  ## next ``readLine`` starts fresh on the user's draft slot.
+  ## Reset navigation and release every recoverable in-memory draft view.
+  for idx in toSeq(ed.history.draftAttachments.keys):
+    ed.releaseViewAttachments(idx)
   ed.history.clearNav()
 
 proc historyResetNav*(ed: var LineEditor) =
   ## Drop the navigation view without a submit. Modal (wizard) readers
   ## call this up front: they run on the main prompt's editor and would
   ## otherwise see the prompt's history entries on Up/Down.
-  ed.history.clearNav()
+  ed.historyFlush()
 
 proc historyRemove*(ed: var LineEditor, s: string) =
   ## Remove the most recent matching entry from the persistent log.
@@ -1831,6 +1967,51 @@ proc fullRedraw*(ed: var LineEditor) =
   ed.redrawWrappedExternally = false
   callHook(ed.postRedraw, ed)
 
+proc canShowNotice(ed: LineEditor): bool =
+  ## Notices never paint into a secret field: masked reads keep a redacted
+  ## prompt, and a failed paste must not add a row of chrome beside it.
+  not (ed.hidechars or ed.wizardMode or
+    (ed.maskWhen != nil and ed.maskWhen(ed.line.text)))
+
+const NoticePrefix* = "  · "
+  ## Separator that introduces the transient editor notice.
+
+proc clearEditorNotice*(ed: var LineEditor) =
+  ## Drop the transient notice and, when the editor still owns the render
+  ## suffix, its painted copy. An app-owned suffix (the deferred-submit
+  ## hourglass) is left alone.
+  if ed.notice.len > 0:
+    if ed.renderSuffix == NoticePrefix & ed.notice:
+      ed.renderSuffix = ""
+    ed.notice = ""
+  ed.noticeDeadline = 0.0
+
+proc showEditorNotice*(ed: var LineEditor, text: string; ttlS = 4.0) =
+  ## Brief, non-disruptive failure status: a transient suffix after the
+  ## buffer, never part of the text, cleared by the next key press, expiry,
+  ## or a submit reset. A nil writer (non-interactive use) records nothing.
+  if text.len == 0 or ed.write == nil or not ed.canShowNotice(): return
+  ed.notice = text
+  ed.noticeDeadline = epochTime() + ttlS
+  # The hourglass suffix outranks a notice; the notice waits for the next
+  # repaint that finds the suffix free.
+  if ed.renderSuffix.len == 0 or
+      ed.renderSuffix == NoticePrefix & text:
+    ed.renderSuffix = NoticePrefix & text
+  else:
+    ed.noticeDeadline = 0.0
+    return
+  fullRedraw(ed)
+
+proc expireEditorNotice*(ed: var LineEditor): bool =
+  ## Clear an expired notice and repaint. Input-thread tick from the
+  ## raw-input wait loop, which is the only owner of the repaint there.
+  if ed.notice.len == 0 or ed.noticeDeadline <= 0.0: return false
+  if epochTime() < ed.noticeDeadline: return false
+  ed.clearEditorNotice()
+  fullRedraw(ed)
+  true
+
 proc parkAtEnd(ed: var LineEditor) =
   ## After submit, leave the cursor at column 0 of the row directly
   ## below the rendered input — the contract every external transition
@@ -1861,11 +2042,89 @@ proc parkAtEnd(ed: var LineEditor) =
 proc clearSelection*(ed: var LineEditor) =
   ed.selAnchor = -1
 
+proc attachmentSpanAt*(ed: LineEditor, position: int,
+    includeStart = false): int =
+  ## Metadata span containing a caret seat, or -1. Start and stop are the
+  ## only ordinary caret seats; includeStart is used by forward motion and
+  ## replace-mode overwrite, which must consume a unit at its start.
+  for index, span in ed.attachments:
+    if (position > span.start or (includeStart and position == span.start)) and
+        position < span.stop:
+      return index
+    if not includeStart and position > span.start and position == span.stop:
+      return index
+  -1
+
+proc expandedAttachmentRange*(ed: LineEditor, a, b: int): tuple[a, b: int] =
+  ## Expand any intersecting range to complete metadata-owned spans. Typed
+  ## label lookalikes have no spans and therefore remain ordinary text.
+  result = (clamp(a, 0, ed.line.text.len), clamp(b, 0, ed.line.text.len))
+  if result.a > result.b: swap(result.a, result.b)
+  for span in ed.attachments:
+    if span.stop > result.a and span.start < result.b:
+      result.a = min(result.a, span.start)
+      result.b = max(result.b, span.stop)
+
 proc selectionText*(ed: LineEditor): string =
-  ## The selected bytes, or "" when there is no selection.
+  ## Selected bytes, expanded to whole attachments, or "" without a selection.
   if not ed.hasSelection(): return ""
   let (a, b) = ed.selRange()
-  ed.line.text[a ..< b]
+  let expanded = ed.expandedAttachmentRange(a, b)
+  ed.line.text[expanded.a ..< expanded.b]
+
+proc relabelSpans(text: string, spans: seq[EditorAttachment]):
+    tuple[text: string, attachments: seq[EditorAttachment]] =
+  ## Rebuild positional labels only at metadata-owned spans. Gap bytes,
+  ## including literal [Image #N] lookalikes, are copied verbatim.
+  var gapStart = 0
+  for index, span in spans:
+    result.text.add text[gapStart ..< span.start]
+    let start = result.text.len
+    result.text.add attachmentLabel(index + 1)
+    var rebuilt = span
+    rebuilt.start = start
+    rebuilt.stop = result.text.len
+    result.attachments.add rebuilt
+    gapStart = span.stop
+  result.text.add text[gapStart ..^ 1]
+
+proc releaseRemovedDrafts(ed: var LineEditor,
+    before, after: seq[EditorAttachment]) =
+  ## Drop live ownership only for identities absent from the candidate.
+  ## pushUndo has already retained every recoverable pre-mutation value.
+  if ed.attachmentStore == nil: return
+  for old in before:
+    var retained = false
+    for current in after:
+      if current.attachment.id == old.attachment.id:
+        retained = true
+        break
+    if not retained:
+      discard ed.attachmentStore.release(old.attachment.id, daoDraft)
+
+proc removeRange*(ed: var LineEditor, a, b: int): tuple[a, b: int] =
+  ## Remove a whole-unit-expanded range without pushing undo or redrawing.
+  ## The caller must snapshot first and perform its own mutation notification.
+  let expanded = ed.expandedAttachmentRange(a, b)
+  if expanded.a == expanded.b: return expanded
+  let before = ed.attachments
+  let baseText = ed.line.text[0 ..< expanded.a] & ed.line.text[expanded.b ..^ 1]
+  var kept: seq[EditorAttachment]
+  for span in before:
+    if span.stop <= expanded.a:
+      kept.add span
+    elif span.start >= expanded.b:
+      var shifted = span
+      shifted.start -= expanded.b - expanded.a
+      shifted.stop -= expanded.b - expanded.a
+      kept.add shifted
+  let candidate = relabelSpans(baseText, kept)
+  ed.line.text = candidate.text
+  ed.attachments = candidate.attachments
+  ed.line.position = expanded.a
+  ed.selAnchor = -1
+  ed.releaseRemovedDrafts(before, candidate.attachments)
+  expanded
 
 proc deleteSelection*(ed: var LineEditor) =
   ## Remove the selected range and park the cursor at its start. No-op
@@ -1873,9 +2132,7 @@ proc deleteSelection*(ed: var LineEditor) =
   ## own mutation + repaint.
   if not ed.hasSelection(): return
   let (a, b) = ed.selRange()
-  ed.line.text = ed.line.text[0 ..< a] & ed.line.text[b .. ^1]
-  ed.line.position = a
-  ed.selAnchor = -1
+  discard ed.removeRange(a, b)
 
 const KillRingMax = 64
 const UndoMaxEntries = 128
@@ -1907,44 +2164,171 @@ proc killSave*(ed: var LineEditor; text: string; atFront: bool; wasAt, nowAt: in
   ed.killCont = true
   ed.killPt = nowAt
 
+proc releaseSnapshotAttachments(ed: var LineEditor, snap: EditorSnapshot) =
+  if ed.attachmentStore == nil: return
+  for span in snap.attachments:
+    discard ed.attachmentStore.release(span.attachment.id, daoRecoverable)
+
+proc captureSnapshot(ed: var LineEditor): EditorSnapshot =
+  ## Retain the current identities for one independent recoverable owner.
+  result = EditorSnapshot(text: ed.line.text, position: ed.line.position,
+    selAnchor: ed.selAnchor, attachments: ed.attachments)
+  if ed.attachmentStore == nil: return
+  var retained = 0
+  for span in result.attachments:
+    if not ed.attachmentStore.retain(span.attachment.id, daoRecoverable):
+      for index in 0 ..< retained:
+        discard ed.attachmentStore.release(
+          result.attachments[index].attachment.id, daoRecoverable)
+      raise newException(ValueError, "attachment draft is no longer available")
+    inc retained
+
+proc clearRedo(ed: var LineEditor) =
+  while ed.redoStack.len > 0:
+    let snap = ed.redoStack.popLast
+    ed.redoBytes -= snap.text.len
+    ed.releaseSnapshotAttachments(snap)
+  ed.redoBytes = 0
+
+proc trimRedo(ed: var LineEditor) =
+  while ed.redoStack.len > UndoMaxEntries or
+      (ed.redoBytes > UndoMaxBytes and ed.redoStack.len > 1):
+    let snap = ed.redoStack.popFirst
+    ed.redoBytes -= snap.text.len
+    ed.releaseSnapshotAttachments(snap)
+
 proc pushUndo*(ed: var LineEditor; typing: bool) =
-  ## Snapshot the pre-mutation buffer for undo (C-_). `typing` marks a
-  ## single-rune insert; one such continuing at the seat the previous
-  ## run ended (`undoGroupEnd`) extends that group instead of stacking
-  ## a snapshot per keystroke, so one C-_ retracts a whole typed run.
-  ## The caller re-arms `undoGroupEnd` after its mutation.
+  ## Snapshot text, caret, selection, and attachment identity before mutation.
+  ## A new edit invalidates redo and releases that recoverable ownership.
+  ed.clearRedo()
   if typing and ed.undoGroupOpen and ed.line.position == ed.undoGroupEnd:
     ed.undoGroupEnd = -1  # armed below by the mutating caller
     return
-  ed.undoStack.addLast (ed.line.text, ed.line.position, ed.selAnchor)
-  ed.undoBytes += ed.line.text.len
+  let snap = ed.captureSnapshot()
+  ed.undoStack.addLast snap
+  ed.undoBytes += snap.text.len
   while ed.undoStack.len > UndoMaxEntries or
       (ed.undoBytes > UndoMaxBytes and ed.undoStack.len > 1):
-    ed.undoBytes -= ed.undoStack[0][0].len
-    ed.undoStack.popFirst
+    let dropped = ed.undoStack.popFirst
+    ed.undoBytes -= dropped.text.len
+    ed.releaseSnapshotAttachments(dropped)
   ed.undoGroupOpen = typing
 
-proc clearUndo(ed: var LineEditor) =
+proc clearRecoverable*(ed: var LineEditor) =
+  ## Release every undo/redo owner. Live and separately stashed draft views
+  ## retain their own references and are deliberately not touched here.
+  while ed.undoStack.len > 0:
+    let snap = ed.undoStack.popLast
+    ed.releaseSnapshotAttachments(snap)
   ed.undoStack.clear()
   ed.undoBytes = 0
+  ed.clearRedo()
   ed.undoGroupOpen = false
   ed.undoGroupEnd = -1
 
-proc undo*(ed: var LineEditor) =
-  ## Restore the buffer as it was before the last edit command (Emacs
-  ## C-_, which modern terminals also emit for Ctrl+/). Runs of
-  ## single-rune inserts retract as one step. No redo: revert-line
-  ## (M-r) is the deliberate reset.
-  if ed.undoStack.len == 0: return
-  let snap = ed.undoStack.popLast
-  ed.undoBytes -= snap.text.len
+proc clearUndo(ed: var LineEditor) =
+  ed.clearRecoverable()
+
+proc restoreSnapshot(ed: var LineEditor, snap: EditorSnapshot) =
+  ## Transfer one recoverable snapshot to the live draft owner. The caller
+  ## separately captures the displaced live view for the opposite stack.
+  if ed.attachmentStore != nil:
+    var retained = 0
+    for span in snap.attachments:
+      if not ed.attachmentStore.retain(span.attachment.id, daoDraft):
+        for index in 0 ..< retained:
+          discard ed.attachmentStore.release(
+            snap.attachments[index].attachment.id, daoDraft)
+        raise newException(ValueError, "attachment draft is no longer available")
+      inc retained
+  let previous = ed.attachments
   ed.line.text = snap.text
   ed.line.position = snap.position
   ed.selAnchor = snap.selAnchor
+  ed.attachments = snap.attachments
+  if ed.attachmentStore != nil:
+    for span in previous:
+      discard ed.attachmentStore.release(span.attachment.id, daoDraft)
+    ed.releaseSnapshotAttachments(snap)
+
+proc undo*(ed: var LineEditor) =
+  ## Restore the complete previous view and push the displaced view to redo.
+  if ed.undoStack.len == 0: return
+  let target = ed.undoStack.popLast
+  ed.undoBytes -= target.text.len
+  let current = ed.captureSnapshot()
+  ed.restoreSnapshot(target)
+  ed.redoStack.addLast current
+  ed.redoBytes += current.text.len
+  ed.trimRedo()
   ed.undoGroupOpen = false
   breakChains(ed)
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
+
+proc redo*(ed: var LineEditor) =
+  ## Reapply the newest undone view with the same attachment identities.
+  if ed.redoStack.len == 0: return
+  let target = ed.redoStack.popLast
+  ed.redoBytes -= target.text.len
+  let current = ed.captureSnapshot()
+  ed.restoreSnapshot(target)
+  ed.undoStack.addLast current
+  ed.undoBytes += current.text.len
+  ed.undoGroupOpen = false
+  breakChains(ed)
+  callHook(ed.onMutate, ed)
+  fullRedraw(ed)
+
+proc discardLiveAttachments*(ed: var LineEditor) =
+  ## Drop the live view without manufacturing text from its labels. Any
+  ## independent undo/redo/history/prefill owner keeps the bytes recoverable.
+  let previous = ed.attachments
+  ed.attachments = @[]
+  ed.releaseRemovedDrafts(previous, ed.attachments)
+
+proc clearEditorDraft*(ed: var LineEditor) =
+  ## Host reset boundary: clear text, metadata, selection, and recoverable
+  ## stacks together. Submission custody transfer is a separate later task.
+  ed.discardLiveAttachments()
+  ed.clearEditorNotice()
+  ed.line = Line(text: "", position: 0)
+  ed.selAnchor = -1
+  ed.clearRecoverable()
+  ed.historyFlush()
+  ed.releasePrefillAttachments()
+  ed.isearchSavedAttachments = @[]
+
+proc stashPrefill*(ed: var LineEditor) =
+  ## Preserve the complete current draft across a readLine reset/cancel.
+  ## Retention precedes replacement so failure leaves the live draft intact.
+  if ed.attachmentStore != nil:
+    var retained = 0
+    for span in ed.attachments:
+      if not ed.attachmentStore.retain(span.attachment.id, daoRecoverable):
+        for index in 0 ..< retained:
+          discard ed.attachmentStore.release(
+            ed.attachments[index].attachment.id, daoRecoverable)
+        raise newException(ValueError, "attachment draft is no longer available")
+      inc retained
+  ed.releasePrefillAttachments()
+  ed.prefillText = ed.line.text
+  ed.prefillAttachments = ed.attachments
+  ed.prefillCursor = ed.line.position
+  if ed.attachmentStore != nil:
+    for span in ed.prefillAttachments:
+      discard ed.attachmentStore.release(span.attachment.id, daoDraft)
+  ed.attachments = @[]
+  ed.line = Line(text: "", position: 0)
+  ed.selAnchor = -1
+
+proc releasePrefillAttachments*(ed: var LineEditor) =
+  if ed.attachmentStore == nil:
+    ed.prefillAttachments = @[]
+    return
+  for span in ed.prefillAttachments:
+    discard ed.attachmentStore.release(span.attachment.id, daoRecoverable)
+  ed.prefillAttachments = @[]
 
 proc revertLine*(ed: var LineEditor) =
   ## Reset the current view to its pristine state (Emacs M-r): the
@@ -1952,11 +2336,14 @@ proc revertLine*(ed: var LineEditor) =
   ## an empty draft at the fresh prompt. The view's undo history goes
   ## with it.
   breakChains(ed)
+  ed.releaseViewAttachments(ed.history.cursor)
   if ed.history.cursor >= 0:
     ed.history.drafts.del(ed.history.cursor)
     ed.history.cursorPos.del(ed.history.cursor)
+    ed.discardLiveAttachments()
     ed.line.text = ed.history.entries[ed.history.cursor]
   else:
+    ed.discardLiveAttachments()
     ed.line.text = ""
   ed.line.position = ed.line.text.len
   ed.selAnchor = -1
@@ -1964,17 +2351,39 @@ proc revertLine*(ed: var LineEditor) =
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
+proc leftPosition*(ed: LineEditor, position: int): int =
+  ## One rune left, or the start of an attachment when crossing its stop.
+  if position <= 0: return 0
+  let index = ed.attachmentSpanAt(position)
+  if index >= 0: return ed.attachments[index].start
+  if ed.line.text[position - 1] == '\n': position - 1
+  else: runeStartBefore(ed.line.text, position)
+
+proc rightPosition*(ed: LineEditor, position: int): int =
+  ## One rune right, or the stop of an attachment when crossing its start.
+  if position >= ed.line.text.len: return ed.line.text.len
+  let index = ed.attachmentSpanAt(position, includeStart = true)
+  if index >= 0: return ed.attachments[index].stop
+  if ed.line.text[position] == '\n': position + 1
+  else: position + runeLenSafe(ed.line.text, position)
+
+proc nearestAttachmentBoundary*(ed: LineEditor, position: int): int =
+  ## Vertical motion and search can compute an interior byte in a wrapped
+  ## label. Collapse that target to its nearest indivisible-unit seat.
+  result = clamp(position, 0, ed.line.text.len)
+  for span in ed.attachments:
+    if result > span.start and result < span.stop:
+      return if result - span.start <= span.stop - result: span.start else: span.stop
+
 proc back*(ed: var LineEditor, n = 1) =
-  ## Step the cursor left by ``n`` runes / newlines.
+  ## Step left by runes/newlines and whole attachments.
   let hadSel = ed.hasSelection()
   let oldPos = ed.line.position
   ed.clearSelection()
   for _ in 0 ..< n:
-    if ed.line.position <= 0: break
-    if ed.line.text[ed.line.position - 1] == '\n':
-      dec ed.line.position
-    else:
-      ed.line.position = runeStartBefore(ed.line.text, ed.line.position)
+    let target = ed.leftPosition(ed.line.position)
+    if target == ed.line.position: break
+    ed.line.position = target
   if not moveOnlyRedraw(ed, oldPos, hadSel): fullRedraw(ed)
 
 proc forward*(ed: var LineEditor, n = 1) =
@@ -1982,11 +2391,9 @@ proc forward*(ed: var LineEditor, n = 1) =
   let oldPos = ed.line.position
   ed.clearSelection()
   for _ in 0 ..< n:
-    if ed.line.position >= ed.line.text.len: break
-    if ed.line.text[ed.line.position] == '\n':
-      inc ed.line.position
-    else:
-      ed.line.position += runeLenSafe(ed.line.text, ed.line.position)
+    let target = ed.rightPosition(ed.line.position)
+    if target == ed.line.position: break
+    ed.line.position = target
   if not moveOnlyRedraw(ed, oldPos, hadSel): fullRedraw(ed)
 
 proc deletePrevious*(ed: var LineEditor) =
@@ -1999,12 +2406,8 @@ proc deletePrevious*(ed: var LineEditor) =
     return
   if ed.line.position <= 0: return
   pushUndo(ed, typing = false)
-  let start =
-    if ed.line.text[ed.line.position - 1] == '\n': ed.line.position - 1
-    else: runeStartBefore(ed.line.text, ed.line.position)
-  ed.line.text = ed.line.text[0 ..< start] &
-                 ed.line.text[ed.line.position .. ^1]
-  ed.line.position = start
+  let start = ed.leftPosition(ed.line.position)
+  discard ed.removeRange(start, ed.line.position)
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2018,11 +2421,8 @@ proc deleteNext*(ed: var LineEditor) =
     return
   if ed.line.position >= ed.line.text.len: return
   pushUndo(ed, typing = false)
-  let stop =
-    if ed.line.text[ed.line.position] == '\n': ed.line.position + 1
-    else: ed.line.position + runeLenSafe(ed.line.text, ed.line.position)
-  ed.line.text = ed.line.text[0 ..< ed.line.position] &
-                 ed.line.text[stop .. ^1]
+  let stop = ed.rightPosition(ed.line.position)
+  discard ed.removeRange(ed.line.position, stop)
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2035,6 +2435,91 @@ proc runeBoundaryAtOrBefore(s: string; n: int): int =
 
 proc capNotice(ed: var LineEditor) =
   if ed.write != nil: ed.write "\a"
+
+proc replaceCandidate*(ed: var LineEditor, a, b: int, inserted: string,
+    insertedAttachment: DraftAttachment = DraftAttachment()):
+    tuple[text: string, position: int, attachments: seq[EditorAttachment]] =
+  ## Build one complete replacement without changing live state. Any range
+  ## intersecting an attachment expands to its full span; a new attachment
+  ## participates in positional relabeling exactly like an existing one.
+  var insertAt = clamp(a, 0, ed.line.text.len)
+  var removeStop = clamp(b, insertAt, ed.line.text.len)
+  if insertAt == removeStop:
+    for span in ed.attachments:
+      if insertAt > span.start and insertAt < span.stop:
+        insertAt = span.start
+        removeStop = span.stop
+        break
+  let expanded = ed.expandedAttachmentRange(insertAt, removeStop)
+  insertAt = expanded.a
+  removeStop = expanded.b
+  let hasAttachment = insertedAttachment.id != AttachmentId(0)
+  let placeholder = if hasAttachment: attachmentLabel(1) else: inserted
+  let baseText = ed.line.text[0 ..< insertAt] & placeholder &
+    ed.line.text[removeStop ..^ 1]
+  var spans: seq[EditorAttachment]
+  for span in ed.attachments:
+    if span.stop <= insertAt:
+      spans.add span
+    elif span.start >= removeStop:
+      var shifted = span
+      shifted.start -= removeStop - insertAt - placeholder.len
+      shifted.stop -= removeStop - insertAt - placeholder.len
+      spans.add shifted
+  if hasAttachment:
+    spans.add EditorAttachment(attachment: insertedAttachment,
+      start: insertAt, stop: insertAt + placeholder.len)
+  spans.sort(proc(a, b: EditorAttachment): int = cmp(a.start, b.start))
+  let candidate = relabelSpans(baseText, spans)
+  var position = insertAt + placeholder.len
+  if hasAttachment:
+    for span in candidate.attachments:
+      if span.attachment.id == insertedAttachment.id:
+        position = span.stop
+        break
+  (candidate.text, position, candidate.attachments)
+
+proc commitCandidate*(ed: var LineEditor,
+    candidate: tuple[text: string, position: int,
+      attachments: seq[EditorAttachment]]) =
+  let previous = ed.attachments
+  ed.line.text = candidate.text
+  ed.line.position = candidate.position
+  ed.selAnchor = -1
+  ed.attachments = candidate.attachments
+  ed.releaseRemovedDrafts(previous, candidate.attachments)
+
+proc insertAttachment*(ed: var LineEditor, value: DraftAttachment): bool =
+  ## Insert one captured value and its derived label as one editor unit.
+  ## Capture happens before this mutation. Success takes the capture's
+  ## existing draft ownership; failure leaves both draft and store intact.
+  if not ed.attachmentsEnabled or ed.hidechars or ed.wizardMode or
+      ed.attachmentStore == nil or value.id == AttachmentId(0) or
+      value.state != dasLive:
+    return false
+  let stored = ed.attachmentStore.snapshot(value.id)
+  if not stored.found or stored.attachment.state != dasLive:
+    return false
+  for attachment in ed.attachments:
+    if attachment.attachment.id == value.id: return false
+  let capturedValue = stored.attachment
+  var a = ed.line.position
+  var b = a
+  if ed.hasSelection():
+    let (selA, selB) = ed.selRange()
+    a = selA
+    b = selB
+  let candidate = ed.replaceCandidate(a, b, "", capturedValue)
+  if candidate.text.len > MaxBufferBytes:
+    capNotice(ed)
+    return false
+  breakChains(ed)
+  pushUndo(ed, typing = false)
+  ed.commitCandidate(candidate)
+  ed.undoGroupOpen = false
+  callHook(ed.onMutate, ed)
+  fullRedraw(ed)
+  true
 
 proc insertText*(ed: var LineEditor, s: string) =
   ## Insert ``s`` at the current position. Replace mode overwrites runes
@@ -2053,30 +2538,25 @@ proc insertText*(ed: var LineEditor, s: string) =
     s.setLen runeBoundaryAtOrBefore(s, room)
     capNotice(ed)
   pushUndo(ed, typing = s.runeLen == 1)
-  if ed.hasSelection(): ed.deleteSelection()
-  if ed.mode == mdInsert or s.contains('\n'):
-    ed.line.text = ed.line.text[0 ..< ed.line.position] & s &
-                   ed.line.text[ed.line.position .. ^1]
-    ed.line.position += s.len
-    ed.undoGroupEnd = ed.line.position
-    callHook(ed.onMutate, ed)
-    fullRedraw(ed)
+  var insertAt = ed.line.position
+  var removeStop = insertAt
+  if ed.hasSelection():
+    let (a, b) = ed.selRange()
+    insertAt = a
+    removeStop = b
+  elif ed.mode == mdReplace and not s.contains('\n'):
+    # Replace whole runes (and whole attachments) up to the input length.
+    var p = insertAt
+    var i = 0
+    while i < s.len and p < ed.line.text.len and ed.line.text[p] != '\n':
+      p = ed.rightPosition(p)
+      i += runeLenSafe(s, i)
+    removeStop = p
+  let candidate = ed.replaceCandidate(insertAt, removeStop, s)
+  if candidate.text.len > MaxBufferBytes:
+    capNotice(ed)
     return
-  # Replace mode: overwrite runes within the current logical line.
-  var p = ed.line.position
-  var i = 0
-  while i < s.len:
-    let rl = runeLenSafe(s, i)
-    if p < ed.line.text.len and ed.line.text[p] != '\n':
-      let oldRl = runeLenSafe(ed.line.text, p)
-      ed.line.text = ed.line.text[0 ..< p] & s[i ..< i + rl] &
-                     ed.line.text[p + oldRl .. ^1]
-    else:
-      ed.line.text = ed.line.text[0 ..< p] & s[i ..< i + rl] &
-                     ed.line.text[p .. ^1]
-    p += rl
-    i += rl
-  ed.line.position = p
+  ed.commitCandidate(candidate)
   ed.undoGroupEnd = ed.line.position
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
@@ -2098,8 +2578,11 @@ proc changeLine*(ed: var LineEditor, s: string) =
   if s.len > MaxBufferBytes:
     s.setLen runeBoundaryAtOrBefore(s, MaxBufferBytes)
     capNotice(ed)
+  let previous = ed.attachments
   ed.line.text = s
   ed.line.position = s.len
+  ed.attachments = @[]
+  ed.releaseRemovedDrafts(previous, ed.attachments)
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2151,17 +2634,73 @@ proc goToBufferEnd*(ed: var LineEditor) =
 proc isWordChar(b: char): bool {.inline.} =
   b != ' ' and b != '\t' and b != '\n'
 
+proc wordLeftPosition*(ed: LineEditor, position: int): int =
+  var p = clamp(position, 0, ed.line.text.len)
+  if ed.attachments.len == 0:
+    while p > 0 and not isWordChar(ed.line.text[p - 1]): dec p
+    while p > 0 and isWordChar(ed.line.text[p - 1]): dec p
+    return p
+  # Attachments are non-whitespace word tokens. Skip separators, then one
+  # plain word or one complete attachment, without entering label bytes.
+  while p > 0:
+    let previous = ed.leftPosition(p)
+    let at = ed.attachmentSpanAt(p)
+    if at >= 0: return ed.attachments[at].start
+    if isWordChar(ed.line.text[previous]): break
+    p = previous
+  while p > 0:
+    let previous = ed.leftPosition(p)
+    let at = ed.attachmentSpanAt(previous, includeStart = true)
+    if at >= 0: return ed.attachments[at].start
+    if not isWordChar(ed.line.text[previous]): break
+    p = previous
+  p
+
+proc wordRightPosition*(ed: LineEditor, position: int): int =
+  var p = clamp(position, 0, ed.line.text.len)
+  let n = ed.line.text.len
+  if ed.attachments.len == 0:
+    while p < n and isWordChar(ed.line.text[p]): inc p
+    while p < n and not isWordChar(ed.line.text[p]): inc p
+    return p
+  # Consume the current plain word or attachment, then stop at the next
+  # word/attachment start. An attachment is never entered byte-by-byte.
+  let current = ed.attachmentSpanAt(p, includeStart = true)
+  if current >= 0:
+    p = ed.attachments[current].stop
+  else:
+    while p < n and isWordChar(ed.line.text[p]):
+      p = ed.rightPosition(p)
+  while p < n:
+    if ed.attachmentSpanAt(p, includeStart = true) >= 0 or
+        isWordChar(ed.line.text[p]):
+      break
+    p = ed.rightPosition(p)
+  p
+
+proc deleteWordRightPosition(ed: LineEditor, position: int): int =
+  ## readline's forward kill skips leading separators, then deletes one
+  ## plain word or one complete attachment (unlike word-right motion).
+  var p = clamp(position, 0, ed.line.text.len)
+  let n = ed.line.text.len
+  while p < n:
+    if ed.attachmentSpanAt(p, includeStart = true) >= 0 or
+        isWordChar(ed.line.text[p]):
+      break
+    p = ed.rightPosition(p)
+  while p < n:
+    let at = ed.attachmentSpanAt(p, includeStart = true)
+    if at >= 0: return ed.attachments[at].stop
+    if not isWordChar(ed.line.text[p]): break
+    p = ed.rightPosition(p)
+  p
+
 proc wordLeft*(ed: var LineEditor) =
   breakChains(ed)
   let hadSel = ed.hasSelection()
   let oldPos = ed.line.position
   ed.clearSelection()
-  var p = ed.line.position
-  while p > 0 and not isWordChar(ed.line.text[p - 1]):
-    dec p
-  while p > 0 and isWordChar(ed.line.text[p - 1]):
-    dec p
-  ed.line.position = p
+  ed.line.position = ed.wordLeftPosition(ed.line.position)
   if not moveOnlyRedraw(ed, oldPos, hadSel): fullRedraw(ed)
 
 proc wordRight*(ed: var LineEditor) =
@@ -2169,13 +2708,7 @@ proc wordRight*(ed: var LineEditor) =
   let hadSel = ed.hasSelection()
   let oldPos = ed.line.position
   ed.clearSelection()
-  var p = ed.line.position
-  let n = ed.line.text.len
-  while p < n and isWordChar(ed.line.text[p]):
-    inc p
-  while p < n and not isWordChar(ed.line.text[p]):
-    inc p
-  ed.line.position = p
+  ed.line.position = ed.wordRightPosition(ed.line.position)
   if not moveOnlyRedraw(ed, oldPos, hadSel): fullRedraw(ed)
 
 proc deleteWordLeft*(ed: var LineEditor) =
@@ -2188,16 +2721,13 @@ proc deleteWordLeft*(ed: var LineEditor) =
     fullRedraw(ed)
     return
   let stop = ed.line.position
-  var p = ed.line.position
-  while p > 0 and not isWordChar(ed.line.text[p - 1]):
-    dec p
-  while p > 0 and isWordChar(ed.line.text[p - 1]):
-    dec p
+  let p = ed.wordLeftPosition(stop)
   if p == stop: return
+  let expanded = ed.expandedAttachmentRange(p, stop)
   pushUndo(ed, typing = false)
-  killSave(ed, ed.line.text[p ..< stop], true, stop, p)
-  ed.line.text = ed.line.text[0 ..< p] & ed.line.text[stop .. ^1]
-  ed.line.position = p
+  killSave(ed, ed.line.text[expanded.a ..< expanded.b], true, stop, expanded.a)
+  discard ed.removeRange(expanded.a, expanded.b)
+  ed.line.position = expanded.a
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2218,19 +2748,31 @@ proc deleteToBoundaryLeft*(ed: var LineEditor) =
     return
   var p = ed.line.position
   let stop = ed.line.position
-  while p > 0:
-    let c = ed.line.text[p - 1]
-    if c.isAlphanumeric or c == '_': break
-    dec p
-  while p > 0:
-    let c = ed.line.text[p - 1]
-    if not (c.isAlphanumeric or c == '_'): break
-    dec p
+  if ed.attachmentSpanAt(p) >= 0:
+    p = ed.leftPosition(p)
+  else:
+    while p > 0:
+      let previous = ed.leftPosition(p)
+      if ed.attachmentSpanAt(previous, includeStart = true) >= 0:
+        p = previous
+        break
+      let c = ed.line.text[previous]
+      if c.isAlphanumeric or c == '_': break
+      p = previous
+    while p > 0:
+      let previous = ed.leftPosition(p)
+      if ed.attachmentSpanAt(previous, includeStart = true) >= 0:
+        p = previous
+        break
+      let c = ed.line.text[previous]
+      if not (c.isAlphanumeric or c == '_'): break
+      p = previous
   if p == stop: return
+  let expanded = ed.expandedAttachmentRange(p, stop)
   pushUndo(ed, typing = false)
-  killSave(ed, ed.line.text[p ..< stop], true, stop, p)
-  ed.line.text = ed.line.text[0 ..< p] & ed.line.text[stop .. ^1]
-  ed.line.position = p
+  killSave(ed, ed.line.text[expanded.a ..< expanded.b], true, stop, expanded.a)
+  discard ed.removeRange(expanded.a, expanded.b)
+  ed.line.position = expanded.a
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2246,7 +2788,7 @@ proc visualUp*(ed: var LineEditor) =
                               ed.contPromptW, max(2, ed.width), -1)
   if target < 0:
     return  # caller decides whether to invoke history
-  ed.line.position = target
+  ed.line.position = ed.nearestAttachmentBoundary(target)
   if not moveOnlyRedraw(ed, oldPos, hadSel): fullRedraw(ed)
 
 proc visualDown*(ed: var LineEditor) =
@@ -2257,7 +2799,7 @@ proc visualDown*(ed: var LineEditor) =
   let target = verticalTarget(ed.line.text, oldPos, ed.promptW,
                               ed.contPromptW, max(2, ed.width), 1)
   if target < 0: return
-  ed.line.position = target
+  ed.line.position = ed.nearestAttachmentBoundary(target)
   if not moveOnlyRedraw(ed, oldPos, hadSel): fullRedraw(ed)
 
 # ---------- Selection ops ----------
@@ -2275,38 +2817,19 @@ template selectMotion(ed: LineEditor, body: untyped): untyped =
 
 proc selectLeft*(ed: var LineEditor) =
   selectMotion(ed):
-    if ed.line.position > 0:
-      if ed.line.text[ed.line.position - 1] == '\n':
-        dec ed.line.position
-      else:
-        ed.line.position = runeStartBefore(ed.line.text, ed.line.position)
+    ed.line.position = ed.leftPosition(ed.line.position)
 
 proc selectRight*(ed: var LineEditor) =
   selectMotion(ed):
-    if ed.line.position < ed.line.text.len:
-      if ed.line.text[ed.line.position] == '\n':
-        inc ed.line.position
-      else:
-        ed.line.position += runeLenSafe(ed.line.text, ed.line.position)
+    ed.line.position = ed.rightPosition(ed.line.position)
 
 proc selectWordLeft*(ed: var LineEditor) =
   selectMotion(ed):
-    var p = ed.line.position
-    while p > 0 and not isWordChar(ed.line.text[p - 1]):
-      dec p
-    while p > 0 and isWordChar(ed.line.text[p - 1]):
-      dec p
-    ed.line.position = p
+    ed.line.position = ed.wordLeftPosition(ed.line.position)
 
 proc selectWordRight*(ed: var LineEditor) =
   selectMotion(ed):
-    var p = ed.line.position
-    let n = ed.line.text.len
-    while p < n and isWordChar(ed.line.text[p]):
-      inc p
-    while p < n and not isWordChar(ed.line.text[p]):
-      inc p
-    ed.line.position = p
+    ed.line.position = ed.wordRightPosition(ed.line.position)
 
 proc selectHome*(ed: var LineEditor) =
   selectMotion(ed):
@@ -2329,7 +2852,7 @@ proc selectUp*(ed: var LineEditor) =
   let target = verticalTarget(ed.line.text, ed.line.position, ed.promptW,
                               ed.contPromptW, max(2, ed.width), -1)
   if target >= 0:
-    ed.line.position = target
+    ed.line.position = ed.nearestAttachmentBoundary(target)
   if ed.selAnchor == ed.line.position: ed.selAnchor = -1
   fullRedraw(ed)
 
@@ -2338,7 +2861,7 @@ proc selectDown*(ed: var LineEditor) =
   let target = verticalTarget(ed.line.text, ed.line.position, ed.promptW,
                               ed.contPromptW, max(2, ed.width), 1)
   if target >= 0:
-    ed.line.position = target
+    ed.line.position = ed.nearestAttachmentBoundary(target)
   if ed.selAnchor == ed.line.position: ed.selAnchor = -1
   fullRedraw(ed)
 
@@ -2389,17 +2912,156 @@ proc cutSelection*(ed: var LineEditor) =
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
+proc nativeClipboardBackend*(): clipboard.ClipboardBackend =
+  ## Select one platform backend for each acquisition. WSL uses its interop
+  ## selector only when Windows interoperability is actually present; an
+  ## ordinary Linux host must not probe a nonexistent powershell.exe first.
+  when defined(windows):
+    clipboard.nativeWindowsClipboardBackend()
+  elif defined(macosx):
+    clipboard.nativeMacOsClipboardBackend()
+  elif defined(linux):
+    if dirExists("/run/WSL") or fileExists("/proc/sys/fs/binfmt_misc/WSLInterop"):
+      clipboard.nativeWslClipboardBackend()
+    else:
+      clipboard.nativeLinuxClipboardBackend()
+  else:
+    nil
+
+proc sensitiveInput(ed: LineEditor): bool =
+  ## Hidden, modal, and dynamically masked fields share the conversation
+  ## editor but are not image-attachment contexts.
+  ed.hidechars or ed.wizardMode or
+    (ed.maskWhen != nil and ed.maskWhen(ed.line.text))
+
+proc attachmentsAllowed(ed: LineEditor): bool =
+  ## Conversation prompts opt in explicitly; sensitive fields never capture.
+  ed.attachmentsEnabled and ed.attachmentStore != nil and
+    not ed.sensitiveInput()
+
+proc insertHiddenText(ed: var LineEditor, text: string) =
+  ## Hidden input keeps its direct-write path so pasted secrets never reach
+  ## the cleartext renderer. Keep complete UTF-8 runes, drop controls, and
+  ## normalize pasted line endings exactly as the bracketed-paste path does.
+  var clean = newStringOfCap(text.len)
+  var prev = '\0'
+  for ch in text:
+    if ch == '\r':
+      if prev != '\n': clean.add '\n'
+    elif ch == '\n':
+      if prev != '\r': clean.add '\n'
+    else:
+      clean.add ch
+    prev = ch
+  var stars = 0
+  var i = 0
+  while i < clean.len:
+    var n = runeLenSafe(clean, i)
+    if i + n > clean.len:
+      # A malformed/truncated clipboard sequence is not a printable rune.
+      # Drop its lead byte and let the next byte be considered independently.
+      inc i
+      continue
+    if n > 1:
+      for j in 1 ..< n:
+        if (byte(clean[i + j]) and 0xC0) != 0x80:
+          n = 1
+          break
+    if n == 1 and byte(clean[i]) >= 0x80:
+      inc i
+      continue
+    let rune = clean[i ..< i + n]
+    let codepoint = clean.runeAt(i).int
+    if codepoint < 32 or (codepoint >= 0x7F and codepoint <= 0x9F) or
+        codepoint == 0xA0 or codepoint == 0xFEFF:
+      i += n
+      continue
+    if ed.line.text.len + n > MaxBufferBytes: break
+    ed.line.text.add rune
+    ed.line.position = ed.line.text.len
+    inc stars
+    i += n
+  if stars > 0:
+    ed.write repeat('*', stars)
+
+proc clipboardNotice(outcome: clipboard.ClipboardOutcome): string =
+  ## Brief status for a paste that attached nothing. Backend detail stays
+  ## short and display-safe: never a command line or a raw helper message.
+  case outcome.kind
+  of ckEmpty: "clipboard is empty"
+  of ckFailure:
+    case outcome.failure.kind
+    of cfUnavailable: "clipboard is unavailable (no helper or display)"
+    of cfTimeout: "clipboard read timed out"
+    of cfMalformed: "clipboard holds a malformed value"
+    of cfRejected: "clipboard read was refused"
+  else: ""
+
+proc captureNotice(capture: AttachmentCaptureResult;
+                   fallback = "image not attached"): string =
+  if capture.message.len > 0:
+    fallback & ": " & capture.message
+  else:
+    fallback
+
 proc pasteClipboard*(ed: var LineEditor) =
-  ## Insert the system clipboard at the cursor, replacing any
-  ## selection. Falls back to the kill ring when the platform has no
-  ## clipboard reader (the common case on bare X11 without xclip).
-  var s = ""
+  ## Acquire and capture outside the mutation lock, then perform one editor
+  ## insertion. Empty/failed reads and failed captures insert nothing: cached
+  ## clipboard, lower-priority text, and kill-ring contents are not fallbacks.
+  var outcome: clipboard.ClipboardOutcome
+  var capture: AttachmentCaptureResult
+  var hasCapture = false
+  # Snapshot the callback/store/context before yielding the mutation lock and
+  # recheck context before insertion so a modal transition cannot insert an
+  # image into a sensitive prompt or a different editor generation.
+  let allowAttachments = ed.attachmentsAllowed()
+  let backend = ed.clipboardBackend
+  let legacyReader = ed.clipboardRead
+  let store = ed.attachmentStore
   withMutateUnlocked(ed):
-    s = clipboard.clipboardRead()
-  if s.len == 0 and ed.lastKill.len > 0:
-    s = ed.lastKill
-  if s.len == 0: return
-  ed.insertText(s)
+    if backend != nil:
+      outcome = clipboard.acquireClipboard(backend)
+    elif legacyReader != nil:
+      outcome = clipboard.ClipboardOutcome(kind: ckText, text: legacyReader())
+    else:
+      outcome = clipboard.acquireClipboard(nativeClipboardBackend())
+    if allowAttachments:
+      case outcome.kind
+      of ckImage:
+        capture = store.captureImage(outcome.image.data, "clipboard")
+        hasCapture = capture.ok
+      of ckImageFile:
+        capture = store.captureImageFile(outcome.file.path)
+        hasCapture = capture.ok
+      else:
+        discard
+  if allowAttachments and outcome.kind in {ckImage, ckImageFile}:
+    if hasCapture and ed.attachmentsAllowed() and ed.attachmentStore == store:
+      if not ed.insertAttachment(capture.attachment):
+        discard store.cancel(capture.attachment.id)
+        ed.showEditorNotice("image not attached")
+    elif hasCapture:
+      discard store.cancel(capture.attachment.id)
+      ed.showEditorNotice("image not attached")
+    else:
+      ed.showEditorNotice(captureNotice(capture))
+    return
+  if outcome.kind == ckText:
+    if ed.hidechars:
+      ed.insertHiddenText(outcome.text)
+    else:
+      # Visible wizard and dynamically masked fields still accept ordinary
+      # text; only image capture is forbidden there. The normal painter keeps
+      # dynamic masks, while wizardMode alone does not hide ordinary text.
+      ed.insertText(outcome.text)
+    return
+  if outcome.kind in {ckImage, ckImageFile}:
+    # Attachments are unavailable here (sensitive or modal input): the image
+    # is not attached and nothing is inserted, but the user is told why
+    # instead of getting a silent no-op.
+    ed.showEditorNotice("images are not attached in this prompt")
+    return
+  ed.showEditorNotice(clipboardNotice(outcome))
 
 proc pasteText*(ed: var LineEditor, s: string) =
   ## Insert `s` at the cursor, replacing any selection (the clipboard
@@ -2407,6 +3069,58 @@ proc pasteText*(ed: var LineEditor, s: string) =
   if s.len == 0: return
   breakChains(ed)
   ed.insertText(s)
+
+proc insertBracketedText(ed: var LineEditor, payload: string) =
+  ## Preserve the established paste contract: only line endings normalize.
+  ## The payload itself has already survived path recognition unchanged.
+  if ed.hidechars:
+    ed.insertHiddenText(payload)
+    return
+  var clean = newStringOfCap(payload.len)
+  var prev = '\0'
+  for ch in payload:
+    if ch == '\r':
+      if prev != '\n': clean.add '\n'
+    elif ch == '\n':
+      if prev != '\r': clean.add '\n'
+    else:
+      clean.add ch
+    prev = ch
+  ed.pasteText(clean)
+
+proc pasteBracketedPayload*(ed: var LineEditor, payload: string) =
+  ## Recognize one local image path before ordinary text insertion. Files
+  ## that are missing, unreadable, or not supported images retain their exact
+  ## original payload. This path never consults the system clipboard.
+  if payload.len == 0: return
+  var capture: AttachmentCaptureResult
+  var hasCapture = false
+  let allowAttachments = ed.attachmentsAllowed()
+  let store = ed.attachmentStore
+  let probe = ed.pastedPathProbe
+  if allowAttachments:
+    var recognized: PastedPathResult
+    withMutateUnlocked(ed):
+      recognized = if probe == nil: recognizePastedPath(payload)
+                   else: recognizePastedPath(payload, probe)
+      if recognized.kind == pprLocalFile:
+        capture = store.captureImageFile(recognized.path)
+        hasCapture = capture.ok
+    if recognized.kind == pprLocalFile:
+      if hasCapture and ed.attachmentsAllowed() and ed.attachmentStore == store:
+        if not ed.insertAttachment(capture.attachment):
+          discard store.cancel(capture.attachment.id)
+          ed.insertBracketedText(payload)
+      elif hasCapture:
+        discard store.cancel(capture.attachment.id)
+        ed.insertBracketedText(payload)
+        ed.showEditorNotice("image not attached")
+      else:
+        ed.insertBracketedText(payload)
+        ed.showEditorNotice(captureNotice(capture,
+          "image file not attached"))
+      return
+  ed.insertBracketedText(payload)
 
 proc yank*(ed: var LineEditor) =
   ## Insert the most recent kill-ring entry at the cursor (Emacs C-y);
@@ -2428,11 +3142,10 @@ proc yankPop*(ed: var LineEditor) =
   pushUndo(ed, typing = false)
   ed.yankRingIdx = (ed.yankRingIdx + 1) mod ed.killRing.len
   let entry = ed.killRing[ed.yankRingIdx]
-  ed.selAnchor = -1
-  ed.line.text = ed.line.text[0 ..< ed.yankStart] & entry &
-                 ed.line.text[ed.yankEnd .. ^1]
-  ed.line.position = ed.yankStart + entry.len
-  ed.yankEnd = ed.line.position
+  let candidate = ed.replaceCandidate(ed.yankStart, ed.yankEnd, entry)
+  ed.commitCandidate(candidate)
+  ed.yankStart = candidate.position - entry.len
+  ed.yankEnd = candidate.position
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2457,17 +3170,13 @@ proc yankLastArg*(ed: var LineEditor) =
   if fields.len == 0: return
   let word = fields[^1]
   pushUndo(ed, typing = false)
-  if ed.lastArgCont and ed.lastArgStart >= 0:
-    ed.line.text = ed.line.text[0 ..< ed.lastArgStart] & word &
-                   ed.line.text[ed.lastArgEnd .. ^1]
-    ed.line.position = ed.lastArgStart + word.len
-  else:
-    ed.selAnchor = -1
-    ed.line.text = ed.line.text[0 ..< ed.line.position] & word &
-                   ed.line.text[ed.line.position .. ^1]
-    ed.line.position += word.len
-  ed.lastArgStart = ed.line.position - word.len
-  ed.lastArgEnd = ed.line.position
+  let a = if ed.lastArgCont and ed.lastArgStart >= 0: ed.lastArgStart
+          else: ed.line.position
+  let b = if ed.lastArgCont and ed.lastArgStart >= 0: ed.lastArgEnd else: a
+  let candidate = ed.replaceCandidate(a, b, word)
+  ed.commitCandidate(candidate)
+  ed.lastArgStart = candidate.position - word.len
+  ed.lastArgEnd = candidate.position
   ed.lastArgCont = true
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
@@ -2484,17 +3193,13 @@ proc deleteWordRight*(ed: var LineEditor) =
     fullRedraw(ed)
     return
   let start = ed.line.position
-  var p = ed.line.position
-  let n = ed.line.text.len
-  while p < n and not isWordChar(ed.line.text[p]):
-    inc p
-  while p < n and isWordChar(ed.line.text[p]):
-    inc p
+  let p = ed.deleteWordRightPosition(start)
   if p == start: return
+  let expanded = ed.expandedAttachmentRange(start, p)
   pushUndo(ed, typing = false)
-  killSave(ed, ed.line.text[start ..< p], false, start, start)
-  ed.line.text = ed.line.text[0 ..< start] & ed.line.text[p .. ^1]
-  ed.line.position = start
+  killSave(ed, ed.line.text[expanded.a ..< expanded.b], false, start, expanded.a)
+  discard ed.removeRange(expanded.a, expanded.b)
+  ed.line.position = expanded.a
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2510,21 +3215,27 @@ proc deleteToBoundaryRight*(ed: var LineEditor) =
     fullRedraw(ed)
     return
   let start = ed.line.position
-  var p = ed.line.position
+  var p = start
   let n = ed.line.text.len
-  while p < n:
-    let c = ed.line.text[p]
-    if c.isAlphanumeric or c == '_': break
-    inc p
-  while p < n:
-    let c = ed.line.text[p]
-    if not (c.isAlphanumeric or c == '_'): break
-    inc p
+  if ed.attachmentSpanAt(p, includeStart = true) >= 0:
+    p = ed.rightPosition(p)
+  else:
+    while p < n:
+      if ed.attachmentSpanAt(p, includeStart = true) >= 0: break
+      let c = ed.line.text[p]
+      if c.isAlphanumeric or c == '_': break
+      p = ed.rightPosition(p)
+    while p < n:
+      if ed.attachmentSpanAt(p, includeStart = true) >= 0: break
+      let c = ed.line.text[p]
+      if not (c.isAlphanumeric or c == '_'): break
+      p = ed.rightPosition(p)
   if p == start: return
+  let expanded = ed.expandedAttachmentRange(start, p)
   pushUndo(ed, typing = false)
-  killSave(ed, ed.line.text[start ..< p], false, start, start)
-  ed.line.text = ed.line.text[0 ..< start] & ed.line.text[p .. ^1]
-  ed.line.position = start
+  killSave(ed, ed.line.text[expanded.a ..< expanded.b], false, start, expanded.a)
+  discard ed.removeRange(expanded.a, expanded.b)
+  ed.line.position = expanded.a
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2544,10 +3255,10 @@ proc deleteToEol*(ed: var LineEditor) =
   while p < ed.line.text.len and ed.line.text[p] != '\n':
     inc p
   if p == wasAt: return
+  let expanded = ed.expandedAttachmentRange(wasAt, p)
   pushUndo(ed, typing = false)
-  killSave(ed, ed.line.text[wasAt ..< p], false, wasAt, wasAt)
-  ed.line.text = ed.line.text[0 ..< wasAt] &
-                 ed.line.text[p .. ^1]
+  killSave(ed, ed.line.text[expanded.a ..< expanded.b], false, wasAt, expanded.a)
+  discard ed.removeRange(expanded.a, expanded.b)
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2567,10 +3278,11 @@ proc deleteToBol*(ed: var LineEditor) =
   while p > 0 and ed.line.text[p - 1] != '\n':
     dec p
   if p == wasAt: return
+  let expanded = ed.expandedAttachmentRange(p, wasAt)
   pushUndo(ed, typing = false)
-  killSave(ed, ed.line.text[p ..< wasAt], true, wasAt, p)
-  ed.line.text = ed.line.text[0 ..< p] & ed.line.text[wasAt .. ^1]
-  ed.line.position = p
+  killSave(ed, ed.line.text[expanded.a ..< expanded.b], true, wasAt, expanded.a)
+  discard ed.removeRange(expanded.a, expanded.b)
+  ed.line.position = expanded.a
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2595,14 +3307,18 @@ proc transposeChars*(ed: var LineEditor) =
     if rightStart <= 0: return
   var leftStart = runeStartBefore(ed.line.text, rightStart)
   if leftStart == rightStart: return
+  # Transposition never splits or reorders an attachment.
+  if ed.attachmentSpanAt(rightStart, includeStart = true) >= 0 or
+      ed.attachmentSpanAt(leftStart, includeStart = true) >= 0:
+    return
   pushUndo(ed, typing = false)
   let leftLen = rightStart - leftStart
   let rightLen = min(runeLenSafe(ed.line.text, rightStart), n - rightStart)
-  ed.line.text = ed.line.text[0 ..< leftStart] &
-    ed.line.text[rightStart ..< rightStart + rightLen] &
-    ed.line.text[leftStart ..< leftStart + leftLen] &
-    ed.line.text[rightStart + rightLen .. ^1]
-  ed.line.position = rightStart + rightLen
+  let swapped = ed.line.text[rightStart ..< rightStart + rightLen] &
+    ed.line.text[leftStart ..< leftStart + leftLen]
+  let candidate = ed.replaceCandidate(leftStart, rightStart + rightLen, swapped)
+  ed.commitCandidate(candidate)
+  ed.line.position = min(rightStart + rightLen, ed.line.text.len)
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2622,9 +3338,9 @@ proc wordSpansAround(ed: LineEditor; p: int): tuple[a1, b1, a2, b2: int] =
   result = (a1, b1, a2, b2)
 
 proc transposeWords*(ed: var LineEditor) =
-  ## Drag the word before the cursor over the word after it (Emacs M-t);
-  ## at the end of the buffer, swap the last two words.
+  ## Drag plain-text words; attachment-containing transpositions are inert.
   breakChains(ed)
+  if ed.attachments.len > 0: return
   if ed.hasSelection():
     ed.deleteSelection()
     callHook(ed.onMutate, ed)
@@ -2662,9 +3378,9 @@ proc transposeWords*(ed: var LineEditor) =
   fullRedraw(ed)
 
 proc caseWord*(ed: var LineEditor; mode: char) =
-  ## Re-case the word at/after the cursor and park past it: 'u'
-  ## uppercase (M-u), 'l' lowercase (M-l), 'c' capitalize (M-c).
+  ## Re-case plain text; labels are display metadata, not editable words.
   breakChains(ed)
+  if ed.attachments.len > 0: return
   if ed.hasSelection():
     ed.deleteSelection()
     callHook(ed.onMutate, ed)
@@ -2700,7 +3416,7 @@ proc setMark*(ed: var LineEditor) =
   ## selection anchor the mark survives plain cursor motion;
   ## exchange-point-and-mark selects back to it.
   breakChains(ed)
-  ed.markPos = ed.line.position
+  ed.markPos = ed.nearestAttachmentBoundary(ed.line.position)
   fullRedraw(ed)
 
 proc exchangePointAndMark*(ed: var LineEditor) =
@@ -2711,8 +3427,8 @@ proc exchangePointAndMark*(ed: var LineEditor) =
   if ed.markPos < 0:
     ed.markPos = ed.line.position
   else:
-    let m = ed.markPos
-    ed.markPos = ed.line.position
+    let m = ed.nearestAttachmentBoundary(ed.markPos)
+    ed.markPos = ed.nearestAttachmentBoundary(ed.line.position)
     ed.line.position = m
     ed.selAnchor = ed.markPos
   fullRedraw(ed)
@@ -2728,8 +3444,7 @@ proc deleteHorizontalSpace*(ed: var LineEditor) =
   while b < n and ed.line.text[b] in {' ', '\t'}: inc b
   if a == b: return
   pushUndo(ed, typing = false)
-  ed.line.text = ed.line.text[0 ..< a] & ed.line.text[b .. ^1]
-  ed.line.position = a
+  discard ed.removeRange(a, b)
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
@@ -2737,12 +3452,15 @@ proc insertTab*(ed: var LineEditor) =
   ## Insert a literal tab (readline tab-insert; unbound by default).
   ed.insertText("\t")
 
+proc releaseViewAttachments(ed: var LineEditor, idx: int) =
+  if ed.attachmentStore == nil or not ed.history.draftAttachments.hasKey(idx):
+    return
+  for span in ed.history.draftAttachments[idx]:
+    discard ed.attachmentStore.release(span.attachment.id, daoRecoverable)
+  ed.history.draftAttachments.del(idx)
+
 proc loadView(ed: var LineEditor, idx: int) =
-  ## Pull the buffer + cursor for view ``idx`` into the editor.
-  ## ``idx == -1`` is the user's draft; ``0..entries.len-1`` is a
-  ## history entry. Pending edits (``drafts[idx]``) win over the
-  ## persistent text; absent entries fall back to the canonical text
-  ## with the cursor parked at the end.
+  ## Restore a text view and, for an in-memory edited draft, its identities.
   let text =
     if idx == -1:
       ed.history.drafts.getOrDefault(-1, "")
@@ -2753,16 +3471,40 @@ proc loadView(ed: var LineEditor, idx: int) =
   let pos =
     if ed.history.cursorPos.hasKey(idx): ed.history.cursorPos[idx]
     else: text.len
+  let savedAttachments = ed.history.draftAttachments.getOrDefault(idx, @[])
+  if ed.attachmentStore != nil:
+    var retained = 0
+    for span in savedAttachments:
+      if not ed.attachmentStore.retain(span.attachment.id, daoDraft):
+        for index in 0 ..< retained:
+          discard ed.attachmentStore.release(
+            savedAttachments[index].attachment.id, daoDraft)
+        raise newException(ValueError, "attachment draft is no longer available")
+      inc retained
+  let previous = ed.attachments
   ed.line.text = text
-  ed.line.position = clamp(pos, 0, text.len)
+  ed.attachments = savedAttachments
+  ed.line.position = ed.nearestAttachmentBoundary(clamp(pos, 0, text.len))
+  ed.selAnchor = -1
+  if ed.attachmentStore != nil:
+    for span in previous:
+      discard ed.attachmentStore.release(span.attachment.id, daoDraft)
+    ed.releaseViewAttachments(idx)
   clearUndo(ed)
   fullRedraw(ed)
 
 proc stashView(ed: var LineEditor) =
-  ## Save the live buffer into the slot we're about to leave so coming
-  ## back finds it intact.
-  ed.history.drafts[ed.history.cursor] = ed.line.text
-  ed.history.cursorPos[ed.history.cursor] = ed.line.position
+  ## Move the live view's attachment ownership into its recoverable sidecar.
+  let idx = ed.history.cursor
+  ed.releaseViewAttachments(idx)
+  ed.history.drafts[idx] = ed.line.text
+  ed.history.cursorPos[idx] = ed.line.position
+  ed.history.draftAttachments[idx] = ed.attachments
+  if ed.attachmentStore != nil:
+    for span in ed.attachments:
+      discard ed.attachmentStore.retain(span.attachment.id, daoRecoverable)
+      discard ed.attachmentStore.release(span.attachment.id, daoDraft)
+  ed.attachments = @[]
 
 proc historyPrevious*(ed: var LineEditor) =
   ## Step one entry older. From the draft slot (cursor == -1) this lands
@@ -2789,6 +3531,128 @@ proc historyNext*(ed: var LineEditor) =
   ed.loadView(target)
 
 proc lineText*(ed: LineEditor): string = ed.line.text
+
+proc restoreSubmissionAttachments*(ed: var LineEditor,
+    text: string, attachments: seq[SubmittedAttachment];
+    displayText = ""): bool =
+  ## Rejoin a queued submission at the buffer start. Capture every value and
+  ## construct the complete candidate before one commit; failure leaves the
+  ## current draft untouched and releases only newly captured values.
+  if attachments.len == 0:
+    let candidate = ed.replaceCandidate(0, 0, text)
+    ed.commitCandidate(candidate)
+    ed.line.position = text.len
+    return true
+  if ed.attachmentStore == nil or not ed.attachmentsEnabled or ed.hidechars or
+      ed.wizardMode:
+    return false
+  var captured: seq[DraftAttachment]
+  for attachment in attachments:
+    let capturedResult = ed.attachmentStore.captureImage(attachment.data,
+      attachment.sourceName)
+    if not capturedResult.ok:
+      for value in captured: discard ed.attachmentStore.cancel(value.id)
+      return false
+    captured.add capturedResult.attachment
+
+  var offsets: seq[int]
+  if displayText.len > 0:
+    var original = 0
+    var stripped = 0
+    for index, attachment in attachments:
+      while original < attachment.offset and original < displayText.len:
+        inc original
+        inc stripped
+      offsets.add stripped
+      let label = attachmentLabel(index + 1)
+      if original + label.len <= displayText.len and
+          displayText[original ..< original + label.len] == label:
+        original += label.len
+    # Fall back to monotonic stripped offsets for callers without display text.
+  var prefix = ""
+  var spans: seq[EditorAttachment]
+  var cursor = 0
+  for index, attachment in attachments:
+    let offset = if offsets.len == attachments.len: offsets[index]
+                 else: clamp(attachment.offset, cursor, text.len)
+    if offset > cursor: prefix.add text[cursor ..< offset]
+    let start = prefix.len
+    prefix.add attachmentLabel(index + 1)
+    spans.add EditorAttachment(attachment: captured[index],
+      start: start, stop: prefix.len)
+    cursor = offset
+  if cursor < text.len: prefix.add text[cursor ..^ 1]
+  let joinPosition = prefix.len
+  var combined = prefix & ed.line.text
+  for span in ed.attachments:
+    var moved = span
+    moved.start += joinPosition
+    moved.stop += joinPosition
+    spans.add moved
+  spans.sort(proc(a, b: EditorAttachment): int = cmp(a.start, b.start))
+  let candidate = relabelSpans(combined, spans)
+  if candidate.text.len > MaxBufferBytes:
+    for value in captured: discard ed.attachmentStore.cancel(value.id)
+    return false
+  breakChains(ed)
+  pushUndo(ed, typing = false)
+  ed.commitCandidate((candidate.text,
+    ed.nearestAttachmentBoundary(joinPosition), candidate.attachments))
+  callHook(ed.onMutate, ed)
+  fullRedraw(ed)
+  true
+
+proc freshSubmissionString(s: string): string =
+  ## Copy bytes without retaining an ORC alias across the input/controller
+  ## thread boundary. The receiver owns and destroys this payload.
+  if s.len == 0: return ""
+  result = newString(s.len)
+  copyMem(addr result[0], unsafeAddr s[0], s.len)
+
+proc submissionText*(ed: LineEditor): string =
+  ## The prompt text with metadata-owned attachment labels removed: the form
+  ## delivery, history and the persistent draft sidecar all record. Literal
+  ## lookalike labels the user typed stay ordinary text. Plain-text surfaces
+  ## therefore never carry a live-looking `[Image #N]` token whose image data
+  ## is gone (recalled history entry, resumed draft, another session's log).
+  ## Only span geometry is consulted: no store lock and no payload copy, so
+  ## this is safe from a teardown flush.
+  result = ed.line.text
+  var removed = 0
+  for span in ed.attachments:
+    if span.start < 0 or span.stop < span.start or
+        span.stop > ed.line.text.len or span.start < removed:
+      continue
+    let offset = span.start - removed
+    result.delete(offset .. offset + span.stop - span.start - 1)
+    removed += span.stop - span.start
+
+proc submissionDraft*(ed: LineEditor): SubmissionDraft =
+  ## Remove only spans owned by attachment metadata. Typed lookalike labels
+  ## remain ordinary text. Snapshot each live value from the store so deleted
+  ## identities and stale editor copies cannot reach the provider. Original
+  ## editor offsets are retained for queue rejoin, which maps them through
+  ## the metadata-owned labels it removes.
+  result.text = freshSubmissionString(ed.line.text)
+  if ed.attachmentStore == nil: return
+  var removed = 0
+  for span in ed.attachments:
+    if span.start < 0 or span.stop < span.start or
+        span.stop > ed.line.text.len or span.start < removed:
+      continue
+    let stored = ed.attachmentStore.snapshot(span.attachment.id)
+    if not stored.found or stored.attachment.id != span.attachment.id or
+        stored.attachment.state notin {dasLive, dasSubmitting}:
+      continue
+    let offset = span.start - removed
+    result.text.delete(offset .. offset + span.stop - span.start - 1)
+    result.attachments.add SubmittedAttachment(
+      id: stored.attachment.id,
+      offset: span.start,
+      data: freshSubmissionString(stored.attachment.data),
+      mimeType: freshSubmissionString(stored.attachment.mimeType),
+      sourceName: freshSubmissionString(stored.attachment.sourceName))
+    removed += span.stop - span.start
 
 # ---------- History search (readline C-r/C-s, M-p/M-n) ----------
 
@@ -2829,10 +3693,11 @@ proc isearchRestorePrompt(ed: var LineEditor) =
   ed.prompt = ed.isearchPrompt
   ed.promptW = visualCols(ed.isearchPrompt)
 
-proc isearchShow(ed: var LineEditor; idx: int) =
+proc isearchShow*(ed: var LineEditor; idx: int) =
   ed.isearchIdx = idx
   ed.isearchOrigin = idx
   ed.isearchFailed = false
+  ed.discardLiveAttachments()
   ed.line.text = ed.history.entries[idx]
   ed.history.cursor = idx
   ed.line.position =
@@ -2875,42 +3740,69 @@ proc isearchStart*(ed: var LineEditor; forward: bool; noninc = false) =
   ## Take the keystrokes over for a history search (C-r/C-s incremental,
   ## M-p/M-n completed at Enter).
   breakChains(ed)
+  let origin = ed.history.cursor
+  let saved = EditorSnapshot(text: ed.line.text, position: ed.line.position,
+    selAnchor: ed.selAnchor, attachments: ed.attachments)
+  # The history sidecar becomes the independent recoverable owner. The
+  # separate saved fields alias that same view and must not retain twice.
   ed.stashView()
   ed.isearchActive = true
   ed.isearchForward = forward
   ed.isearchNoninc = noninc
   ed.isearchQuery = ""
   ed.isearchIdx = -1
-  ed.isearchOrigin = ed.history.cursor
+  ed.isearchOrigin = origin
   ed.isearchFailed = false
-  ed.isearchSavedText = ed.line.text
-  ed.isearchSavedPos = ed.line.position
-  ed.isearchSavedCursor = ed.history.cursor
-  ed.isearchSavedAnchor = ed.selAnchor
+  ed.isearchSavedText = ed.history.drafts.getOrDefault(origin, "")
+  ed.isearchSavedPos = ed.history.cursorPos.getOrDefault(origin, saved.position)
+  ed.isearchSavedCursor = origin
+  ed.isearchSavedAnchor = saved.selAnchor
+  ed.isearchSavedAttachments = ed.history.draftAttachments.getOrDefault(origin, @[])
   ed.isearchPrompt = ed.prompt
   isearchPaint(ed)
 
-proc isearchAccept(ed: var LineEditor) =
+proc isearchAccept*(ed: var LineEditor) =
   ## End the search keeping what it shows (readline: RET accepts and
   ## executes, ESC accepts without executing). The shown entry becomes
   ## the loaded view, its pending draft superseded.
   ed.isearchActive = false
-  if ed.isearchIdx >= 0:
+  if ed.isearchIdx < 0:
+    # No match was ever shown: the visible text is still the saved draft.
+    # Transfer its sidecar ownership back instead of stranding label bytes.
+    let saved = EditorSnapshot(text: ed.isearchSavedText,
+      position: ed.isearchSavedPos, selAnchor: ed.isearchSavedAnchor,
+      attachments: ed.isearchSavedAttachments)
+    ed.history.drafts.del(ed.isearchSavedCursor)
+    ed.history.cursorPos.del(ed.isearchSavedCursor)
+    ed.history.draftAttachments.del(ed.isearchSavedCursor)
+    ed.restoreSnapshot(saved)
+    ed.history.cursor = ed.isearchSavedCursor
+  else:
     ed.history.drafts.del(ed.isearchIdx)
     ed.history.cursorPos.del(ed.isearchIdx)
+    ed.releaseViewAttachments(ed.isearchIdx)
     ed.history.cursor = ed.isearchIdx
+    ed.releaseViewAttachments(ed.isearchSavedCursor)
+  ed.isearchSavedAttachments = @[]
   ed.selAnchor = -1
   isearchRestorePrompt(ed)
   fullRedraw(ed)
 
-proc isearchAbort(ed: var LineEditor) =
+proc isearchAbort*(ed: var LineEditor) =
   ## End the search restoring the exact pre-search buffer, cursor, and
   ## history view (readline C-g).
   ed.isearchActive = false
-  ed.line.text = ed.isearchSavedText
-  ed.line.position = ed.isearchSavedPos
+  let saved = EditorSnapshot(text: ed.isearchSavedText,
+    position: ed.isearchSavedPos, selAnchor: ed.isearchSavedAnchor,
+    attachments: ed.isearchSavedAttachments)
+  ed.history.drafts.del(ed.isearchSavedCursor)
+  ed.history.cursorPos.del(ed.isearchSavedCursor)
+  ed.history.draftAttachments.del(ed.isearchSavedCursor)
+  # The deleted table entry and saved value alias one recoverable reference;
+  # restoreSnapshot transfers that reference to the live draft atomically.
+  ed.restoreSnapshot(saved)
   ed.history.cursor = ed.isearchSavedCursor
-  ed.selAnchor = ed.isearchSavedAnchor
+  ed.isearchSavedAttachments = @[]
   isearchRestorePrompt(ed)
   fullRedraw(ed)
 
@@ -3176,6 +4068,7 @@ proc cmdDeleteToEol(ed: var LineEditor) = ed.deleteToEol()
 proc cmdDeleteToBol(ed: var LineEditor) = ed.deleteToBol()
 proc cmdTransposeChars(ed: var LineEditor) = ed.transposeChars()
 proc cmdUndo(ed: var LineEditor) = ed.undo()
+proc cmdRedo(ed: var LineEditor) = ed.redo()
 proc cmdRevertLine(ed: var LineEditor) = ed.revertLine()
 proc cmdIsearchBackward(ed: var LineEditor) = ed.isearchStart(false)
 proc cmdIsearchForward(ed: var LineEditor) = ed.isearchStart(true)
@@ -3238,14 +4131,14 @@ proc cmdCharSearch(ed: var LineEditor; backward: bool) =
       i = f + 1
     if at >= 0:
       let old = ed.line.position
-      ed.line.position = at
+      ed.line.position = ed.nearestAttachmentBoundary(at)
       if not moveOnlyRedraw(ed, old, false): fullRedraw(ed)
   else:
-    let start = ed.line.position + runeLenSafe(ed.line.text, ed.line.position)
+    let start = ed.rightPosition(ed.line.position)
     let f = ed.line.text.find(r, start)
     if f >= 0:
       let old = ed.line.position
-      ed.line.position = f
+      ed.line.position = ed.nearestAttachmentBoundary(f)
       if not moveOnlyRedraw(ed, old, false): fullRedraw(ed)
 
 proc cmdCharSearchBackward(ed: var LineEditor) = cmdCharSearch(ed, true)
@@ -3314,6 +4207,7 @@ proc normalizeKeyToken(token: string): string =
   if t == "ctrly": return "ctrl+y"
   if t == "ctrlz": return "ctrl+z"
   if t == "altb": return "alt+b"
+  if t == "altv": return "alt+v"
   if t == "alte": return "alt+e"
   if t == "altf": return "alt+f"
   if t == "alth": return "alt+h"
@@ -3541,6 +4435,7 @@ proc applyShortcuts*(shortcuts: Table[string, string]) =
       CommandProcs["suspend"] = cmdSuspend
     CommandProcs["transpose-chars"] = cmdTransposeChars
     CommandProcs["undo"] = cmdUndo
+    CommandProcs["redo"] = cmdRedo
     CommandProcs["revert-line"] = cmdRevertLine
     CommandProcs["isearch-backward"] = cmdIsearchBackward
     CommandProcs["isearch-forward"] = cmdIsearchForward
@@ -3612,6 +4507,9 @@ proc runCommandsForKey*(ed: var LineEditor, keyName: string): bool =
   ## command was dispatched. Raises InputCancelled / EOFError as the
   ## commands dictate.
   if not DISPATCH.hasKey(keyName): return false
+  # Any key press retires the transient notice the previous one left; the
+  # command's own repaint then paints it away.
+  ed.clearEditorNotice()
   let cmds = DISPATCH[keyName]
   # Consecutive-press requirement: DoubleCtrlC / DoubleESC set times=2.
   let minTimes = KEYTIMES.getOrDefault(keyName, 1)
@@ -3945,6 +4843,8 @@ proc complCurrentWord(ed: LineEditor): string =
 
 proc complAdvance(ed: var LineEditor; offset: int) =
   ## Move completion by `offset` steps (+1 forward, -1 backward).
+  ## Completion is text-only; never byte-delete through attachment labels.
+  if ed.attachments.len > 0: return
   ## Initialises state on first call; cycles on subsequent calls.
   ## A unique match inserted at the end of the line gains a trailing
   ## space (shell-style) so command args can be typed straight away;
@@ -4154,15 +5054,39 @@ proc initEditor*(mode = mdInsert, historySize = 256, historyFile: string = ""): 
   result.escPutback = -1
   result.selAnchor = -1
   result.chordBuf = @[]
+  result.attachmentStore = newDraftAttachmentStore()
   result.killRing = initDeque[string]()
-  result.undoStack = initDeque[tuple[text: string, position: int, selAnchor: int]]()
+  result.undoStack = initDeque[EditorSnapshot]()
+  result.redoStack = initDeque[EditorSnapshot]()
+  result.prefillCursor = -1
+  result.isearchSavedAnchor = -1
 
 proc resetForRead(ed: var LineEditor, prompt: string, hidechars: bool) =
-  if ed.prefillText.len > 0:
-    ed.line = Line(text: ed.prefillText, position: ed.prefillText.len)
+  ed.discardLiveAttachments()
+  ed.historyFlush()
+  ed.isearchSavedAttachments = @[]
+  if ed.prefillText.len > 0 or ed.prefillAttachments.len > 0:
+    let restored = ed.prefillAttachments
+    if ed.attachmentStore != nil:
+      var retained = 0
+      for span in restored:
+        if not ed.attachmentStore.retain(span.attachment.id, daoDraft):
+          for index in 0 ..< retained:
+            discard ed.attachmentStore.release(
+              restored[index].attachment.id, daoDraft)
+          raise newException(ValueError, "attachment draft is no longer available")
+        inc retained
+    ed.line = Line(text: ed.prefillText,
+      position: if ed.prefillCursor >= 0: ed.prefillCursor else: ed.prefillText.len)
+    ed.attachments = restored
+    ed.line.position = ed.nearestAttachmentBoundary(ed.line.position)
     ed.prefillText = ""
+    ed.prefillCursor = -1
+    ed.releasePrefillAttachments()
   else:
     ed.line = Line(text: "", position: 0)
+    ed.attachments = @[]
+    ed.releasePrefillAttachments()
   ed.prompt = prompt
   if ed.contPrompt.len == 0:
     ed.contPrompt = "  "
@@ -4174,6 +5098,8 @@ proc resetForRead(ed: var LineEditor, prompt: string, hidechars: bool) =
   ed.renderSuffix = ""
   ed.renderSuffixCursor = false
   ed.pendingCaret = false
+  ed.notice = ""
+  ed.noticeDeadline = 0.0
   ed.canceled = false
   ed.eof = false
   ed.hidechars = hidechars
@@ -4229,6 +5155,15 @@ func kittyKeyBase(key: int): string =
   of 97..122: $key.char
   else: ""
 
+proc optionVPasteBinding*(): bool =
+  ## Whether raw macOS Option-V may alias the active Alt-V paste binding.
+  ## Custom maps remain authoritative: moving or unbinding paste also moves
+  ## or removes this compatibility alias. It is not a separate command.
+  when defined(macosx):
+    DISPATCH.hasKey("alt+v") and "paste" in DISPATCH["alt+v"]
+  else:
+    false
+
 proc dispatchKittyKey(ed: var LineEditor, nums: seq[int];
                       baseLayoutKey = 0) =
   ## Decode a kitty keyboard protocol `CSI <key> ; <mods> u` report (or an
@@ -4238,6 +5173,16 @@ proc dispatchKittyKey(ed: var LineEditor, nums: seq[int];
   ## key on macOS). Plain Enter, Tab, text, and plain arrows keep their
   ## legacy encodings under the disambiguate flag, so they never arrive
   ## here unless reported by modifyOtherKeys.
+  when defined(macosx):
+    # Option-V can be reported by its composed keysym instead of physical V.
+    # Handle it before base-key lookup, which intentionally ignores non-ASCII.
+    if nums.len > 0 and nums[0] == 0x221A:
+      let optionBits = (if nums.len > 1: nums[1] else: 1) - 1
+      if (optionBits and 2) != 0 and (optionBits and 4) == 0 and
+          optionVPasteBinding() and not ed.sensitiveInput() and
+          not ed.isearchActive:
+        discard dispatchKeyName(ed, "alt+v")
+        return
   if nums.len == 0: return
   let key = nums[0]
   let bits = (if nums.len > 1: nums[1] else: 1) - 1
@@ -4554,38 +5499,7 @@ proc handleEscape*(ed: var LineEditor, c1: int): bool =
           # bracketed paste start: ESC [ 200 ~
           ed.chordBuf = @[]  # a paste abandons any pending chord prefix
           let paste = readBracketedPaste(ed)
-          if paste.len > 0:
-            if ed.hidechars:
-              # Hidden inputs (api keys): drop CR/LF and any non-printable
-              # byte, append the rest to the buffer directly, write one `*`
-              # per kept byte. Avoids `insertText` -> `fullRedraw` (which
-              # would render the cleartext key on screen) and avoids
-              # `c1 == 10/13` early-submit if the clipboard had a trailing
-              # newline that the terminal happens to send raw.
-              var stars = 0
-              for ch in paste:
-                if ch.ord in PRINTABLE and ed.line.text.len < MaxBufferBytes:
-                  ed.line.text.add ch
-                  inc ed.line.position
-                  inc stars
-              if stars > 0:
-                ed.write repeat('*', stars)
-            else:
-              # Normalize line endings: `\r\n` -> `\n`, bare `\r` ->
-              # `\n`. A bare CR is itself a valid line separator (classic
-              # Mac, some terminals/clipboards), so stripping every `\r`
-              # would collapse a CR-separated paste into one line.
-              var clean = newStringOfCap(paste.len)
-              var prev = '\0'
-              for ch in paste:
-                if ch == '\r':
-                  if prev != '\n': clean.add '\n'
-                elif ch == '\n':
-                  if prev != '\r': clean.add '\n'
-                else:
-                  clean.add ch
-                prev = ch
-              ed.insertText(clean)
+          ed.pasteBracketedPayload(paste)
           return false
         of 2:
           if ed.isearchActive: isearchAccept(ed)
@@ -4868,6 +5782,31 @@ proc readLineWith*(ed: var LineEditor, prompt: string,
         if dispatchKeyName(ed, "tab"):
           paintIfCleared(ed, suffixJustCleared)
           continue
+        continue
+      if c1 == 0xE2 and optionVPasteBinding() and not ed.sensitiveInput() and
+          not ed.isearchActive and ed.chordBuf.len == 0:
+        # macOS Option-V composes U+221A before the editor sees a key chord.
+        # Recognize only that complete raw rune, never runes inside bracketed
+        # paste (which has its own reader) or quoted insert (its own reader).
+        var buf = ""
+        buf.add c1.char
+        let n = expectedSeqLen(c1)
+        var bad = n != 3
+        if not bad:
+          withMutateUnlocked(ed):
+            for _ in 1 ..< n:
+              let b = ed.getCh()
+              if b >= 0 and (b and 0xC0) == 0x80:
+                buf.add b.char
+              else:
+                putback = b
+                bad = true
+                break
+        if not bad and buf == "√":
+          discard dispatchKeyName(ed, "alt+v")
+        elif not bad:
+          ed.insertText(buf)
+        paintIfCleared(ed, suffixJustCleared)
         continue
       if c1 in PRINTABLE:
         if hidechars:
