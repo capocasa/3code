@@ -24,8 +24,12 @@ env:
 
 jobs:
   build:
-    # Seven, not five: a healthy cold build lands at 4:59 (run 50258471558).
-    timeout-minutes: 7
+    # Nine, not seven: packaging plus the sandbox matrix plus core
+    # tests landed at 6:50 on the previous green (run 50484207755),
+    # and the sandwall 0.5.40 refresh pushed the same job past 7:00
+    # (run 50532446320, killed mid-testament). Testament still caps
+    # itself at 285s, so a hang does not get the extra two minutes.
+    timeout-minutes: 9
     # Share a runner with core: a fourth macOS runner queued for 303s
     # in run 50253005405. Package before rebuilding ./3code for testing.
     env:
