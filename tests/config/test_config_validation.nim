@@ -217,6 +217,38 @@ suite "config validation: schema (in-process)":
     ]
     check validateConfig(P, entries) == ""
 
+  test "family accepts one relative filename component, mixed case included":
+    # Shape only: lowercase happens when the value is stored, not here.
+    # Built-in names (other, glm, gpt-oss, 0xalpha) must stay legal.
+    for name in ["local-coding", "Local-Coding", "LOCAL-CODING",
+                 "glm", "GLM", "other", "Other", "gpt-oss", "GPT-OSS",
+                 "0xalpha", "local.coding", "local_coding", "a",
+                 "  local-coding  "]:
+      let entries = @[("provider", "family", name, 4)]
+      check validateConfig(P, entries) == ""
+
+  test "family rejects separators, dotdot, dot, and absolute paths":
+    proc familyErr(value: string, line = 4): string =
+      P & ":" & $line & ": bad value '" & value & "' for 'family' " &
+        "in [provider] (expected a single relative filename " &
+        "component like local-coding)"
+    for bad in ["/", "\\", "..", ".", "/etc/passwd", "foo/bar",
+                "foo\\bar", "../secret", "./local-coding",
+                "C:\\Windows", "C:/Windows", "\\\\server\\share",
+                "local coding", "-leading", ".hidden", "foo/../bar",
+                "local-coding/extra", "foo:bar", "*star", " .. "]:
+      let entries = @[("provider", "family", bad, 9)]
+      check validateConfig(P, entries) == familyErr(bad, 9)
+
+  test "empty family is the empty-value error and stays unset":
+    # A blank line is not an override and not a filename. Absence of the
+    # key is what leaves family unset; an explicit empty value is still
+    # a schema error, same as any other present-but-blank provider key.
+    for blank in ["", "   "]:
+      let entries = @[("provider", "family", blank, 4)]
+      check validateConfig(P, entries) ==
+        P & ":4: empty value for 'family' in [provider]"
+
   test "clean [params] entries are accepted":
     let entries = @[
       ("params", "provider", "zai", 7),
@@ -260,6 +292,49 @@ suite "config validation: schema (in-process)":
     let m = validateConfig(P, entries)
     check m == P & ":10: unknown think-back mode 'sometimes' " &
           "(expected one of: none, turn, all)"
+
+suite "config validation: network-quiet-timeout":
+  const P = "/tmp/cfg.ini"
+
+  proc quietErr(key, value: string; line = 4): string =
+    P & ":" & $line & ": bad value '" & value & "' for '" & key &
+      "' in [settings] (expected a non-negative whole number of " &
+      "seconds whose millisecond form fits in an int; 0 means unlimited)"
+
+  test "both spellings are permitted and not unknown-key warnings":
+    for key in ["network-quiet-timeout", "network_quiet_timeout"]:
+      let entries = @[("settings", key, "300", 3)]
+      check validateConfig(P, entries) == ""
+      check configWarnings(P, entries).len == 0
+
+  test "0, a positive integer, and the millisecond boundary are accepted":
+    for value in ["0", "7200", "  300  ", $(high(int) div 1000)]:
+      let entries = @[("settings", "network-quiet-timeout", value, 4)]
+      check validateConfig(P, entries) == ""
+
+  test "negative is rejected":
+    for bad in ["-1", "-5", " -2 "]:
+      let entries = @[("settings", "network-quiet-timeout", bad, 4)]
+      check validateConfig(P, entries) == quietErr("network-quiet-timeout", bad)
+
+  test "non-integer is rejected":
+    for bad in ["1.5", "300s", "lots", "1e3", "7200.0", "+"]:
+      let entries = @[("settings", "network_quiet_timeout", bad, 6)]
+      check validateConfig(P, entries) == quietErr("network_quiet_timeout", bad, 6)
+
+  test "millisecond overflow and parseInt overflow are rejected":
+    let over = $(high(int) div 1000 + 1)
+    let huge = $high(int)
+    let unparsable = "99999999999999999999"
+    for bad in [over, huge, unparsable]:
+      let entries = @[("settings", "network-quiet-timeout", bad, 8)]
+      check validateConfig(P, entries) == quietErr("network-quiet-timeout", bad, 8)
+
+  test "empty and whitespace are the empty-value error":
+    for blank in ["", "   "]:
+      let entries = @[("settings", "network-quiet-timeout", blank, 4)]
+      check validateConfig(P, entries) ==
+        P & ":4: empty value for 'network-quiet-timeout' in [settings]"
 
 suite "config validation: end-to-end exit code":
   var tmp = ""

@@ -337,3 +337,14 @@ suite "semantic exit notes":
   test "exit codes other than 1 get no note":
     check semanticExitNote("grep foo bar", 2, "") == ""
     check semanticExitNote("grep foo bar", 0, "") == ""
+
+suite "actions: toolCallToAction — custom family":
+  test "local-coding bash matches other":
+    # Custom family behaves as other: bash routes through dispatchGlmOrQwen.
+    let args = %*{"command": "ls"}
+    let act = toolCallToAction("local-coding", "bash", args)
+    let viaOther = toolCallToAction("other", "bash", args)
+    check act.kind == akBash
+    check act.body == "ls"
+    check act.kind == viaOther.kind
+    check act.body == viaOther.body

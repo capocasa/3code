@@ -331,19 +331,11 @@ proc stubStringChunks(node: JsonNode; key, fallback: string): seq[string] =
 proc callModelStub(p: Profile, messages: JsonNode, usage: var Usage,
                    lastPromptTokens: int, maxTokensOverride = 0): JsonNode =
   let stubT0 = epochTime()
-  # Same window policy as callModel: known-good table, then a small
-  # inline heuristic (api no longer imports compact).
-  let stubWindow =
-    block:
-      let kg = knownGoodContextWindow(p)
-      if kg > 0: kg
-      else:
-        let m = p.model.toLowerAscii
-        if m == "stub-model": 12_000
-        elif "gpt-5" in m: 400_000
-        elif "gpt-4" in m: 128_000
-        elif "o1" in m or "o3" in m or "o4" in m: 200_000
-        else: 128_000
+  # Token-bar window. Same helper as callModel and compaction
+  # (`contextWindowFor(p)`): params, else table if > 0, else the
+  # substring heuristic. The old inline window returned 128_000 for
+  # recognized slugs such as claude.
+  let stubWindow = effectiveContextWindow(p)
   let stubBaseLabel = hookBeforeCall(lastPromptTokens, stubWindow)
   stubMaxTokensOverride = maxTokensOverride
   stubReasoningEffort = p.reasoning

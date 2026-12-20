@@ -19,6 +19,7 @@
 import std/[json, os, strformat, strutils, tables, times, uri]
 import types, util, shell, web, config, streamexec, sandbox, plugins,
   images, screen, snap
+from prompts import behaviorFamily
 import nimdiff
 when browserFetchBuild:
   import browse
@@ -180,13 +181,15 @@ proc dispatchGptOss(family, rawName: string, args: JsonNode): Action =
     unknownTool(family, rawName)
 
 proc toolCallToAction*(family, name: string, args: JsonNode): Action =
-  ## Routes a tool_call to the dispatcher for the active family. The family
-  ## label comes from `Profile.family` ("glm" / "qwen" / "gpt-oss"); the
-  ## case statement below mirrors `setup` in `prompts.nim`.
-  case family
+  ## Routes a tool_call to the dispatcher for the behavior family. The
+  ## label is `Profile.family` (the configured name, kept for the error
+  ## text). Known setup branches pass through; every other name behaves
+  ## as `other` (`dispatchGlmOrQwen`) instead of dying.
+  case behaviorFamily(family)
   of "glm", "qwen", "deepseek", "minimax", "longcat", "hy", "inkling", "laguna", "muse", "kolibri", "kimi", "gpt", "grok", "mimo", "ling", "0xalpha", "nemotron", "ergo", "mistral", "claude", "other", "gemini": dispatchGlmOrQwen(family, name, args)
   of "gpt-oss": dispatchGptOss(family, name, args)
-  else: die "unknown family in tool dispatch: '" & family & "'"
+  else: die "unhandled behavior family in tool dispatch: '" &
+            behaviorFamily(family) & "'"
 
 proc previewCmd*(body: string): string =
   body.strip.splitLines[0]

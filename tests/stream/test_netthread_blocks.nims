@@ -13,3 +13,10 @@
 switch("define", "NetJoinBudgetMs=2000")
 switch("define", "NetReapWaitMs=1500")
 switch("define", "netWorkerTestHooks")
+# Scaled non-streaming cap so a delayed body (not a black hole) can show
+# NonStreamTooLongMs firing in seconds. Production is 30min. Kept under
+# QuietTooLongMs (45s, not shrunk here). Unset streaming allowance in this
+# binary is DefaultStreamQuietMs (300s): a live silent recv must outlast
+# the shrunk join budget without StallClock or the activity check
+# retiring it.
+switch("define", "NonStreamTooLongMs=2500")

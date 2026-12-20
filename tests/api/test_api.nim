@@ -106,14 +106,16 @@ suite "api request shaping":
     check body{"temperature"}.getFloat == 0.2
     check body{"max_tokens"}.getInt == 8192
 
-  test "experimental combo omits generation defaults":
+  test "experimental combo omits temperature and sends generic max_tokens":
+    # Off the table: temperature stays omitted. The completion budget is
+    # the generic 8192 (clamped to the heuristic window), not a miss.
     var body = %*{"stream": true}
     let p = Profile(name: "local.unknown", family: "glm", model: "unknown")
 
     applyGenerationDefaults(p, body)
 
     check "temperature" notin body
-    check "max_tokens" notin body
+    check body{"max_tokens"}.getInt == 8192
 
   test "gpt family sends max_completion_tokens, not max_tokens":
     # OpenAI's post-4o chat lineup (o-series, gpt-5.x) rejects max_tokens
@@ -135,10 +137,10 @@ suite "api request shaping":
 
     applyGenerationDefaults(p, body)
 
-    # No known-good row, so no budget at all; the field name choice is what
-    # verifyBody exercises. Check it directly there.
+    # No known-good row, so the budget is the generic 8192. The field
+    # name still comes from the model id (gpt-*), not from family.
     check "max_tokens" notin body
-    check "max_completion_tokens" notin body
+    check body{"max_completion_tokens"}.getInt == 8192
     let vb = parseJson(verifyBody(p))
     # openai speaks the Responses API: input items + max_output_tokens.
     check vb{"max_output_tokens"}.getInt == 1

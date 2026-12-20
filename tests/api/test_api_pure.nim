@@ -1,5 +1,5 @@
 import std/[json, options, strutils, tables, unittest]
-import threecode/[api, oauth, prompts, types, util]
+import threecode/[api, compact, oauth, prompts, types, util]
 
 suite "api: parseUsage":
   test "parses standard OpenAI usage object":
@@ -665,6 +665,333 @@ suite "api: applyReasoning — unknown family":
     check "reasoning_effort" notin body
     check "chat_template_kwargs" notin body
 
+suite "api: custom family wire fields":
+  test "local-coding with glm tags emits no tool_stream or thinking":
+    # Curated version/variant survive a family override. Wire format
+    # keys on family, so these tags must not emit GLM fields.
+    var body = %*{"stream": true}
+    let p = Profile(name: "zai.glm-5.2", model: "glm-5.2",
+                    family: "local-coding", version: "5", variant: "2",
+                    reasoning: "max")
+    applyStreamingOptions(p, body)
+    applyGenerationDefaults(p, body)
+    applyReasoning(p, body)
+    check "tool_stream" notin body
+    check "thinking" notin body
+    check "reasoning_effort" notin body
+    check "chat_template_kwargs" notin body
+    check maxTokensField(p) == "max_tokens"
+    # Same tags on the glm family do emit the z.ai fields.
+    var glmBody = %*{"stream": true}
+    let glm = Profile(name: "zai.glm-5.2", model: "glm-5.2",
+                      family: "glm", version: "5", variant: "2",
+                      reasoning: "max")
+    applyStreamingOptions(glm, glmBody)
+    applyReasoning(glm, glmBody)
+    check glmBody{"tool_stream"}.getBool == true
+    check glmBody{"thinking"}{"type"}.getStr == "enabled"
+    check glmBody{"thinking"}{"effort"}.getStr == "max"
+
+  test "local-coding glm-5.3 tags do not emit reasoning_effort":
+    var body = %*{"stream": true}
+    let p = Profile(name: "baseten.glm-5.3", model: "glm-5.3",
+                    family: "local-coding", version: "5", variant: "3",
+                    reasoning: "high")
+    applyStreamingOptions(p, body)
+    applyGenerationDefaults(p, body)
+    applyReasoning(p, body)
+    check "tool_stream" notin body
+    check "thinking" notin body
+    check "reasoning_effort" notin body
+    check "chat_template_kwargs" notin body
+
+  test "local-coding does not take max_completion_tokens":
+    check maxTokensField(Profile(family: "local-coding", model: "gpt-5.4",
+                                 version: "5", variant: "4")) == "max_tokens"
+
+suite "api: generation defaults — off-table contract":
+  # Target wire contract for a pair that misses KnownGoodCombos. Raw
+  # lookups stay raw (temperature -1.0, maxTokens 0, context window 0);
+  # do not teach those functions to invent 8192. Effective wire max
+  # output: [params] max-tokens if set, including
+  # 0 which still omits the field; else the curated table value; else
+  # min(8192, effective context window). Temperature stays omitted
+  # unless [params] or the table sets one. maxOutputTokensFor stays the
+  # escalation ceiling, not the 8192 request budget.
+  #
+  # Generic context 128_000 is the contextWindowFor heuristic floor
+  # (locked for "unknown-model" in test_prompts_compact), not a
+  # replacement for recognized slugs. Qwen is the output-cap reference
+  # only — qwen / qwen3.8-max is temperature 0.2, maxTokens 8192,
+  # context 1_000_000. Do not copy that temperature or window.
+
+  const offModel = "acme-local-coder-76"
+
+  proc offTableProfile(): Profile =
+    Profile(name: "acme." & offModel, model: offModel, family: "local-coding")
+
+  proc userMsg(): JsonNode =
+    %*[{"role": "user", "content": "go"}]
+
+  test "raw miss stays omit sentinels; qwen3.8-max is the 8192 reference":
+    let miss = knownGoodGeneration("acme", offModel)
+    check miss.temperature == -1.0
+    check miss.maxTokens == 0
+    check knownGoodContextWindow("acme", offModel) == 0
+    check knownGoodFamily("acme", offModel) == ""
+    let qwen = knownGoodGeneration("qwen", "qwen3.8-max")
+    check qwen.temperature == 0.2
+    check qwen.maxTokens == 8192
+    check knownGoodContextWindow("qwen", "qwen3.8-max") == 1_000_000
+
+  test "off-table profile sends generic max_tokens 8192 and omits temperature":
+    # No max_tokens today: the pair misses the table, so both wire
+    # builders omit the field. Target is 8192 and no temperature.
+    let p = offTableProfile()
+    check p.params.maxTokens.isNone
+    check p.params.temperature.isNone
+    let raw = knownGoodGeneration(p)
+    check raw.temperature == -1.0
+    check raw.maxTokens == 0
+    # Escalation ceiling, not the request budget. Must not collapse to 8192.
+    check maxOutputTokensFor(p) == 128_000
+    # Token-bar window equals compaction's contextWindowFor(p).
+    check contextWindowFor(p) == 128_000
+    check effectiveContextWindow(p) == contextWindowFor(p)
+    var body = %*{}
+    applyGenerationDefaults(p, body)
+    checkpoint("FAIL off-table applyGenerationDefaults has no max_tokens; want 8192, temperature omitted")
+    check "temperature" notin body
+    check body{"max_tokens"}.getInt == 8192
+    let responses = buildResponsesBody(p, userMsg())
+    checkpoint("FAIL off-table buildResponsesBody has no max_output_tokens; want 8192, temperature omitted")
+    check "temperature" notin responses
+    check responses{"max_output_tokens"}.getInt == 8192
+
+  test "partial params override sets temperature and still sends generic max_tokens":
+    # Temperature set, max-tokens unset (none, not 0). The temperature
+    # rides through today; max_tokens stays omitted. Target keeps the
+    # configured temperature and fills max_tokens with 8192. Raw lookup
+    # still reports maxTokens 0 — 8192 is a wire default, not a table value.
+    var p = offTableProfile()
+    p.params.temperature = some(0.4)
+    check p.params.maxTokens.isNone
+    let patched = knownGoodGeneration(p)
+    check patched.temperature == 0.4
+    check patched.maxTokens == 0
+    var body = %*{}
+    applyGenerationDefaults(p, body)
+    check body{"temperature"}.getFloat == 0.4
+    checkpoint("FAIL partial [params] temperature=0.4 max-tokens unset: max_tokens omitted; want 8192")
+    check body{"max_tokens"}.getInt == 8192
+    let responses = buildResponsesBody(p, userMsg())
+    check responses{"temperature"}.getFloat == 0.4
+    checkpoint("FAIL partial [params] buildResponsesBody omits max_output_tokens; want 8192")
+    check responses{"max_output_tokens"}.getInt == 8192
+
+  test "explicit max-tokens = 0 omits the wire field":
+    # some(0) is set, not unset. It must omit even when the curated row
+    # would have sent a budget (zai glm-5.3 is 65536, not the generic
+    # 8192), and an off-table some(0) must omit rather than fall through
+    # to 8192. Absence alone does not prove that today: a miss also
+    # omits. The contract is the pair — 0 omits, unset sends 8192.
+    block curated:
+      let bare = Profile(name: "zai.glm-5.3", model: "glm-5.3", family: "glm")
+      check knownGoodGeneration(bare).maxTokens == 65536
+      var sent = %*{}
+      applyGenerationDefaults(bare, sent)
+      check sent{"max_tokens"}.getInt == 65536
+      var p = bare
+      p.params.maxTokens = some(0)
+      check p.params.maxTokens.isSome
+      check p.params.maxTokens.get == 0
+      check knownGoodGeneration(p).maxTokens == 0
+      check knownGoodGeneration(p).temperature == 0.2
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check "max_tokens" notin body
+      check body{"temperature"}.getFloat == 0.2
+      let responses = buildResponsesBody(p, userMsg())
+      check "max_output_tokens" notin responses
+      check responses{"temperature"}.getFloat == 0.2
+    block offTable:
+      var p = offTableProfile()
+      p.params.maxTokens = some(0)
+      check knownGoodGeneration(p).maxTokens == 0
+      check knownGoodGeneration(p).temperature == -1.0
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check "max_tokens" notin body
+      check "temperature" notin body
+      let responses = buildResponsesBody(p, userMsg())
+      check "max_output_tokens" notin responses
+      check "temperature" notin responses
+    block distinctFromMiss:
+      # some(0) omits; the unset sibling sends 8192. The pair is what
+      # makes 0 an override distinct from a miss.
+      var miss = offTableProfile()
+      check miss.params.maxTokens.isNone
+      var missBody = %*{}
+      applyGenerationDefaults(miss, missBody)
+      checkpoint("FAIL explicit max-tokens=0 omits, but the unset off-table sibling still has no max_tokens; want 8192 so 0 is distinct from a miss")
+      check missBody{"max_tokens"}.getInt == 8192
+      let missResponses = buildResponsesBody(miss, userMsg())
+      checkpoint("FAIL explicit max-tokens=0: unset sibling buildResponsesBody omits max_output_tokens; want 8192")
+      check missResponses{"max_output_tokens"}.getInt == 8192
+
+  test "curated row keeps the table budget, not the generic 8192":
+    # Larger than 8192 (zai glm-5.3 is 65536) and smaller (openrouter
+    # qwen3-14b is 4096). Either substitution of the generic cap would
+    # pass a test that only checked one side.
+    block larger:
+      let p = Profile(name: "zai.glm-5.3", model: "glm-5.3", family: "glm")
+      check isKnownGood(p)
+      check knownGoodGeneration(p).maxTokens == 65536
+      check knownGoodGeneration(p).temperature == 0.2
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check body{"max_tokens"}.getInt == 65536
+      check body{"temperature"}.getFloat == 0.2
+      let responses = buildResponsesBody(p, userMsg())
+      check responses{"max_output_tokens"}.getInt == 65536
+      check responses{"temperature"}.getFloat == 0.2
+    block smaller:
+      let p = Profile(name: "openrouter.qwen/qwen3-14b",
+                      model: "qwen/qwen3-14b", family: "qwen")
+      check knownGoodGeneration(p).maxTokens == 4096
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check body{"max_tokens"}.getInt == 4096
+      check body{"temperature"}.getFloat == 0.2
+      check buildResponsesBody(p, userMsg()){"max_output_tokens"}.getInt == 4096
+
+  test "explicit max-tokens override wins over the generic cap and the table":
+    block offTable:
+      var p = offTableProfile()
+      p.params.maxTokens = some(2048)
+      check knownGoodGeneration("acme", offModel).maxTokens == 0
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check body{"max_tokens"}.getInt == 2048
+      check "temperature" notin body
+      check buildResponsesBody(p, userMsg()){"max_output_tokens"}.getInt == 2048
+    block curated:
+      var p = Profile(name: "zai.glm-5.3", model: "glm-5.3", family: "glm")
+      p.params.maxTokens = some(100)
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check body{"max_tokens"}.getInt == 100
+      check body{"temperature"}.getFloat == 0.2
+      check buildResponsesBody(p, userMsg()){"max_output_tokens"}.getInt == 100
+    block aboveGenericCap:
+      # An explicit budget may exceed 8192. The cap is only the miss fallback.
+      var p = offTableProfile()
+      p.params.maxTokens = some(16_384)
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check body{"max_tokens"}.getInt == 16_384
+      check buildResponsesBody(p, userMsg()){"max_output_tokens"}.getInt == 16_384
+
+  test "context-window smaller than 8192 clamps only the generic budget":
+    # min(8192, effective window) on a miss. Not an explicit max-tokens,
+    # and not a curated table budget. A window above 8192 does not raise
+    # the generic cap. some(0) clamps the miss to 0, which omits.
+    block clamped:
+      var p = offTableProfile()
+      p.params.contextWindow = some(4000)
+      check effectiveContextWindow(p) == 4000
+      check contextWindowFor(p) == 4000
+      check effectiveContextWindow(p) == contextWindowFor(p)
+      check knownGoodContextWindow("acme", offModel) == 0
+      check knownGoodGeneration("acme", offModel).maxTokens == 0
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check body{"max_tokens"}.getInt == 4000
+      check "temperature" notin body
+      check buildResponsesBody(p, userMsg()){"max_output_tokens"}.getInt == 4000
+    block windowAboveCap:
+      var p = offTableProfile()
+      p.params.contextWindow = some(100_000)
+      check effectiveContextWindow(p) == 100_000
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check body{"max_tokens"}.getInt == 8192
+      check buildResponsesBody(p, userMsg()){"max_output_tokens"}.getInt == 8192
+    block explicitNotClamped:
+      var p = offTableProfile()
+      p.params.contextWindow = some(4000)
+      p.params.maxTokens = some(12_000)
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check body{"max_tokens"}.getInt == 12_000
+      check buildResponsesBody(p, userMsg()){"max_output_tokens"}.getInt == 12_000
+    block curatedNotClamped:
+      var p = Profile(name: "zai.glm-5.3", model: "glm-5.3", family: "glm")
+      p.params.contextWindow = some(4000)
+      check effectiveContextWindow(p) == 4000
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check body{"max_tokens"}.getInt == 65536
+      check body{"temperature"}.getFloat == 0.2
+      check buildResponsesBody(p, userMsg()){"max_output_tokens"}.getInt == 65536
+    block zeroWindowOmits:
+      var p = offTableProfile()
+      p.params.contextWindow = some(0)
+      check effectiveContextWindow(p) == 0
+      check effectiveMaxOutputTokens(p) == 0
+      var body = %*{}
+      applyGenerationDefaults(p, body)
+      check "max_tokens" notin body
+      check "temperature" notin body
+      check "max_output_tokens" notin buildResponsesBody(p, userMsg())
+
+  test "chatgptProfile omits max_output_tokens; the same unknown model otherwise sends 8192":
+    # Codex 400s on the field. The completions path is not that wire:
+    # applyGenerationDefaults still sends the generic budget.
+    var custom = offTableProfile()
+    custom.name = "chatgpt." & offModel
+    check chatgptProfile(custom)
+    check not isKnownGood(custom)
+    var body = %*{}
+    applyGenerationDefaults(custom, body)
+    check "temperature" notin body
+    check body{"max_tokens"}.getInt == 8192
+    let responses = buildResponsesBody(custom, userMsg())
+    check "max_output_tokens" notin responses
+    check "temperature" notin responses
+    check buildResponsesBody(offTableProfile(), userMsg()){"max_output_tokens"}.getInt == 8192
+    # An explicit budget is still omitted on the chatgpt responses body.
+    custom.params.maxTokens = some(2048)
+    check "max_output_tokens" notin buildResponsesBody(custom, userMsg())
+    var overridden = %*{}
+    applyGenerationDefaults(custom, overridden)
+    check overridden{"max_tokens"}.getInt == 2048
+
+  test "uncurated claude id: generic max_tokens, token-bar window is 200_000":
+    # The old inline token-bar window returned 128_000 for any id it did
+    # not special-case. claude is one the heuristic recognizes. The wire
+    # budget stays 8192; the escalation ceiling stays the architectural
+    # cap, not either of those.
+    let p = Profile(name: "acme.claude-3.5-sonnet", model: "claude-3.5-sonnet",
+                    family: "local-coding")
+    check not isKnownGood(p)
+    check knownGoodContextWindow("acme", "claude-3.5-sonnet") == 0
+    # Old inline token-bar window returned 128_000. The bar reads
+    # effectiveContextWindow, which equals contextWindowFor(p).
+    check contextWindowFor(p.model) == 200_000
+    check contextWindowFor(p) == 200_000
+    check effectiveContextWindow(p) == contextWindowFor(p)
+    check contextWindowFor(p) != 128_000
+    check maxOutputTokensFor(p) == 131_072
+    check effectiveMaxOutputTokens(p) == 8192
+    var body = %*{}
+    applyGenerationDefaults(p, body)
+    check "temperature" notin body
+    check body{"max_tokens"}.getInt == 8192
+    let responses = buildResponsesBody(p, userMsg())
+    check "temperature" notin responses
+    check responses{"max_output_tokens"}.getInt == 8192
+
 suite "api: stripInternalFields":
   test "strips usage from assistant messages":
     let messages = %*[
@@ -822,7 +1149,37 @@ suite "api: NetworkHealthError":
   test "NetworkHealthError carries the quiet message":
     let e = newException(NetworkHealthError, networkQuietMsg())
     check isNetworkQuietMsg(e.msg)
-    check e.msg == "network quiet for " & $(QuietTooLongMs div 1000) & "s"
+    # No-arg names the effective streaming allowance, not QuietTooLongMs.
+    check e.msg == "network quiet for " & $(effectiveStreamQuietMs() div 1000) & "s"
+    check e.msg != "network quiet for " & $(QuietTooLongMs div 1000) & "s"
+    check effectiveStreamQuietMs() == DefaultStreamQuietMs
+
+  test "quiet text names the allowance that fired":
+    let saved = networkQuietTimeoutSetting
+    defer: networkQuietTimeoutSetting = saved
+    networkQuietTimeoutSetting = -1
+    check networkQuietMsg() == streamNetworkQuietMsg()
+    check networkQuietMsg() == "network quiet for 300s"
+    check nonStreamNetworkQuietMsg() == "network quiet for " &
+      $(NonStreamTooLongMs div 1000) & "s"
+    check nonStreamNetworkQuietMsg() != networkQuietMsg()
+    networkQuietTimeoutSetting = 7200
+    let ninetyMinMs = 90 * 60 * 1000
+    check not streamSilenceExpired(ninetyMinMs)
+    check not streamSilenceExpired(7_200_000 - 1)
+    check streamSilenceExpired(7_200_000)
+    check not nonStreamSilenceExpired(ninetyMinMs)
+    check not nonStreamSilenceExpired(7_200_000 - 1)
+    check nonStreamSilenceExpired(7_200_000)
+    check networkQuietMsg() == "network quiet for 7200s"
+    check nonStreamNetworkQuietMsg() == "network quiet for 7200s"
+    # Configured 7200s is not rewritten to the 30 min const.
+    check nonStreamNetworkQuietMsg() != "network quiet for " &
+      $(NonStreamTooLongMs div 1000) & "s"
+    networkQuietTimeoutSetting = 0
+    check not streamSilenceExpired(ninetyMinMs)
+    check not nonStreamSilenceExpired(ninetyMinMs)
+    check not nonStreamSilenceExpired(1_000_000_000)
 
   test "isNetworkQuietMsg matches the canonical message and prefix":
     check isNetworkQuietMsg(networkQuietMsg())

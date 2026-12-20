@@ -87,8 +87,10 @@ models = "alt-model alt-large"
 """)
 
 proc writeKimiStubProvider(root: string) =
-  ## Kimi-family stub: `-x` lets the config family override resolve, which
-  ## arms dmail/checkpoint tagging (glm never tags).
+  ## Kimi-family stub. `family = "kimi"` resolves without `-x` and arms
+  ## dmail/checkpoint tagging (glm never tags). The uncurated `stub`
+  ## provider still needs `-x` (`startStub`'s default) so
+  ## `gateExperimental` lets the turn run.
   createDir(root / "xdg" / "3code")
   writeFile(root / "xdg" / "3code" / "config", """
 [settings]

@@ -31,7 +31,7 @@ import rendering
 from ../toolstream import StreamMaxLines, initStreamingView, addLine,
   viewportRowsAt, bannerRowCountAt, setAlert
 from ../api import ApiStreamHooks, requestTurnInterrupt, requestQuietShutdown,
-  setApiStreamHooks, setInterrupted, isInterrupted, QuietTooLongMs,
+  setApiStreamHooks, setInterrupted, isInterrupted, streamSilenceExpired,
   clearNetworkQuiet, installInterruptHook, requestRetryNow
 
 
@@ -2103,7 +2103,9 @@ proc quietWatchLoop() {.thread.} =
   var lastFiredMs = 0
   while not quietStop.load(moRelaxed):
     let idleMs = nowMs() - lastProviderActivity.load(moRelaxed)
-    if idleMs >= QuietTooLongMs:
+    # Effective allowance, not QuietTooLongMs. 0 (unlimited) never fires;
+    # the short sleep below still lets stopQuietWatch join.
+    if streamSilenceExpired(idleMs):
       # No data for the full window: the provider has gone silent. Wake the
       # blocking recv and mark the connection dead. Deliberately does NOT
       # call `requestTurnInterrupt` — that would set `interruptedFlag` and

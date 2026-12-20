@@ -1,5 +1,5 @@
-import std/[json, os, strutils, unittest]
-import threecode/[prompts, compact, types]
+import std/[json, options, os, strutils, unittest]
+import threecode/[prompts, compact, types, util]
 
 # unittest treats every argv element as an exact test-name filter, so the
 # documented `--regen-golden` invocation silently selected zero tests and
@@ -732,6 +732,51 @@ suite "compact: contextWindowFor (known-good)":
     let p = Profile(name: "acme.test", model: "gpt-5", family: "")
     check contextWindowFor(p) == 400_000
 
+suite "compact: token-bar window":
+  # callModel's token bar (and the providerStub stand-in) pass
+  # effectiveContextWindow to the bar. contextWindowFor(p) is that same
+  # helper. The old inline window returned 128_000 for an uncurated id
+  # containing `claude`.
+
+  test "uncurated claude id equals contextWindowFor, not 128_000":
+    let p = Profile(name: "acme.claude-3.5-sonnet",
+                    model: "claude-3.5-sonnet", family: "local-coding")
+    check not isKnownGood(p)
+    check knownGoodContextWindow("acme", "claude-3.5-sonnet") == 0
+    check contextWindowFor(p.model) == 200_000
+    check contextWindowFor(p) == 200_000
+    check effectiveContextWindow(p) == contextWindowFor(p)
+    # Another slug the old inline window missed.
+    let qwen4 = Profile(name: "acme.qwen4-max", model: "qwen4-max",
+                        family: "local-coding")
+    check not isKnownGood(qwen4)
+    check contextWindowFor(qwen4) == 1_000_000
+    check effectiveContextWindow(qwen4) == contextWindowFor(qwen4)
+
+  test "uncurated unrecognized id stays the 128_000 floor on both paths":
+    let p = Profile(name: "acme.acme-local-coder-76",
+                    model: "acme-local-coder-76", family: "local-coding")
+    check contextWindowFor(p) == 128_000
+    check effectiveContextWindow(p) == contextWindowFor(p)
+
+  test "params context-window is the shared token-bar window":
+    var p = Profile(name: "acme.claude-3.5-sonnet",
+                    model: "claude-3.5-sonnet", family: "local-coding")
+    p.params.contextWindow = some(4000)
+    check contextWindowFor(p) == 4000
+    check effectiveContextWindow(p) == contextWindowFor(p)
+    # some(0) is set, not a miss: the window is 0, not the heuristic.
+    p.params.contextWindow = some(0)
+    check contextWindowFor(p) == 0
+    check effectiveContextWindow(p) == contextWindowFor(p)
+
+  test "curated table wins over the heuristic on both paths":
+    let p = Profile(name: "qwen.qwen3.8-max", model: "qwen3.8-max",
+                    family: "qwen")
+    check contextWindowFor(p.model) == 128_000
+    check contextWindowFor(p) == 1_000_000
+    check effectiveContextWindow(p) == contextWindowFor(p)
+
 suite "prompts: inkling family":
   test "known-good on together / fireworks":
     # baseten retired inkling (live 410)
@@ -963,3 +1008,102 @@ suite "prompts: golden fixtures":
         checkpoint "golden> " & around(golden)
         checkpoint "actual> " & around(snap)
         check false
+
+# `Profile.family` is the prompt-lookup stem. Two model ids on
+# `local-coding` share `.3code/local-coding.txt`. A missing file falls
+# back to `otherSetup` (`OtherPreamble`); the configured name is not
+# rewritten. A built-in override still selects that family's tuple.
+suite "prompts: custom family local-coding":
+  var origin = ""
+  var savedXdg = ""
+  var hadXdg = false
+  var root = ""
+
+  setup:
+    origin = getCurrentDir()
+    hadXdg = existsEnv("XDG_CONFIG_HOME")
+    if hadXdg: savedXdg = getEnv("XDG_CONFIG_HOME")
+    root = getTempDir() / ("3code-local-coding-" & $getCurrentProcessId())
+    if dirExists(root): removeDir(root)
+    createDir(root / "xdg" / "3code")
+    putEnv("XDG_CONFIG_HOME", root / "xdg")
+    setCurrentDir(root)
+
+  teardown:
+    try: setCurrentDir(origin) except OSError: discard
+    if hadXdg: putEnv("XDG_CONFIG_HOME", savedXdg)
+    else: delEnv("XDG_CONFIG_HOME")
+    if root.len > 0 and dirExists(root):
+      try: removeDir(root) except OSError: discard
+
+  test "two profiles share .3code/local-coding.txt":
+    # Different model ids, one family stem. The file is present so lookup
+    # can return the path; the missing-file die is the next test.
+    createDir(".3code")
+    const marker = "LOCAL-CODING-SHARED-PROMPT\n"
+    writeFile(".3code" / "local-coding.txt", marker)
+    let a = Profile(name: "acme.coder-a", model: "coder-a",
+                    family: "local-coding")
+    let b = Profile(name: "acme.reasoner-b", model: "reasoner-b",
+                    family: "local-coding")
+    check a.model != b.model
+    check a.family == "local-coding"
+    check b.family == "local-coding"
+    let pathA = findSystemPromptOverride(a.family)
+    let pathB = findSystemPromptOverride(b.family)
+    let expected = getCurrentDir() / ".3code" / "local-coding.txt"
+    check pathA == pathB
+    check pathA == expected
+    check fileExists(pathA)
+    check not fileExists(getCurrentDir() / ".agents" / "local-coding.txt")
+    check not fileExists(userConfigRoot() / "local-coding.txt")
+    let promptA = buildSystemPrompt(a)
+    let promptB = buildSystemPrompt(b)
+    check promptA == marker
+    check promptB == marker
+
+  test "missing local-coding.txt is the case under test":
+    # No project file, no .agents file, no user-config file. Both model
+    # ids miss the same stem. buildSystemPrompt then calls setup, which
+    # behaves as other and returns OtherPreamble.
+    let a = Profile(name: "acme.coder-a", model: "coder-a",
+                    family: "local-coding")
+    let b = Profile(name: "acme.reasoner-b", model: "reasoner-b",
+                    family: "local-coding")
+    check a.model != b.model
+    check not fileExists(getCurrentDir() / ".3code" / "local-coding.txt")
+    check not fileExists(getCurrentDir() / ".agents" / "local-coding.txt")
+    check not fileExists(userConfigRoot() / "local-coding.txt")
+    check findSystemPromptOverride(a.family) == ""
+    check findSystemPromptOverride(b.family) == ""
+    let other = Profile(name: a.name, model: a.model, family: "other")
+    let expected = buildSystemPrompt(other)
+    let got = buildSystemPrompt(a)
+    check got == expected
+    check "not identified" in got
+
+  test "setup local-coding matches other":
+    let custom = setup(Profile(name: "acme.coder-a", model: "coder-a",
+                               family: "local-coding"))
+    let other = setup(Profile(name: "acme.coder-a", model: "coder-a",
+                              family: "other"))
+    check custom.prompt == other.prompt
+    check $custom.tools == $other.tools
+    check behaviorFamily("local-coding") == "other"
+    check behaviorFamily("qwen") == "qwen"
+
+  test "built-in override qwen keeps qwen prompt and tools":
+    # glm version/variant tags must not steal the tuple from a built-in
+    # override. variant "2" is not a qwen-tiny size, so this is the full
+    # qwen surface, not qwenTinySetup and not glmSetup.
+    let overridden = setup(Profile(name: "zai.glm-5.2", model: "glm-5.2",
+                                   family: "qwen", version: "5",
+                                   variant: "2"))
+    let qwen = setup(Profile(name: "alibaba.qwen3.8-max",
+                             model: "qwen3.8-max", family: "qwen"))
+    let glm = setup(Profile(name: "zai.glm-5.2", model: "glm-5.2",
+                            family: "glm", version: "5", variant: "2"))
+    check overridden.prompt == qwen.prompt
+    check $overridden.tools == $qwen.tools
+    check overridden.prompt != glm.prompt
+    check "Qwen" in overridden.prompt
