@@ -197,36 +197,6 @@ p --- /tmp/applied.txt
   ○0%  ↑90  ↓12  0s
 ❯
 ===== 403 =====
-
-  ╭─╮
-   ─┤  3code v0.7.0-perc-d46ddd22-unstaged   the economical coding agent
-  ╰─╯
-
-  provider  stub
-  model     stub-model
-
-  type a prompt. :help for commands. :q or Ctrl-D to exit.
-
-❯ run other tool checks
-
-● Exercising non-bash tools.
-
-r notes.txt
-  read-one
-  read-two
-  read-three
-
-r bigfile.txt
-  line01
-  line02
-  … 13 lines hidden · :show 2 to list or Ctrl-O to expand
-  line16
-  line17
-  line18
-  line19
-  line20
-
-w notes.txt
   --- /tmp/notes.txt
   +++ /tmp/notes.txt
   +new notes
@@ -241,6 +211,36 @@ p --- /tmp/applied.txt
   +++ /tmp/applied.txt
   +hello
   T5.diff ↗
+
+p --- /tmp/widget.nim
+  +++ /tmp/widget.nim
+  @@ -1,12 +1,14 @@ proc init(w: Widget) =
+  var w = Widget()
+  w.title = ""
+  w.count = 0
+  - w.dirty = false
+  + w.dirty = false
+  + w.rev = 0
+  w.visible = true
+  w.pad = 0
+  w.theme = ""
+  w.rows = @[]
+  w.wrap = true
+  result = w
+  … 13 lines hidden · :show 6 to list or Ctrl-O to expand
+  @@ -88,12 +92,14 @@ proc draw(w: Widget) =
+  let theme = w.theme
+  var fg = theme.fg
+  if w.dirty: fg = theme.warn
+  - let bg = theme.bg
+  + var bg = theme.bg
+  + if w.selected: bg = theme.sel
+  stdout.write fg & bg & w.title
+  stdout.write "\n"
+  if fg.len == 0: fg = theme.fallback
+  stdout.write w.count
+  if w.rev > 0: stdout.write " " & $w.rev
+  stdout.flushFile()
 
 ⌕ terminal rendering
   1. Terminal Rendering Guide

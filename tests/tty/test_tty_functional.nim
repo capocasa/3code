@@ -4061,6 +4061,50 @@ max-tokens = "8192"
   test "non-bash tool transcript shapes":
     let root = newFixture("other_tools_visual_test")
     writeConfiguredProvider(root)
+    # A three-hunk patch over the diff head/tail budget: the fold must
+    # land between whole hunks (#78), so the middle hunk disappears
+    # entirely and the rows after the fold row start at a `@@` header.
+    let multihunkDiff = """--- /tmp/widget.nim
++++ /tmp/widget.nim
+@@ -1,12 +1,14 @@ proc init(w: Widget) =
+ var w = Widget()
+ w.title = ""
+ w.count = 0
+- w.dirty = false
++ w.dirty = false
++ w.rev = 0
+ w.visible = true
+ w.pad = 0
+ w.theme = ""
+ w.rows = @[]
+ w.wrap = true
+ result = w
+@@ -40,12 +42,14 @@ proc render(w: Widget) =
+ var out = ""
+ for row in w.rows:
+   if row.len == 0: continue
+-  out.add " "
++  out.add "  "
++  out.add row.name
+ out.add row.body
+ result = out
+ if w.dirty: result = "*" & result
+ out.add "\n"
+ result = result.strip
+ if result.len == 0: result = "-"
+@@ -88,12 +92,14 @@ proc draw(w: Widget) =
+ let theme = w.theme
+ var fg = theme.fg
+ if w.dirty: fg = theme.warn
+- let bg = theme.bg
++ var bg = theme.bg
++ if w.selected: bg = theme.sel
+ stdout.write fg & bg & w.title
+ stdout.write "\n"
+ if fg.len == 0: fg = theme.fallback
+ stdout.write w.count
+ if w.rev > 0: stdout.write " " & $w.rev
+ stdout.flushFile()"""
     writeStubResponses(root, %*[
       {
         "role": "assistant",
@@ -4103,6 +4147,16 @@ max-tokens = "8192"
             "output": "added /tmp/applied.txt (6 bytes)",
             "code": 0,
             "diff": "--- /tmp/applied.txt\n+++ /tmp/applied.txt\n+hello\n"
+          }),
+          toolCall("call_patch_multihunk", "patch", %*{
+            "path": "widget.nim",
+            "edits": [
+              {"search": "w.dirty = false", "replace": "w.dirty = false\nw.rev = 0"}
+            ]
+          }, %*{
+            "output": "",
+            "code": 0,
+            "diff": multihunkDiff
           }),
           toolCall("call_search", "web_search", %*{
             "query": "terminal rendering"
@@ -4180,6 +4234,12 @@ max-tokens = "8192"
     tty.expectInHistory "p --- /tmp/notes.txt"
     tty.expectInHistory "+patched notes"
     tty.expectInHistory "p --- /tmp/applied.txt"
+    # #78: the fold row between hunks hides the middle hunk whole and
+    # the tail resumes at the last hunk's header.
+    tty.expectInHistory "p --- /tmp/widget.nim"
+    tty.expectInHistory "… 13 lines hidden"
+    tty.expectInHistory "+ if w.selected: bg = theme.sel"
+    tty.expectNeverInHistory "out.add row.name"
     tty.expectInHistory "⌕ terminal rendering"
     tty.expectInHistory "⇊ https://example.test/rendering"
     tty.expectInHistory "≡ ──────────"

@@ -1,5 +1,13 @@
 Changelog
 
+Unreleased
+
+- **Long diffs fold between whole hunks.** A patch diff over the
+  head/tail budget cut at a fixed line count, so the fold row landed
+  inside a hunk and the rows after it resumed mid-hunk with no `@@`
+  header, making the next hunk look like a fresh diff (#78). The fold
+  now hides whole middle hunks and the tail starts at a hunk header.
+
 0.9.3  read grants, finished-block Ctrl-O, Nix host roots,
        Mistral 5, Gemini Helium, sandwall 0.5.40
 

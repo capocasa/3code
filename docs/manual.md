@@ -907,7 +907,9 @@ omitted · :show N to list or Ctrl-O to expand`); `:show` prints the whole
 capture of the latest call as a fresh scrollback block, `:show N` picks call N,
 and a negative N counts back from the latest (`:show -1` is the call
 before it, `:show -2` the one before that); `:log` lists every tool call
-of the session. Ctrl-O at the idle prompt expands the newest bash block
+of the session. A patch diff over the fold budget hides whole middle
+hunks, so the rows below the fold row still start at a `@@` header.
+Ctrl-O at the idle prompt expands the newest bash block
 where it stands instead: the rows are re-rendered with every line, the
 blocks above keep their folds, and nothing new is appended. A multiline
 bash command shows its first line(s) in the

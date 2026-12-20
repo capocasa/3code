@@ -509,10 +509,19 @@ proc diffDumpHintBytes(idx: int; diff: string): string =
   ## The `T5.diff ↗` row (#60): a patch's full diff always lands in the
   ## log dir as its own file, linked, so even a diff that fit in the
   ## transcript un-truncated is one click from something you can feed
-  ## to `git apply` / `patch -R`. The long-diff path gets the same link
-  ## from its `… N lines hidden` hint instead. Nothing without a usable
-  ## tool index (the `:!` shell pass, `idx = 0`).
+  ## to `git apply` / `patch -R`. Nothing without a usable tool index
+  ## (the `:!` shell pass, `idx = 0`).
   dumpLinkRowBytes(idx, diff, "diff")
+
+proc diffHunks(lines: seq[string]): seq[(int, int)] =
+  ## Painted-line spans of the `@@` hunks in a diff. Rows before the
+  ## first `@@` are the file header; a diff with no `@@` row has none.
+  var starts: seq[int]
+  for i, l in lines:
+    if l.startsWith("@@"): starts.add i
+  for k, s in starts:
+    let e = if k + 1 < starts.len: starts[k + 1] else: lines.len
+    result.add (s, e)
 
 proc diffBytes(diff: string; idx = 0; skipFirst = false): string =
   ## `skipFirst` drops the diff's first non-blank line from the painted
@@ -532,15 +541,46 @@ proc diffBytes(diff: string; idx = 0; skipFirst = false): string =
     if k < painted.len: painted.delete(k)
   let whole = lines.join("\n")
   var links: DiffLinkState
-  if painted.len <= DiffHead + DiffTail + 2:
+  var headEnd = painted.len
+  var tailStart = painted.len
+  if painted.len > DiffHead + DiffTail + 2:
+    # Fold between whole hunks (#78): a line-count cut lands inside a
+    # hunk, so the row after the fold resumed mid-hunk with no `@@`
+    # header and the next hunk looked like a new diff. Show only whole
+    # hunks on each side; the header rows ride the head. A diff with no
+    # seam to fold on (one hunk, or none) keeps the line count.
+    let hunks = diffHunks(painted)
+    headEnd = DiffHead
+    tailStart = painted.len - DiffTail
+    if hunks.len >= 2:
+      var headHunks = 0
+      headEnd = hunks[0][0]
+      for (s, e) in hunks:
+        if e <= DiffHead:
+          headEnd = e
+          inc headHunks
+        else:
+          break
+      var tailHunks = 0
+      tailStart = painted.len
+      for k in countdown(hunks.len - 1, 0):
+        if painted.len - hunks[k][0] <= DiffTail:
+          tailStart = hunks[k][0]
+          inc tailHunks
+        else:
+          break
+      if headHunks == 0 and tailHunks == 0:
+        headEnd = DiffHead
+        tailStart = painted.len - DiffTail
+  if tailStart <= headEnd:
     for l in painted:
       result.addDiffPainted(l, links)
     result.add diffDumpHintBytes(idx, whole)
     return
-  for i in 0 ..< DiffHead:
+  for i in 0 ..< headEnd:
     result.addDiffPainted(painted[i], links)
-  result.add hiddenHintBytes(painted.len - DiffHead - DiffTail, idx, " hidden")
-  for i in painted.len - DiffTail ..< painted.len:
+  result.add hiddenHintBytes(tailStart - headEnd, idx, " hidden")
+  for i in tailStart ..< painted.len:
     result.addDiffPainted(painted[i], links)
 
 proc firstDiffLine(diff: string): string =
