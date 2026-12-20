@@ -37,6 +37,7 @@ current = "ollama.qwen3-coder:480b"
 ; dirconfig = "user" ; where directory-specific settings live: "project" (default) is a .3code/ directory in the project, "user" is a per-directory directory under ~/.config/3code/dirs/. Contents: config ([settings] overrides), sandbox (the policy). Every [settings] key cascades nearest-wins over this file except `dirconfig` and `allow_root` (user-config only). A store's value is never written back into this file by 3code
 ; limitproviders = "zai, openrouter" ; provider whitelist: only the named providers may run turns, serve :provider/:model picks, completion and the verifier pool; empty (default) means no restriction. A configured current outside the list falls back to the first allowed provider; provider management (:provider add/edit/rm, the CLI) always sees the full list. Cascades like every [settings] key; never written by 3code itself
 ; patient_retry = off ; disable patient retry of 429/5xx/network errors (on by default: ~36h hold so a long-running session rides out a usage limit or network dropout without dropping to the prompt)
+; network-quiet-timeout = 600 ; generation-silence allowance in seconds for streaming and non-streaming requests. Unset: 300s streaming, 1800s non-streaming; positive: that many seconds for both (not capped at 30 minutes); 0: no silence expiry on either path (a stalled stream is never retried or aborted on silence, but Ctrl-C still interrupts promptly and cleanup stays on its short fixed budget). Whole seconds only; `network_quiet_timeout` spelling accepted
 ; allow-empty-prompt = off ; make an empty submit a no-op again (on by default: Enter on the empty prompt continues the ongoing session, a turn runs with nothing appended)
 ; max_timeout = 1800 ; one setting for long builds: the bash timeout ceiling in seconds (default 600), and the default cap when the model passes no timeout (default 120). A 30-minute compile survives whether or not the model asks for more time
 ; force_timeout = 1800 ; force every bash run to this cap in seconds, ignoring what the model requested; wins over max_timeout, and rarely needed now that it also raises the default
@@ -180,23 +181,26 @@ models = "openai/gpt-oss-120b"
 # "oauth"` blocks like the ones it writes are just another [provider]
 # section.
 
-# [params] sections override the known-good model parameters per
-# (provider, model) pair. `provider` scopes to one provider; `model` is
-# optional: omit it (or leave it empty) and the entry covers every
-# model of that provider. A model-scoped entry beats a provider-wide
-# one; among equals the last section in the file wins. Every parameter
-# is optional; unset ones keep the known-good value (and models off the
-# known-good table simply get that parameter sent, where before it was
-# omitted). Values are quoted string literals.
+# [params] sections override the request parameters per (provider,
+# model) pair. `provider` scopes to one provider; `model` is optional:
+# omit it (or leave it empty) and the entry covers every model of that
+# provider. A model-scoped entry beats a provider-wide one; among equals
+# the last section in the file wins. Every parameter is optional; a set
+# key always wins. Unset keys use the curated known-good value when the
+# pair is on the table; off the table, context-window falls back to the
+# model heuristic (128_000 unless a recognized slug such as `claude`
+# gives more), max-tokens to min(8192, effective context window), and
+# temperature stays omitted. Values are quoted string literals.
 #   temperature      float, e.g. "0.4"
-#   max-tokens       int, per-turn output budget
+#   max-tokens       int, per-turn output budget (0 omits the field)
 #   think-back       none | turn | all: how much of the assistant's
 #                    own reasoning_content is replayed in the request
 #                    history. none strips it everywhere (strict
 #                    validators), turn keeps only the active tool loop,
 #                    all keeps every turn (deepseek demands it, glm/kimi
 #                    preserved thinking rewards it)
-#   context-window   int, tokens; drives compaction thresholds
+#   context-window   int, tokens; drives compaction thresholds, the
+#                    context gauge, and the generic output-budget clamp
 #   allow-private    bool: trust this provider (or just this model) with
 #                    private-mode data (`:private on` gates turns on it;
 #                    see Private mode in the manual). Curated zero-training
@@ -218,12 +222,28 @@ models = "openai/gpt-oss-120b"
 # think-back = "all"
 # vision = "off"
 #
-# `family` is an experimental-only override (only honored under
-# `--experimental`) that picks the system-prompt branch by family
-# name, when the (provider, model) combo isn't on the known-good
-# list. Known-good combos ignore it.
+# `family` sets the family name for this provider's models, with or
+# without `--experimental`. Resolution: non-empty `family` wins (curated
+# and uncurated models), then the curated known-good family, then the
+# built-in Google/Gemma, Meta, and Muse-host inferences, else "other".
+# A built-in name (glm, qwen, gpt-oss, ...) keeps that family's prompt,
+# tools, and wire behavior. A custom name such as "local-coding" is an
+# identity for the system-prompt override (`.3code/local-coding.txt`,
+# `.agents/local-coding.txt`, or the user config root) while tools and
+# wire fields use the generic `other` path; a missing file falls back to
+# the generic prompt. One relative filename component only (no `/`, `..`,
+# or absolute path); stored lowercase. `--experimental` is still needed
+# to run a turn on an uncurated provider/model combo.
 ;
-; The local server is the usual off-table case: name its family.
+; A local server with a shared custom prompt in `.3code/local-coding.txt`:
+; [provider]
+; name = "local-coding"
+; url = "http://localhost:11434/v1"
+; key = "ollama"
+; family = "local-coding"
+; models = "my-coder other-coder"
+;
+; Or name a built-in family to get its prompt and behavior:
 ; [provider]
 ; name = "ollama-glm"
 ; url = "http://localhost:11434/v1"
