@@ -11,6 +11,10 @@ on:
 
 jobs:
   release:
+    # The only job with a budget of its own: it waits out the platform
+    # workflows, including the manual SignPath approval on tags (the poll
+    # loop below is 270 x 20s).
+    timeout-minutes: 95
     runs-on: ubuntu-latest
     permissions:
       contents: write
