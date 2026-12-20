@@ -101,25 +101,75 @@ const VerifyTimeoutMs* {.intdefine.} = 30_000
   ## generous for a `max_tokens=1` ping that should answer in well under a
   ## second. An `intdefine` so tests can shrink it.
 const NonStreamTooLongMs* {.intdefine.} = 1_800_000
-  ## Hard ceiling for ONE non-streaming wait (30min). With `:streaming
+  ## Unset ceiling for ONE non-streaming wait (30min). With `:streaming
   ## off` the provider is silent by design until the whole completion is
-  ## ready, so the 45s quiet watchdog cannot tell "generating" from
+  ## ready, so the streaming quiet watchdog cannot tell "generating" from
   ## "black-holed peer" — the wait loops feed the watchdog clock per tick
-  ## and enforce this ceiling themselves instead. Long enough for the
-  ## slowest reasoning generations; past it the link is presumed dead and
+  ## and enforce `effectiveNonStreamQuietMs` themselves. Unset, that is
+  ## this const (a test define still shrinks it). A positive
+  ## `network-quiet-timeout` replaces it, including past 30 min; 0
+  ## disables the cap. Past the allowance the link is presumed dead and
   ## the error rides the same NetworkHealthError retry path as a quiet
-  ## stream. An `intdefine` so tests can shrink it.
+  ## stream.
 const QuietTooLongMs* {.intdefine.} = 45_000
-  ## If a streaming response goes this long with no data from the
-  ## provider (45s), the turn is aborted. `posix.shutdown(fd)` from another
-  ## thread does not reliably wake a blocked TLS `recv`, so the stream
-  ## loop instead relies on `QuietRecvWakeMs`-bounded reads to wake up
-  ## and observe this threshold. That bound is enforced twice now:
-  ## `poll()` bounds the wait-for-readable step, and `SO_RCVTIMEO` (set
-  ## by `setReadTimeoutMs`) hard-bounds the blocking `SSL_read`/`recv`
-  ## that follows, closing the race where `poll` returns readable for a
-  ## TLS control record (close_notify, ticket, renegotiation) and the
-  ## subsequent `SSL_read` then blocks forever immune to the shutdown wake.
+  ## Historical streaming-silence const (45s). Still the compile-time
+  ## input to `NetJoinBudgetMs`. Generation-silence checks read
+  ## `effectiveStreamQuietMs` instead: redefining this const to 300s
+  ## would inflate the join budget. A `-d:QuietTooLongMs` below 45s
+  ## still shrinks the unset streaming default so existing test binaries
+  ## keep their deadline. `posix.shutdown(fd)` from another thread does
+  ## not reliably wake a blocked TLS `recv`, so the stream loop relies
+  ## on `QuietRecvWakeMs`-bounded reads to wake up and observe the
+  ## effective allowance. That bound is enforced twice: `poll()` bounds
+  ## the wait-for-readable step, and `SO_RCVTIMEO` (set by
+  ## `setReadTimeoutMs`) hard-bounds the blocking `SSL_read`/`recv` that
+  ## follows.
+const DefaultStreamQuietMs* {.intdefine.} = 300_000
+  ## Unset streaming generation-silence allowance (5 minutes). Tests
+  ## shrink it with `-d:DefaultStreamQuietMs=3000`. Not a redefinition
+  ## of `QuietTooLongMs`.
+
+proc effectiveStreamQuietMs*(): int {.gcsafe.} =
+  ## Milliseconds of streaming silence before expiry. 0 means unlimited
+  ## (no generation-silence expiry). A configured
+  ## `network-quiet-timeout` always wins over every compile-time define.
+  if networkQuietTimeoutSetting > 0:
+    return networkQuietTimeoutSetting * 1000
+  if networkQuietTimeoutSetting == 0:
+    return 0
+  when QuietTooLongMs < 45_000:
+    result = QuietTooLongMs
+  else:
+    result = DefaultStreamQuietMs
+
+proc effectiveNonStreamQuietMs*(): int {.gcsafe.} =
+  ## Milliseconds of non-streaming silence before expiry. Unset keeps
+  ## `NonStreamTooLongMs` (a test define still shrinks it). A positive
+  ## setting is that many seconds and is not capped at 30 min. 0 means
+  ## unlimited.
+  if networkQuietTimeoutSetting > 0:
+    return networkQuietTimeoutSetting * 1000
+  if networkQuietTimeoutSetting == 0:
+    return 0
+  NonStreamTooLongMs
+
+proc streamSilenceExpired*(idleMs: int): bool {.gcsafe.} =
+  ## What `StallClock.quietTooLong` and `quietWatchLoop` read. Unlimited
+  ## (allowance 0) never expires on silence.
+  let allowance = effectiveStreamQuietMs()
+  if allowance <= 0: return false
+  idleMs >= allowance
+
+proc nonStreamSilenceExpired*(elapsedMs: int): bool {.gcsafe.} =
+  ## What the non-streaming wait caps read. Unlimited (allowance 0) never
+  ## expires. Unset allowance is `NonStreamTooLongMs`. A positive setting
+  ## is not capped at 30 min.
+  let allowance = effectiveNonStreamQuietMs()
+  if allowance <= 0: return false
+  elapsedMs >= allowance
+
+proc nonStreamWaitExpired(start: MonoTime): bool {.gcsafe.} =
+  nonStreamSilenceExpired(int((getMonoTime() - start).inMilliseconds))
 
 proc isInterrupted*(): bool {.gcsafe.}
 # ---------- Cancellation and stream hooks ----------
@@ -192,15 +242,19 @@ type StallClock = object
   ## arrives used to park the recv loop forever (one missed external
   ## signal = infinite hang). Every StreamTimeoutError wait in the
   ## transports now also carries its own clock: any successful read
-  ## touches it, and QuietTooLongMs of silence breaks the wait with the
-  ## same canonical networkQuietMsg the external watcher would produce.
+  ## touches it, and the effective streaming allowance of silence
+  ## breaks the wait with the same canonical networkQuietMsg the
+  ## external watcher would produce. Not `QuietTooLongMs`: that const
+  ## stays 45s so the join budget does not grow with this allowance.
   since: float
 
 proc touch(c: var StallClock) =
   c.since = epochTime()
 
 proc quietTooLong(c: var StallClock): bool =
-  epochTime() - c.since >= QuietTooLongMs / 1000.0
+  # Shared predicate with quietWatchLoop. Sub-millisecond truncation
+  # against a multi-second allowance is noise.
+  streamSilenceExpired(int((epochTime() - c.since) * 1000.0))
 
 proc markNetworkQuiet*() {.gcsafe.} =
   networkQuietFlag.store(true, moRelease)
@@ -363,13 +417,29 @@ proc classifyRetry*(exc: ref CatchableError, code: int): string =
   of 500, 502, 503, 504: "server"
   else: ""
 
-proc networkQuietMsg*(quietMs = QuietTooLongMs): string =
+proc networkQuietMsg*(quietMs: int): string =
   ## Canonical "network quiet for Ns" message the transport writes into
-  ## `StreamOutcome.errMsg`. `callModel` detects it via `isNetworkQuietMsg`
-  ## and raises a `NetworkHealthError`, which the retry loop treats as a
-  ## server error. One constructor so every call site carries the same
-  ## text (and the quiet budget that fired) without drift.
+  ## `StreamOutcome.errMsg`. `quietMs` is the allowance that fired.
+  ## `callModel` detects it via `isNetworkQuietMsg` and raises a
+  ## `NetworkHealthError`, which the retry loop treats as a server error.
   NetworkQuietPrefix & " " & $(quietMs div 1000) & "s"
+
+proc networkQuietMsg*(): string =
+  ## No-arg form names the effective streaming allowance, not the
+  ## historical 45s const. Non-streaming caps use
+  ## `nonStreamNetworkQuietMsg`.
+  networkQuietMsg(effectiveStreamQuietMs())
+
+proc streamNetworkQuietMsg*(): string =
+  ## Quiet text a streaming request path writes. Names the allowance
+  ## that fired (`effectiveStreamQuietMs`), not a hardcoded 45.
+  networkQuietMsg(effectiveStreamQuietMs())
+
+proc nonStreamNetworkQuietMsg*(): string =
+  ## Quiet text a non-streaming request path writes. Names the allowance
+  ## that fired (`effectiveNonStreamQuietMs`). A configured 7200s is not
+  ## rewritten to `NonStreamTooLongMs`.
+  networkQuietMsg(effectiveNonStreamQuietMs())
 
 proc longestStringLeaf(j: JsonNode): string =
   ## Longest string value in the tree. Ids, codes, types and urls are short;
@@ -1349,12 +1419,16 @@ proc streamHttp(url: string, headers: seq[(string, string)],
           if isInterrupted() or isNetworkQuiet() or headStall.quietTooLong():
             closeCachedStreamConn()
             break
+          # Live silent recv is not a resolver wedge. Activity keeps
+          # NetJoinBudgetMs from retiring this worker; StallClock still
+          # bounds generation silence. Do not touch the stall clock.
+          fireActivity(job)
           continue
       if resp.status == 0 and resp.headers.len == 0:
         if isInterrupted() and not isNetworkQuiet():
           result.errMsg = InterruptedByUserMsg
         else:
-          result.errMsg = networkQuietMsg()
+          result.errMsg = streamNetworkQuietMsg()
         return
       fireActivity(job)
       break
@@ -1408,6 +1482,7 @@ proc streamHttp(url: string, headers: seq[(string, string)],
   # [DONE]), replayed one per loop iteration.
   var caQueue: seq[string]
   var bodyStall = StallClock(since: epochTime())
+  var bodyQuiet = false
   while true:
     # The repetition guard sets its flag deep inside the delta parse (a
     # `break` there would cross the try frame); the top of the loop is the
@@ -1424,9 +1499,18 @@ proc streamHttp(url: string, headers: seq[(string, string)],
       var hasLine = false
       try: hasLine = conn.readLine(line)
       except StreamTimeoutError:
-        if isInterrupted() or isNetworkQuiet() or bodyStall.quietTooLong():
+        if isInterrupted() or isNetworkQuiet():
           closeCachedStreamConn()
           break
+        if bodyStall.quietTooLong():
+          # Allowance fired. Do not fall through to the truncation guard:
+          # that text does not name the budget that expired.
+          bodyQuiet = true
+          closeCachedStreamConn()
+          break
+        # Timeout wake: worker is alive. StallClock, not the join budget,
+        # bounds this silence.
+        fireActivity(job)
         continue
       except CatchableError as e:
         streamErr = e.msg
@@ -1566,14 +1650,12 @@ proc streamHttp(url: string, headers: seq[(string, string)],
     fireTrimTrailing(job, accContent, slurped)
     fireAfterLive(job, slurped)
 
-  if isNetworkQuiet():
-    # The quiet-watch thread marked the connection dead and shut down the
-    # cached fd. The recv loop's bounded timeout (StreamTimeoutError) let it
-    # wake and check this flag. Surface the canonical quiet message;
-    # `callModel` turns it into a `NetworkHealthError` and retries it as a
-    # server error rather than handing the caller a dead connection.
+  if isNetworkQuiet() or bodyQuiet:
+    # Quiet-watch flag, or body StallClock. Surface the streaming allowance
+    # that fired; a content delta must not turn this into "stream truncated".
+    # `callModel` turns the message into a `NetworkHealthError` and retries.
     closeCachedStreamConn()
-    result.errMsg = networkQuietMsg()
+    result.errMsg = streamNetworkQuietMsg()
     return
   if isInterrupted():
     if result.assistantMsg == nil:
@@ -1808,8 +1890,10 @@ proc buildResponsesBody*(p: Profile, wireMessages: JsonNode,
   let d = knownGoodGeneration(p)
   # The Codex backend rejects `max_output_tokens` outright (400
   # "Unsupported parameter"); first-party codex never sends it.
-  if d.maxTokens > 0 and not chatgptProfile(p):
-    result["max_output_tokens"] = %d.maxTokens
+  # `0` from params still omits; an off-table miss is 8192, not 0.
+  let budget = effectiveMaxOutputTokens(p)
+  if budget > 0 and not chatgptProfile(p):
+    result["max_output_tokens"] = %budget
   # The known-good `gpt` temperature is the completions-era default;
   # gpt-5.x on /responses rejects any temperature but 1, so omit it.
   if p.family != "gpt" and d.temperature >= 0.0:
@@ -1952,12 +2036,14 @@ proc streamResponses(url: string, headers: seq[(string, string)],
           if isInterrupted() or isNetworkQuiet() or headStall.quietTooLong():
             closeCachedStreamConn()
             break
+          # Same as streamHttp: a timeout wake is a live recv, not a wedge.
+          fireActivity(job)
           continue
       if resp.status == 0 and resp.headers.len == 0:
         if isInterrupted() and not isNetworkQuiet():
           result.errMsg = InterruptedByUserMsg
         else:
-          result.errMsg = networkQuietMsg()
+          result.errMsg = streamNetworkQuietMsg()
         return
       fireActivity(job)
       break
@@ -1981,13 +2067,20 @@ proc streamResponses(url: string, headers: seq[(string, string)],
   var streamErr = ""
   var sseErrorBody = ""
   var bodyStall = StallClock(since: epochTime())
+  var bodyQuiet = false
   while true:
     var hasLine = false
     try: hasLine = conn.readLine(line)
     except StreamTimeoutError:
-      if isInterrupted() or isNetworkQuiet() or bodyStall.quietTooLong():
+      if isInterrupted() or isNetworkQuiet():
         closeCachedStreamConn()
         break
+      if bodyStall.quietTooLong():
+        bodyQuiet = true
+        closeCachedStreamConn()
+        break
+      # Timeout wake: worker is alive. StallClock bounds this silence.
+      fireActivity(job)
       continue
     except CatchableError as e:
       streamErr = e.msg
@@ -2064,9 +2157,9 @@ proc streamResponses(url: string, headers: seq[(string, string)],
     fireTrimTrailing(job, accContent, slurped)
     fireAfterLive(job, slurped)
 
-  if isNetworkQuiet():
+  if isNetworkQuiet() or bodyQuiet:
     closeCachedStreamConn()
-    result.errMsg = networkQuietMsg()
+    result.errMsg = streamNetworkQuietMsg()
     return
   if isInterrupted():
     if completedResp != nil:
@@ -2235,12 +2328,10 @@ proc callHttp(url, key, bodyStr: string; baseLabel: string;
           if isInterrupted() or isNetworkQuiet():
             closeCachedStreamConn()
             break
-          if getMonoTime() - waitStart >=
-              initDuration(milliseconds = NonStreamTooLongMs):
-            # Black-holed peer: no bytes for the whole non-streaming
-            # ceiling. The wait is bounded after all — at 30min, not 45s
-            # and not never. Surface as network quiet so callModel's
-            # NetworkHealthError path retries it like a dead stream.
+          if nonStreamWaitExpired(waitStart):
+            # Silent for the effective non-streaming allowance. Unset is
+            # NonStreamTooLongMs; a configured value is not capped at 30
+            # min; 0 never reaches this branch. Same retry as a quiet stream.
             closeCachedStreamConn()
             waitCapHit = true
             break
@@ -2256,11 +2347,11 @@ proc callHttp(url, key, bodyStr: string; baseLabel: string;
           continue
       if resp.status == 0 and resp.headers.len == 0:
         if waitCapHit:
-          result.errMsg = networkQuietMsg(NonStreamTooLongMs)
+          result.errMsg = nonStreamNetworkQuietMsg()
         elif isInterrupted() and not isNetworkQuiet():
           result.errMsg = InterruptedByUserMsg
         else:
-          result.errMsg = networkQuietMsg()
+          result.errMsg = nonStreamNetworkQuietMsg()
         return
       hookProviderActivity()
       break
@@ -2286,9 +2377,8 @@ proc callHttp(url, key, bodyStr: string; baseLabel: string;
         if isInterrupted() or isNetworkQuiet():
           closeCachedStreamConn()
           break readLoop
-        if getMonoTime() - bodyWaitStart >=
-            initDuration(milliseconds = NonStreamTooLongMs):
-          # Same ceiling as the head wait: bounded, never a 45s false kill.
+        if nonStreamWaitExpired(bodyWaitStart):
+          # Same allowance as the head wait. 0 does not expire.
           closeCachedStreamConn()
           bodyCapHit = true
           break readLoop
@@ -2303,11 +2393,11 @@ proc callHttp(url, key, bodyStr: string; baseLabel: string;
   hookProviderActivity()
 
   if bodyCapHit:
-    result.errMsg = networkQuietMsg(NonStreamTooLongMs)
+    result.errMsg = nonStreamNetworkQuietMsg()
     return
   if isNetworkQuiet():
     closeCachedStreamConn()
-    result.errMsg = networkQuietMsg()
+    result.errMsg = nonStreamNetworkQuietMsg()
     return
   if isInterrupted():
     closeCachedStreamConn()
@@ -2481,10 +2571,8 @@ proc callResponses(url, key, bodyStr: string; baseLabel: string;
           if isInterrupted() or isNetworkQuiet():
             closeCachedStreamConn()
             break
-          if getMonoTime() - waitStart >=
-              initDuration(milliseconds = NonStreamTooLongMs):
-            # Black-holed peer, bounded at the non-streaming ceiling
-            # (see callHttp). Retried as network quiet by callModel.
+          if nonStreamWaitExpired(waitStart):
+            # Same effective allowance as callHttp. 0 does not expire.
             closeCachedStreamConn()
             waitCapHit = true
             break
@@ -2494,11 +2582,11 @@ proc callResponses(url, key, bodyStr: string; baseLabel: string;
           continue
       if resp.status == 0 and resp.headers.len == 0:
         if waitCapHit:
-          result.errMsg = networkQuietMsg(NonStreamTooLongMs)
+          result.errMsg = nonStreamNetworkQuietMsg()
         elif isInterrupted() and not isNetworkQuiet():
           result.errMsg = InterruptedByUserMsg
         else:
-          result.errMsg = networkQuietMsg()
+          result.errMsg = nonStreamNetworkQuietMsg()
         return
       hookProviderActivity()
       break
@@ -2523,9 +2611,8 @@ proc callResponses(url, key, bodyStr: string; baseLabel: string;
         if isInterrupted() or isNetworkQuiet():
           closeCachedStreamConn()
           break readLoop
-        if getMonoTime() - bodyWaitStart >=
-            initDuration(milliseconds = NonStreamTooLongMs):
-          # Same ceiling as the head wait.
+        if nonStreamWaitExpired(bodyWaitStart):
+          # Same allowance as the head wait.
           closeCachedStreamConn()
           bodyCapHit = true
           break readLoop
@@ -2539,11 +2626,11 @@ proc callResponses(url, key, bodyStr: string; baseLabel: string;
   hookProviderActivity()
 
   if bodyCapHit:
-    result.errMsg = networkQuietMsg(NonStreamTooLongMs)
+    result.errMsg = nonStreamNetworkQuietMsg()
     return
   if isNetworkQuiet():
     closeCachedStreamConn()
-    result.errMsg = networkQuietMsg()
+    result.errMsg = nonStreamNetworkQuietMsg()
     return
   if isInterrupted():
     closeCachedStreamConn()
@@ -2833,6 +2920,8 @@ proc applyStreamingOptions*(p: Profile, body: JsonNode) =
   ## OpenSSL's internal buffer before polling), so streamed tool args now
   ## arrive complete. Reasoning/thinking streams live regardless (gated by
   ## `stream:true` + `thinking:enabled`, not `tool_stream`).
+  ## Family, not version/variant: a custom name whose curated tags are
+  ## still glm must not emit `tool_stream`.
   if p.family == "glm":
     case providerOf(p)
     of "zai", "zai-coding", "zaicode":
@@ -2847,14 +2936,18 @@ proc applyStreamingOptions*(p: Profile, body: JsonNode) =
     body["include_reasoning"] = %true
 
 proc applyGenerationDefaults*(p: Profile, body: JsonNode) =
-  ## Known-good generation policy: table values with any
-  ## `[params]` overrides already patched in (they resolve inside
-  ## `knownGoodGeneration(p: Profile)`).
+  ## Generation policy on the wire. Temperature is the table value with
+  ## any `[params]` override (`knownGoodGeneration`); a miss omits it.
+  ## The completion budget is `effectiveMaxOutputTokens`: params if set
+  ## (0 still omits), else the curated table, else min(8192, window).
+  ## Kimicode, gemini, and ergo still delete a table temperature unless
+  ## `[params]` set one — that omission is not a family-behavior switch.
   let d = knownGoodGeneration(p)
   if d.temperature >= 0.0:
     body["temperature"] = %d.temperature
-  if d.maxTokens > 0:
-    body[maxTokensField(p)] = %d.maxTokens
+  let budget = effectiveMaxOutputTokens(p)
+  if budget > 0:
+    body[maxTokensField(p)] = %budget
   # kimicode's coding gateway 400s K2.x requests on any temperature
   # other than 1.0; omit the field so the server default applies.
   # Table rows can't say "omit" per provider (temperature < 0 would
@@ -3393,6 +3486,11 @@ proc applyReasoning*(p: Profile, body: JsonNode) =
   of "ergo": applyErgoReasoning(p, body)
   of "mistral": applyMistralReasoning(p, body)
   of "claude": applyClaudeReasoning(p, body)
+  # Custom names (`local-coding`) and unknown families stay a no-op.
+  # Do not route this through `behaviorFamily`: glm `version`/`variant`
+  # tags survive a family override and must not emit thinking fields,
+  # and an unknown family must not grow a wire format just because
+  # `other` later gets one.
   else: discard
 
 proc applyThinkBack*(p: Profile, body: JsonNode) =
@@ -3458,14 +3556,15 @@ proc applyThinkBack*(p: Profile, body: JsonNode) =
 const NetWorkerPollMs = 50
 
 const NetJoinBudgetMs* {.intdefine.} = ConnectTimeoutMs + QuietTooLongMs + 5_000
-  ## Worst-case bounded wait for a worker outcome before the caller stops
-  ## owning the job. Every worker syscall is bounded (connect by
-  ## `ConnectTimeoutMs`, recv by `QuietRecvWakeMs`, TLS handshake
-  ## internally), so a live worker that has not published within this
-  ## budget is wedged in the one unbounded op: a first-time getAddrInfo
-  ## resolver call. Also the caller-side worker-silence watchdog: a
-  ## streaming worker that produces no deltas and no outcome for this
-  ## long is wedged the same way. An `intdefine` so tests can shrink it.
+  ## Caller-side budget for a worker that produces no activity, and the
+  ## post-interrupt / post-quiet join wait. Every worker syscall is
+  ## bounded (connect by `ConnectTimeoutMs`, recv by `QuietRecvWakeMs`,
+  ## TLS handshake internally), so no activity within this budget means
+  ## the one unbounded op: a first-time getAddrInfo resolver call.
+  ## A live silent recv is not that wedge — streaming timeout wakes
+  ## fire activity, and generation silence is the effective allowance.
+  ## Do not redefine this as that allowance: Ctrl-C must not wait out a
+  ## multi-hour or unlimited silence. An `intdefine` so tests can shrink it.
 
 const NetReapPassBudgetMs* {.intdefine.} = 250
   ## Per reaper pass, how long to wait for the oldest retired job that has
@@ -3743,13 +3842,13 @@ proc callModelThreaded*(p: Profile, bodyStr, baseLabel: string;
   var retired = false
   try:
     # Poll loop. Drains and dispatches; the activity counter proves the
-    # worker is alive and producing. No caller-side budget here would make
-    # a library consumer (no quiet-watch thread) wait forever on a worker
-    # wedged in an unbounded resolver call, so a worker silent for a whole
-    # join budget ends the loop too; any delta resets the clock, so a
-    # healthy stream — where every recv wake fires an activity or content
-    # delta and the transport's own stall clocks bound true silence — never
-    # trips it.
+    # worker is alive. No caller-side budget here would make a library
+    # consumer (no quiet-watch thread) wait forever on a worker wedged in
+    # an unbounded resolver call, so no activity for a whole join budget
+    # ends the loop too. A live silent recv fires activity on each
+    # StreamTimeoutError wake, so it does not trip this; StallClock bounds
+    # true generation silence. Do not replace this budget with that
+    # allowance.
     var activity = activityCount(job)
     var lastActivity = epochTime()
     while not outcomeReady(job) and not isInterrupted() and not isNetworkQuiet():
@@ -3778,7 +3877,9 @@ proc callModelThreaded*(p: Profile, bodyStr, baseLabel: string;
     # within a known worst case. The exception is the resolver wedge: if
     # the budget expires we RETIRE rather than block forever — the worker
     # keeps its own job/args/conn and the reaper joins it when it finally
-    # publishes or a later fd shutdown unwedges it. The worker parks in
+    # publishes or a later fd shutdown unwedges it. This wait stays on
+    # NetJoinBudgetMs, never the generation allowance, so Ctrl-C cannot
+    # wait out a multi-hour or unlimited silence. The worker parks in
     # workerRelease after publishing until reap() fires, so once
     # outcomeWritten is seen the join below returns promptly.
     var joinWaited = 0
@@ -3813,7 +3914,7 @@ proc callModelThreaded*(p: Profile, bodyStr, baseLabel: string;
       # loop reconnects on a fresh socket, exactly like a 503. Same
       # message/shape the non-threaded streamHttp path uses for the same
       # condition.
-      result.errMsg = "network quiet for " & $(QuietTooLongMs div 1000) & "s"
+      result.errMsg = streamNetworkQuietMsg()
   except CatchableError:
     # A hook raised inside drainAndDispatch (or any caller-side failure):
     # give the worker to the reaper instead of destroying its state under
@@ -3945,20 +4046,10 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
   let t0 = epochTime()
   decayLevel(serverRetryLevel, serverLastTs, t0)
   decayLevel(rateRetryLevel, rateLastTs, t0)
-  # Context window for the token bar: known-good table first, then the
-  # heuristic. Kept inline (not compact.contextWindowFor) so api does
-  # not import compact; compact imports nothing from api either.
-  let window =
-    block:
-      let kg = knownGoodContextWindow(p)
-      if kg > 0: kg
-      else:
-        let m = p.model.toLowerAscii
-        if m == "stub-model": 12_000
-        elif "gpt-5" in m: 400_000
-        elif "gpt-4" in m: 128_000
-        elif "o1" in m or "o3" in m or "o4" in m: 200_000
-        else: 128_000
+  # Token-bar window. Same helper as compaction (`contextWindowFor(p)`):
+  # params, else table if > 0, else the substring heuristic. The helper
+  # lives in prompts so api does not import compact.
+  let window = effectiveContextWindow(p)
   let baseLabel = hookBeforeCall(lastPromptTokens, window)
   # Cursor is hidden for the duration of the entire turn by `runTurns`
   # so the prompt placeholder is the only visible caret. callModel
@@ -4080,8 +4171,8 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
     # like a 5xx, instead of relying on the string heuristic in
     # `retryCategory` (which returns "" for status 200 and would dead-end
     # on the first attempt with a dead-end `HttpError` carrying code 200):
-    #   - `networkQuietMsg`: the quiet watchdog fired (no data for
-    #     `QuietTooLongMs`).
+    #   - `networkQuietMsg`: the quiet watchdog fired (no data for the
+    #     effective allowance).
     #   - A 200 OK that produced no assistant message: a transport/protocol
     #     anomaly (empty reply with no finish_reason, unparseable body, 200
     #     carrying an inline error object, mid-stream read error after the
@@ -4230,9 +4321,10 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
     discard takeRetryNow()
     clearNetworkQuiet()
     # Reset the quiet watchdog's activity timer so the next attempt gets a
-    # fresh QuietTooLongMs window. Without this, the watchdog's idle clock is
-    # still 45s+ stale (it only fires on provider activity, and a backoff has
-    # none), so it re-fires on the next tick and instantly kills attempt N+1
+    # fresh effective-allowance window. Without this, the watchdog's idle
+    # clock is still past that allowance (it only fires on provider activity,
+    # and a backoff has none), so it re-fires on the next tick and kills
+    # attempt N+1
     # before any provider data can arrive. This was why network-quiet errors
     # burned through all retries with no backoff taken.
     hookProviderActivity()

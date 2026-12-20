@@ -55,12 +55,15 @@ proc env(root: string): seq[EnvVar] =
 
 # A non-stub 3code binary with plain-HTTP transport enabled so it can talk
 # to the local mock server over `http://127.0.0.1`. The quiet variant shrinks
-# `QuietTooLongMs` so a black-holed link surfaces the network-quiet timeout
-# in ~3s instead of the production 45s (the production value is an
-# intdefine for exactly this). Both builds start together: each has its own
+# the unset streaming silence default (`DefaultStreamQuietMs`) so a
+# black-holed link surfaces the network-quiet timeout in ~3s instead of the
+# production 300s. `QuietTooLongMs` stays the historical 45s const (it still
+# feeds NetJoinBudgetMs); the request path reads the effective allowance.
+# The fixture leaves network-quiet-timeout unset, so the define is what
+# shrinks the deadline. Both builds start together: each has its own
 # build lock and nimcache, so sequential waits doubled the fresh-tree cost.
 const realDefines = "-d:ssl -d:testPlainHttp --threads:on"
-const quietDefines = realDefines & " -d:QuietTooLongMs=3000"
+const quietDefines = realDefines & " -d:DefaultStreamQuietMs=3000"
 let bins = buildBinaries([(realDefines, "3code_real"),
                           (quietDefines, "3code_quiet")])
 let realBin = bins[0]
@@ -255,7 +258,8 @@ suite "network-quiet timeout on threaded transport (no interrupt)":
     # Regression for the silent count-up bug (cell tower drop). The threaded
     # transport (callModelThreaded) delegates the blocking recv/send to a
     # worker thread and polls shared state. When the provider goes silent,
-    # the quiet-watch thread fires at QuietTooLongMs and the worker's bounded
+    # the quiet-watch thread fires at the unset streaming allowance
+    # (DefaultStreamQuietMs=3s here) and the worker's bounded
     # recv loop breaks, but two fixes make this robust end-to-end:
     #   1. streamhttp now sets SO_SNDTIMEO alongside SO_RCVTIMEO, so a send
     #      wedged mid-upload on a black-holed link (the real cell-tower case:
@@ -288,7 +292,7 @@ suite "network-quiet timeout on threaded transport (no interrupt)":
     # No user interrupt. The server accepted the connection and will never
     # reply. Before the fix this hung silently past the quiet window; with
     # the fix a retry notice must appear within a bounded time of the quiet
-    # flag firing (QuietTooLongMs=3s here + a margin). The notice lives on
+    # flag firing (DefaultStreamQuietMs=3s here + a margin). The notice lives on
     # the live notice row, so the wait drives the gui frame handshake.
     let t0 = epochTime()
     tty.expectNoticeRow("retry", timeoutMs = 12000)

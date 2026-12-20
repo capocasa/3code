@@ -1,5 +1,9 @@
 import std/[json, options, os, strutils, tables, times, unittest]
 import threecode/[config, minline, prompts, session, types, ui, util]
+from threecode/api import effectiveStreamQuietMs, effectiveNonStreamQuietMs,
+  streamSilenceExpired, nonStreamSilenceExpired, streamNetworkQuietMsg,
+  nonStreamNetworkQuietMsg, networkQuietMsg,
+  QuietTooLongMs, DefaultStreamQuietMs, NonStreamTooLongMs
 
 suite "config: [search]":
   var tmp = ""
@@ -1053,3 +1057,427 @@ suite "config: user_agent template":
     userAgentTemplate = ""
     writeConfigFile(tmp, "p.m", @[])
     check readFile(tmp).find("user_agent") < 0  # default is not written
+
+suite "config: family name round-trip":
+  var tmp = ""
+
+  setup:
+    tmp = getTempDir() / "3code-test-family.ini"
+
+  teardown:
+    removeFile(tmp)
+
+  proc familyOf(provs: seq[ProviderRec], name: string): string =
+    for pr in provs:
+      if pr.name == name: return pr.family
+    "MISSING"
+
+  test "parse stores family lowercase; empty stays unset":
+    writeFile(tmp, """
+[settings]
+current = "custom.my-model"
+
+[provider]
+name = "custom"
+url = "https://api.custom.example/v1"
+key = "sk"
+family = "Local-Coding"
+models = "my-model"
+
+[provider]
+name = "zai"
+url = "https://api.z.ai/v1"
+key = "sk"
+models = "glm-5.2"
+
+[provider]
+name = "baseten"
+url = "https://inference.baseten.co/v1"
+key = "sk"
+family = "  Other  "
+models = "zai-org/GLM-5.2"
+
+[provider]
+name = "oss"
+url = "https://api.oss.example/v1"
+key = "sk"
+family = "GPT-OSS"
+models = "gpt-oss-120b"
+
+[provider]
+name = "plain"
+url = "https://api.plain.example/v1"
+key = "sk"
+family = "GLM"
+models = "m"
+""")
+    let (_, providers, _, _, _, _) = parseConfigFile(tmp)
+    check familyOf(providers, "custom") == "local-coding"
+    check familyOf(providers, "zai") == ""
+    check familyOf(providers, "baseten") == "other"
+    check familyOf(providers, "oss") == "gpt-oss"
+    check familyOf(providers, "plain") == "glm"
+    # Stored spelling is what the prompt lookup and a later write use.
+    let custom = buildProfile("custom.my-model", providers, "")
+    check custom.family == "local-coding"
+    let curated = buildProfile("zai.glm-5.2", providers, "")
+    check curated.family == "glm"
+    let overridden = buildProfile("baseten.zai-org/GLM-5.2", providers, "")
+    check overridden.family == "other"
+
+  test "serialize round-trips other, glm, and gpt-oss":
+    writeFile(tmp, """
+[provider]
+name = "custom"
+url = "https://api.custom.example/v1"
+key = "sk"
+family = "Local-Coding"
+models = "my-model"
+
+[provider]
+name = "built"
+url = "https://api.built.example/v1"
+key = "sk"
+family = "GLM"
+models = "m"
+
+[provider]
+name = "otherp"
+url = "https://api.other.example/v1"
+key = "sk"
+family = "Other"
+models = "m"
+
+[provider]
+name = "oss"
+url = "https://api.oss.example/v1"
+key = "sk"
+family = "GPT-OSS"
+models = "gpt-oss-120b"
+
+[provider]
+name = "unset"
+url = "https://api.unset.example/v1"
+key = "sk"
+models = "m"
+""")
+    let (_, providers, _, _, _, _) = parseConfigFile(tmp)
+    writeConfigFile(tmp, "custom.my-model", providers)
+    let raw = readFile(tmp)
+    check "family = \"local-coding\"" in raw
+    check "family = \"glm\"" in raw
+    check "family = \"other\"" in raw
+    check "family = \"gpt-oss\"" in raw
+    check "family = \"Local-Coding\"" notin raw
+    check "family = \"GLM\"" notin raw
+    check "family = \"Other\"" notin raw
+    check "family = \"GPT-OSS\"" notin raw
+    var familyLines = 0
+    for line in raw.splitLines:
+      if line.startsWith("family = "): inc familyLines
+    check familyLines == 4
+    let (_, again, _, _, _, _) = parseConfigFile(tmp)
+    check familyOf(again, "custom") == "local-coding"
+    check familyOf(again, "built") == "glm"
+    check familyOf(again, "otherp") == "other"
+    check familyOf(again, "oss") == "gpt-oss"
+    check familyOf(again, "unset") == ""
+
+  test "parseConfigFile rejects an unsafe family with path:line":
+    for bad in ["../secret", ".", "..", "/etc/passwd", "foo/bar",
+                "./local-coding", "C:/Windows"]:
+      writeFile(tmp, "[provider]\nname = \"x\"\nurl = \"https://x\"\nkey = \"k\"\n" &
+        "family = \"" & bad & "\"\nmodels = \"m\"\n")
+      var caught = ""
+      try:
+        discard parseConfigFile(tmp)
+      except ValueError as e:
+        caught = e.msg
+      check caught.startsWith(tmp & ":")
+      check (": bad value '" & bad & "' for 'family' in [provider] " &
+        "(expected a single relative filename component like local-coding)") in caught
+
+suite "config: family survives a provider switch":
+  var
+    savedXdg = ""
+    hadXdg = false
+    tempRoot = ""
+    savedCurrent = ""
+    savedProviders: seq[ProviderRec]
+    savedBaseline = ""
+    savedBaselineProviders: seq[ProviderRec]
+    savedParams: seq[ParamsRec]
+
+  setup:
+    savedCurrent = activeCurrent
+    savedProviders = activeProviders
+    savedBaseline = baselineCurrent
+    savedBaselineProviders = baselineProviders
+    savedParams = activeParams
+    hadXdg = existsEnv("XDG_CONFIG_HOME")
+    savedXdg = getEnv("XDG_CONFIG_HOME")
+    tempRoot = getTempDir() / ("3code-test-famswitch-" & $getCurrentProcessId())
+    putEnv("XDG_CONFIG_HOME", tempRoot)
+    createDir(configPath().parentDir)
+    activeParams = @[]
+
+  teardown:
+    activeCurrent = savedCurrent
+    activeProviders = savedProviders
+    baselineCurrent = savedBaseline
+    baselineProviders = savedBaselineProviders
+    activeParams = savedParams
+    if hadXdg:
+      putEnv("XDG_CONFIG_HOME", savedXdg)
+    else:
+      delEnv("XDG_CONFIG_HOME")
+    try: removeDir(tempRoot)
+    except OSError: discard
+
+  proc familyOf(provs: seq[ProviderRec], name: string): string =
+    for pr in provs:
+      if pr.name == name: return pr.family
+    "MISSING"
+
+  test ":provider switch keeps each family and the profile follows":
+    # Mixed case on disk; parse stores lowercase. A switch rewrites the
+    # config, and both the file and the live profile must use that spelling.
+    writeFile(configPath(), """
+[settings]
+current = "zai.glm-5.2"
+
+[provider]
+name = "zai"
+url = "https://api.z.ai/v1"
+key = "k"
+family = "Other"
+models = "glm-5.2"
+
+[provider]
+name = "baseten"
+url = "https://inference.baseten.co/v1"
+key = "k"
+family = "Local-Coding"
+models = "zai-org/GLM-5.2"
+
+[provider]
+name = "openrouter"
+url = "https://openrouter.ai/api/v1"
+key = "k"
+family = "GPT-OSS"
+models = "z-ai/glm-5.2"
+
+[provider]
+name = "together"
+url = "https://api.together.xyz/v1"
+key = "k"
+family = "GLM"
+models = "zai-org/GLM-5.2"
+
+[provider]
+name = "novita"
+url = "https://api.novita.ai/v1"
+key = "k"
+models = "zai-org/glm-5.2"
+""")
+    let (current, providers, _, _, _, _) = parseConfigFile(configPath())
+    activeProviders = providers
+    activeCurrent = current
+    baselineCurrent = current
+    baselineProviders = providers
+    check familyOf(activeProviders, "zai") == "other"
+    check familyOf(activeProviders, "baseten") == "local-coding"
+    check familyOf(activeProviders, "openrouter") == "gpt-oss"
+    check familyOf(activeProviders, "together") == "glm"
+    check familyOf(activeProviders, "novita") == ""
+
+    var messages = %*[]
+    var session = Session()
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var editor: LineEditor
+    check prof.family == "other"
+
+    proc run(cmd: string): CommandResult =
+      handleCommandResult(cmd, messages, session, prof, editor)
+
+    discard run(":provider baseten")
+    check prof.family == "local-coding"
+    discard run(":provider openrouter")
+    check prof.family == "gpt-oss"
+    discard run(":provider together")
+    check prof.family == "glm"
+    discard run(":provider novita")
+    # No override: curated family, and the blank stays unset.
+    check prof.family == "glm"
+    check familyOf(activeProviders, "novita") == ""
+    discard run(":provider zai")
+    check prof.family == "other"
+
+    let raw = readFile(configPath())
+    check "family = \"other\"" in raw
+    check "family = \"glm\"" in raw
+    check "family = \"gpt-oss\"" in raw
+    check "family = \"local-coding\"" in raw
+    check "family = \"Other\"" notin raw
+    check "family = \"GLM\"" notin raw
+    check "family = \"GPT-OSS\"" notin raw
+    check "family = \"Local-Coding\"" notin raw
+    var familyLines = 0
+    for line in raw.splitLines:
+      if line.startsWith("family = "): inc familyLines
+    check familyLines == 4
+    let (_, again, _, _, _, _) = parseConfigFile(configPath())
+    check familyOf(again, "zai") == "other"
+    check familyOf(again, "baseten") == "local-coding"
+    check familyOf(again, "openrouter") == "gpt-oss"
+    check familyOf(again, "together") == "glm"
+    check familyOf(again, "novita") == ""
+
+suite "config: network-quiet-timeout":
+  var tmp = ""
+
+  setup:
+    tmp = getTempDir() / "3code-test-quiettimeout.ini"
+    networkQuietTimeoutSetting = -1
+
+  teardown:
+    removeFile(tmp)
+    networkQuietTimeoutSetting = -1
+
+  test "unset streaming default is 300s and is not QuietTooLongMs":
+    check networkQuietTimeoutSetting == -1
+    check DefaultStreamQuietMs == 300_000
+    check QuietTooLongMs == 45_000
+    check effectiveStreamQuietMs() == DefaultStreamQuietMs
+    check effectiveStreamQuietMs() != QuietTooLongMs
+    check not streamSilenceExpired(300_000 - 1)
+    check streamSilenceExpired(300_000)
+    # Non-streaming unset stays the existing ceiling, including a test shrink.
+    check effectiveNonStreamQuietMs() == NonStreamTooLongMs
+    # Streaming request path (StallClock, quietWatchLoop, streaming
+    # networkQuietMsg callers) reads the effective allowance. The
+    # historical constructor is unchanged, so not every QuietTooLongMs
+    # read silently became 45s or 300s.
+    # No-arg networkQuietMsg names the streaming allowance (300s), not the
+    # historical 45s const. An explicit millisecond argument still formats
+    # that budget, so the two caps stay nameable.
+    check streamNetworkQuietMsg() == "network quiet for 300s"
+    check networkQuietMsg() == "network quiet for 300s"
+    check networkQuietMsg(QuietTooLongMs) == "network quiet for " &
+      $(QuietTooLongMs div 1000) & "s"
+    check nonStreamNetworkQuietMsg() == "network quiet for " &
+      $(NonStreamTooLongMs div 1000) & "s"
+    check not nonStreamSilenceExpired(NonStreamTooLongMs - 1)
+    check nonStreamSilenceExpired(NonStreamTooLongMs)
+
+  test "parse hyphen and underscore spellings":
+    writeFile(tmp, "[settings]\nnetwork-quiet-timeout = 120\n")
+    discard parseConfigFile(tmp)
+    check networkQuietTimeoutSetting == 120
+    check effectiveStreamQuietMs() == 120_000
+    check effectiveNonStreamQuietMs() == 120_000
+    check not streamSilenceExpired(119_999)
+    check streamSilenceExpired(120_000)
+    check streamNetworkQuietMsg() == "network quiet for 120s"
+    writeFile(tmp, "[settings]\nnetwork_quiet_timeout = 90\n")
+    discard parseConfigFile(tmp)
+    check networkQuietTimeoutSetting == 90
+    check canonicalSettingsKey("network_quiet_timeout") == "network-quiet-timeout"
+    check canonicalSettingsKey("network-quiet-timeout") == "network-quiet-timeout"
+
+  test "quoted value parses":
+    writeFile(tmp, "[settings]\nnetwork-quiet-timeout = \"300\"\n")
+    discard parseConfigFile(tmp)
+    check networkQuietTimeoutSetting == 300
+
+  test "configured value wins over the compile-time defines":
+    networkQuietTimeoutSetting = 10
+    check effectiveStreamQuietMs() == 10_000
+    check effectiveStreamQuietMs() != DefaultStreamQuietMs
+    check effectiveStreamQuietMs() != QuietTooLongMs
+    check effectiveNonStreamQuietMs() == 10_000
+    check effectiveNonStreamQuietMs() != NonStreamTooLongMs
+    check streamNetworkQuietMsg() == "network quiet for 10s"
+    check networkQuietMsg() == "network quiet for 10s"
+    check nonStreamNetworkQuietMsg() == "network quiet for 10s"
+    check networkQuietMsg() != networkQuietMsg(QuietTooLongMs)
+    check nonStreamNetworkQuietMsg() != networkQuietMsg(NonStreamTooLongMs)
+
+  test "7200 allows 90 minutes and expires at the allowance":
+    writeFile(tmp, "[settings]\nnetwork-quiet-timeout = 7200\n")
+    discard parseConfigFile(tmp)
+    check networkQuietTimeoutSetting == 7200
+    let ninetyMinMs = 90 * 60 * 1000
+    check effectiveStreamQuietMs() == 7_200_000
+    check effectiveNonStreamQuietMs() == 7_200_000
+    check not streamSilenceExpired(ninetyMinMs)
+    check not streamSilenceExpired(7_200_000 - 1)
+    check streamSilenceExpired(7_200_000)
+    check streamSilenceExpired(7_200_000 + 1)
+    check streamNetworkQuietMsg() == "network quiet for 7200s"
+    check nonStreamNetworkQuietMsg() == "network quiet for 7200s"
+    check not nonStreamSilenceExpired(ninetyMinMs)
+    check not nonStreamSilenceExpired(7_200_000 - 1)
+    check nonStreamSilenceExpired(7_200_000)
+    check nonStreamSilenceExpired(7_200_000 + 1)
+
+  test "0 is unlimited on both paths and round-trips":
+    networkQuietTimeoutSetting = 0
+    check effectiveStreamQuietMs() == 0
+    check effectiveNonStreamQuietMs() == 0
+    check not streamSilenceExpired(90 * 60 * 1000)
+    check not streamSilenceExpired(1_000_000_000)
+    check not nonStreamSilenceExpired(90 * 60 * 1000)
+    check not nonStreamSilenceExpired(1_000_000_000)
+    writeConfigFile(tmp, "", @[])
+    check "\nnetwork-quiet-timeout = 0\n" in readFile(tmp)
+    check "network_quiet_timeout" notin readFile(tmp)
+    networkQuietTimeoutSetting = 7200
+    discard parseConfigFile(tmp)
+    check networkQuietTimeoutSetting == 0
+    check not streamSilenceExpired(1_000_000_000)
+
+  test "writer omits the key when unset, even if disk had 0":
+    networkQuietTimeoutSetting = 0
+    writeConfigFile(tmp, "", @[])
+    check "network-quiet-timeout = 0" in readFile(tmp)
+    networkQuietTimeoutSetting = -1
+    writeConfigFile(tmp, "", @[])
+    let body = readFile(tmp)
+    check "network-quiet-timeout" notin body
+    check "network_quiet_timeout" notin body
+
+  test "positive value round-trips and alias normalizes to the hyphen key":
+    writeFile(tmp, "[settings]\nnetwork_quiet_timeout = 7200\n")
+    discard parseConfigFile(tmp)
+    check networkQuietTimeoutSetting == 7200
+    writeConfigFile(tmp, "", @[])
+    let body = readFile(tmp)
+    check "\nnetwork-quiet-timeout = 7200\n" in body
+    check "network_quiet_timeout" notin body
+    networkQuietTimeoutSetting = -1
+    discard parseConfigFile(tmp)
+    check networkQuietTimeoutSetting == 7200
+    check streamSilenceExpired(7_200_000)
+
+  test "applySettingsValue stores 0 and discards rejects":
+    networkQuietTimeoutSetting = 5
+    applySettingsValue("network-quiet-timeout", "-1")
+    check networkQuietTimeoutSetting == 5
+    applySettingsValue("network-quiet-timeout", "1.5")
+    check networkQuietTimeoutSetting == 5
+    applySettingsValue("network-quiet-timeout", "nope")
+    check networkQuietTimeoutSetting == 5
+    let overflow = $(high(int) div 1000 + 1)
+    applySettingsValue("network_quiet_timeout", overflow)
+    check networkQuietTimeoutSetting == 5
+    applySettingsValue("network_quiet_timeout", "0")
+    check networkQuietTimeoutSetting == 0
+    check not streamSilenceExpired(60_000)
+
+  test "parse does not store a rejected value":
+    networkQuietTimeoutSetting = 42
+    writeFile(tmp, "[settings]\nnetwork-quiet-timeout = -1\n")
+    expect ValueError:
+      discard parseConfigFile(tmp)
+    check networkQuietTimeoutSetting == 42

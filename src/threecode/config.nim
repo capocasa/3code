@@ -25,13 +25,16 @@ import runtime
 type
   ProviderRec* = object
     ## In-memory mirror of a [provider] section. `family` is the optional
-    ## experimental override (broad name like "glm"/"qwen"/"gpt-oss") used
-    ## to pick a system prompt; only honored when --experimental is on.
-    ## Known-good combos ignore it. `models` is the list of full API model
-    ## ids (e.g. "openai/gpt-oss-120b") as sent on the wire. `modelPrefix`
-    ## is only populated transiently when reading old config files that
-    ## stored a separate `model_prefix` key; it is expanded into the model
-    ## ids on load and never written back out.
+    ## override (a built-in name like "glm"/"qwen"/"gpt-oss", or a custom
+    ## identity) used to pick a system prompt. A non-empty value wins over
+    ## KnownGoodCombos and host inferences; it is not gated on
+    ## --experimental. Stored stripped and lowercase (one filename
+    ## component) so the prompt path and the written `family = ` line
+    ## agree; empty means no override. `models` is the list of
+    ## full API model ids (e.g. "openai/gpt-oss-120b") as sent on the wire.
+    ## `modelPrefix` is only populated transiently when reading old config
+    ## files that stored a separate `model_prefix` key; it is expanded into
+    ## the model ids on load and never written back out.
     name*, url*, key*, modelPrefix*, family*: string
     auth*: string  ## "oauth" = subscription login (tokens in the auth
                    ## store, `key` stays empty); anything else = static key.
@@ -396,8 +399,8 @@ func dedupModels*(models: seq[string]): seq[string] =
 
 proc splitModels*(s: string): seq[string] =
   ## Whitespace- (and comma-) separated list of bare model names. Family
-  ## lives elsewhere — KnownGoodCombos hardcodes it; the [provider]
-  ## `family = ...` key supplies an experimental override. Twin
+  ## lives elsewhere — a non-empty [provider] `family` overrides the
+  ## curated family; otherwise KnownGoodCombos hardcodes it. Twin
   ## spellings of one model collapse to the first (`glm-5-2` and
   ## `zai-glm-5-2` are the same model on mistral).
   for raw in s.splitWhitespace:
@@ -417,6 +420,7 @@ func canonicalSettingsKey*(key: string): string =
   of "patient-retry": "patient_retry"
   of "max-timeout": "max_timeout"
   of "force-timeout": "force_timeout"
+  of "network_quiet_timeout": "network-quiet-timeout"
   of "banner-lines": "banner_lines"
   of "verifier-model": "verifier_model"
   of "bash-path": "bash_path"
@@ -427,6 +431,22 @@ func canonicalSettingsKey*(key: string): string =
   of "show-reasoning": "show_reasoning"
   of "mode": "tone"
   else: key
+
+proc parseNetworkQuietTimeout(raw: string; secs: var int): bool =
+  ## True when `raw` is a legal `network-quiet-timeout`: a non-negative
+  ## whole number of seconds whose millisecond form fits in `int`.
+  ## 0 (unlimited) is legal. Negative, non-integer, empty, and overflow
+  ## are not. `secs > high(int) div 1000` is the overflow `parseInt`
+  ## itself does not catch.
+  let s = raw.strip
+  if s.len == 0: return false
+  try:
+    let n = parseInt(s)
+    if n < 0 or n > high(int) div 1000: return false
+    secs = n
+    true
+  except ValueError:
+    false
 
 proc applySettingsValue*(key, raw: string) =
   ## Apply one `[settings]` key/value to the process globals — the single
@@ -542,6 +562,12 @@ proc applySettingsValue*(key, raw: string) =
     # so a parse failure here is unreachable in practice.
     try: maxTimeoutSetting = v.strip.parseInt
     except ValueError: discard
+  of "network-quiet-timeout", "network_quiet_timeout":
+    # Tri-state seconds. 0 is unlimited and must stick; a bad value
+    # leaves the previous setting alone (validateConfig already
+    # rejected it on the file path).
+    var secs = 0
+    if parseNetworkQuietTimeout(v, secs): networkQuietTimeoutSetting = secs
   of "force_timeout", "force-timeout":
     try: forceTimeoutSetting = v.strip.parseInt
     except ValueError: discard
@@ -612,6 +638,7 @@ const
                   "sandbox_enabled", "patient_retry", "patient-retry",
                   "sandbox_wall_warn", "max_timeout", "max-timeout",
                   "force_timeout", "force-timeout",
+                  "network-quiet-timeout", "network_quiet_timeout",
                   "banner_lines", "banner-lines",
                   "browserfetch",
                   "show_reasoning", "show-reasoning",
@@ -666,8 +693,19 @@ proc permittedKey(section, key: string): bool =
   of "shortcuts": key in minline.ShortcutNames
   else: false
 
+func validFamilyName(s: string): bool =
+  ## One relative filename component: `[A-Za-z0-9][A-Za-z0-9._-]*`.
+  ## Rejects `/`, `\`, `.`, `..`, absolute paths, empty components, and
+  ## any other name that is not that single component. `s` is stripped.
+  if s.len == 0: return false
+  if s[0] notin {'A'..'Z', 'a'..'z', '0'..'9'}: return false
+  for c in s:
+    if c notin {'A'..'Z', 'a'..'z', '0'..'9', '.', '_', '-'}: return false
+  true
+
 proc validateConfig*(path: string; entries: seq[RawEntry]): string =
-  ## Reject unknown sections, bad enum values, and empty values. Returns
+  ## Reject unknown sections, bad enum values, empty values, and an
+  ## unsafe [provider] `family`. Returns
   ## the first violation as a `path:line:` message, or "" when the config
   ## is schema-clean. The caller decides how to surface it
   ## (`parseConfigFile` passes it to `die` with `ExitConfig`). Unknown keys
@@ -725,6 +763,12 @@ proc validateConfig*(path: string; entries: seq[RawEntry]): string =
         except ValueError:
           return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
                  "in [settings] (expected a whole number of seconds)"
+      if ent.key in ["network-quiet-timeout", "network_quiet_timeout"]:
+        var secs = 0
+        if not parseNetworkQuietTimeout(ent.value, secs):
+          return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
+                 "in [settings] (expected a non-negative whole number of " &
+                 "seconds whose millisecond form fits in an int; 0 means unlimited)"
       if ent.key in ["banner_lines", "banner-lines"]:
         try:
           if parseInt(ent.value.strip) < 1:
@@ -779,6 +823,15 @@ proc validateConfig*(path: string; entries: seq[RawEntry]): string =
           discard minline.parseShortcutSpec(ent.value)
         except ValueError:
           return &"{path}:{ent.line}: invalid shortcut value '{ent.value}' for '{ent.key}'"
+    of "provider":
+      # Empty is the generic empty-value error above and stays unset
+      # (no override). A present name must be one relative filename
+      # component so `findSystemPromptOverride` cannot escape its
+      # directory. Mixed case is accepted here; parse lowercases it.
+      if ent.key == "family" and not validFamilyName(ent.value.strip):
+        return &"{path}:{ent.line}: bad value '{ent.value}' for 'family' " &
+               "in [provider] (expected a single relative filename " &
+               "component like local-coding)"
     else: discard
   ""
 
@@ -1023,7 +1076,11 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
         of "url": prov.url = v.strip(chars = {'/', ' '})
         of "key": prov.key = v
         of "model_prefix": prov.modelPrefix = v
-        of "family": prov.family = v
+        of "family":
+          # Lowercase at store time so `findSystemPromptOverride` and
+          # the `family = ` line `writeConfigFile` emits share one
+          # spelling. Empty (after strip) stays unset: no override.
+          prov.family = v.strip.toLowerAscii
         of "models": prov.models = splitModels(v)
         of "reasoning": prov.reasoning = v.strip.toLowerAscii
         of "reasonings": prov.reasonings = splitModels(v).mapIt(it.toLowerAscii)
@@ -1150,13 +1207,15 @@ proc mergeForeignEdits(path: string; current: var string,
        savedWallWarn, savedMaxTimeout, savedForceTimeout, savedColorMode,
        savedBash, savedBashSrc, savedTabTitle, savedVerifierOn,
        savedVerifierSpec, savedUserAgent, savedBannerLines,
-       savedDirConfig, savedCommandPrefixes, savedWhitelist) =
+       savedDirConfig, savedCommandPrefixes, savedWhitelist,
+       savedQuietTimeout) =
     (notifyEnabled, streamingEnabled, showReasoningEnabled, sandboxEnabled,
      patientRetryEnabled,
      sandboxWallWarn, maxTimeoutSetting, forceTimeoutSetting, colorModePref,
      bashPathOverride, bashSourcePref, tabTitleEnabled, verifierEnabled,
      verifierModelSpec, userAgentTemplate, bannerLinesSetting,
-     dirsettings.dirConfigLocation, commandPrefixes, providerWhitelist)
+     dirsettings.dirConfigLocation, commandPrefixes, providerWhitelist,
+     networkQuietTimeoutSetting)
   let savedParams = activeParams
   let savedWarnings = activeConfigWarnings
   let (diskCurrent, diskProviders, _, _, _, _) =
@@ -1175,6 +1234,7 @@ proc mergeForeignEdits(path: string; current: var string,
   maxTimeoutSetting = savedMaxTimeout
   forceTimeoutSetting = savedForceTimeout
   bannerLinesSetting = savedBannerLines
+  networkQuietTimeoutSetting = savedQuietTimeout
   colorModePref = savedColorMode
   bashPathOverride = savedBash
   bashSourcePref = savedBashSrc
@@ -1418,6 +1478,11 @@ proc writeConfigFile*(path: string, current: string,
   let wForceTimeout = userSettingInt("force_timeout", forceTimeoutSetting, 0)
   if wForceTimeout > 0:
     buf.add "force_timeout = " & $wForceTimeout & "\n"
+  # 0 is unlimited and is not the default, so it must round-trip.
+  # -1 (unset) omits the key; the effective allowance supplies 300s.
+  let wQuiet = userSettingInt("network-quiet-timeout", networkQuietTimeoutSetting, -1)
+  if wQuiet >= 0:
+    buf.add "network-quiet-timeout = " & $wQuiet & "\n"
   # Verifier selection persists as its own key; the on/off state rides
   # along only when it disagrees with the default (selected = enabled),
   # so an untouched config stays clean either way.
@@ -2057,24 +2122,26 @@ proc loadStackOrEmpty*(): (string, seq[ProviderRec], Table[string, string]) =
   (current, providers, colors)
 
 proc resolveFamily*(prov: ProviderRec, prof: Profile): string =
-  ## Family is resolved at profile-build time:
-  ## 1. KnownGoodCombos hardcode (always wins; ignores config and -x)
-  ## 2. provider-level `family = ...` — only honored under --experimental
+  ## Family is resolved at profile-build time. Decision models never
+  ## reach here: `buildVerifierProfile` forces `"jev"` before this call.
+  ## 1. Non-empty provider `family` (strip, then lowercase). Wins for
+  ##    curated and uncurated models. Not gated on --experimental;
+  ##    running an uncurated turn still is (`gateExperimental`).
+  ## 2. KnownGoodCombos family when the pair is curated.
   ## 3. google default → "gemini": every model they serve is
   ##    Gemini, so a not-yet-curated id (a brand-new launch before it gets
   ##    a KnownGoodCombos row) rides the right preamble and wire knobs
-  ##    under --experimental instead of the glm default
+  ##    instead of the generic default. An id starting with `gemma` → "other".
   ## 4. meta default → "muse": the Meta Model API serves only Muse chat
-  ##    models, so an uncurated Muse id picks the Muse preamble instead
-  ##    of the glm default. The third-party Muse hosts (openrouter,
-  ##    cheaperinference, together, deepinfra) get the same default for
-  ##    an uncurated `muse-...` id (short name after the last `/`), since
-  ##    a new Muse launch there should ride the Muse preamble too
-  ## 5. default → "glm"
+  ##    models, so an uncurated Muse id picks the Muse preamble. The
+  ##    third-party Muse hosts (openrouter, cheaperinference, together,
+  ##    deepinfra) get the same default for an uncurated `muse-...` id
+  ##    (short name after the last `/`).
+  ## 5. default → "other"
+  let override = prov.family.strip.toLowerAscii
+  if override != "": return override
   let kg = knownGoodFamily(prof)
   if kg != "": return kg
-  if experimentalEnabled and prov.family.strip != "":
-    return prov.family.strip.toLowerAscii
   if canonicalKnownGoodProvider(prov.name) == "google":
     # Gemma shares the google endpoint but has no thinking surface; its
     # curated rows already ride `other`, and an uncurated gemma id must
@@ -2088,7 +2155,7 @@ proc resolveFamily*(prov: ProviderRec, prof: Profile): string =
       "cheaperinference", "together", "deepinfra"] and
      shortModel(prof.model).toLowerAscii.startsWith("muse-"):
     return "muse"
-  "glm"
+  "other"
 
 func paramsModelMatches*(spec, model: string): bool =
   ## Same lenient matching as `ProviderRec.findModel`: exact id, short

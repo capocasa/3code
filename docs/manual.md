@@ -910,7 +910,9 @@ omitted · :show N to list or Ctrl-O to expand`); `:show` prints the whole
 capture of the latest call as a fresh scrollback block, `:show N` picks call N,
 and a negative N counts back from the latest (`:show -1` is the call
 before it, `:show -2` the one before that); `:log` lists every tool call
-of the session. Ctrl-O at the idle prompt expands the newest bash block
+of the session. A patch diff over the fold budget hides whole middle
+hunks, so the rows below the fold row still start at a `@@` header.
+Ctrl-O at the idle prompt expands the newest bash block
 where it stands instead: the rows are re-rendered with every line, the
 blocks above keep their folds, and nothing new is appended. A multiline
 bash command shows its first line(s) in the
@@ -1076,10 +1078,27 @@ before returning to the interactive prompt. The setting is stored as
 `patient_retry` in `[settings]` ([settings in the
 reference](reference.html#settings)). Press Esc to cancel the wait.
 Hung providers and broken streams are caught and retried on their own:
-connections time out after 30 seconds, a live SSE stream that goes silent
-for 45 seconds or drops mid-reply before completion is closed and retried,
-and non-streaming calls (`:streaming off`) carry a 30-minute ceiling so
-long reasoning passes survive while black-holed peers still abort.
+connections time out after 30 seconds, a live stream that goes silent past
+the silence allowance or drops mid-reply before completion is closed and
+retried, and non-streaming calls (`:streaming off`) default to a 30-minute
+ceiling so long reasoning passes survive while black-holed peers still
+abort. `[settings] network-quiet-timeout` (alias `network_quiet_timeout`)
+sets the generation-silence allowance in seconds for both paths:
+
+| `network-quiet-timeout` | Streaming | Non-streaming |
+| --- | --- | --- |
+| unset | 300 seconds | 30 minutes (1800 seconds) |
+| positive integer | that many seconds | that many seconds (not capped at 30 minutes) |
+| `0` | no silence expiry | no silence expiry |
+
+A positive value must be a whole number of seconds whose millisecond form
+fits in an int; negative, non-integer, empty, and overflowing values are
+rejected. Setting `0` means 3code will wait indefinitely on silence: a
+stalled or black-holed stream will not be retried or aborted on its own
+until it produces data or is cancelled. Ctrl-C (and Esc at the retry wait)
+still interrupts promptly even with an unlimited allowance; connection
+establishment keeps its 30-second timeout, and cleanup of a wedged worker
+uses a short fixed join budget rather than the generation allowance.
 
 For a provider whose streaming is the problem rather than its availability,
 `:streaming off` switches requests to plain request/response mode: the
@@ -1366,6 +1385,34 @@ Print the current registry with:
 ```
 
 For combinations outside the registry, `--experimental` opens the gate.
+The flag is still required to run a turn on an uncurated provider/model
+pair; it does not gate family selection or the prompt override below.
+
+A profile's family is resolved independently of `--experimental`, in this
+order (first non-empty wins):
+
+1. the provider's explicit `family = "..."` setting (stripped and
+   lowercased; it wins for curated and uncurated models alike)
+2. the curated family for a known-good provider/model pair
+3. the built-in Google/Gemma, Meta, and Muse-host inferences
+4. `other`
+
+A built-in family name (`glm`, `qwen`, `gpt`, `gpt-oss`, ...) keeps that
+family's prompt, tools, and wire behavior. A custom name such as
+`local-coding` is an identity, not a new behavior: it names the prompt
+file to look for, while tools and wire fields use the generic `other`
+path. Decision models (the goal-mode verifier) keep their built-in `jev`
+family and never take the provider override.
+
+Off the known-good table, a model gets a 128,000-token context window
+(recognized model slugs keep their larger heuristic, for example `claude`
+at 200,000), an 8,192-token output budget clamped to the effective context
+window, and no temperature field. Curated pairs keep their table values.
+`[params]` always wins field by field: `context-window` sets the effective
+window, `max-tokens` sets the request budget (including `0`, which omits
+the field), and `temperature` sets sampling. A provider-wide `[params]`
+section yields to a model-scoped one, and among equals the last section in
+the file wins.
 
 ## System prompt override
 
@@ -1379,11 +1426,30 @@ match wins):
    `~/Library/Application Support/3code/` on macOS,
    `%APPDATA%\3code` on Windows)
 
-The family name is the branch the prompt selection takes (`glm`, `gpt`,
-`claude`, and so on). `3code --good` shows each combo's family, and the
-experimental `family` provider setting picks one for combos off the
-registry. When an override matches, startup announces it on stderr, and
-`:prompt` shows the exact prompt in effect.
+The `<family>` in the path is the profile's family name (see
+[Known-good models](#known-good-models)): `3code --good` shows each curated
+combo's family, and `[provider] family` picks one for a custom model or an
+off-registry combination without needing `--experimental`. The value must
+be a single relative filename component (`local-coding`, `glm`, and so on;
+letters, digits, `_`, `-`, `.`; path separators, `..`, and absolute paths
+are rejected) and is stored lowercase. Built-in names keep their built-in
+behavior; a custom name uses the generic `other` tools and wire fields but
+its own prompt file. For example, a local OpenAI-compatible endpoint:
+
+```
+[provider]
+name = "local-coding"
+url = "http://localhost:11434/v1"
+key = "local"
+family = "local-coding"
+models = "my-coder other-coder"
+```
+
+with a prompt in `.3code/local-coding.txt` gives both models on that
+provider the same custom prompt. If the file is absent, they fall back to
+the generic `other` prompt rather than failing to start. When an override
+matches, startup announces it on stderr, and `:prompt` shows the exact
+prompt in effect.
 
 Two placeholders are substituted into the file: `{{credit}}` (the
 provider credit line) and `{{skills}}` (the discovered skill catalog).

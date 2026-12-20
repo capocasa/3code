@@ -332,6 +332,7 @@ Keys under `[settings]`:
 | `rpc` | `on`/`off` (default on) | embedded loopback RPC for `3code attach`, orchestrator and mobile clients; `off` disables it for this run (`--no-rpc` overrides) |
 | `dirconfig` | `project`/`user` (default `project`) | where per-directory settings stores live: `<dir>/.3code/` inside each project, or `~/.config/3code/dirs/<mangled-dir>/` under your config root. User-config only: a project store never relocates the stores |
 | `patient_retry` | `on`/`off` (default on) | long backoff for 429/5xx/network errors (see [patient retry](index.html#patient-retry)); `patient-retry` spelling accepted |
+| `network-quiet-timeout` | seconds, or `0` (default unset) | generation-silence allowance for both streaming and non-streaming requests. Unset keeps the built-in streaming default of 300 seconds and the 30-minute (1800s) non-streaming ceiling; a positive integer applies to both paths without the 30-minute cap; `0` disables silence expiry on both (a stalled stream is never retried or aborted on silence, though Ctrl-C still interrupts and post-interrupt cleanup stays on its short budget). Negative, non-integer, empty, and millisecond-overflow values are rejected; `network_quiet_timeout` spelling accepted. Connection establishment keeps its 30-second timeout |
 | `sandbox_wall_warn` | `on`/`off` (default on) | the Windows warning shown when host rules exist but `3code setup` has not run |
 | `tone` | `auto`/`dark`/`light` (default auto) | color palette selection; `auto` detects the terminal background via OSC 11. The legacy key `mode` and value `bright` still work |
 | `bash_path` | full path | Windows only: force a specific bash; auto-detection order is `bash_path`, PortableGit, Git for Windows, MSYS2, legacy msys64 tree; `bash-path` spelling accepted |
@@ -372,24 +373,28 @@ a config error.
 | `current_model` | the model `:model` last picked here; switching back to the provider returns to it (`current-model` alias accepted; written automatically) |
 | `reasoning` / `reasonings` | remembered reasoning level (default or per-model map written by `:reasoning`) |
 | `auth` | `oauth` for browser-OAuth subscription logins (`supergrok`, `chatgpt`, `claudecode`) |
-| `family` | experimental-only override that picks the system-prompt branch by family name, for combos off the known-good list. The same name drives the [prompt-file override](index.html#system-prompt-override) |
+| `family` | family name for the provider's profiles (one relative filename component such as `local-coding` or `glm`, stored lowercase). Resolution order, with or without `--experimental`: a non-empty `family` wins (for curated and uncurated models alike), then the curated known-good family, then the built-in Google/Gemma, Meta, and Muse-host inferences, else `other`. A built-in name keeps its prompt, tool, and wire behavior; a custom name is the identity for the [prompt-file override](index.html#system-prompt-override) while tools and wire fields use the generic `other` path. A missing prompt file falls back to the generic prompt. Path separators, `.`, `..`, and absolute paths are rejected. Decision (`jev`) verification profiles ignore the override. `--experimental` is still required to run a turn on an uncurated provider/model pair |
 | `model_prefix` | legacy: prepended to bare `models` names; expanded on load, never written back |
 
 ### params
 
-`[params]` sections override the known-good request parameters
-per (provider, model).
+`[params]` sections override request parameters per (provider, model).
 `provider` scopes to one provider; `model` is optional: omit it (or leave it
 empty) and the entry covers every model of that provider. A model-scoped
 entry beats a provider-wide one; among equals the last section in the file
-wins. Unset keys keep the known-good value.
+wins. A set key always wins over the curated table and the generic
+defaults. Unset keys use the known-good value when the pair is on the
+table; off the table, `context-window` falls back to the model heuristic
+(128,000 unless a recognized slug such as `claude` gives more),
+`max-tokens` falls back to `min(8192, effective context window)`, and
+temperature stays omitted.
 
 | key | values | meaning |
 | --- | --- | --- |
-| `temperature` | float | sampling temperature |
-| `max-tokens` | int | per-turn output budget (`max_tokens` accepted) |
+| `temperature` | float | sampling temperature; overrides the table and is the only way to set it for an off-table pair |
+| `max-tokens` | int | per-turn output budget (`max_tokens` accepted); `0` omits the field and wins over the table/default |
 | `think-back` | `none`/`turn`/`all` | how much of the assistant's own `reasoning_content` is replayed in request history (`think_back` accepted). `none` strips it everywhere (strict validators), `turn` keeps only the active tool loop, `all` keeps every turn (deepseek demands it; glm/kimi reward it) |
-| `context-window` | int, tokens | drives compaction thresholds and the context gauge (`context_window` accepted) |
+| `context-window` | int, tokens | effective context window: drives compaction thresholds and the context gauge, and clamps the generic 8192 output budget when smaller (`context_window` accepted) |
 | `allow-private` | bool | trust this provider (or just this model) with [private mode](index.html#private-mode) data (`allow_private` accepted); model-scoped beats provider-wide, `false` revokes |
 | `vision` | `on`/`off` | override the curated vision mark for this provider/model (see [Images](index.html#images)) |
 

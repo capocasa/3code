@@ -230,6 +230,14 @@ var forceTimeoutSetting* = 0
   ## `[settings] force_timeout` in seconds; 0 lets the model's `timeout`
   ## requests govern. When set, every bash run gets exactly this cap.
 
+var networkQuietTimeoutSetting* = -1
+  ## `[settings] network-quiet-timeout` in seconds. Tri-state:
+  ## -1 unset (streaming silence default is 300s via the effective
+  ## allowance, not by redefining `QuietTooLongMs`; non-streaming keeps
+  ## its own ceiling), 0 unlimited (no generation-silence expiry),
+  ## >0 that many seconds on both paths. 0 is not the default and must
+  ## be persisted. A configured value wins over the compile-time defines.
+
 var bannerLinesSetting* = 1
   ## `[settings] banner_lines`: how many lines of a multiline bash command
   ## the tool banner shows. 1 (the default) keeps the first line only, with
@@ -362,10 +370,11 @@ type
     ## `model` is the full wire value sent in the API `model` field
     ## (e.g. "openai/gpt-oss-120b"). Display code shortens it with
     ## `shortModel(model)` (everything after the last `/`). `family`
-    ## ("glm" / "qwen" / "gpt-oss") drives (prompt, tools) tuple
-    ## selection. `version` and `variant` (e.g. "3", "480b") are
-    ## informational tags from KnownGoodCombos. In experimental mode
-    ## `family` may also come from the per-provider config override.
+    ## is the configured name: prompt-file lookup keys on it, and a
+    ## known name also selects the (prompt, tools) tuple. Any other
+    ## name behaves as `other` (see `behaviorFamily`). `version` and
+    ## `variant` (e.g. "3", "480b") are informational tags from
+    ## KnownGoodCombos and do not select a wire format on their own.
     name*, url*, key*, model*: string
     family*, version*, variant*: string
     vision*: bool  ## resolved at profile-build time from the known-good

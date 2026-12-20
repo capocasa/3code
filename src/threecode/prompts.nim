@@ -4193,13 +4193,29 @@ proc withoutShellTools(tools: JsonNode): JsonNode =
     if t["function"]["name"].getStr in ["bash", "shell"]: continue
     result.add t
 
+proc behaviorFamily*(name: string): string =
+  ## `Profile.family` stays the configured name so prompt lookup can
+  ## find `.3code/<family>.txt`. Behavior (this tuple, tool dispatch)
+  ## only has branches for the families below; every other name,
+  ## including a custom identity such as `local-coding`, behaves as
+  ## `other`. A built-in name used as an override (`qwen`, `glm`,
+  ## `gpt-oss`) passes through unchanged.
+  case name
+  of "laguna", "muse", "kolibri", "glm", "qwen", "gpt-oss", "gpt",
+     "deepseek", "minimax", "longcat", "hy", "mistral", "inkling",
+     "grok", "gemini", "claude", "mimo", "kimi", "ling", "0xalpha",
+     "ergo", "other", "nemotron":
+    name
+  else:
+    "other"
+
 proc setup*(p: Profile): tuple[prompt: string, tools: JsonNode] =
-  ## (prompt, tools) for the active family. Unknown family dies — every
-  ## entry in `KnownGoodCombos` and every experimental override must
-  ## name a family handled here. When `bashToolDisabled` is set (Windows
-  ## host without any bash), the bash/shell tool is filtered out of the
-  ## advertised list.
-  let base = case p.family
+  ## (prompt, tools) for the behavior family. `Profile.family` is not
+  ## rewritten: a missing `.3code/<family>.txt` falls through to
+  ## `otherSetup` (`OtherPreamble`) instead of dying. When
+  ## `bashToolDisabled` is set (Windows host without any bash), the
+  ## bash/shell tool is filtered out of the advertised list.
+  let base = case behaviorFamily(p.family)
   of "laguna": lagunaSetup
   of "muse": museSetup
   of "kolibri": kolibriSetup
@@ -4234,7 +4250,8 @@ proc setup*(p: Profile): tuple[prompt: string, tools: JsonNode] =
   of "ergo": ergoSetup
   of "other": otherSetup
   of "nemotron": nemotronSetup
-  else: die "unknown family: '" & p.family & "' (no prompt/tools tuple)"
+  else: die "unhandled behavior family: '" & behaviorFamily(p.family) &
+             "' (no prompt/tools tuple)"
   var (prompt, tools) =
     if bashToolDisabled:
       (base.prompt, withoutShellTools(base.tools))
@@ -4796,7 +4813,9 @@ proc maxTokensField*(p: Profile): string =
   ## Name of the completion-budget field on the wire. OpenAI's post-4o
   ## chat lineup (the `gpt` family: o-series, gpt-5.x) rejects `max_tokens`
   ## outright and requires `max_completion_tokens`; every other family
-  ## (and the gpt-oss Codex models) takes plain `max_tokens`.
+  ## (and the gpt-oss Codex models) takes plain `max_tokens`. A custom
+  ## name is not `gpt`, so it keeps `max_tokens` even when `version`/
+  ## `variant` still carry curated tags or the model id looks like gpt.
   let fam = if p.family != "": p.family else: guessFamily(p.model)
   if fam == "gpt": "max_completion_tokens" else: "max_tokens"
 
@@ -4890,6 +4909,71 @@ proc knownGoodContextWindow*(p: Profile): int =
   if dot < 0: return 0
   knownGoodContextWindow(p.name[0 ..< dot], p.model)
 
+const GenericMaxOutputTokens = 8192
+  ## Wire completion budget for a pair that misses KnownGoodCombos.
+  ## Clamped to the effective context window. Not the escalation
+  ## ceiling (`maxOutputTokensFor`).
+
+proc contextWindowFor*(model: string): int =
+  ## Heuristic fallback for models off the known-good table
+  ## (experimental, or a provider/model pair we haven't curated).
+  ## Substring match on well-known slugs; no known collisions in
+  ## practice. Known-good pairs should go through `contextWindowFor(p)`
+  ## instead, which consults `[params]`, then `KnownGoodCombos`, then
+  ## this heuristic.
+  let m = model.toLowerAscii
+  if m == "stub-model": 12_000
+  elif "kimi-k2" in m: 262_144
+  elif "qwen3-coder" in m or "qwen3_coder" in m: 262_144
+  elif "qwen4" in m: 1_000_000
+  elif "qwen" in m: 128_000
+  elif "claude" in m: 200_000
+  elif "gpt-6" in m: 1_050_000
+  elif "gpt-5" in m: 400_000
+  elif "gpt-4" in m: 128_000
+  elif "o1" in m or "o3" in m or "o4" in m: 200_000
+  elif "deepseek" in m and ("v4" in m or "flash" in m): 1_000_000
+  elif "deepseek" in m: 128_000
+  elif "gemini" in m: 1_000_000
+  elif "llama" in m: 128_000
+  elif "glm-5.2" in m or "glm-5.3" in m or "glm-5.4" in m: 1_000_000
+  elif "omen-alpha" in m: 500_000
+  elif "glm" in m: 200_000
+  elif "mistral-5" in m: 1_048_576
+  elif "mistral-large-4" in m: 524_288
+  elif "mistral" in m or "mixtral" in m: 262_144
+  elif "minimax-m4" in m or "minimax-m3" in m: 1_000_000
+  elif "space-bunny" in m: 1_000_000
+  elif "minimax" in m: 204_800
+  elif "hy4" in m: 1_048_576
+  elif "hy3" in m or "hunyuan" in m: 262_144
+  else: 128_000
+
+proc effectiveContextWindow*(p: Profile): int =
+  ## Context window for compaction and the token bar.
+  ## `[params] context-window` if set, else the curated table when
+  ## `> 0`, else `contextWindowFor(model)`.
+  if p.params.contextWindow.isSome:
+    return p.params.contextWindow.get
+  # params is none, so this is the raw table value (0 on a miss).
+  let table = knownGoodContextWindow(p)
+  if table > 0: return table
+  contextWindowFor(p.model)
+
+proc effectiveMaxOutputTokens*(p: Profile): int =
+  ## Wire completion budget. `0` means omit the field.
+  ## `[params] max-tokens` if set (including `0`, which omits), else the
+  ## curated table value when the pair is on the table, else
+  ## `min(8192, effectiveContextWindow)`. A raw miss is not a table row:
+  ## `knownGoodGeneration` stays the zero object, and this helper is
+  ## what turns that miss into 8192. Read the `Option`, not the patched
+  ## int — `some(0)` and a miss are both 0 on the raw object.
+  if p.params.maxTokens.isSome:
+    return p.params.maxTokens.get
+  if isKnownGood(p):
+    return knownGoodGeneration(p).maxTokens
+  min(GenericMaxOutputTokens, effectiveContextWindow(p))
+
 proc maxOutputTokensFor*(p: Profile): int =
   ## Architectural max output for a model, used as the ceiling for the
   ## turn loop's max_tokens escalation ladder. Distinct from the context
@@ -4897,10 +4981,9 @@ proc maxOutputTokensFor*(p: Profile): int =
   ## generation at 128k/384k, so escalating against the window would ask
   ## for more output than the model can produce.
   # Models with an architectural output cap below their context window
-  # resolve first; everything else falls back to the context window
-  # (known-good table, then the same substring heuristic
-  # compact.contextWindowFor uses, not imported here to avoid the
-  # prompts -> compact cycle).
+  # resolve first; everything else falls back to the known-good table,
+  # then a substring heuristic. This ceiling is not
+  # `effectiveMaxOutputTokens` and must not collapse to 8192.
   let m = p.model.toLowerAscii
   if "claude" in m:
     # 5.x / Fable / 4.6+ Opus and Sonnet, and Haiku 5.5: 128k output;

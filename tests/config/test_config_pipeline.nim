@@ -356,10 +356,19 @@ suite "config: resolveFamily":
     let prof = Profile(name: "zai.glm-5.1", model: "glm-5.1")
     check resolveFamily(prov, prof) == "glm"
 
-  test "unknown model defaults to glm":
+  test "unknown-provider expects other":
+    # Target fallback is "other", not "glm", with or without --experimental.
+    var saved = experimentalEnabled
+    defer: experimentalEnabled = saved
     let prov = ProviderRec(name: "test", models: @["unknown-model"])
     let prof = Profile(name: "test.unknown-model", model: "unknown-model")
-    check resolveFamily(prov, prof) == "glm"
+    for experimental in [false, true]:
+      experimentalEnabled = experimental
+      let got = resolveFamily(prov, prof)
+      if got != "other":
+        checkpoint("FAIL unknown-provider expects other experimental=" &
+          $experimental & " got=" & got & " want=other")
+      check got == "other"
 
   test "uncurated google model defaults to gemini":
     let prov = ProviderRec(name: "google", models: @["gemini-9-unreleased"])
@@ -388,20 +397,94 @@ suite "config: resolveFamily":
       let prof = Profile(name: name & ".muse-spark-9.9", model: "muse-spark-9.9")
       check resolveFamily(prov, prof) == "muse"
 
-  test "muse family does not default on unrelated providers":
+  test "muse id on an unrelated provider is not muse":
+    # Absent override: not the Muse inference, and not the old glm fallback.
+    var saved = experimentalEnabled
+    defer: experimentalEnabled = saved
     let prov = ProviderRec(name: "zai", models: @["muse-spark-1.3"])
-    let prof = Profile(name: "zai.muse-spark-1.3",
-                       model: "muse-spark-1.3")
-    check resolveFamily(prov, prof) == "glm"
+    let prof = Profile(name: "zai.muse-spark-1.3", model: "muse-spark-1.3")
+    for experimental in [false, true]:
+      experimentalEnabled = experimental
+      let got = resolveFamily(prov, prof)
+      if got != "other" or got == "muse":
+        checkpoint("FAIL experimental=" & $experimental &
+          " unrelated zai/muse-spark-1.3 got=" & got &
+          " want=other not-muse")
+      check got == "other"
+      check got != "muse"
+
+  test "explicit family wins over curated row and inferences":
+    # Non-empty provider family wins for curated and inferred rows, whether
+    # or not --experimental is set.
+    var saved = experimentalEnabled
+    defer: experimentalEnabled = saved
+    let cases = [
+      ("zai", "glm-5.1"),
+      ("google", "gemini-9-unreleased"),
+      ("google", "gemma-9-it"),
+      ("meta", "muse-spark-9.9"),
+      ("openrouter", "muse-spark-9.9"),
+      ("cheaperinference", "muse-spark-9.9"),
+      ("together", "muse-spark-9.9"),
+      ("deepinfra", "muse-spark-9.9"),
+    ]
+    for experimental in [false, true]:
+      experimentalEnabled = experimental
+      for fam in ["other", "local-coding"]:
+        for (provider, model) in cases:
+          let prov = ProviderRec(name: provider, family: fam,
+                                 models: @[model])
+          let prof = Profile(name: provider & "." & model, model: model)
+          let got = resolveFamily(prov, prof)
+          if got != fam:
+            checkpoint("FAIL experimental=" & $experimental &
+              " both-flag override FAIL override=" & fam & " " &
+              provider & "/" & model & " got=" & got & " want=" & fam)
+          check got == fam
+
+  test "absent override keeps google gemma meta and muse-host inferences":
+    var saved = experimentalEnabled
+    defer: experimentalEnabled = saved
+    let cases = [
+      ("google", "gemini-9-unreleased", "gemini"),
+      ("google", "gemma-9-it", "other"),
+      ("meta", "muse-spark-9.9", "muse"),
+      ("openrouter", "muse-spark-9.9", "muse"),
+      ("cheaperinference", "muse-spark-9.9", "muse"),
+      ("together", "muse-spark-9.9", "muse"),
+      ("deepinfra", "muse-spark-9.9", "muse"),
+    ]
+    for experimental in [false, true]:
+      experimentalEnabled = experimental
+      for (provider, model, want) in cases:
+        let prov = ProviderRec(name: provider, models: @[model])
+        let prof = Profile(name: provider & "." & model, model: model)
+        let got = resolveFamily(prov, prof)
+        if got != want:
+          checkpoint("FAIL experimental=" & $experimental &
+            " absent-override " & provider & "/" & model &
+            " got=" & got & " want=" & want)
+        check got == want
 
   test "experimental family override still wins over google default":
+    # Override is unconditional: strip + lowercase, flag on or off.
+    # Whitespace-only is not an override and falls through to gemini.
     var saved = experimentalEnabled
-    experimentalEnabled = true
-    let prov = ProviderRec(name: "google", family: "glm",
-                           models: @["some-other"])
+    defer: experimentalEnabled = saved
     let prof = Profile(name: "google.some-other", model: "some-other")
-    check resolveFamily(prov, prof) == "glm"
-    experimentalEnabled = saved
+    for experimental in [false, true]:
+      experimentalEnabled = experimental
+      let prov = ProviderRec(name: "google", family: "  GLM  ",
+                             models: @["some-other"])
+      let got = resolveFamily(prov, prof)
+      if got != "glm":
+        checkpoint("FAIL experimental=" & $experimental &
+          " google override got=" & got & " want=glm")
+      check got == "glm"
+    let blank = ProviderRec(name: "google", family: "   ",
+                            models: @["some-other"])
+    experimentalEnabled = false
+    check resolveFamily(blank, prof) == "gemini"
 
 suite "config: resolveReasoning":
   test "provider config reasoning wins":

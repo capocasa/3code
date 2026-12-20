@@ -654,6 +654,55 @@ suite "display: truncated tool output expansion":
     check "… 15 lines hidden · :show 5 to list or Ctrl-O to expand" in bytes
     check not fileExists(toolOutDir() / "T5.diff")
 
+  test "long multi-hunk diff folds between whole hunks (#78)":
+    var lines = @["--- a/widget.nim", "+++ b/widget.nim"]
+    lines.add "@@ -1,12 +1,14 @@ proc init() ="
+    for i in 1..11: lines.add " head-row-" & $i
+    lines.add " head-last"
+    lines.add "@@ -40,12 +42,14 @@ proc render() ="
+    for i in 1..12: lines.add " middle-row-" & $i
+    lines.add "@@ -80,12 +82,14 @@ proc draw() ="
+    for i in 1..11: lines.add " tail-row-" & $i
+    lines.add " tail-last"
+    let diff = lines.join("\n")
+    let bytes = toolResultBytes(akBash, "done", 0, 5, diff = diff)
+    # Head keeps the header plus the first whole hunk (15 rows), the tail
+    # the last whole hunk (13 rows): the middle hunk vanishes whole.
+    check "… 13 lines hidden · :show 5 to list or Ctrl-O to expand" in bytes
+    check "head-last" in bytes
+    check "middle-row-" notin bytes
+    check "@@ -40" notin bytes
+    check "@@ -80" in bytes
+    check "tail-last" in bytes
+    check bytes.find("head-last") < bytes.find("13 lines hidden")
+    check bytes.find("13 lines hidden") < bytes.find("@@ -80")
+
+  test "multi-hunk diff with an oversized first hunk keeps the header (#78)":
+    var lines = @["--- a/w.nim", "+++ b/w.nim"]
+    lines.add "@@ -1,20 +1,22 @@ proc big() ="
+    for i in 1..19: lines.add " big-row-" & $i
+    lines.add "@@ -40,10 +42,12 @@ proc mid() ="
+    for i in 1..9: lines.add " mid-row-" & $i
+    lines.add "@@ -80,10 +82,12 @@ proc end() ="
+    for i in 1..9: lines.add " end-row-" & $i
+    let diff = lines.join("\n")
+    let bytes = toolResultBytes(akBash, "done", 0, 5, diff = diff)
+    # No whole hunk fits the head budget: the header alone rides it, and
+    # the fold row sits right below, before the whole tail hunks.
+    check "+++ b/w.nim" in bytes
+    check "big-row-" notin bytes
+    check "@@ -40" in bytes
+    check "end-row-9" in bytes
+    check "… 20 lines hidden · :show 5 to list or Ctrl-O to expand" in bytes
+
+  test "single-hunk long diff keeps the line-count fold (#78)":
+    var lines = @["--- a/w.nim", "+++ b/w.nim", "@@ -1,60 +1,62 @@ proc f() ="]
+    for i in 1..50: lines.add " ctx " & $i
+    let diff = lines.join("\n")
+    let bytes = toolResultBytes(akBash, "done", 0, 5, diff = diff)
+    # One hunk has no seam to fold on, so the plain head/tail cut stays.
+    check "… 18 lines hidden · :show 5 to list or Ctrl-O to expand" in bytes
+
   test "short patch diff still dumps and links T<n>.diff (#60)":
     let diff = "*** fix.nim\n+beta2\n-beta"
     let act = Action(kind: akPatch, path: "fix.nim")
