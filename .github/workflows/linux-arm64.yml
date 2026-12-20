@@ -228,8 +228,8 @@ jobs:
     # userns, PTYs) that a container's seccomp profile may not allow.
     # No needs: build — the tests compile their own binaries, and they
     # must also run on branch pushes, where the build job is skipped.
-    # Suite split into six jobs (see linux-amd64.yml): the non-tty units
-    # (folded config/core/api/stream/shell + solo matrix files) in two
+    # Suite split into seven jobs (see linux-amd64.yml): the non-tty units
+    # (folded config/core/api/stream/shell + solo matrix files) in three
     # balanced shards and the tty category in four.
     runs-on: ubuntu-22.04-arm
     strategy:
@@ -238,10 +238,13 @@ jobs:
         include:
           - suite: core-1
             tty_shard: none
-            core_shard: 1/2
+            core_shard: 1/3
           - suite: core-2
             tty_shard: none
-            core_shard: 2/2
+            core_shard: 2/3
+          - suite: core-3
+            tty_shard: none
+            core_shard: 3/3
           - suite: tty-1
             tty_shard: 1/4
           - suite: tty-2
@@ -256,6 +259,11 @@ jobs:
       CORE_SHARD: ${{ matrix.core_shard }}
 
     steps:
+      - name: Record job start
+        # The runner's five-minute cap counts from job start, setup
+        # included; the tests get what is left of it as their watchdog.
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - name: Restore Nim toolchain cache
@@ -362,10 +370,15 @@ jobs:
           done
 
       - name: Run tests
-        # 250s, not 285: setup runs 16-37s here, so a 285s budget could never
-        # be reached before the 5-minute job cap hard-killed the job and took
-        # the summary with it (see linux-amd64.yml).
-        run: PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 250
+        # The watchdog gets what setup (checkout, toolchain and ccache
+        # restore, the test binary build: 40-60s) left of the five-minute
+        # job budget, measured from job start, so it always fires before
+        # the runner's cap and the failure keeps its summary.
+        run: |
+          budget=$(( 275 - ($(date +%s) - JOB_START) ))
+          [ "$budget" -ge 60 ] || {
+            echo "only ${budget}s of the 5-minute job budget left after setup" >&2; exit 1; }
+          PER_TEST_SECS=240 sh tests/tools/ci_tests.sh "$budget"
 
       - name: ccache stats
         if: always()

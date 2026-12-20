@@ -19,24 +19,18 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
-env:
-  MACOS_SHARE_CORE: '1'
-
 jobs:
   build:
-    # Nine, not seven: packaging plus the sandbox matrix plus core
-    # tests landed at 6:50 on the previous green (run 50484207755),
-    # and the sandwall 0.5.40 refresh pushed the same job past 7:00
-    # (run 50532446320, killed mid-testament). Testament still caps
-    # itself at 285s, so a hang does not get the extra two minutes.
-    timeout-minutes: 9
-    # Share a runner with core: a fourth macOS runner queued for 303s
-    # in run 50253005405. Package before rebuilding ./3code for testing.
+    # Packaging only: the suite moved to the test job so every job fits the
+    # five-minute budget. Skipped where nothing is published, which is most
+    # branch pushes.
+    timeout-minutes: 5
+    if: >-
+      github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' ||
+      startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     env:
       CACHE_SUITE: core
-      TTY_SHARD: none
       PACKAGE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' }}
-      RUN_CORE: ${{ github.event_name != 'workflow_dispatch' || inputs.run-tests }}
     # Pinned label (macos-latest rolls to new macOS releases); the image
     # still receives weekly tool updates under the label, recorded in the
     # artifact's BUILD_INFO.
@@ -158,6 +152,7 @@ jobs:
           key: ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CACHE_SUITE }}-${{ github.sha }}
           restore-keys: |
             ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CACHE_SUITE }}-
+            ccache-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - &enable-ccache
         name: Enable ccache
@@ -474,21 +469,6 @@ jobs:
           path: ~/.ccache-release
           key: ${{ steps.release-cache.outputs.cache-primary-key }}
 
-      - name: Run core tests
-        if: env.RUN_CORE == 'true'
-        env:
-          OPENSSL_STATIC: ${{ github.workspace }}/openssl-static/darwin64-arm64
-          CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,file_macro
-        run: |
-          rm -f ./3code
-          mkdir -p build
-          printf '%s\n' '-d:staticSsl' > build/test-nimflags
-          PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 285
-
-      - name: Verify sandbox matrix on the native test binary
-        if: env.PACKAGE != 'true' || (github.ref == 'refs/heads/dev' && github.event_name == 'push')
-        run: *sandbox
-
       - &stats
         name: ccache stats
         if: always()
@@ -503,26 +483,46 @@ jobs:
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
   test:
-    # Eight, not five: two tty shards plus the shared standalone tests
-    # already run 4:16-4:44 on a warm runner, and a cold one needs more.
-    timeout-minutes: 8
+    # Five minutes, hard, like every other job: the suite is split into 3
+    # core and 3 tty shards so a healthy shard lands near two minutes, and
+    # the watchdog gets whatever the setup left of the budget (see the Run
+    # tests step), so a shard that cannot finish names its culprit instead
+    # of being cancelled silently by the runner's cap.
+    timeout-minutes: 5
     if: github.event_name != 'workflow_dispatch' || inputs.run-tests
     runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
         include:
+          - suite: core-1
+            tty_shard: none
+            core_shard: 1/3
+          - suite: core-2
+            tty_shard: none
+            core_shard: 2/3
+          - suite: core-3
+            tty_shard: none
+            core_shard: 3/3
           - suite: tty-1
-            tty_shard: 1/2
+            tty_shard: 1/3
           - suite: tty-2
-            tty_shard: 2/2
+            tty_shard: 2/3
+          - suite: tty-3
+            tty_shard: 3/3
     name: test (${{ matrix.suite }})
     env:
       CACHE_SUITE: ${{ matrix.suite }}
       TTY_SHARD: ${{ matrix.tty_shard }}
+      CORE_SHARD: ${{ matrix.core_shard }}
       CCACHE_SLOPPINESS: include_file_mtime,include_file_ctime,file_macro
 
     steps:
+      - name: Record job start
+        # The runner's five-minute cap counts from job start, setup
+        # included; the tests get what is left of it as their watchdog.
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - name: Pin Xcode toolchain
@@ -626,6 +626,14 @@ jobs:
             if [ -f "$f" ]; then touch "$f"; fi
           done
 
+      - uses: actions/setup-java@v4
+        # test_sandbox_java runs javac/java under the seatbelt profile, and
+        # the macos image ships no JDK (see the packaging job's step).
+        if: matrix.tty_shard == 'none'
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: Run tests
         # OPENSSL_STATIC + build/test-nimflags make the test-built 3code
         # statically linked too, so spawned test children need no dylibs
@@ -640,9 +648,18 @@ jobs:
           OPENSSL_STATIC: ${{ github.workspace }}/openssl-static/darwin64-arm64
           TTY_EXPECT_SAMPLE: '1'
           TTY_EXPECT_DEBUG_LOG: '1'
-        run: >-
-          mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags &&
-          PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 400
+        run: |
+          mkdir -p build && printf '%s\n' '-d:staticSsl' > build/test-nimflags
+          budget=$(( 275 - ($(date +%s) - JOB_START) ))
+          [ "$budget" -ge 60 ] || {
+            echo "only ${budget}s of the 5-minute job budget left after setup" >&2; exit 1; }
+          PER_TEST_SECS=200 sh tests/tools/ci_tests.sh "$budget"
+
+      - name: Verify sandbox matrix on the native test binary
+        # The packaging job checks the shipped binary; branch pushes have
+        # no packaging job, so the test-built one is checked here.
+        if: matrix.suite == 'core-1'
+        run: *sandbox
 
       - *stats
       - *save-ccache

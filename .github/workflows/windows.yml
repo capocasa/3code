@@ -332,10 +332,11 @@ jobs:
           path: 3code-windows-amd64.zip
 
   test:
-    # Eight, not five: a cold push (nimble.lock or src changed) spends
-    # two minutes in the cache-restore and dependency steps before the
-    # first compile, and a healthy tty shard still needs four.
-    timeout-minutes: 8
+    # Five minutes, hard, like every other job. A cold push (nimble.lock or
+    # src changed) spends up to two minutes in cache restore and deps before
+    # the first compile, so the suite runs in four tty shards: a healthy one
+    # lands near two minutes and the watchdog gets what the setup left.
+    timeout-minutes: 5
     # Runs in parallel with `build` (and alone on branch pushes).
     runs-on: windows-2025
     strategy:
@@ -343,9 +344,13 @@ jobs:
       matrix:
         include:
           - suite: tty-1
-            tty_shard: 1/2
+            tty_shard: 1/4
           - suite: tty-2
-            tty_shard: 2/2
+            tty_shard: 2/4
+          - suite: tty-3
+            tty_shard: 3/4
+          - suite: tty-4
+            tty_shard: 4/4
     name: ${{ matrix.suite }}
     env:
       TTY_SHARD: ${{ matrix.tty_shard }}
@@ -355,6 +360,11 @@ jobs:
         shell: bash
 
     steps:
+      - name: Record job start
+        # The runner's five-minute cap counts from job start, setup
+        # included; the tests get what is left of it as their watchdog.
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - name: Restore pinned C toolchain cache
@@ -521,7 +531,10 @@ jobs:
       - name: Run tests
         run: |
           which gcc && gcc --version | head -1
-          OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") PER_TEST_SECS=240 sh tests/tools/ci_tests.sh 360
+          budget=$(( 275 - ($(date +%s) - JOB_START) ))
+          [ "$budget" -ge 60 ] || {
+            echo "only ${budget}s of the 5-minute job budget left after setup" >&2; exit 1; }
+          OPENSSL_STATIC=$(cygpath -m "$PWD/openssl-static/mingw64") PER_TEST_SECS=200 sh tests/tools/ci_tests.sh "$budget"
 
       - name: ccache stats
         if: always()
@@ -534,7 +547,7 @@ jobs:
           path: ~/.ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
-  # Deploy only once build AND both tty shards are green.
+  # Deploy only once build AND every tty shard is green.
   deploy:
     timeout-minutes: 5
     needs: [build, test]
