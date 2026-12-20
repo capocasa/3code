@@ -501,6 +501,56 @@ suite "cli snap workspace entry":
     close(p)
     check not probeOsLockHeld(dirLockPathFor(snapPath))
 
+  test "-s NAME locks the snapshot, not the parent, so snapshots share the directory":
+    # `3code -s foo` is named snapshot entry. The process cwd becomes
+    # `.3code/snaps/foo` and the directory lock is that workspace's:
+    # the invocation directory stays free, a second name can run beside
+    # the first, and a held parent lock does not block entry.
+    # A usable provider keeps the process parked at the prompt. Without
+    # one an ancestor store that sets `current` exits after the lock, and
+    # a second snapshot cannot be observed beside a live holder.
+    createDir(cfgDir / "3code")
+    writeFile(cfgDir / "3code" / "config",
+      "[settings]\ncurrent = \"stub.stub-model\"\nsandbox = off\n\n" &
+      "[provider]\nname = \"stub\"\nurl = \"http://127.0.0.1:9/v1\"\n" &
+      "key = \"test\"\nmodels = \"stub-model\"\n")
+    # Names distinct from the suite's other `alpha` workspace, and lock
+    # files cleared first: a same-second temp path can reuse a previous
+    # test's lock file, which would look held before this process creates
+    # anything.
+    let alpha = proj / ".3code" / "snaps" / "side"
+    let beta = proj / ".3code" / "snaps" / "other"
+    let gamma = proj / ".3code" / "snaps" / "third"
+    for target in [alpha, beta, gamma, proj]:
+      try: removeFile(dirLockPathFor(target)) except OSError: discard
+    var heldParent = false
+    defer:
+      if heldParent: releaseDirLock(proj)
+    proc stop(p: Process) =
+      if p == nil: return
+      try: p.inputStream().close() except CatchableError: discard
+      discard p.waitForExit()
+      close(p)
+    let p = startParked(proj, @["-s", "side"])
+    defer: stop(p)
+    check waitLockContent(dirLockPathFor(alpha)).len > 0
+    check dirExists(alpha)
+    check validateSnapWorkspace(alpha).name == "side"
+    check not probeOsLockHeld(dirLockPathFor(proj))
+    let q = startParked(proj, @["--snap", "other"])
+    defer: stop(q)
+    check waitLockContent(dirLockPathFor(beta)).len > 0
+    check probeOsLockHeld(dirLockPathFor(alpha))
+    check probeOsLockHeld(dirLockPathFor(beta))
+    check not probeOsLockHeld(dirLockPathFor(proj))
+    acquireDirLock(proj, "")
+    heldParent = true
+    let g = startParked(proj, @["-sthird"])
+    defer: stop(g)
+    check waitLockContent(dirLockPathFor(gamma)).len > 0
+    check probeOsLockHeld(dirLockPathFor(alpha))
+    check probeOsLockHeld(dirLockPathFor(beta))
+
   test "named reuse preserves edits and timestamp and prints the age":
     let snapPath = proj / ".3code" / "snaps" / "alpha"
     let first = runIn(proj, ["snap", "alpha", "-l"])

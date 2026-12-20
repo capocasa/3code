@@ -159,6 +159,11 @@ proc usage() {.noreturn.} =
                       before, ...; so -r1 resumes the previous session)
                       (value options take -r ID | -rID | -r=ID | -r:ID | --resume=ID;
                       quote names containing spaces)
+  -s, --snap NAME      work in snapshot NAME (.3code/snaps/NAME): same as
+                      `3code snap NAME`. The directory lock is taken for
+                      that snapshot, not the directory you started in, so
+                      other snapshots can share it
+      --session PATH   write/use the .3log session transcript at PATH
   -i, --interactive    drop into the REPL after running an initial prompt
                       (without it, a prompt runs once and exits)
   -l, --list           list recent sessions for this directory (max 20) and exit
@@ -663,7 +668,21 @@ proc main() =
       of "m", "model":
         if v != "": model = v
         else: pending = "model"
-      of "s", "session":
+      of "s", "snap":
+        # Named snapshot entry (`3code -s foo` / `--snap foo`). Same
+        # workspace as `3code snap foo`: cwd becomes
+        # `.3code/snaps/<name>` before the directory lock is taken, so
+        # the claim is that workspace's lock, never the invocation
+        # directory's. Distinct names therefore share one tree.
+        snapRequested = true
+        snapAwaitingName = false
+        if v != "":
+          if snapName.len > 0 and snapName != v:
+            die("snap name given twice: " & snapName & " and " & v, ExitUsage)
+          snapName = v
+        else:
+          pending = "snap"
+      of "session":
         if v != "": sessionOut = v
         else: pending = "session"
       of "c", "config":
@@ -719,6 +738,13 @@ proc main() =
         pending = ""
       elif pending == "session":
         sessionOut = k
+        pending = ""
+      elif pending == "snap":
+        if snapName.len > 0 and snapName != k:
+          die("snap name given twice: " & snapName & " and " & k, ExitUsage)
+        snapName = k
+        snapRequested = true
+        snapAwaitingName = false
         pending = ""
       elif pending == "config" or pending == "config-clear":
         pending = ""
@@ -780,13 +806,19 @@ proc main() =
 
   # Snapshot workspace entry, before any history selection (the -l/-f
   # listings below and the session lookup/newSessionPath after them).
-  # `3code snap [name]` creates or reopens `.3code/snaps/<name>` under
-  # the invocation directory and roots the process there; a process
-  # already inside `.3code/snaps/<name>` identifies the same workspace.
-  # Outside a snap nothing is created and no directory lock is taken.
+  # `3code snap [name]` and `3code -s NAME` create or reopen
+  # `.3code/snaps/<name>` under the invocation directory and root the
+  # process there before any directory lock is taken, so the claim is
+  # the snapshot's lock, not the directory the command was started in.
+  # A process already inside `.3code/snaps/<name>` identifies the same
+  # workspace. Outside a snap nothing is created and no directory lock
+  # is taken.
   proc announceSnapReuse(res: SnapOpenResult) =
     stdout.writeLine "Continuing existing snap '" & res.name &
       "' (created " & formatSnapAge(res.manifest.createdAt) & " ago)"
+  # Set when `-s`/`snap NAME` enters a workspace. The directory lock
+  # below is taken for this path, not the invocation directory.
+  var snapLockDir = ""
   if snapRequested:
     requireLiveCwd()
     if snapName.len > 0:
@@ -818,6 +850,9 @@ proc main() =
         if not res.created:
           announceSnapReuse(res)
         setCurrentDir(res.path)
+        # Lock target is the snapshot workspace, computed from the
+        # invocation directory and the `-s` name — not that directory.
+        snapLockDir = snapshotLockDir(parentRoot, res.name)
         projectLayer = discoverProjectConfig(safeCwd())
       except ValueError as e:
         die(e.msg, ExitConfig)
@@ -1065,18 +1100,25 @@ proc main() =
           except CatchableError: discard
     startupTrace("sandbox-setup-warn")
 
+  # Named snapshot (`3code -s NAME`): lock `snapshotLockDir`, the
+  # workspace cwd ends up in. A plain start locks `session.cwd` (the
+  # invocation directory — the main lock). Different `-s` names produce
+  # different lock paths, so they can share that directory.
+  let lockDir = if snapLockDir.len > 0: snapLockDir else: session.cwd
+  if snapLockDir.len > 0:
+    session.cwd = lockDir
   try:
     # A bare `3code snap` holds no directory lock until Turn 1 names the
     # workspace: the parent may keep running its own session meanwhile.
     if not snapPending:
-      acquireDirLock(session.cwd, session.savePath)
+      acquireDirLock(lockDir, session.savePath)
   except DirLocked as e:
     die(e.msg, ExitConfig)
 
   try:
     acquireSessionLock(session.savePath)
   except SessionLocked as e:
-    releaseDirLock(session.cwd)
+    releaseDirLock(lockDir)
     die(e.msg, ExitConfig)
 
   # `-p --resume <plain-id>` continues the conversation privately, which

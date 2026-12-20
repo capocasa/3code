@@ -2,6 +2,11 @@ Changelog
 
 Unreleased
 
+- **`3code -s NAME` enters that snapshot.** `-s` / `--snap` is the flag
+  form of `3code snap NAME`: the process roots in `.3code/snaps/NAME`
+  and takes that directory's lock, not the directory it was started in,
+  so several 3code processes can share one tree under different
+  snapshots. A custom transcript path is `--session PATH`.
 - **Dynamic directory tokens in sandbox rules.** A rule target may be a
   `$token` with an optional subpath (`allow $cache/pip`): `$tmp` (the platform
   temp dir, `getTempDir`, so it honours `$TMPDIR` and `%TEMP%`), `$usertmp`

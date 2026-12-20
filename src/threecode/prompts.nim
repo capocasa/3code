@@ -4296,9 +4296,11 @@ const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/sn
                       the snap's lock taken), and shell commands and :!
                       run in the copy. Refused while a turn runs, while a
                       mode (goal/cyber) is armed, or inside a snap.
-                      From the shell, `3code snap [name]` enters the same
-                      workspace; `--no-gitignore` and `--ignore-file PATH`
-                      shape what gets copied (see 3code -h).
+                      From the shell, `3code snap [name]` and `3code -s NAME`
+                      enter the same workspace and lock that directory, not
+                      the one you started in, so other snapshots can share
+                      it; `--no-gitignore` and `--ignore-file PATH` shape
+                      what gets copied (see 3code -h).
   :apply              merge the snapshot's edits back into the parent
                       three-way and return the same conversation to the
                       parent: parent-only edits are preserved, disjoint

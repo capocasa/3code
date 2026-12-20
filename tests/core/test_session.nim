@@ -468,7 +468,7 @@ suite "session: private transcript directory":
     check not adoptPrivateTranscriptDir(s)   # already private: idempotent
     var custom = Session(savePath: tmpRoot / "custom.3log")
     writeFile(custom.savePath, "")
-    check not adoptPrivateTranscriptDir(custom)   # -s target: user's choice
+    check not adoptPrivateTranscriptDir(custom)   # --session target: user's choice
     check custom.savePath == tmpRoot / "custom.3log"
     # The conversation keeps saving into the private dir after the move.
     saveSession(s, %*[{"role": "user", "content": "kept"}])
@@ -1816,8 +1816,8 @@ suite "session: failed save preserves the previous transcript":
   # Windows CI runners cannot create symlinks without privileges; the
   # replacement-over-existing-file cases above run there unguarded.
   when defined(posix):
-    test "a symlinked -s target saves through the link":
-      # Documented contract for custom `-s` paths: an existing symlink is
+    test "a symlinked --session target saves through the link":
+      # Documented contract for custom `--session` paths: an existing symlink is
       # followed (writeFile-era behavior), the atomic rename replaces the
       # link's target and never the link itself, so the user's link keeps
       # working across saves.

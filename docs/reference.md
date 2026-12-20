@@ -25,7 +25,8 @@ usage: 3code [options] [prompt...]
 | `-c`, `--config FILE` | add FILE to the config layer stack for this run, replacing the user config; repeatable, later files win per key (see [Config file](#config-file)) |
 | `-C`, `--config-clear [FILE]` | clear the config stack — user config and project `.3code/config` are not read — then read FILE if given; later `-c` layers stack on top of it |
 | `-r`, `--resume[=TARGET]` | resume the latest session from this directory, or a specific one by ID, unique ID prefix, `:rename` name, or 0-based `--list` index (`-r1` is the previous session; `-r ID`, `-rID`, `-r=ID`, `-r:ID`, `--resume=ID` — every value option takes these forms) |
-| `-s`, `--session PATH` | write/use the `.3log` session transcript at PATH |
+| `-s`, `--snap NAME` | work in snapshot NAME (`.3code/snaps/NAME`), same as `3code snap NAME`. The directory lock is taken for that snapshot, not the directory you started in, so other snapshots can share it |
+| `--session PATH` | write/use the `.3log` session transcript at PATH |
 | `-i`, `--interactive` | drop into the REPL after running an initial prompt; without it, a prompt argument runs once and exits |
 | `-l`, `--list` | list recent sessions for this directory (max 20) and exit |
 | `-a`, `--all` | with `-l` / `-f`: every directory, not just this one |

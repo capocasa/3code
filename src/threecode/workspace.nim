@@ -797,6 +797,13 @@ proc canonicalSnapName*(raw: string): string =
     raise newException(ValueError,
       "snap name is a reserved device name: " & raw)
 
+proc snapshotLockDir*(parent, name: string): string =
+  ## Directory whose lock `3code -s <name>` takes. The process cwd becomes
+  ## this path (`<parent>/.3code/snaps/<name>`), so the claim is that
+  ## workspace and never `parent` — the main directory lock. Distinct
+  ## names therefore do not share a lock.
+  snapsDirFor(absoluteRoot(parent)) / canonicalSnapName(name)
+
 proc nextAutoSnapName(name: string): string =
   ## The successor of an auto name in enumeration order: `a` -> `b`, `z`
   ## -> `aa`, `az` -> `ba`, `zz` -> `aaa`. "" once the last length-20

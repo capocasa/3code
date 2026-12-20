@@ -1431,7 +1431,7 @@ proc archiveAndClearContext*(session: var Session; messages: var JsonNode;
 proc isInSessionDir(path: string): bool =
   ## True when `path` lives under a managed sessions directory (the plain
   ## one or the private one), i.e. when it should be (and can be) indexed
-  ## for cwd lookup. A `-s /custom.3log` save target lives elsewhere and is
+  ## for cwd lookup. A `--session /custom.3log` save target lives elsewhere and is
   ## deliberately left unindexed.
   pathUnderDir(path, sessionDir()) or isPrivateSessionPath(path)
 
@@ -1702,7 +1702,7 @@ proc adoptPrivateTranscriptDir*(session: var Session): bool =
   ## memory; the next save re-renders the whole transcript under the new
   ## path. One direction only: `:private off` never moves a transcript
   ## back out, so private turns can never land in the plain directory. An
-  ## out-of-tree `-s /custom.3log` target is the user's explicit choice and
+  ## out-of-tree `--session /custom.3log` target is the user's explicit choice and
   ## stays put. Returns true when the path moved.
   if not privateMode or session.savePath == "": return false
   if not pathUnderDir(session.savePath, sessionDir()): return false

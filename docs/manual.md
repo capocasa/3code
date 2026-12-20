@@ -1661,11 +1661,15 @@ you start from:
   parent directory lock is released and the snapshot's lock taken in the
   same transition, so a second 3code process may work in the parent while
   this one works in the copy.
-- **From the shell, named: `3code snap NAME`.** Creates the workspace on
-  first use (printing nothing) and starts the session in it. Reusing the
-  name prints `Continuing existing snap 'NAME' (created <age> ago)` and
-  keeps its edits and creation time; `cd .3code/snaps/NAME && 3code`
-  identifies the same workspace and prints the same notice.
+- **From the shell, named: `3code snap NAME` or `3code -s NAME`.**
+  Creates the workspace on first use (printing nothing) and starts the
+  session in it. Reusing the name prints `Continuing existing snap
+  'NAME' (created <age> ago)` and keeps its edits and creation time;
+  `cd .3code/snaps/NAME && 3code` identifies the same workspace and
+  prints the same notice. The process locks `.3code/snaps/NAME` — the
+  directory it will run in — and not the directory you started in, so
+  several 3code processes can share one tree as long as each uses a
+  different snapshot. `--snap NAME` is the long form of `-s`.
 - **Lazily: bare `3code snap`.** Nothing is created up front. Turn 1's
   instruction asks the model to open its reply with
   `<snap name="NAME" title="WHAT" />`; 3code strips the tag from the
