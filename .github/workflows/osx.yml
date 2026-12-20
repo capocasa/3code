@@ -626,6 +626,14 @@ jobs:
             if [ -f "$f" ]; then touch "$f"; fi
           done
 
+      - uses: actions/setup-java@v4
+        # test_sandbox_java runs javac/java under the seatbelt profile, and
+        # the macos image ships no JDK (see the packaging job's step).
+        if: matrix.tty_shard == 'none'
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: Run tests
         # OPENSSL_STATIC + build/test-nimflags make the test-built 3code
         # statically linked too, so spawned test children need no dylibs

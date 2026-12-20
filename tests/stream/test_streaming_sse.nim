@@ -1746,6 +1746,7 @@ type
     notice: string
     errMsg: string
     elapsed: float
+    noticeAt: float
     quietFired: bool
     retired: int
   ScaledQuietWatch = ref object
@@ -1882,8 +1883,16 @@ proc runSilence(body: string; delayMs: int; mode: SilenceMode;
     clearNetworkQuiet()
     clearInterrupted()
     closeCachedStreamConn()
+  let t0 = epochTime()
+  # The abort's own timestamp: the retry notice fires where the retry is
+  # scheduled, before the backoff and the second request, so a check on it
+  # measures when the watchdog fired rather than how long the whole call
+  # took on a loaded runner.
+  var noticeAt = 0.0
   var hooks = ApiStreamHooks(
-    retryNotice: proc(msg: string) = prematureNotice = msg)
+    retryNotice: proc(msg: string) =
+      prematureNotice = msg
+      noticeAt = epochTime() - t0)
   # feedWatch false isolates the inlined loop's own timer from the
   # timeout wakes that reset production quietWatchLoop. A live recv
   # must not be what that probe measures.
@@ -1893,7 +1902,6 @@ proc runSilence(body: string; delayMs: int; mode: SilenceMode;
   setApiStreamHooks(hooks)
   var msg: JsonNode
   var errMsg = ""
-  let t0 = epochTime()
   try:
     var usage: Usage
     msg = callModel(testProfile(server),
@@ -1901,6 +1909,7 @@ proc runSilence(body: string; delayMs: int; mode: SilenceMode;
   except CatchableError as e:
     errMsg = e.msg
   result.elapsed = epochTime() - t0
+  result.noticeAt = noticeAt
   result.notice = prematureNotice
   result.errMsg = errMsg
   result.requests = server.served.load(moAcquire)
@@ -1998,7 +2007,11 @@ suite "premature cancellation: silence longer than scaled 45s":
     check recordSilence("quietWatchLoop", obs, delayMs) == "quietWatchLoop"
     check obs.quietFired
     check obs.requests > 1
-    check obs.elapsed < QuietTooLongMs.float / 1000.0
+    # The abort's own time, not the whole call: obs.elapsed carries the
+    # backoff and the retry too, which on a loaded runner is enough to
+    # cross the allowance without this watchdog having fired late.
+    check obs.noticeAt > 0.0
+    check obs.noticeAt < QuietTooLongMs.float / 1000.0
     check networkQuietMsg() in obs.notice
     check obs.body == "QUIET_WATCH_OK"
 
