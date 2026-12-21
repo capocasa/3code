@@ -563,39 +563,63 @@ suite "goal check loop (canned verdicts, no provider)":
     check r.emptyReply
 
 suite "verifier steps in scrollback":
-  test "the check is a dim quote block led by the verdict icon":
-    # Only the icon carries the verdict color; the prose sits in the
-    # dim tier, indented two spaces under the icon:
+  test "the check is a near-white quote block led by the verdict icon":
+    # The whole block carries the verdict's tone - near-white green for
+    # a satisfied check, near-white red for anything else - in a
+    # two-space indent under the icon, never the dim FYI tier:
     #   ✓ this is the
     #     verdict text
     let ok = goalStepBytes(GoalStep(prose: "checked.", verdict: gvkSatisfied))
-    check ok == "\x1b[32m" & "✓" & Reset & GreyFg & "  checked." &
-      Reset & "\r\n"
-    check "\x1b[31m" notin ok
+    check ok == VerdictOkFg & "✓" & Reset & " " & VerdictOkFg &
+      "checked." & Reset & "\r\n"
+    check VerdictFailFg notin ok
+    check GreyFg notin ok
     check "|" notin ok
     let no = goalStepBytes(GoalStep(prose: "checked.", verdict: gvkFeedback))
-    check no == "\x1b[31m" & "✗" & Reset & GreyFg & "  checked." &
-      Reset & "\r\n"
-    check "\x1b[32m" notin no
+    check no == VerdictFailFg & "✗" & Reset & " " & VerdictFailFg &
+      "checked." & Reset & "\r\n"
+    check VerdictOkFg notin no
+    check GreyFg notin no
     for b in [ok, no]:
       check "VERDICT" notin b
 
   test "wrapped rows keep the two-space indent":
     # A long prose wraps; every row after the first indents two spaces
-    # so the block reads as one quote, and the dim tier spans all of it.
+    # so the block reads as one quote under the icon, and the verdict
+    # tone spans all of it.
     let words = repeat("word ", 60)
     let b = goalStepBytes(GoalStep(prose: words, verdict: gvkSatisfied))
     let rows = b.split("\r\n").filterIt(it.len > 0)
     check rows.len > 1
-    check rows[0].startsWith("\x1b[32m" & "✓" & Reset & GreyFg & "  ")
+    check rows[0].startsWith(VerdictOkFg & "✓" & Reset & " " & VerdictOkFg)
     for row in rows[1 ..^ 1]:
-      check row.startsWith(GreyFg & "  ")
-      check "\x1b[32m" notin row
+      check row.startsWith(VerdictOkFg & "  ")
+      check VerdictFailFg notin row
+      check GreyFg notin row
       check "|" notin row
     # A note with no verdict reads as not-yet: red ✗, never a green ✓.
     let note = goalStepBytes(GoalStep(prose: "verifier off"))
-    check "\x1b[31m✗" in note
+    check VerdictFailFg & "✗" in note
     check "✓" notin note
+
+  test "verdict prose renders markdown in the verdict tone":
+    # The verifier answers in markdown like any other model prose:
+    # inline emphasis and code render, markers dropped, and every span
+    # stays in the verdict's tone.
+    let b = goalStepBytes(GoalStep(
+      prose: "**checked** `diff` and _rest_", verdict: gvkSatisfied))
+    check VerdictOkFg & "✓" & Reset & " " & VerdictOkFg & "\x1b[1mchecked\x1b[22m" in b
+    check "`diff`" notin b
+    check "**" notin b
+    check "_rest_" notin b
+    check GreyFg notin b
+    # A heading drops its `## ` scaffold and renders bold in the tone.
+    let h = goalStepBytes(GoalStep(prose: "## Summary\ndone", verdict: gvkFeedback))
+    check VerdictFailFg & "✓" notin h
+    check "##" notin h
+    check "Summary" in h
+    for row in h.split("\r\n").filterIt(it.len > 0)[1 ..^ 1]:
+      check row.startsWith(VerdictFailFg & "  ")
 
   test "the verdict line is stripped from the reply before display":
     check stripVerdictLine("all done\nVERDICT: SATISFIED") == "all done"
@@ -607,9 +631,9 @@ suite "verifier steps in scrollback":
 
   test "a bare-verdict reply still shows its verdict icon":
     check goalStepBytes(GoalStep(prose: "", verdict: gvkSatisfied)) ==
-      "\x1b[32m" & "✓" & Reset
+      VerdictOkFg & "✓" & Reset
     check goalStepBytes(GoalStep(prose: "", verdict: gvkFeedback)) ==
-      "\x1b[31m" & "✗" & Reset
+      VerdictFailFg & "✗" & Reset
 
 suite "verifier token accounting":
   test "check tokens add to the ledger and the bar, never replace them":

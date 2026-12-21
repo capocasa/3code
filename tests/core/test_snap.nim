@@ -843,6 +843,18 @@ suite "snapshot names":
       check not isReservedSnapName(ok)
       check canonicalSnapName(ok) == ok
 
+  test "the :snap verbs are not workspace names":
+    # `:snap apply` and `:snap drop` are the merge and discard verbs, so a
+    # workspace under either word could never be entered in a session.
+    for verb in ["apply", "drop"]:
+      expect ValueError:
+        discard canonicalSnapName(verb)
+      expect ValueError:
+        discard canonicalSnapName(verb.toUpperAscii)
+    # Near-misses stay ordinary names.
+    for ok in ["applied", "apply-2", "dropped", "drop-1"]:
+      check canonicalSnapName(ok) == ok
+
   test "lowest free auto name walks a..z then aa, ab":
     withRoot proc (root: string) =
       let snaps = root / ".3code" / "snaps"
@@ -2046,7 +2058,7 @@ suite "first-turn dispatch gate":
 
 
 # ---------------------------------------------------------------------------
-# Snapshot retirement (:drop; shared path for :apply)
+# Snapshot retirement (:snap drop; shared path for :snap apply)
 # ---------------------------------------------------------------------------
 
 var removeFaultArmed {.threadvar.}: bool
@@ -2071,7 +2083,7 @@ proc fileTreeBytes(dir: string; skipPrefixes: openArray[string] = []):
       result.add (rel, readFile(p))
   result.sort(proc (a, b: (string, string)): int = cmp(a[0], b[0]))
 
-suite "snapshot retirement (:drop)":
+suite "snapshot retirement (:snap drop)":
   let nl = $char(10)
   var savedCwd, savedXdg, savedCfg, savedTmp, oldGlobalIgnore: string
   var root, proj, ignoreDir: string
@@ -2297,7 +2309,7 @@ suite "snapshot retirement (:drop)":
     check probeOsLockHeld(dirLockPathFor(projAbs))
     check not probeOsLockHeld(dirLockPathFor(snapPath))
 
-  test "the :drop UI path returns the conversation and refuses a busy parent":
+  test "the :snap drop UI path returns the conversation and refuses a busy parent":
     setupProject(proj)
     writeFile(proj / "parent_sentinel.txt", "parent-kept" & nl)
     let projAbs = absoluteRoot(proj)
@@ -2318,7 +2330,7 @@ suite "snapshot retirement (:drop)":
     let conversationBefore = $messages
     # Busy parent: the UI reports refusal and keeps the session in the snap.
     acquireDirLock(projAbs, sess.savePath)
-    let busy = handleCommandResult(":drop", messages, sess, prof, editor)
+    let busy = handleCommandResult(":snap drop", messages, sess, prof, editor)
     check busy.recognized and not busy.ok
     check "parent directory is busy" in busy.body
     check "still in snap 'alpha'" in busy.body
@@ -2328,7 +2340,7 @@ suite "snapshot retirement (:drop)":
     check probeOsLockHeld(dirLockPathFor(snapPath))
     releaseDirLock(projAbs)
     # The same command now retires the snapshot through the UI path.
-    let dropped = handleCommandResult(":drop", messages, sess, prof, editor)
+    let dropped = handleCommandResult(":snap drop", messages, sess, prof, editor)
     check dropped.recognized and dropped.ok
     check "snap 'alpha' discarded; working in " & projAbs in dropped.body
     check sess.cwd == projAbs
@@ -2341,7 +2353,7 @@ suite "snapshot retirement (:drop)":
     check not probeOsLockHeld(dirLockPathFor(snapPath))
     check probeOsLockHeld(dirLockPathFor(projAbs))
 
-  test "the :drop UI path reports a retained cleanup path and recovers":
+  test "the :snap drop UI path reports a retained cleanup path and recovers":
     setupProject(proj)
     let projAbs = absoluteRoot(proj)
     var sess = freshSession()
@@ -2358,7 +2370,7 @@ suite "snapshot retirement (:drop)":
     let parentBefore = fileTreeBytes(proj, [".3code/snaps"])
     snapRemoveFaultHook = failRemoveOnce
     removeFaultArmed = true
-    let failed = handleCommandResult(":drop", messages, sess, prof, editor)
+    let failed = handleCommandResult(":snap drop", messages, sess, prof, editor)
     check failed.recognized and not failed.ok
     check ("cleanup remains at " & snapPath) in failed.body
     check "simulated removal failure" in failed.body
@@ -2374,7 +2386,7 @@ suite "snapshot retirement (:drop)":
                                        editor)
     check reopened.recognized and reopened.ok
     check sess.cwd == snapPath
-    let dropped = handleCommandResult(":drop", messages, sess, prof, editor)
+    let dropped = handleCommandResult(":snap drop", messages, sess, prof, editor)
     check dropped.recognized and dropped.ok
     check not dirExists(snapPath)
     check sess.cwd == projAbs
@@ -2424,7 +2436,7 @@ suite "snapshot retirement (:drop)":
     check probeOsLockHeld(dirLockPathFor(projAbs))
 
 # ---------------------------------------------------------------------------
-# Snapshot apply (:apply)
+# Snapshot apply (:snap apply)
 # ---------------------------------------------------------------------------
 
 var applyFailArmed {.threadvar.}: bool
@@ -2433,7 +2445,7 @@ proc failApplyOnce(path: string) {.gcsafe, raises: [CatchableError].} =
   if applyFailArmed:
     raise newException(IOError, "simulated apply failure for " & path)
 
-suite "snapshot apply (:apply)":
+suite "snapshot apply (:snap apply)":
   let nl = $char(10)
   var savedCwd, savedXdg, savedCfg, savedTmp, oldGlobalIgnore: string
   var root, proj, ignoreDir: string
@@ -2489,7 +2501,7 @@ suite "snapshot apply (:apply)":
     acquireDirLock(absoluteRoot(proj), sess.savePath)
     handleCommandResult(verb, messages, sess, prof, editor)
 
-  test "the :apply UI path merges parallel parent edits and keeps the conversation":
+  test "the :snap apply UI path merges parallel parent edits and keeps the conversation":
     setupProject(proj)
     writeFile(proj / "shared.txt", "line1" & nl & "line2" & nl)
     let projAbs = absoluteRoot(proj)
@@ -2513,7 +2525,7 @@ suite "snapshot apply (:apply)":
     removeFile(snapPath / "keep.txt")
     writeFile(proj / "shared.txt", "line1-parent" & nl & "line2" & nl)
     writeFile(proj / "parent_only.txt", "parent-new" & nl)
-    let applied = handleCommandResult(":apply", messages, sess, prof, editor)
+    let applied = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check applied.recognized and applied.ok
     check "snap 'alpha' applied" in applied.body
     check ("working in " & projAbs) in applied.body
@@ -2535,7 +2547,7 @@ suite "snapshot apply (:apply)":
     check readFile(pendingDraftPathFor(projAbs)) == "half typed prompt"
     check not fileExists(pendingDraftPathFor(snapPath))
 
-  test "the :apply UI path refuses a busy parent and retries cleanly":
+  test "the :snap apply UI path refuses a busy parent and retries cleanly":
     setupProject(proj)
     let projAbs = absoluteRoot(proj)
     var sess = freshSession()
@@ -2550,7 +2562,7 @@ suite "snapshot apply (:apply)":
     # Another holder of the parent lock (an independent lock description
     # in this process) makes the commit's bounded wait expire.
     acquireDirLock(projAbs, "holder-session")
-    let busy = handleCommandResult(":apply", messages, sess, prof, editor)
+    let busy = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check busy.recognized and not busy.ok
     check "nothing applied" in busy.body
     check "already open" in busy.body
@@ -2562,7 +2574,7 @@ suite "snapshot apply (:apply)":
     check probeOsLockHeld(dirLockPathFor(snapPath))
     check probeOsLockHeld(dirLockPathFor(projAbs))
     releaseDirLock(projAbs)
-    let retry = handleCommandResult(":apply", messages, sess, prof, editor)
+    let retry = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check retry.recognized and retry.ok
     check "snap 'alpha' applied" in retry.body
     check readFile(proj / "busy_merge.txt") == "merged" & nl
@@ -2572,7 +2584,7 @@ suite "snapshot apply (:apply)":
     check probeOsLockHeld(dirLockPathFor(projAbs))
     check not probeOsLockHeld(dirLockPathFor(snapPath))
 
-  test "the :apply UI path with no changes returns to the parent":
+  test "the :snap apply UI path with no changes returns to the parent":
     setupProject(proj)
     let projAbs = absoluteRoot(proj)
     let parentBefore = fileTreeBytes(proj, [".3code/snaps"])
@@ -2583,7 +2595,7 @@ suite "snapshot apply (:apply)":
     let entered = enterUi(sess, messages, prof, editor, ":snap noop")
     check entered.recognized and entered.ok
     let snapPath = projAbs / ".3code" / "snaps" / "noop"
-    let res = handleCommandResult(":apply", messages, sess, prof, editor)
+    let res = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check res.recognized and res.ok
     check "snap 'noop' had no changes" in res.body
     check ("working in " & projAbs) in res.body
@@ -2594,7 +2606,7 @@ suite "snapshot apply (:apply)":
     check probeOsLockHeld(dirLockPathFor(projAbs))
     check not probeOsLockHeld(dirLockPathFor(snapPath))
 
-  test "conflicting hunks need :apply yes and then merge":
+  test "conflicting hunks need :snap apply yes and then merge":
     setupProject(proj)
     writeFile(proj / "conflict.txt", "a" & nl & "b" & nl & "c" & nl)
     let projAbs = absoluteRoot(proj)
@@ -2608,7 +2620,7 @@ suite "snapshot apply (:apply)":
     writeFile(snapPath / "conflict.txt", "a" & nl & "snap-b" & nl & "c" & nl)
     writeFile(proj / "conflict.txt", "a" & nl & "parent-b" & nl & "c" & nl)
     # No proposal yet: the confirm verb refuses and changes nothing.
-    let noProposal = handleCommandResult(":apply yes", messages, sess, prof,
+    let noProposal = handleCommandResult(":snap apply yes", messages, sess, prof,
                                          editor)
     check noProposal.recognized and not noProposal.ok
     check "no proposed resolutions" in noProposal.body
@@ -2626,11 +2638,11 @@ suite "snapshot apply (:apply)":
             break
       if hunkId.len == 0: return (false, "", "no hunk id in prompt")
       (true, "RESOLVE " & hunkId & " snap", "")
-    let proposed = handleCommandResult(":apply", messages, sess, prof, editor)
+    let proposed = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check proposed.recognized and proposed.ok
     check "proposed resolutions:" in proposed.body
     check "hunk conflict.txt#1 (base line 2) -> snap" in proposed.body
-    check ":apply yes" in proposed.body
+    check ":snap apply yes" in proposed.body
     check readFile(proj / "conflict.txt") ==
       "a" & nl & "parent-b" & nl & "c" & nl
     check sess.cwd == snapPath
@@ -2638,7 +2650,7 @@ suite "snapshot apply (:apply)":
     check not applyCommitted(snapPath)
     check probeOsLockHeld(dirLockPathFor(snapPath))
     check not probeOsLockHeld(dirLockPathFor(projAbs))
-    let confirmed = handleCommandResult(":apply yes", messages, sess, prof,
+    let confirmed = handleCommandResult(":snap apply yes", messages, sess, prof,
                                         editor)
     check confirmed.recognized and confirmed.ok
     check "snap 'alpha' applied" in confirmed.body
@@ -2663,7 +2675,7 @@ suite "snapshot apply (:apply)":
     writeFile(snapPath / "work.txt", "v1" & nl)
     snapRemoveFaultHook = failRemoveOnce
     removeFaultArmed = true
-    let applied = handleCommandResult(":apply", messages, sess, prof, editor)
+    let applied = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check applied.recognized and not applied.ok
     check "committed" in applied.body
     check ("cleanup remains at " & snapPath) in applied.body
@@ -2682,7 +2694,7 @@ suite "snapshot apply (:apply)":
                                        editor)
     check reopened.recognized and reopened.ok
     check sess.cwd == snapPath
-    let retried = handleCommandResult(":apply", messages, sess, prof, editor)
+    let retried = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check retried.recognized and retried.ok
     check "already committed; cleanup complete" in retried.body
     check readFile(proj / "work.txt") == "v1" & nl
@@ -2705,7 +2717,7 @@ suite "snapshot apply (:apply)":
     writeFile(snapPath / "work.txt", "v1" & nl)
     snapRemoveFaultHook = failRemoveOnce
     removeFaultArmed = true
-    let applied = handleCommandResult(":apply", messages, sess, prof, editor)
+    let applied = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check applied.recognized and not applied.ok
     check applyCommitted(snapPath)
     removeFaultArmed = false
@@ -2716,7 +2728,7 @@ suite "snapshot apply (:apply)":
                                        editor)
     check reopened.recognized and reopened.ok
     check sess.cwd == snapPath
-    let retry = handleCommandResult(":apply", messages, sess, prof, editor)
+    let retry = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check retry.recognized and not retry.ok
     check "was already committed" in retry.body
     check readFile(proj / "work.txt") == "v2-parent" & nl
@@ -2740,7 +2752,7 @@ suite "snapshot apply (:apply)":
     writeFile(snapPath / "new.txt", "new" & nl)
     applyFaultHook = failApplyOnce
     applyFailArmed = true
-    let failed = handleCommandResult(":apply", messages, sess, prof, editor)
+    let failed = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check failed.recognized and not failed.ok
     check "nothing committed" in failed.body
     check "parent restored" in failed.body
@@ -2755,7 +2767,7 @@ suite "snapshot apply (:apply)":
     check probeOsLockHeld(dirLockPathFor(snapPath))
     check not probeOsLockHeld(dirLockPathFor(projAbs))
     applyFailArmed = false
-    let retry = handleCommandResult(":apply", messages, sess, prof, editor)
+    let retry = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check retry.recognized and retry.ok
     check "snap 'alpha' applied" in retry.body
     check readFile(proj / "edit.txt") == "snap edit" & nl
@@ -2766,19 +2778,19 @@ suite "snapshot apply (:apply)":
     check probeOsLockHeld(dirLockPathFor(projAbs))
     check not probeOsLockHeld(dirLockPathFor(snapPath))
 
-  test "the :apply UI path refuses outside a snapshot and bad usage":
+  test "the :snap apply UI path refuses outside a snapshot and bad usage":
     setupProject(proj)
     var sess = freshSession()
     var messages = %*[{"role": "system", "content": "s"}]
     var prof = Profile()
     var editor = LineEditor()
-    let outside = handleCommandResult(":apply", messages, sess, prof, editor)
+    let outside = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check outside.recognized and not outside.ok
-    check "apply: not inside a snapshot" in outside.body
-    let usage = handleCommandResult(":apply maybe", messages, sess, prof,
+    check "snap apply: not inside a snapshot" in outside.body
+    let usage = handleCommandResult(":snap apply maybe", messages, sess, prof,
                                     editor)
     check usage.recognized and not usage.ok
-    check "usage: :apply [yes]" in usage.body
+    check "usage: :snap apply [yes]" in usage.body
 
 # ---------------------------------------------------------------------------
 # End-to-end workflow validation
@@ -2890,7 +2902,7 @@ suite "workflow validation":
       writeFile(ioPath(dir / "shared.txt"),
                 "line1-parent" & nl & "line2" & nl & "line3" & nl)
       writeFile(ioPath(dir / "parent_only.txt"), "parent" & nl)
-      let applied = handleCommandResult(":apply", messages, sess, prof,
+      let applied = handleCommandResult(":snap apply", messages, sess, prof,
                                         editor)
       check applied.recognized and applied.ok
       check "snap 'alpha' applied" in applied.body
@@ -2944,7 +2956,7 @@ suite "workflow validation":
     writeFile(ioPath(snapPath / deepRel / "deep_new.txt"), "deep-new" & nl)
     writeFile(ioPath(deepFile),
       "long-line1-parent" & nl & "long-line2" & nl & "long-line3" & nl)
-    let applied = handleCommandResult(":apply", messages, sess, prof, editor)
+    let applied = handleCommandResult(":snap apply", messages, sess, prof, editor)
     check applied.recognized and applied.ok
     check "snap 'alpha' applied" in applied.body
     check readFile(ioPath(deepFile)) ==

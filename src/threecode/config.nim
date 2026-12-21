@@ -19,7 +19,7 @@ when defined(posix):
 when defined(windows):
   import std/winlean
 import types, prompts, util, auth_openai, modelname, minline, threecode/vim
-import dirsettings
+import dirsettings, cliargs
 import runtime
 
 type
@@ -1671,66 +1671,45 @@ proc discoverProjectConfig*(startDir: string): string =
     if tail.len == 0 or head == d: return ""
     d = head
 
-proc scanConfigFlags*(args: seq[string]): tuple[layers: seq[string],
+proc scanConfigFlags*(argv: seq[string]): tuple[layers: seq[string],
     cleared: bool] =
   ## Pure argv scan for the config flags, mirroring the option table's
   ## value shapes: `-c FILE`, `--config FILE`, `--config=FILE`, attached
   ## `-cFILE` / `-c=FILE` / `-c:FILE`, and the same forms for
   ## `-C`/`--config-clear` where the operand is optional (a following
   ## token is the operand unless it starts with `-`). Stops at `--`:
-  ## everything after it is prompt text, not flags. Short clusters walk
-  ## the same letters `expandAttachedValues` + parseopt do: the first
-  ## value-taking letter owns the rest of the token, so `-mc v` sets a
-  ## model (not a config layer) exactly like the real parser.
-  let valueOpts = {'m', 's', 'r', 'C'} + plugins.pluginCliValueShorts()
+  ## everything after it is prompt text, not flags. Short clusters expand
+  ## first, by the rule the parsers use (`expandShortClusters`): the
+  ## value belongs to the last option in the stack, so `-cC v` is
+  ## `-c -C v`, while an attached value that spells a stack keeps its
+  ## separator form (`-c=la`).
+  let args = expandShortClusters(argv,
+    cliargs.BuiltinValueShortOpts + plugins.pluginCliValueShorts(),
+    cliargs.BuiltinFlagShortOpts + plugins.pluginCliFlagShorts())
   var i = 0
   while i < args.len:
     let a = args[i]
     if a == "--": break
-    if a.len >= 2 and a[0] == '-' and a[1] != '-':
-      # Short cluster: walk to the first value-taking letter. Booleans
-      # before it pass through; the letter found owns the rest.
-      var j = 1
-      var hit = false
-      while j < a.len:
-        if a[j] in valueOpts or a[j] == 'c':
-          hit = true
-          break
-        inc j
-      if hit and (a[j] == 'c' or a[j] == 'C'):
-        var rest = if j + 1 <= a.len - 1: a[j + 1 .. ^1] else: ""
-        if rest.len > 0 and rest[0] in {'=', ':'}: rest = rest[1 .. ^1]
-        if a[j] == 'c':
-          if rest != "":
-            result.layers.add rest
-          elif i + 1 < args.len:
-            result.layers.add args[i + 1]
-            inc i
-        else:
-          # The clear resets everything accumulated so far, implicit
-          # layers included; its operand (if any) starts a fresh stack.
-          result.cleared = true
-          result.layers = @[]
-          if rest != "":
-            result.layers.add rest
-          elif i + 1 < args.len and args[i + 1].len > 0 and
-              args[i + 1][0] != '-':
-            result.layers.add args[i + 1]
-            inc i
-        inc i
-        continue
-    elif a == "--config":
+    if a == "-c" or a == "--config":
       if i + 1 < args.len:
         result.layers.add args[i + 1]
         inc i
+    elif a.startsWith("-c="):
+      if a[3 .. ^1] != "": result.layers.add a[3 .. ^1]
     elif a.startsWith("--config="):
       result.layers.add a[9 .. ^1]
-    elif a == "--config-clear":
+    elif a == "-C" or a == "--config-clear":
+      # The clear resets everything accumulated so far, implicit layers
+      # included; its operand (if any) starts a fresh stack.
       result.cleared = true
       result.layers = @[]
       if i + 1 < args.len and args[i + 1].len > 0 and args[i + 1][0] != '-':
         result.layers.add args[i + 1]
         inc i
+    elif a.startsWith("-C="):
+      result.cleared = true
+      result.layers = @[]
+      if a[3 .. ^1] != "": result.layers.add a[3 .. ^1]
     elif a.startsWith("--config-clear="):
       result.cleared = true
       result.layers = @[]

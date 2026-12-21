@@ -26,6 +26,7 @@ import std/[critbits, exitprocs, json, os, strformat, strutils, tables, terminal
 import types, util, config, prompts, session, search, actions, minline,
   toolstream, images, screen
 import goal
+import workspace
 import terminal as termui
 import unicodewidth
 
@@ -1158,49 +1159,70 @@ proc tokenLineLabel*(usage: Usage, window: int, elapsedS = -1): string =
   result = parts.join("  ")
 
 proc goalVerdictStyle*(verdict: GoalVerdictKind): tuple[glyph, color: string] =
-  ## The verdict's own marker and color: green `✓` when satisfied, red
-  ## `✗` for anything not satisfied - FEEDBACK and an unreadable verdict
-  ## alike, since a check without a verdict is a failed check, never a
-  ## pass - and a dim `⊘` for the user's cancel, which is no verdict at
-  ## all, just the mode ending.
+  ## The verdict's own marker and color: near-white green `✓` when
+  ## satisfied, near-white red `✗` for anything not satisfied - FEEDBACK
+  ## and an unreadable verdict alike, since a check without a verdict is
+  ## a failed check, never a pass - and a dim `⊘` for the user's cancel,
+  ## which is no verdict at all, just the mode ending.
   case verdict
-  of gvkSatisfied: ("✓", "\x1b[32m")
+  of gvkSatisfied: ("✓", VerdictOkFg)
   of gvkCancelled: ("⊘", GreyFg)
-  of gvkAbort: ("⊘", "\x1b[31m")
-  else: ("✗", "\x1b[31m")
+  of gvkAbort: ("⊘", VerdictFailFg)
+  else: ("✗", VerdictFailFg)
 
 proc goalStepBytes*(step: GoalStep): string =
-  ## A verifier step in scrollback: a dim quote block indented two
-  ## spaces, led by the verdict's own icon - green `✓` satisfied, red
-  ## `✗` anything else (FEEDBACK, an unreadable verdict, a failed check
-  ## alike, since a check without a verdict is a failed check). Only
-  ## the icon carries the verdict color; the prose sits in the dim
-  ## tier, a quote of the verifier's words rather than a reply:
+  ## A verifier step in scrollback: a near-white quote block indented two
+  ## spaces, led by the verdict's own icon - near-white green `✓`
+  ## satisfied, near-white red `✗` anything else (FEEDBACK, an unreadable
+  ## verdict, a failed check alike, since a check without a verdict is a
+  ## failed check). The prose is a quote of the verifier's words rather
+  ## than a reply, but it is markdown like any other model prose and gets
+  ## the same walk (`handleMdLine`), painted in the verdict's tone:
   ##
-  ##   ✓ this is the
+  ##   ✓ **checked.**
+  ##     this is the
   ##     verdict text
   ##
-  ## Continuation rows indent to the icon plus its separating space.
-  ## The verdict line is already stripped from the prose; a bare
-  ## verdict paints its icon alone.
+  ## Continuation rows indent two spaces, aligned under the icon's
+  ## separating space. The verdict line is already stripped from the
+  ## prose; a bare verdict paints its icon alone.
   let (glyph, color) = goalVerdictStyle(step.verdict)
-  if step.prose.strip.len == 0:
+  let prose = step.prose.strip
+  if prose.len == 0:
     if step.verdict != gvkNone:
       result.add color & glyph & Reset
     return
-  let termW = try: termui.terminalWidth() except CatchableError: 80
-  let bodyW = max(20, termW - 5)
-  let pad = spaces(glyph.len + 2)
-  var first = true
-  for line in step.prose.strip.splitLines:
+  var st = initMarkdownState()
+  var md = ""
+  for line in prose.splitLines:
     if line.strip.len == 0: continue
-    for chunk in wrapAnsi(line, bodyW):
-      if first:
-        result.add color & glyph & Reset & GreyFg & "  "
+    md.add captureMarkdownBytes(st, line)
+  md.add captureMarkdownBytes(st, finish = true)
+  var rows: seq[string]
+  for raw in md.split('\n'):
+    # A header's terminator lands after its row's newline
+    # (`styledWrite(styleBright, row & "\n", resetStyle)`), so the
+    # next row starts with a bare reset; our own row ending replaces it.
+    var row = raw
+    while row.startsWith(Reset): row = row[Reset.len .. ^1]
+    if row.len > 0: rows.add row
+  if rows.len == 0:
+    # Prose that is nothing but fence or table markers renders no row;
+    # paint the words plain rather than an empty verdict block.
+    let termW = try: termui.terminalWidth() except CatchableError: 80
+    let bodyW = max(20, termW - 2)
+    var first = true
+    for line in prose.splitLines:
+      if line.strip.len == 0: continue
+      for chunk in wrapAnsi(line, bodyW):
+        rows.add(if first: chunk else: "  " & chunk)
         first = false
-      else:
-        result.add GreyFg & pad
-      result.add chunk & Reset & "\r\n"
+  for i, row in rows:
+    # The markdown walk already indents every row after the first two
+    # spaces; the first row's marker takes that same width so the whole
+    # block reads as one quote under the icon.
+    let lead = if i == 0: color & glyph & Reset & " " else: ""
+    result.add lead & color & row.replace(Reset, Reset & color) & Reset & "\r\n"
 
 const
   BtwQuestionIcon* = "?"
@@ -1432,6 +1454,29 @@ proc printSessionListS*(paths: seq[string], currentPath: string,
 proc printSessionList*(paths: seq[string], currentPath: string, showCwd: bool,
                        skip = 0, moreCmd = "") =
   stdout.write printSessionListS(paths, currentPath, showCwd, skip, moreCmd)
+  stdout.flushFile
+
+proc printSnapListS*(snaps: seq[SnapSummary], currentName: string,
+                     skip = 0, moreCmd = ""): string =
+  ## String form of `3code snap -l`: this tree's snapshot store, shaped
+  ## like the session listing above (mark, name, quoted title, then the
+  ## parenthesized detail column) so the two read as one family.
+  let first = min(skip, snaps.len)
+  let lastEx = min(skip + SessionListCap, snaps.len)
+  for s in snaps[first ..< lastEx]:
+    let mark = if currentName.len > 0 and s.name == currentName: "*" else: " "
+    let titleStr = if s.title.len > 0: " \"" & s.title & "\"" else: ""
+    result.add &"  {mark} " & s.name & titleStr &
+      &"   (created {formatSnapAge(s.createdAt)} ago)\r\n"
+  if snaps.len > lastEx:
+    result.add &"  …  {lastEx} of {snaps.len} snapshot" &
+      (if snaps.len == 1: "" else: "s")
+    if moreCmd.len > 0: result.add &"  ({moreCmd})"
+    result.add "\r\n"
+
+proc printSnapList*(snaps: seq[SnapSummary], currentName: string,
+                    skip = 0, moreCmd = "") =
+  stdout.write printSnapListS(snaps, currentName, skip, moreCmd)
   stdout.flushFile
 
 proc printSearchListS*(hits: seq[SearchHit], total: int, showCwd: bool,

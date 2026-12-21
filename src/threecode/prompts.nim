@@ -4317,8 +4317,11 @@ const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/sn
                       enter the same workspace and lock that directory, not
                       the one you started in, so other snapshots can share
                       it; `--no-gitignore` and `--ignore-file PATH` shape
-                      what gets copied (see 3code -h).
-  :apply              merge the snapshot's edits back into the parent
+                      what gets copied (see 3code -h). `3code snap -l` lists
+                      the snapshots this tree has, with their titles and
+                      ages.
+                      `apply` and `drop` are :snap verbs, not names.
+  :snap apply [yes]   merge the snapshot's edits back into the parent
                       three-way and return the same conversation to the
                       parent: parent-only edits are preserved, disjoint
                       and identical changes merge automatically, and
@@ -4327,16 +4330,17 @@ const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/sn
                       Binary, type, add/add, edit/delete and mode
                       conflicts are refused, never guessed. A busy
                       parent refuses with nothing applied: wait for the
-                      other 3code to exit and run :apply again. Parent
-                      drift during commit replans and revalidates.
-  :apply yes          approve the proposed resolutions and commit: the
-                      merge runs under the parent directory lock (kept
-                      across the return) and then the snapshot is
-                      retired. A committed apply whose cleanup fails
-                      keeps its workspace marked applied; reopen it with
-                      :snap NAME and finish with :apply (cleanup only,
-                      the merge is never replayed) or :drop.
-  :drop               discard the current snapshot without applying it
+                      other 3code to exit and run :snap apply again.
+                      Parent drift during commit replans and revalidates.
+                      `:snap apply yes` approves the proposed resolutions
+                      and commits: the merge runs under the parent
+                      directory lock (kept across the return) and then
+                      the snapshot is retired. A committed apply whose
+                      cleanup fails keeps its workspace marked applied;
+                      reopen it with :snap NAME and finish with
+                      :snap apply (cleanup only, the merge is never
+                      replayed) or :snap drop.
+  :snap drop          discard the current snapshot without applying it
                       and return to the parent: session-owned children
                       are stopped and reaped, the snapshot lock released,
                       the session moves back, then only this snapshot's

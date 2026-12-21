@@ -258,12 +258,12 @@ proc createSnapForSession*(session: var Session; parentRoot, name, title: string
                   path: res.path)
 
 # ---------------------------------------------------------------------------
-# Snapshot retirement (:drop; shared with :apply)
+# Snapshot retirement (:snap drop; shared with :snap apply)
 # ---------------------------------------------------------------------------
 
 const
   RetireParentLockWaitMs* = 1000
-    ## How long `:drop` waits for a busy parent directory lock before
+    ## How long `:snap drop` waits for a busy parent directory lock before
     ## giving up and leaving the session safely in the snapshot.
   RetireLockPollMs = 25
 
@@ -277,7 +277,7 @@ proc retireSnapForSession*(session: var Session; dir: string;
                            parentLockHeld = false):
                            workspace.SnapRetireResult =
   ## Retire the snapshot workspace containing `dir` and return the live
-  ## session to its parent (the shared path `:drop` and `:apply` use).
+  ## session to its parent (the shared path `:snap drop` and `:snap apply` use).
   ##
   ## The parent directory lock is taken before anything else changes; a
   ## busy parent waits a short bounded time and then returns with the
@@ -290,7 +290,7 @@ proc retireSnapForSession*(session: var Session; dir: string;
   ## validated workspace directory is removed. The parent lock stays
   ## held afterwards (the session owns the parent it returned to). A
   ## deletion failure reports the retained cleanup path. `parentLockHeld`
-  ## is true when the caller (`:apply`) already owns the parent lock and
+  ## is true when the caller (`:snap apply`) already owns the parent lock and
   ## retains it across the transition.
   var box = RetireBox(session: session)
   let preHeld = parentLockHeld

@@ -501,6 +501,16 @@ suite "cli snap workspace entry":
     close(p)
     check not probeOsLockHeld(dirLockPathFor(snapPath))
 
+  test "-s NAME reports the new workspace it created":
+    # `:snap NAME` prints the created notice; the shell entry says the
+    # same when it builds a new workspace, and reopening reports reuse.
+    let fresh = runIn(proj, ["-s", "announced", "-l"])
+    check fresh.code == 3
+    check "snap 'announced' created; working in " in fresh.o
+    let again = runIn(proj, ["-s", "announced", "-l"])
+    check "created; working in" notin again.o
+    check "Continuing existing snap 'announced' (created " in again.o
+
   test "-s NAME locks the snapshot, not the parent, so snapshots share the directory":
     # `3code -s foo` is named snapshot entry. The process cwd becomes
     # `.3code/snaps/foo` and the directory lock is that workspace's:
@@ -604,6 +614,55 @@ suite "cli snap workspace entry":
     check fresh != "20260102T120000"
     check fresh != "20260101T110000"
 
+  test "snap -l lists the snapshots of this tree, not the parent's sessions":
+    seedSession("20260101T110000", proj)
+    let none = runIn(proj, ["snap", "-l"])
+    check none.code == 3
+    check ("no snapshots for " & proj) in none.o
+    check "20260101T110000" notin none.o
+    discard runIn(proj, ["snap", "alpha", "-l"])
+    discard runIn(proj, ["snap", "beta", "-l"])
+    let listed = runIn(proj, ["snap", "-l"])
+    check listed.code == 0
+    check "alpha" in listed.o
+    check "beta" in listed.o
+    check "(created " in listed.o
+    check " ago)" in listed.o
+    check "20260101T110000" notin listed.o
+    # Every spelling of the same request answers the same listing.
+    for args in [@["-s", "-l"], @["-l", "-s"], @["-ls"],
+                 @["--snap", "--list"]]:
+      let r = runIn(proj, args)
+      check r.code == 0
+      check "alpha" in r.o
+      check "beta" in r.o
+    # The plain listing still shows this directory's sessions only.
+    let plain = runIn(proj, ["-l"])
+    check plain.code == 0
+    check "20260101T110000" in plain.o
+    check "alpha" notin plain.o
+    # Inside a snapshot the parent's store is listed, marked at the
+    # process's own workspace.
+    let inside = runIn(proj / ".3code" / "snaps" / "alpha",
+                       ["snap", "-l"])
+    check inside.code == 0
+    check "* alpha" in inside.o
+    check "* beta" notin inside.o
+
+  test "-rs NAME stacks like -r -s NAME":
+    let snapPath = proj / ".3code" / "snaps" / "alpha"
+    discard runIn(proj, ["snap", "alpha", "-l"])
+    seedSession("20260101T110000", snapPath)
+    seedSession("20260102T120000", snapPath)
+    check heldLockSession(proj, @["-rs", "alpha"], snapPath) ==
+      "20260102T120000"
+    check heldLockSession(proj, @["-r", "-s", "alpha"], snapPath) ==
+      "20260102T120000"
+    # A value option still takes its value attached when the trailing
+    # letters cannot be a stack, and with a separator when they can.
+    check heldLockSession(proj, @["-rs", "alpha", "-r1"], snapPath) ==
+      "20260101T110000"
+
   test "a held snap refuses a second entry in either style":
     let snapPath = proj / ".3code" / "snaps" / "alpha"
     let holder = startParked(proj, @["snap", "alpha"])
@@ -677,7 +736,7 @@ suite "cli snap workspace entry":
     check ("no saved sessions for " & bareProj) notin res.o
     let listed = runIn(bareProj, ["snap", "-l"])
     check listed.code == 3
-    check "no saved sessions for a new snap" in listed.o
+    check ("no snapshots for " & bareProj) in listed.o
     check "20260105T090000" notin listed.o
     let found = runIn(bareProj, ["snap", "-f"])
     check found.code == 3

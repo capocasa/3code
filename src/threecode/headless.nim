@@ -21,7 +21,7 @@
 
 import std/[json, os, parseopt, strutils]
 import types, util, config, api, library, plugins, pluginagent, minline, session
-import dirsettings, workspace
+import dirsettings, workspace, cliargs
 
 type HeadlessOpts = object
   gui: bool
@@ -47,7 +47,11 @@ proc parseHeadless(args: seq[string]): HeadlessOpts =
   # (initOptParser's documented fallback), so the loop only runs when
   # there is something after the --headless/--gui token.
   if rest.len > 0:
-    var p = initOptParser(rest, shortNoVal = {'x', 'p', 'D'},
+    # Short clusters stack with the value on the last option (`-rs foo`
+    # is `-r -s foo`), expanded the way the interactive entry does it.
+    let shortRest = expandShortClusters(rest, {'m', 's', 'c', 'C', 'r'},
+                                        {'x', 'p', 'D'})
+    var p = initOptParser(shortRest, shortNoVal = {'x', 'p', 'D'},
                           longNoVal = @["experimental", "private", "debug",
                                         "no-sandbox"])
     for kind, k, v in p.getopt():

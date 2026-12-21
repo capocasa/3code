@@ -764,6 +764,10 @@ const
     ## Windows device names a snapshot directory must never take, in any
     ## case: a directory spelled `nul` is unusable on Windows, and a name
     ## that works on one platform and not another is not a name.
+  SnapVerbNames = ["apply", "drop"]
+    ## The `:snap` verbs: a workspace under either word could never be
+    ## entered in a session, because `:snap apply` and `:snap drop` mean
+    ## the merge and the discard.
 
 proc isReservedSnapName*(name: string): bool =
   ## True for a Windows device name (`con`, `nul`, `aux`, `prn`,
@@ -778,8 +782,8 @@ proc canonicalSnapName*(raw: string): string =
   ## letters, digits or hyphens. Rejects empty, over-long, unsafe
   ## spellings (path separators, dots, spaces, other punctuation and
   ## non-ASCII), names starting or ending with `-` (a leading `-` is a
-  ## CLI flag, a trailing one reads as a prefix) and Windows device
-  ## names. Raises ValueError.
+  ## CLI flag, a trailing one reads as a prefix), Windows device names
+  ## and the `:snap` verbs (`apply`, `drop`). Raises ValueError.
   if raw.len == 0:
     raise newException(ValueError, "snap name is empty")
   if raw.len > SnapNameMaxLen:
@@ -796,6 +800,9 @@ proc canonicalSnapName*(raw: string): string =
   if isReservedSnapName(result):
     raise newException(ValueError,
       "snap name is a reserved device name: " & raw)
+  if result in SnapVerbNames:
+    raise newException(ValueError,
+      "snap name is a :snap verb: " & raw)
 
 proc snapshotLockDir*(parent, name: string): string =
   ## Directory whose lock `3code -s <name>` takes. The process cwd becomes
@@ -1159,6 +1166,37 @@ proc discoverSnapWorkspace*(dir: string): SnapWorkspaceRef =
   let parent = if idx <= 0: $DirSep else: real.substr(0, idx - 1)
   SnapWorkspaceRef(found: true, root: wsRoot, name: name, parent: parent)
 
+type
+  SnapSummary* = object
+    ## One row of the snapshot listing: a workspace the parent tree can
+    ## reopen by name.
+    name*: string
+    title*: string      ## manifest title, "" when it has none
+    createdAt*: string  ## manifest `created_at`
+    path*: string       ## the workspace directory
+
+proc listSnapWorkspaces*(root: string): seq[SnapSummary] =
+  ## Every complete snapshot under `root/.3code/snaps/`, newest first.
+  ## Staging directories (leading `.`) and entries that do not validate as
+  ## a whole workspace are skipped: the listing offers only what
+  ## `3code snap NAME` can actually enter.
+  let snapsDir = snapsDirFor(absoluteRoot(root))
+  if not dirExists(ioPath(snapsDir)): return
+  for kind, name in walkDir(ioPath(snapsDir), relative = true, checkDir = false,
+                            skipSpecial = false):
+    if kind != pcDir: continue
+    if name.len == 0 or name[0] == '.': continue
+    let ws = snapsDir / name
+    try:
+      let m = validateSnapWorkspace(ws)
+      result.add SnapSummary(name: m.name, title: m.title,
+                             createdAt: m.createdAt, path: ws)
+    except ValueError:
+      discard
+  result.sort(proc (a, b: SnapSummary): int =
+    result = cmp(b.createdAt, a.createdAt)
+    if result == 0: result = cmp(a.name, b.name))
+
 # ---------------------------------------------------------------------------
 # Atomic create/open
 # ---------------------------------------------------------------------------
@@ -1482,7 +1520,7 @@ type
 
   SnapRetireHooks* = object
     ## Session-layer callbacks the shared retirement path invokes in
-    ## order — `:drop` and `:apply` provide the same hooks with their
+    ## order — `:snap drop` and `:snap apply` provide the same hooks with their
     ## own lock/transition details:
     ##
     ## * `acquireParentLock` takes the parent directory lock (a busy
@@ -1606,7 +1644,7 @@ proc removeSnapWorkspace*(target: SnapRetireTarget): SnapRemoveResult =
 
 proc retireSnapWorkspace*(dir: string; hooks: SnapRetireHooks):
     SnapRetireResult =
-  ## The shared retirement path for `:drop` and `:apply`.
+  ## The shared retirement path for `:snap drop` and `:snap apply`.
   ##
   ## Order: verify workspace ownership and parent identity
   ## (`retireTargetFor`), acquire the parent directory lock (a busy

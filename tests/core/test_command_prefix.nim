@@ -102,6 +102,15 @@ suite "command prefix resolution":
     check r.recognized and not r.ok
     check "did you mean :goal?" in r.body
 
+  test "retired snapshot verbs point at their :snap form":
+    let apply = handleCommandResult(":apply yes", messages, session, prof,
+                                    editor)
+    check apply.recognized and not apply.ok
+    check "did you mean :snap apply yes?" in apply.body
+    let drop = handleCommandResult(":drop", messages, session, prof, editor)
+    check drop.recognized and not drop.ok
+    check "did you mean :snap drop?" in drop.body
+
   test "bang forces :goal over a live goal":
     freshConvo()
     commitArm handleCommandResult(":g first", messages, session, prof,

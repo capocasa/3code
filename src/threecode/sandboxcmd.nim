@@ -19,7 +19,7 @@ when computerUseBuild:
 else:
   const ComputerCommandNames: seq[string] = @[]
 const CommandNames* = @[":help", ":tokens", ":clear", ":goal", ":cyber",
-                      ":snap", ":drop", ":apply", ":model",
+                      ":snap", ":model",
                       ":provider", ":reasoning", ":streaming", ":notify", ":tab-title", ":prompt",
                       ":verifier",
                       ":show", ":s", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",

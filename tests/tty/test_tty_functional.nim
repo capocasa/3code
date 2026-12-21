@@ -4738,7 +4738,7 @@ max-tokens = "8192"
        "contentChunks": ["post goal reply"],
        "usage": {"promptTokens": 12, "completionTokens": 4,
                   "totalTokens": 16, "cachedTokens": 0}},
-      # :apply scenario: a real shell tool call edits the fresh snapshot
+      # :snap apply scenario: a real shell tool call edits the fresh snapshot
       # (one shared file line plus a snap-only file).
       {"role": "assistant",
        "content": "Editing the snapshot.",
@@ -4753,7 +4753,7 @@ max-tokens = "8192"
        "contentChunks": ["Snap edit complete."],
        "usage": {"promptTokens": 12, "completionTokens": 4,
                   "totalTokens": 16, "cachedTokens": 0}},
-      # Follow-up prompt in the parent after :apply.
+      # Follow-up prompt in the parent after :snap apply.
       {"role": "assistant", "content": "post apply reply",
        "contentChunks": ["post apply reply"],
        "usage": {"promptTokens": 12, "completionTokens": 4,
@@ -5055,10 +5055,10 @@ max-tokens = "8192"
     tty.expect "❯"
     tty.expectAlive()
 
-    # --- :drop discards the snapshot: the same conversation returns to
+    # --- :snap drop discards the snapshot: the same conversation returns to
     # the parent, only the snapshot directory is removed, and the parent
     # directory lock is now the one this session holds. ---
-    tty.send ":drop"
+    tty.send ":snap drop"
     tty.send "\n"
     tty.expectInHistory "snap 'busy' discarded; working in "
     check not dirExists(busySnap)
@@ -5076,7 +5076,7 @@ max-tokens = "8192"
     tty.expect "❯"
     tty.expectAlive()
 
-    # --- :snap -> edit -> :apply: a clean three-way merge with parallel
+    # --- :snap -> edit -> :snap apply: a clean three-way merge with parallel
     # parent edits returns the same conversation to the parent. The snap
     # turn edits the copy through a real tool call; the parent is edited
     # directly while the copy exists. ---
@@ -5101,7 +5101,7 @@ max-tokens = "8192"
     # Parallel parent edits while the snapshot exists.
     writeFile(root / "run" / "shared.txt", "line1-parent\nline2\n")
     writeFile(root / "run" / "parent_only.txt", "parent-new\n")
-    tty.send ":apply"
+    tty.send ":snap apply"
     tty.send "\n"
     tty.expectInHistory "snap 'applytest' applied"
     tty.expectInHistory "working in "
@@ -5126,7 +5126,7 @@ max-tokens = "8192"
 
     # --- Busy-parent retry: another holder of the parent lock makes the
     # commit refuse with nothing applied; the session stays in the snap
-    # and the same :apply succeeds once the parent is free. ---
+    # and the same :snap apply succeeds once the parent is free. ---
     tty.send ":snap busyapply"
     tty.send "\n"
     tty.expectInHistory "snap 'busyapply' created; working in "
@@ -5137,7 +5137,7 @@ max-tokens = "8192"
     writeFile(busyApplySnap / "busy_merge.txt", "busy-merge\n")
     putEnv("TMPDIR", root / "tmp")
     acquireDirLock(canonicalPath(root / "run"), "holder-session")
-    tty.send ":apply"
+    tty.send ":snap apply"
     tty.send "\n"
     tty.expectInHistory "nothing applied"
     tty.drain 200
@@ -5150,7 +5150,7 @@ max-tokens = "8192"
     releaseDirLock(canonicalPath(root / "run"))
     if savedTmpdir.len > 0: putEnv("TMPDIR", savedTmpdir)
     else: delEnv("TMPDIR")
-    tty.send ":apply"
+    tty.send ":snap apply"
     tty.send "\n"
     tty.expectInHistory "snap 'busyapply' applied"
     tty.drain 200
@@ -5177,7 +5177,7 @@ max-tokens = "8192"
     let noopSnap = canonicalPath(root / "run" / ".3code" / "snaps" /
                                 "noopapply")
     check dirExists(noopSnap)
-    tty.send ":apply"
+    tty.send ":snap apply"
     tty.send "\n"
     tty.expectInHistory "snap 'noopapply' had no changes"
     tty.expectInHistory "working in "

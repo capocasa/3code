@@ -25,10 +25,10 @@ usage: 3code [options] [prompt...]
 | `-c`, `--config FILE` | add FILE to the config layer stack for this run, replacing the user config; repeatable, later files win per key (see [Config file](#config-file)) |
 | `-C`, `--config-clear [FILE]` | clear the config stack — user config and project `.3code/config` are not read — then read FILE if given; later `-c` layers stack on top of it |
 | `-r`, `--resume[=TARGET]` | resume the latest session from this directory, or a specific one by ID, unique ID prefix, `:rename` name, or 0-based `--list` index (`-r1` is the previous session; `-r ID`, `-rID`, `-r=ID`, `-r:ID`, `--resume=ID` — every value option takes these forms) |
-| `-s`, `--snap NAME` | work in snapshot NAME (`.3code/snaps/NAME`), same as `3code snap NAME`. The directory lock is taken for that snapshot, not the directory you started in, so other snapshots can share it |
+| `-s`, `--snap NAME` | work in snapshot NAME (`.3code/snaps/NAME`), same as `3code snap NAME`. The directory lock is taken for that snapshot, not the directory you started in, so other snapshots can share it. `3code snap -l` (also `-s -l`, `-l -s`) lists the snapshots this tree has, shaped like the `-l` session list; with a NAME it lists that snapshot's sessions |
 | `--session PATH` | write/use the `.3log` session transcript at PATH |
 | `-i`, `--interactive` | drop into the REPL after running an initial prompt; without it, a prompt argument runs once and exits |
-| `-l`, `--list` | list recent sessions for this directory (max 20) and exit |
+| `-l`, `--list` | list recent sessions for this directory (max 20) and exit; with `snap` (`3code snap -l`) the snapshots of this tree instead |
 | `-a`, `--all` | with `-l` / `-f`: every directory, not just this one |
 | `-f`, `--find TERMS...` | search session transcripts for TERMS and exit (case-insensitive; a quoted arg is a phrase) |
 | `--page N` | later screenful of `--list` / `--find` results |
@@ -46,6 +46,12 @@ usage: 3code [options] [prompt...]
 | `--gui` | run headless and hand ownership to a plugin exporting `tc_frontend` (must be first arg) |
 | `-v`, `--version` | print version (non-tag builds carry branch/commit provenance) |
 | `-h`, `--help` | the usage message, including the resolved config read/write stack and any plugin-registered CLI commands/options |
+
+Short options stack into one word and the value belongs to the last
+option in the stack: `-rs foo` is `-r -s foo`, `-la` is `-l -a`. An
+attached value still works where the trailing letters cannot be a stack
+(`-mzai.glm-5.3` is `-m zai.glm-5.3`); when the value itself spells a
+stack, use the separator form (`-m=la`, `-s=foo`).
 
 Subcommands: `good` (same as `--good`), `provider` (`list`, `add`, `models`,
 `rm` — non-interactive provider management), `sandbox` / `sb` (run a command

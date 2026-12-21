@@ -247,19 +247,17 @@ suite "snapshot command (:snap)":
     check classifyCommand(":snap") == ckSafeImmediate
     check classifyCommand(":snap!") == ckMutating
     check classifyCommand(":snap alpha") == ckMutating
+    check classifyCommand(":snap apply") == ckMutating
+    check classifyCommand(":snap drop") == ckMutating
     check ":snap [name]" in HelpText
-    check ":snap" in SnapHelp
-    check canonicalCommandName(":drop") == (":drop", "")
-    check canonicalCommandName(":dr") == (":drop", "")
-    check classifyCommand(":drop") == ckMutating
-    check ":drop" in HelpText
-    check ":drop" in SnapHelp
+    check ":snap apply [yes]" in SnapHelp
+    check ":snap drop" in SnapHelp
+    # The snapshot verbs are not commands of their own: `:apply` and
+    # `:drop` resolve to nothing, so the lifecycle lives under :snap only.
     check canonicalCommandName(":apply") == (":apply", "")
-    check canonicalCommandName(":ap") == (":apply", "")
-    check classifyCommand(":apply") == ckMutating
-    check classifyCommand(":apply yes") == ckMutating
-    check ":apply" in HelpText
-    check ":apply" in SnapHelp
+    check canonicalCommandName(":ap") == (":ap", "")
+    check canonicalCommandName(":drop") == (":drop", "")
+    check canonicalCommandName(":dr") == (":dr", "")
 
   test "bare :snap creates the next free name and enters the copy":
     var (messages, session, prof, editor) = fresh()
@@ -300,7 +298,7 @@ suite "snapshot command (:snap)":
     check readFile(snapPath / "note.txt") == "edit\n"
     check readFile(snapPath / ".3code" / "manifest.json") == stamp
 
-  test ":drop discards the snapshot and returns the same conversation":
+  test ":snap drop discards the snapshot and returns the same conversation":
     var (messages, session, prof, editor) = fresh()
     writeFile(root / "parent_sentinel.txt", "parent-original\n")
     acquireDirLock(root, session.savePath)
@@ -311,7 +309,8 @@ suite "snapshot command (:snap)":
     check session.cwd == snapPath
     writeFile(snapPath / "keep.txt", "edited in the copy\n")
     let beforeMessages = $messages
-    let drop = handleCommandResult(":drop", messages, session, prof, editor)
+    let drop = handleCommandResult(":snap drop", messages, session, prof,
+                                   editor)
     check drop.recognized and drop.ok
     check "snap 'alpha' discarded; working in " & absoluteRoot(root) in drop.body
     # Back in the parent: cwd, session, and lock ownership all moved.
@@ -328,9 +327,10 @@ suite "snapshot command (:snap)":
     check fileExists(root / ".3code" / "snaps" / ".gitignore")
     check fileExists(root / ".3code" / "snaps" / "CACHEDIR.TAG")
 
-  test ":drop guards: usage, outside a snapshot, and an armed mode":
+  test ":snap drop guards: usage, outside a snapshot, and an armed mode":
     var (messages, session, prof, editor) = fresh()
-    let outside = handleCommandResult(":drop", messages, session, prof, editor)
+    let outside = handleCommandResult(":snap drop", messages, session, prof,
+                                      editor)
     check outside.recognized and not outside.ok
     check "not inside a snapshot" in outside.body
     check not dirExists(root / ".3code")
@@ -338,13 +338,14 @@ suite "snapshot command (:snap)":
     let entered = handleCommandResult(":snap alpha", messages, session,
                                       prof, editor)
     check entered.recognized and entered.ok
-    let usage = handleCommandResult(":drop alpha", messages, session,
+    let usage = handleCommandResult(":snap drop alpha", messages, session,
                                     prof, editor)
     check usage.recognized and not usage.ok
-    check "usage: :drop" in usage.body
+    check "usage: :snap drop" in usage.body
     var goalMsgs = %*[{"role": "system", "content": "s"},
                       goalKickoffMessage("live goal")]
-    let armed = handleCommandResult(":drop", goalMsgs, session, prof, editor)
+    let armed = handleCommandResult(":snap drop", goalMsgs, session, prof,
+                                    editor)
     check armed.recognized and not armed.ok
     check "goal mode is active" in armed.body
     check dirExists(absoluteRoot(root) / ".3code" / "snaps" / "alpha")

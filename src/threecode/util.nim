@@ -77,6 +77,13 @@ const
   BoldOn* = "\x1b[1m"
   BlueFg* = "\x1b[34m"
   Reset* = "\x1b[0m"
+  # Verdict tone for a satisfied check: an almost-white green (xterm 194,
+  # #d7ffd7), bright without shouting the way a saturated green does.
+  VerdictOkFg* = "\x1b[38;5;194m"
+  # Verdict tone for an unmet, blocked or unreadable check: an
+  # almost-white red (xterm 224, #ffd7d7), the failed twin of the
+  # green above so the two read as one family.
+  VerdictFailFg* = "\x1b[38;5;224m"
 
 const SandboxChangeIcon* = "▤"
   ## Leads every sandbox state line and policy-change item. A filled

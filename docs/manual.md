@@ -890,7 +890,7 @@ Each conversation event gets a one-character marker or banner icon:
 | `●` | assistant message, rendered as markdown (headings, code fences, tables fitted to the terminal width, `[text](url)` links as clickable OSC 8 hyperlinks with the target kept visible) |
 | `✻` | model reasoning, muted plain text (only with `show_reasoning = on`, see [the thinking ticker](#the-thinking-ticker)) |
 | `»` | a harness-autosend: a note 3code itself sent to the model (empty-reply steer, loop nudges), with the exact text shown |
-| `⚑` | goal-mode kickoff or continuation; `✓` (green), `✗` (red), and `⊘` (dim) mark satisfied, unmet/blocked, and cancelled goal verdicts |
+| `⚑` | goal-mode kickoff or continuation; `✓` (almost-white green), `✗` (almost-white red), and `⊘` (dim) mark satisfied, unmet/blocked, and cancelled goal verdicts |
 | `?` / `!` | `:btw` side question and its dim async answer |
 | `▤` | sandbox ask prompt, policy diff receipt, or skipped optional read |
 | `$` | bash command with its command line; the icon turns `Ø` when the exit code is nonzero |
@@ -1705,9 +1705,10 @@ the same session or directory.
 
 A snapshot is an isolated working copy of the tree you are in, kept under
 `.3code/snaps/<name>/`. Ordinary tools run in the copy — shell commands,
-`write`, `patch`, `:!` — while the parent tree stays untouched. `:apply`
-later merges the snapshot's edits back into the parent three-way and
-returns the same conversation to the parent; `:drop` discards the copy.
+`write`, `patch`, `:!` — while the parent tree stays untouched. `:snap
+apply` later merges the snapshot's edits back into the parent three-way
+and returns the same conversation to the parent; `:snap drop` discards
+the copy.
 The session itself moves: the same process, the same `.3log`, the same
 prompt state, one conversation continuing in the copy.
 
@@ -1728,8 +1729,9 @@ you start from:
   same transition, so a second 3code process may work in the parent while
   this one works in the copy.
 - **From the shell, named: `3code snap NAME` or `3code -s NAME`.**
-  Creates the workspace on first use (printing nothing) and starts the
-  session in it. Reusing the name prints `Continuing existing snap
+  Creates the workspace on first use and starts the session in it,
+  printing `snap 'NAME' created; working in <path>` — the notice `:snap
+  NAME` prints. Reusing the name prints `Continuing existing snap
   'NAME' (created <age> ago)` and keeps its edits and creation time;
   `cd .3code/snaps/NAME && 3code` identifies the same workspace and
   prints the same notice. The process locks `.3code/snaps/NAME` — the
@@ -1753,9 +1755,28 @@ you start from:
   directory lock, and `-r` / `-l` / `-f` refuse rather than showing the
   parent's history (`3code: no saved sessions for a new snap`).
 
+### Listing snapshots
+
+`3code snap -l` (also `-s -l` and `-l -s`) lists the snapshots this tree
+has, newest first, one row per workspace, shaped like `-l`'s session
+list:
+
+```
+$ 3code snap -l
+    beta  "wire the cli list"   (created 2m ago)
+  * alpha                        (created 3d ago)
+```
+
+The name is what `3code snap NAME` reopens, the quoted title comes from
+the `<snap name= title= >` tag, and the mark `*` is the snapshot this
+process sits in (from inside a snapshot the parent's store is listed).
+`-l` with a name (`3code snap NAME -l`) still lists that snapshot's
+sessions, and bare `-l` lists this directory's sessions.
+
 Names are 1-20 characters of `a-z`, `0-9` and `-` (matched
-case-insensitively and stored lowercase; leading/trailing `-` and Windows
-device names such as `con` or `nul` are refused). Only an explicit name
+case-insensitively and stored lowercase; leading/trailing `-`, the `:snap`
+verbs `apply` and `drop`, and Windows device names such as `con` or `nul`
+are refused). Only an explicit name
 reopens an existing snapshot — an auto name always allocates a fresh one.
 `:snap` refuses inside a snapshot (`snap: already in snap '<name>'`),
 during an active turn, while a goal or cybernetic mode is armed, and
@@ -1768,7 +1789,7 @@ unambiguous prefix for `:snap`.
 ● I'll write lazy.txt in the new snapshot.
 ...
 ● Wrote lazy.txt inside the snapshot.
-❯ :drop
+❯ :snap drop
 snap 'lazy' discarded; working in /home/you/proj
 ```
 
@@ -1856,7 +1877,7 @@ notes.txt
 excludes `notes.txt`; adding `!debug.log` to `.3code/snap` re-includes
 it because the override tier is evaluated last, while `!.3code` cannot
 select the store.) The resolved policy is persisted in the manifest, so
-later edits to `.gitignore` or `.3code/snap` do not change what `:apply`
+later edits to `.gitignore` or `.3code/snap` do not change what `:snap apply`
 selects for an existing snapshot; create a new snapshot to pick up the
 edit.
 
@@ -1898,7 +1919,7 @@ own sessions; the snapshot's stay out of sight.
 
 ### Applying a snapshot
 
-`:apply` plans a deterministic three-way merge over base (the captured
+`:snap apply` plans a deterministic three-way merge over base (the captured
 before-bytes), snapshot (the copy as it is now) and parent (the tree as
 it is now):
 
@@ -1910,19 +1931,19 @@ it is now):
   that answers only `RESOLVE <hunk-id> snap|parent` decisions — never
   file bytes. 3code reconstructs the candidate locally and prints a
   proposal; nothing is written and no parent lock is taken until you
-  approve with `:apply yes`;
+  approve with `:snap apply yes`;
 - binary, type, add/add, edit/delete, delete/edit and mode conflicts are
-  refused before any call (`apply: unsupported conflict(s): ...`), never
+  refused before any call (`snap apply: unsupported conflict(s): ...`), never
   guessed.
 
 The commit runs under the parent directory lock, keeps that lock across
 the return, and then retires the snapshot directory through the same
-path as `:drop`. The conversation, `.3log`, prompt state and pending
+path as `:snap drop`. The conversation, `.3log`, prompt state and pending
 draft all stay with you. A busy parent refuses with nothing applied:
 
 ```
-apply: directory "/home/you/proj" is already open (pid ..., session ...)
-in another running 3code process. ... (nothing applied; retry :apply
+snap apply: directory "/home/you/proj" is already open (pid ..., session ...)
+in another running 3code process. ... (nothing applied; retry :snap apply
 when the parent is free)
 ```
 
@@ -1945,7 +1966,7 @@ snap 'feature' created; working in /home/you/proj/.3code/snaps/feature
 $ printf 'line one\nline two-parent\nline three\n' > app.txt
 $ printf 'parent only\n' > parent_only.txt
 ...
-❯ :apply
+❯ :snap apply
 proposed resolutions:
   app.txt
     hunk app.txt#1 (base line 2) -> snap
@@ -1956,8 +1977,8 @@ proposed resolutions:
   parent:
     |line two-parent
     candidate: 37 bytes, sha1 fb0a14027dd896bdc04b621e1fc5c421b571b97e
-apply these resolutions? run :apply yes to approve (nothing changed yet)
-❯ :apply yes
+apply these resolutions? run :snap apply yes to approve (nothing changed yet)
+❯ :snap apply yes
 snap 'feature' applied (2 files); working in /home/you/proj
 ❯ anything else?
 ● Post-apply follow-up in the parent.
@@ -1987,7 +2008,7 @@ the original `.3log` and the session lists under the parent's history.
 #### Busy retry
 
 Another 3code process working in the parent holds the parent directory
-lock; `:apply` refuses without touching anything, and the same command
+lock; `:snap apply` refuses without touching anything, and the same command
 succeeds once that process exits:
 
 <!-- verified: busy-retry -->
@@ -1998,10 +2019,10 @@ snap 'retry' created; working in /home/you/proj/.3code/snaps/retry
 ● Editing busy.txt in the snapshot.
 ...
 ● Edited busy.txt inside the snapshot.
-❯ :apply
-apply: directory "/home/you/proj" is already open (pid <pid>, session <id>) in another running 3code process. Lock file: /tmp/3code/dirlock/<lock> (last modified <time>). If no 3code is running, the lock is stale and the pid check failed — delete it: /tmp/3code/dirlock/<lock> (nothing applied; retry :apply when the parent is free)
+❯ :snap apply
+snap apply: directory "/home/you/proj" is already open (pid <pid>, session <id>) in another running 3code process. Lock file: /tmp/3code/dirlock/<lock> (last modified <time>). If no 3code is running, the lock is stale and the pid check failed — delete it: /tmp/3code/dirlock/<lock> (nothing applied; retry :snap apply when the parent is free)
 # the other 3code exits, then:
-❯ :apply
+❯ :snap apply
 snap 'retry' applied (1 file); working in /home/you/proj
 $ git status --porcelain
 ?? busy.txt
@@ -2023,28 +2044,28 @@ snap 'recover' created; working in /home/you/proj/.3code/snaps/recover
 ...
 ● Wrote recover.txt inside the snapshot.
 $ chmod 500 .3code/snaps/recover
-❯ :apply
-apply: snap 'recover' committed, but cleanup remains at /home/you/proj/.3code/snaps/recover: Permission denied
-Additional info: /home/you/proj/.3code/snaps/recover/recover.txt (reopen with :snap recover and run :drop to finish cleanup)
+❯ :snap apply
+snap apply: snap 'recover' committed, but cleanup remains at /home/you/proj/.3code/snaps/recover: Permission denied
+Additional info: /home/you/proj/.3code/snaps/recover/recover.txt (reopen with :snap recover and run :snap drop to finish cleanup)
 $ chmod 700 .3code/snaps/recover
 ❯ :snap recover
 continuing existing snap 'recover' (created <age> ago)
-❯ :apply
+❯ :snap apply
 snap 'recover' already committed; cleanup complete; working in /home/you/proj
 $ git status --porcelain
 ?? recover.txt
 ```
 
 After the permission is fixed, `:snap recover` reopens the retained
-workspace and `:apply` reports `already committed; cleanup complete`
-without merging anything again; `:drop` finishes the same cleanup when
+workspace and `:snap apply` reports `already committed; cleanup complete`
+without merging anything again; `:snap drop` finishes the same cleanup when
 you would rather discard it. If the retained directory was damaged so
 that it no longer validates, `:snap recover` refuses (`could not reopen
 snap 'recover'`) and the reported path can be removed manually.
 
 #### Discarding a snapshot
 
-`:drop` stops and reaps session-owned child processes, releases the
+`:snap drop` stops and reaps session-owned child processes, releases the
 snapshot lock, moves the session back to the parent (taking and keeping
 the parent lock), and removes only this snapshot's directory. The parent
 tree is byte-identical afterwards:
@@ -2057,15 +2078,15 @@ snap 'scratch' created; working in /home/you/proj/.3code/snaps/scratch
 ● Writing scratch.txt in the snapshot.
 ...
 ● Wrote scratch.txt inside the snapshot.
-❯ :drop
+❯ :snap drop
 snap 'scratch' discarded; working in /home/you/proj
 $ git status --porcelain
 ```
 
-A busy parent leaves the session safely in the snapshot (`drop: ...
-(still in snap '<name>')`); retry `:drop` once the parent is free. A
+A busy parent leaves the session safely in the snapshot (`snap drop: ...
+(still in snap '<name>')`); retry `:snap drop` once the parent is free. A
 removal failure after the session moved back reports the retained path:
-`drop: snap 'NAME' discarded, but cleanup remains at <path>: <error>`.
+`snap drop: snap 'NAME' discarded, but cleanup remains at <path>: <error>`.
 
 ### Goal store upgrade
 
@@ -2112,7 +2133,7 @@ finish the snapshot work
 
 Snapshots work on Linux, macOS and Windows; deep Windows paths use
 extended-length paths for snapshot I/O. The interactive REPL contract for
-`:snap`, `:drop` and `:apply` is exercised by the Linux PTY suite; that
+`:snap`, `:snap apply` and `:snap drop` is exercised by the Linux PTY suite; that
 tty test is unavailable on macOS and Windows (see
 `docs/windows-testing.md`), where the core suites
 cover the same commands and entries instead.
@@ -2319,15 +2340,16 @@ row the check just painted is the whole record — and the session idles
 until a new `:goal` arms the next one. The check has no
 tools and no rounds: orientation is the harness's job, so the check is one
 model call. And it shows its work: the verifier's reply lands in scrollback
-as a dim quote block of its own — a solid vertical rule down the left,
-the verdict spoken by the leading icon alone — with the verdict line
-stripped:
+as a quote block of its own — the verdict spoken by the leading icon
+alone, in an almost-white green for a satisfied check and an
+almost-white red for any other, with the prose rendered as markdown
+two spaces under the icon and the verdict line stripped:
 
-    ✓ │ this is the
-      │ verdict text
+    ✓ **this is** the
+      verdict text
 
-A green `✓` when the goal is satisfied, a red `✗` when it is not (or when
-the goal is blocked). Nothing the harness runs is ever silent. If the
+A near-white green `✓` when the goal is satisfied, a near-white red `✗`
+when it is not (or when the goal is blocked). Nothing the harness runs is ever silent. If the
 verifier determines the task cannot proceed without missing user input or an
 external prerequisite (`VERDICT: BLOCKED`), it prints `Goal blocked: ...`
 and retires the goal cleanly instead of looping forever. The verdict rows
@@ -2411,8 +2433,9 @@ lands the kickoff again and runs its turn, so a goal you left unfinished is
 picked up the moment you come back. It does not start on its own after you
 cancel a turn (your stop stands until you prompt again) or after a satisfied
 check (the goal is retired). Each turn end runs the check; the
-verifier's reply is the whole display, a dim quote block led by a green
-`✓` or a red `✗` (the verdict line itself is stripped; a failed or
+verifier's reply is the whole display, a markdown quote block in the
+verdict's own tone — almost-white green for a green `✓`, almost-white
+red for a red `✗` (the verdict line itself is stripped; a failed or
 unreadable check shows the same red `✗` row). A satisfied verdict
 retires the goal; an unmet one sends the agent back in: the feedback
 lands as a `⚑` row and the next turn starts on its own, no key pressed.

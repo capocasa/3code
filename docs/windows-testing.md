@@ -120,7 +120,7 @@ files are skipped with `disabled: "win"` and the reason for each:
 - `test_tty_functional.nim` — 2600-line mega-suite; hangs under ConPTY
   (output-pipe buffer-full deadlock in the child's threaded render pipeline).
   Also disabled on macOS for the same class of hang. The snapshot REPL
-  contract (`:snap` / `:drop` / `:apply`) lives in this suite's shakedown
+  contract (`:snap` / `:snap drop` / `:snap apply`) lives in this suite's shakedown
   scenario, so that interactive command surface is verified only on Linux;
   macOS and Windows cover the same commands through the core suites
   (`test_snap`, `test_snaplanner`, `test_cli_args`, `test_session_diff`).

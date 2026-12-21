@@ -52,10 +52,13 @@ suite "config: flag scan":
     check s.layers.len == 0
     check not s.cleared
 
-  test "a value-taking letter before c owns the cluster":
-    # -mc v sets a model; the c is the model value, not a config flag.
+  test "a stack hands its value to the last option":
+    # Short clusters stack: `-mc v` is `-m -c v`, so the value is the c's
+    # operand, not the model's.
     let s = scanConfigFlags(@["-mc", "v"])
-    check s.layers.len == 0
+    check s.layers == @["v"]
+    # An attached value that spells a stack keeps its separator form.
+    check scanConfigFlags(@["-m=la"]).layers.len == 0
     # -xc v: booleans pass through, the c takes the next token.
     check scanConfigFlags(@["-xc", "v"]).layers == @["v"]
 

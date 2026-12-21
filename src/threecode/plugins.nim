@@ -947,9 +947,15 @@ proc pluginCliFindOption*(longName: string; short: char): int =
 
 proc pluginCliValueShorts*(): set[char] =
   ## Short flags of registered value-taking plugin options; the
-  # entry point's attached-value expander needs them (`-zvalue`).
+  # entry point's cluster expander needs them (`-zvalue`).
   for o in pluginCliOptions():
     if o.takesValue and o.shortName != '\0': result.incl o.shortName
+
+proc pluginCliFlagShorts*(): set[char] =
+  ## Short flags of registered boolean plugin options; the cluster
+  ## expander needs them to tell a stack (`-lz`) from an attached value.
+  for o in pluginCliOptions():
+    if not o.takesValue and o.shortName != '\0': result.incl o.shortName
 
 proc pluginCliRunCommand*(name: string;
     args: seq[string]): tuple[output: string; code: int] =

@@ -33,7 +33,7 @@ import std/[asynchttpserver, asyncdispatch, atomics, exitprocs, httpcore, json,
 when defined(posix):
   import std/posix except SocketHandle
 import types, util, session, display, config, library, buildversion,
-       api, fatprompt, sandboxcmd, sandbox
+       api, fatprompt, sandboxcmd, sandbox, cliargs
 
 const
   EventKeep = 2000
@@ -1054,7 +1054,8 @@ proc rpcMain*(args: seq[string]): int =
     var configs: seq[string]
     var configClear = false
     var pending = ""
-    var p = initOptParser(rest,
+    var p = initOptParser(expandShortClusters(rest, {'m', 'r', 'c', 'C'},
+                                              {'x'}),
       shortNoVal = {'x'},
       longNoVal = @["debug", "experimental", "continue"])
     for kind, key, val in p.getopt():

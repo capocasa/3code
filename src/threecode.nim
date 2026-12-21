@@ -36,7 +36,7 @@ import threecode/[types, attachments, util, prompts, shell, session, compact,
                   toolstream, turns, transcript, sandbox, box, wall,
                   auth_xai, auth_openai, auth_anthropic,
                   streamexec, cli, search, tabtitle, plugins, goal, cyber,
-                  dirsettings, snap, workspace, snapselect]
+                  dirsettings, snap, workspace, snapselect, cliargs]
 import threecode/acp
 import threecode/headless
 import threecode/pluginagent
@@ -95,33 +95,16 @@ when defined(startupTrace):
 else:
   template startupTrace(label: string) = discard
 
-proc expandAttachedValues(args: seq[string]): seq[string] =
-  ## Value-taking options accept their value attached to the flag
-  ## (`-rID`, `-mID`, `-r=ID`, `-r:ID`) as well as space-separated
-  ## (`-r ID`). parseopt splits short clusters per letter and only
-  ## recognizes `=`/`:` separators, so `-rabc` would arrive as the four
-  ## flags r, a, b, c. Rewrite any cluster whose value-taking option
-  ## carries trailing characters into the equivalent `-x=v` form; the
-  ## space-separated case is handled by the `pending` mechanism in the
-  ## parse loop. Boolean-only clusters (`-la`) pass through unchanged.
-  ## Must stay in sync with the option table below: every short option
-  ## listed with a value belongs in `valueOpts`, plus the short forms of
-  ## value-taking options registered by plugins (known by the time this
-  ## runs: plugins register their CLI surface before argv is parsed).
-  let valueOpts = {'m', 's', 'c', 'C', 'r'} + pluginCliValueShorts()
-  for a in args:
-    var expanded = false
-    if a.len > 2 and a[0] == '-' and a[1] != '-':
-      for i in 1 ..< a.len:
-        if a[i] notin valueOpts: continue
-        var rest = a[i + 1 ..< a.len]
-        if rest.len == 0: break  # value is the next token; pending covers it
-        if rest[0] in {'=', ':'}: rest = rest[1 ..< rest.len]
-        if rest.len > 0:
-          result.add a[0 .. i] & "=" & rest
-          expanded = true
-        break
-    if not expanded: result.add a
+proc expandCliShortClusters(args: seq[string]): seq[string] =
+  ## Short clusters are stacks whose value belongs to the last option
+  ## (`-rs foo` is `-r -s foo`), expanded by `cliargs` so the parse loop
+  ## below only ever sees one option per token. Must stay in sync with
+  ## the option table below: the built-in sets live in `cliargs`, plus
+  ## the short forms of options registered by plugins (known by the time
+  ## this runs: plugins register their CLI surface before argv is parsed).
+  expandShortClusters(args,
+    cliargs.BuiltinValueShortOpts + pluginCliValueShorts(),
+    cliargs.BuiltinFlagShortOpts + pluginCliFlagShorts())
 
 when computerUseBuild:
   const ComputerCliHelp = """      --computer       computer use for this run: vision models get the
@@ -140,7 +123,9 @@ proc usage() {.noreturn.} =
        3code snap [name]            # work in an isolated copy of this tree
                                   # (.3code/snaps/<name>): create or reopen
                                   # the named copy, or name a bare `snap`
-                                  # on Turn 1; see :help for :snap/:apply/:drop
+                                  # on Turn 1; `:snap apply` merges it back
+                                  # and `:snap drop` discards it (see :help)
+       3code snap -l                # list this tree's snapshots
        3code --headless [opts] [prompt...]
                                   # run the agent with ZERO output (exit code only)
        3code --gui [opts]          # headless + an in-process plugin GUI frontend
@@ -158,15 +143,18 @@ proc usage() {.noreturn.} =
                       position in the --list order (0 = latest, 1 = the one
                       before, ...; so -r1 resumes the previous session)
                       (value options take -r ID | -rID | -r=ID | -r:ID | --resume=ID;
-                      quote names containing spaces)
+                      quote names containing spaces; short flags stack and the
+                      value goes to the last one: -rs foo is -r -s foo)
   -s, --snap NAME      work in snapshot NAME (.3code/snaps/NAME): same as
-                      `3code snap NAME`. The directory lock is taken for
-                      that snapshot, not the directory you started in, so
+                      `3code snap NAME`. A new workspace reports that it
+                      was created; the directory lock is taken for that
+                      snapshot, not the directory you started in, so
                       other snapshots can share it
       --session PATH   write/use the .3log session transcript at PATH
   -i, --interactive    drop into the REPL after running an initial prompt
                       (without it, a prompt runs once and exits)
-  -l, --list           list recent sessions for this directory (max 20) and exit
+  -l, --list           list recent sessions for this directory (max 20) and exit;
+                      with `snap` (3code snap -l): this tree's snapshots
   -a, --all            with -l / -f: every directory, not just this one
   -f, --find TERM...   search session transcripts for TERM... and exit
                       (case-insensitive; a quoted arg is a phrase)
@@ -641,7 +629,7 @@ proc main() =
   var noGitignore = false
   var snapPending = false   # bare `3code snap`: workspace named at Turn 1
   var pluginOptVals: seq[(string, string)]  # plugin option name -> value
-  var p = initOptParser(expandAttachedValues(commandLineParams()))
+  var p = initOptParser(expandCliShortClusters(commandLineParams()))
   for kind, k, v in p.getopt():
     case kind
     of cmdShortOption, cmdLongOption:
@@ -786,7 +774,10 @@ proc main() =
   # usage error.
   if pending.startsWith("plugin:"):
     die("option --" & pending[7 ..^ 1] & " requires a value", ExitUsage)
-  if pending != "" and pending != "resume" and pending != "config-clear":
+  # `-s -l` / `-l -s` is the snapshot listing, not a workspace entry: the
+  # unconsumed name slot is the listing's own, tolerated like a bare `-r`.
+  if pending != "" and pending != "resume" and pending != "config-clear" and
+      not (pending == "snap" and listSessions):
     die("option --" & pending & " requires a value", ExitUsage)
   if pageOpt != "":
     try: page = parseInt(pageOpt)
@@ -804,6 +795,26 @@ proc main() =
   applyPalette(cmDark)
   minline.CaretCellFg = OffWhiteFg
 
+  # `3code snap -l` (also `-s -l`, `-l -s`, `snap --list`): this tree's
+  # snapshot store instead of a workspace entry. Listing creates and
+  # enters nothing and takes no lock, so it answers here, before the
+  # entry below; the rows are shaped like `-l`'s session rows.
+  if listSessions and snapRequested and snapName.len == 0:
+    let here = discoverSnapWorkspace(safeCwd())
+    # Inside a workspace the parent's store is the one with siblings;
+    # the mark shows where this process sits.
+    let listRoot = if here.found: here.parent else: safeCwd()
+    let curSnap = if here.found: here.name else: ""
+    let snaps = listSnapWorkspaces(listRoot)
+    if snaps.len == 0:
+      stderr.writeLine "3code: no snapshots for " & listRoot
+      quit ExitConfig
+    let skip = pageSkip(page, snaps.len)
+    let more = if skip + SessionListCap < snaps.len:
+                 "--page " & $(page + 1) & " for more" else: ""
+    printSnapList(snaps, curSnap, skip, more)
+    return
+
   # Snapshot workspace entry, before any history selection (the -l/-f
   # listings below and the session lookup/newSessionPath after them).
   # `3code snap [name]` and `3code -s NAME` create or reopen
@@ -816,6 +827,10 @@ proc main() =
   proc announceSnapReuse(res: SnapOpenResult) =
     stdout.writeLine "Continuing existing snap '" & res.name &
       "' (created " & formatSnapAge(res.manifest.createdAt) & " ago)"
+  proc announceSnapCreated(res: SnapOpenResult) =
+    ## The same notice `:snap NAME` prints when it builds a new workspace.
+    stdout.writeLine "snap '" & res.name & "' created; working in " &
+      res.path
   # Set when `-s`/`snap NAME` enters a workspace. The directory lock
   # below is taken for this path, not the invocation directory.
   var snapLockDir = ""
@@ -847,7 +862,9 @@ proc main() =
             die("tree has too many files to snapshot", ExitConfig)
           else:
             die("could not create snap '" & res.name & "'", ExitConfig)
-        if not res.created:
+        if res.created:
+          announceSnapCreated(res)
+        else:
           announceSnapReuse(res)
         setCurrentDir(res.path)
         # Lock target is the snapshot workspace, computed from the
@@ -895,11 +912,6 @@ proc main() =
     return
 
   if listSessions:
-    if snapPending:
-      # Same rule as `-f`: listing the parent's history here would offer
-      # sessions the pending snap has no claim to.
-      stderr.writeLine "3code: no saved sessions for a new snap"
-      quit ExitConfig
     let paths =
       if allDirs: listSessionPaths()
       else: listSessionPathsForCwd(safeCwd())
