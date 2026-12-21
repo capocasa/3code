@@ -1,6 +1,14 @@
 import std/[os, osproc, streams, strutils, times, unittest]
 import threecode/[actions, defaults, types, streamexec]
 
+proc shellPath(path: string): string =
+  when defined(windows): "'" & path.replace('\\', '/') & "'"
+  else: quoteShell(path)
+
+proc zshShell(): bool =
+  when defined(windows): false
+  else: shPath().lastPathPart.toLowerAscii == "zsh"
+
 suite "streamexec: basic streaming":
   test "streams stdout lines":
     var lines: seq[string]
@@ -44,7 +52,12 @@ suite "streamexec: basic streaming":
     # Windows runners expose `python` but not `python3`). The streaming-
     # plumbing invariant is independently covered by the partial-prompt
     # and multi-line tests above.
-    if findExe("python3").len == 0:
+    let py = findExe("python3")
+    var pyUsable = false
+    if py.len > 0:
+      let (probe, probeCode) = execCmdEx(quoteShell(py) & " -c \"print(1)\"")
+      pyUsable = probeCode == 0 and probe.strip == "1"
+    if not pyUsable:
       skip()
     else:
       var lines: seq[string]
@@ -74,7 +87,10 @@ suite "streamexec: basic streaming":
     let act = Action(kind: akBash, body: "3code_no_such_cmd_xyz --version")
     let (rawOut, code, _) = runStreamingBash(act, nil, nil)
     check code == 127
-    check rawOut == "3code_no_such_cmd_xyz: command not found\n"
+    if zshShell():
+      check rawOut == "command not found: 3code_no_such_cmd_xyz\n"
+    else:
+      check rawOut == "3code_no_such_cmd_xyz: command not found\n"
     check "cmd.sh" notin rawOut
 
   test "other shell diagnostics lose the wrapper lead-in too":
@@ -86,7 +102,10 @@ suite "streamexec: basic streaming":
     let (rawOut, code, _) = runStreamingBash(act, nil,
       proc(line: string) = lines.add(line))
     check code != 0
-    check rawOut.startsWith("cd: /3code_no_such_dir_xyz: ")
+    if zshShell():
+      check rawOut.startsWith("no such file or directory: /3code_no_such_dir_xyz")
+    else:
+      check rawOut.startsWith("cd: /3code_no_such_dir_xyz: ")
     check "3code_bash_" notin rawOut
     check lines == @[rawOut.strip()]
 
@@ -377,7 +396,7 @@ suite "streamexec: file mutation snapshot":
     createDir(tmpDir)
     let filePath = tmpDir / "target.txt"
     writeFile(filePath, "original content\n")
-    let act = Action(kind: akBash, body: "echo 'new content' > " & filePath)
+    let act = Action(kind: akBash, body: "echo 'new content' > " & shellPath(filePath))
     let (_, code, _) = runStreamingBash(act, nil, nil)
     check code == 0
     let content = readFile(filePath)
@@ -465,7 +484,7 @@ suite "runActionStreaming: read cache integration":
     let act1 = Action(kind: akRead, path: filePath)
     discard runAction(act1, cache)
     # Now read via bash cat — should short-circuit
-    let act2 = Action(kind: akBash, body: "cat " & filePath)
+    let act2 = Action(kind: akBash, body: "cat " & shellPath(filePath))
     let (output, code, _) = runActionStreaming(act2, cache, nil)
     check code == 0
     check "unchanged" in output
@@ -586,6 +605,56 @@ suite "streamexec: max_timeout raises the default":
     let (o, code, _) = runActionStreaming(act, nil, nil)
     check code == 124
     check "[Timed out after 2s]" in o
+
+suite "streamexec: first-turn dispatch gate":
+  test "a held gate blocks command start and allows it exactly once":
+    let tmpDir = getTempDir() /
+      ("3code_test_gate_" & $getCurrentProcessId())
+    createDir(tmpDir)
+    defer: removeDir(tmpDir)
+    let marker = tmpDir / "ran.txt"
+    let act = Action(kind: akBash,
+      body: "printf 'once\\n' >> " & shellPath(marker))
+    var gateCalls = 0
+    var allow = false
+    let gate: ToolStartGate = proc (): tuple[ok: bool; error: string] =
+      inc gateCalls
+      if allow: (true, "")
+      else: (false, "snap: workspace not entered before tool dispatch")
+    let prev = getToolStartGate()
+    setToolStartGate(gate)
+    defer: setToolStartGate(prev)
+    let (rawOut, code, _) = runStreamingBash(act, nil)
+    check code != 0
+    check rawOut.startsWith("error:")
+    check "snap: workspace not entered before tool dispatch" in rawOut
+    check gateCalls == 1
+    check not fileExists(marker)
+    allow = true
+    let (rawOutAllowed, codeAllowed, _) = runStreamingBash(act, nil)
+    check codeAllowed == 0
+    check rawOutAllowed == ""
+    check gateCalls == 2
+    check readFile(marker) == "once\n"
+
+  test "runActionStreaming surfaces the refusal without a diff":
+    let tmpDir = getTempDir() /
+      ("3code_test_gate_action_" & $getCurrentProcessId())
+    createDir(tmpDir)
+    defer: removeDir(tmpDir)
+    let target = tmpDir / "out.txt"
+    let act = Action(kind: akBash,
+      body: "printf 'ran\\n' > " & shellPath(target))
+    let prev = getToolStartGate()
+    setToolStartGate(proc (): tuple[ok: bool; error: string] =
+      (false, "snap: workspace not entered before tool dispatch"))
+    defer: setToolStartGate(prev)
+    let (output, code, diff) = runActionStreaming(act, nil)
+    check code != 0
+    check output.startsWith("error:")
+    check "snap: workspace not entered" in output
+    check diff == ""
+    check not fileExists(target)
 
 when defined(windows):
   suite "streamexec: Windows bash resolution":

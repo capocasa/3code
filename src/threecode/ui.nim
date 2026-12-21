@@ -13,8 +13,9 @@ import std/[algorithm, atomics, json, locks, options, os, sequtils, strformat, s
 import types, util, prompts, session, config, api, compact, display, minline,
   fatprompt, streamexec, sandbox, sandboxcmd, actions, tabtitle, engine as termengine,
   auth_xai, auth_anthropic, auth_openai, oauth, turns, plugins,
-  images, goal, screen, dirsettings, btwthread, terminal as termui,
-  transcript
+  images, goal, cyber, screen, dirsettings, btwthread, terminal as termui,
+  transcript, workspace, cwdtrans, snapselect, snaplanner, snapresolve,
+  attachments
 
 import splice
 export sandboxcmd
@@ -71,6 +72,11 @@ type
       ## A `:resume` swapped the session in place. The controller replays
       ## the loaded conversation into scrollback after the command's own
       ## echo/body commit, through the footer-preserving transcript path.
+    detachRequested*: bool
+      ## `:detach` / `:detach!`: hand off this interactive session to a local
+      ## attached viewer (promotion) or a detached headless `--rpc` process.
+    detachForce*: bool
+    detachHeadless*: bool
     preNewlineRows*: int
       ## Volatile rows the modal greeting newline opened above the cursor
       ## (written before a modal dispatch). A command converted to a
@@ -118,6 +124,14 @@ proc classifyCommand*(cmd: string): CommandKind =
   of ":goal", ":cyber":
     # Bare `:goal` shows the goal; bare `:goal!` cancels (a rename), and
     # any text arms or replaces (a write). Same grammar for `:cyber`.
+    if parts.len == 0 and not forced: ckSafeImmediate else: ckMutating
+  of ":snap":
+    # One command for the whole snapshot lifecycle: bare `:snap` enters a
+    # snapshot under the next free name and is dispatched at once (the
+    # handler itself refuses the unsafe cases: an active turn, an armed
+    # mode, an unnamed pending snap); `:snap NAME` names the workspace
+    # and `:snap apply` / `:snap drop` merge or discard it, so they queue
+    # behind a running turn like other work.
     if parts.len == 0 and not forced: ckSafeImmediate else: ckMutating
   of ":plugins":
     ckSafeImmediate
@@ -167,7 +181,7 @@ proc classifyCommand*(cmd: string): CommandKind =
     # Bare `:rename` shows the current name; any text (or `off`) writes the
     # session file, so it queues behind a running turn like other writes.
     if parts.len == 0: ckSafeImmediate else: ckMutating
-  of ":clear", ":resume", ":summarize":
+  of ":clear", ":resume", ":summarize", ":detach":
     ckMutating
   of ":btw":
     # A side question is orthogonal to a running turn: it reads the
@@ -226,7 +240,7 @@ proc modeArmWrite*(cmd: string): bool =
   case canon
   of ":goal", ":cyber":
     let parts = (if sp < 0: "" else: c[sp+1 .. ^1]).splitWhitespace()
-    parts.len > 0 and parts[0] notin ["cancel", "edit"]
+    parts.len > 0 and parts[0] notin ["cancel", "abort", "edit"]
   else: false
 
 proc isGoalEdit*(cmd: string): bool =
@@ -358,6 +372,20 @@ proc completionFor*(line: string): seq[string] =
         for m in curatedFor(pr.name):
           if pr.findModel(m) < 0: result.add shortModel(m)
       return
+  if words[0] == ":snap" and words.len == 2:
+    # Existing snapshot names under this tree's `.3code/snaps/`. Staging
+    # entries start with `.` and never complete into a name.
+    try:
+      let snaps = snapsDirFor(safeCwd())
+      if dirExists(snaps):
+        for kind, path in walkDir(snaps):
+          if kind == pcDir:
+            let n = path.lastPathPart
+            if n.len > 0 and n[0] != '.': result.add n
+        sort(result)
+    except CatchableError:
+      discard
+    return
   if words[0] == ":model" and words.len == 2:
     # `provider.model` spec: once the dot prefix names a provider,
     # complete that provider's models under the same spelling. A bare
@@ -436,6 +464,16 @@ proc completionFor*(line: string): seq[string] =
     result.add "ask"
     result.add "edit"
     result.add "clear"
+    return
+  # `$var` rule targets: `:sandbox allow $ca<TAB>`, `:a $c<TAB>`, `:f $re<TAB>`.
+  # minline filters the returned names by the typed prefix, so the whole
+  # token list goes back.
+  if last.startsWith("$") and
+      ((words[0] in [":sandbox", ":sb"] and words.len == 3 and
+          words[1] in ["allow", "readonly", "deny", "ask", "clear"]) or
+       (words[0] in [":a", ":allow", ":d", ":deny", ":f", ":allow-dir"] and
+          words.len == 2)):
+    for v in sandbox.DynamicVars: result.add "$" & v
     return
 
 proc readRequired*(editor: var minline.LineEditor, prompt: string,
@@ -2504,9 +2542,16 @@ var lastImageAttachments*: seq[string] = @[]
   ## Source names attached by the most recent buildUserMessage; echo sites
   ## turn it into the image-mark suffix.
 
+var lastDeliveryProblem* = ""
+  ## Non-empty when the most recent buildUserMessage could not deliver a
+  ## pasted attachment (non-vision model, encoder failure, or more images
+  ## than one message can carry). Callers must then refuse the submission
+  ## instead of sending a message with the image silently missing.
+
 proc buildUserMessage*(messages: JsonNode, raw: string; cwd = safeCwd();
     vision = false, imgDir = ""; lastLLM = "", lastPrompt = "",
-    lastCmd = "", lastBashOut = "", lastBtw = ""): JsonNode =
+    lastCmd = "", lastBashOut = "", lastBtw = "",
+    attachments: seq[SubmittedAttachment] = @[]): JsonNode =
   ## Apply @file inlining always; prepend the session preamble (cwd, git
   ## state, AGENTS.md, ls) only on the first user message of a session so
   ## resumed conversations don't re-inject stale context. `cwd` lets
@@ -2518,15 +2563,41 @@ proc buildUserMessage*(messages: JsonNode, raw: string; cwd = safeCwd();
   ## nothing at all.
   var imgs: seq[ImageInfo]
   lastImageAttachments.setLen 0
+  lastDeliveryProblem = ""
   let body = inlineAtFiles(raw, vision, imgDir, imgs, lastLLM, lastPrompt,
     lastCmd, lastBashOut, lastBtw)
+  var notes: seq[string]
+  if attachments.len > 0 and not vision:
+    lastDeliveryProblem = "this model cannot see images: " &
+      $attachments.len & " pasted " &
+      (if attachments.len == 1: "image" else: "images") & " not sent"
+  elif attachments.len > 0 and imgs.len + attachments.len > MaxAttachPerMessage:
+    lastDeliveryProblem = "one message carries at most " &
+      $MaxAttachPerMessage & " images (" & $(imgs.len + attachments.len) &
+      " attached)"
+  elif vision:
+    for attachment in attachments:
+      let (info, err) = encodeBytesForVision(attachment.data, imgDir,
+        nextImageIndex(imgDir), "Image #" & $attachment.id)
+      if err.len > 0:
+        if lastDeliveryProblem.len == 0:
+          lastDeliveryProblem = "image #" & $attachment.id &
+            " could not be encoded: " & err
+        notes.add "\n\n[image not attached: " & err & "]"
+      else:
+        imgs.add info
+  else:
+    for attachment in attachments:
+      notes.add "\n\n[image not attached: Image #" & $attachment.id &
+        " — this model cannot see images; a vision model (glm-5.4 on zai) can inspect it]"
   for im in imgs: lastImageAttachments.add im.name
   let text =
     if isFirstUserMessage(messages):
       sessionPreamble(cwd) & "\n\n" & body
     else:
       body
-  if imgs.len == 0: %text else: imageContentBlocks(text, imgs)
+  let deliveredText = text & notes.join("")
+  if imgs.len == 0: %deliveredText else: imageContentBlocks(deliveredText, imgs)
 
 proc imageAttachEcho*(): string =
   ## Suffix for the transcript echo of a submitted prompt when its @image
@@ -2648,6 +2719,16 @@ proc installAsideTicks*() =
   setNetPollTickHook(deliverFinishedBtw)
   setToolWaitTickHook(deliverFinishedBtw)
 
+type
+  RemoteInputPollHook* = proc(line: var string; emptySubmit: var bool;
+                              isDetach: var bool; detachForce: var bool;
+                              detachMode: var string): bool {.closure.}
+
+var remoteInputPollHook*: RemoteInputPollHook
+  ## Optional hook polled during `readInput` so an embedded interactive RPC
+  ## server can deliver remote prompts or handoff/detach triggers cleanly on
+  ## the main controller thread.
+
 proc expandTailBlock*() =
   ## Ctrl-O on a finished bash view, at the idle prompt or while a turn
   ## streams: switch the newest bash view to expanded, in place. The
@@ -2686,7 +2767,20 @@ proc expandTailBlock*() =
     endOwnedTailRebreak()
 
 proc readInput*(editor: var minline.LineEditor, done: var bool,
+                 emptySubmit: var bool,
+                 attachments: var seq[SubmittedAttachment];
+                 displayText: var string): string
+
+proc readInput*(editor: var minline.LineEditor, done: var bool,
                  emptySubmit: var bool): string =
+  var attachments: seq[SubmittedAttachment]
+  var displayText = ""
+  readInput(editor, done, emptySubmit, attachments, displayText)
+
+proc readInput*(editor: var minline.LineEditor, done: var bool,
+                 emptySubmit: var bool,
+                 attachments: var seq[SubmittedAttachment];
+                 displayText: var string): string =
   ## Read a line submitted by the persistent input thread. The same
   ## ``minline.readLineWith`` path owns idle prompt input and active-turn
   ## buffered input; the controller only consumes completed lines here.
@@ -2718,16 +2812,20 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
     # where a mid-turn settings command's deferred config write runs.
     deliverFinishedBtw()
     flushSettingConfig()
+    pumpBriefStatus()
     if not inputThreadRunning and inputEditor != nil:
       ensureInputThreadStarted()
     var line = ""
+    attachments.setLen 0
+    displayText = ""
     var echoRows = 0
     var cmdWasQuit = false
     var wasInterrupt = false
-    if consumeQueuedInput(line, echoRows, cmdWasQuit, wasInterrupt):
+    if consumeQueuedInput(line, attachments, echoRows, cmdWasQuit, wasInterrupt,
+        displayText):
       navigatedUp = false
       editor.echoRows = echoRows
-      if line.strip == "":
+      if line.strip == "" and attachments.len == 0:
         # Empty submission must leave the prompt/footer on the same visual
         # floor instead of drifting downward. The input thread's editor
         # already repainted itself after Enter, so its row model is live;
@@ -2739,6 +2837,7 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
         releaseIdleSubmittedInput()
         emptySubmit = true
         return ""
+      if displayText.len == 0: displayText = line
       return line
     if wasInterrupt:
       # An idle Ctrl-C / ESC: the input thread already repainted the empty
@@ -2759,6 +2858,23 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
       # runs on the owning thread instead of dying with the tty raw.
       done = true
       return ""
+    if remoteInputPollHook != nil:
+      var rLine = ""
+      var rEmpty = false
+      var rDetach = false
+      var rForce = false
+      var rMode = ""
+      if remoteInputPollHook(rLine, rEmpty, rDetach, rForce, rMode):
+        navigatedUp = false
+        editor.echoRows = 0
+        if rDetach:
+          var cmd = if rForce: ":detach!" else: ":detach"
+          if rMode == "headless": cmd.add " headless"
+          return cmd
+        if rEmpty:
+          emptySubmit = true
+          return ""
+        return rLine
     sleep 5
 
 # ---------- Command dispatcher ----------
@@ -2867,10 +2983,10 @@ proc modeVerbResult*(m: ModeDesc; parts: seq[string]; arg: string;
       result.ok = false
       result.line = "no " & m.name & " active; arm one with " & m.verb &
         " <text>"
-  elif parts.len == 0 or parts[0] == "cancel":
+  elif parts.len == 0 or parts[0] in ["cancel", "abort"]:
     if parts.len > 1:
       result.ok = false
-      result.line = m.verb & " cancel takes no argument (cancel retires " &
+      result.line = m.verb & " " & parts[0] & " takes no argument (abort retires " &
         "the whole " & (if m.transcript: m.name else: label) & ")"
     elif m.transcript:
       if retireGoalCancelled(session, messages):
@@ -3039,6 +3155,127 @@ proc modeVerbResult*(m: ModeDesc; parts: seq[string]; arg: string;
       result.armed = true
       if m.transcript: result.armText = arg
 
+proc cyberVerbResult*(parts: seq[string]; arg: string; forced: bool;
+                      session: var Session; messages: JsonNode):
+    tuple[ok: bool, line: string, armed: bool, armText: string] =
+  ## Command grammar for `:cyber`:
+  ##   - `:cyber`                show the active plan (or planning prompt)
+  ##   - `:cyber abort|cancel` / `:cyber!`  abort and retire active plan
+  ##   - `:cyber new TEXT` / `:cyber TEXT` / `:cyber! TEXT`  start planning
+  ##   - `:cyber edit`           edit `<store>/cyber` in $VISUAL/$EDITOR
+  result.ok = true
+  let cwd = if session.cwd.len > 0: session.cwd else: "."
+  let label = cyberPlanDisplayPath(cwd)
+  if parts.len == 0 and not forced:
+    if cyberActive(cwd):
+      let body = readCyberPlan(cwd).strip
+      if body.len > 0:
+        result.line = body
+      else:
+        let st = loadCyberState(cwd)
+        result.line = "cybernetic planning active: " & st.prompt
+    else:
+      result.ok = false
+      result.line = "no cybernetic active; arm one with :cyber <text>"
+  elif parts.len == 0 or parts[0] in ["cancel", "abort"]:
+    if parts.len > 1:
+      result.ok = false
+      result.line = ":cyber " & parts[0] & " takes no argument (abort retires the whole cybernetic plan)"
+    else:
+      let (cok, cerr) = abortCyberRun(cwd)
+      if not cok:
+        result.ok = false
+        result.line = cerr
+      else:
+        session.goalNotified = false
+        result.line = "cybernetic aborted (" & label & " retired to " &
+          CyberCancelledName & ")"
+  elif parts[0] == "new":
+    if parts.len == 1:
+      result.ok = false
+      result.line = "usage: :cyber new <text>"
+    else:
+      let text = arg[parts[0].len .. ^1].strip
+      let (gok, gerr) = startCyberRun(cwd, text, force = forced,
+                                      messages, session.goalSteps)
+      if not gok:
+        result.ok = false
+        result.line = gerr
+      else:
+        result.armed = true
+        result.armText = text
+  elif parts[0] == "edit" and parts.len == 1:
+    let planPath = cyberPlanPath(cwd)
+    var created = false
+    if not fileExists(planPath):
+      if goalActiveIn(messages, session.goalSteps):
+        result.ok = false
+        result.line = "goal mode is already active; harness modes are " &
+          "mutually exclusive - abort it first with :goal abort"
+      else:
+        try:
+          createDir(planPath.parentDir)
+          writeFile(planPath, "")
+          created = true
+        except OSError, IOError:
+          result.ok = false
+          result.line = getCurrentExceptionMsg()
+    if result.ok:
+      let before = readCyberPlan(cwd)
+      let code = runExternalEditor(planPath)
+      proc createdLeftEmpty(): bool =
+        created and (not fileExists(planPath) or readCyberPlan(cwd).strip.len == 0)
+      if code != 0:
+        result.ok = false
+        result.line = "editor exited with status " & $code
+        if createdLeftEmpty(): discard tryRemoveFile(planPath)
+      elif createdLeftEmpty():
+        if fileExists(planPath): discard tryRemoveFile(planPath)
+        result.line = "cybernetic not armed (nothing written to " & label & ")"
+      elif not fileExists(planPath):
+        discard abortCyberRun(cwd)
+        session.goalNotified = false
+        result.line = "cybernetic aborted (" & label & " removed in the editor)"
+      elif readCyberPlan(cwd).strip.len == 0:
+        let (cok, cerr) = abortCyberRun(cwd)
+        session.goalNotified = false
+        if not cok:
+          result.ok = false
+          result.line = cerr
+        else:
+          result.line = "cybernetic cleared (" & label & " retired to " &
+            CyberCancelledName & ")"
+      else:
+        let after = readCyberPlan(cwd)
+        let verr = validateCyberPlan(after)
+        if verr.len > 0:
+          result.ok = false
+          result.line = verr
+        elif after != before:
+          let doc = parseCyberPlan(after)
+          var st = loadCyberState(cwd)
+          st.active = true
+          if st.prompt.len == 0: st.prompt = doc.title
+          let nextIdx = nextPendingTaskIndex(doc)
+          if st.phase in {cpInactive, cpPlanning}:
+            st.phase = if nextIdx >= 0: cpTask else: cpFinalReview
+            st.currentTaskIndex = nextIdx
+          elif st.phase == cpUpdating:
+            st.canonicalTasks = doc.tasks
+          saveCyberState(cwd, st)
+          result.armed = true
+        else:
+          result.line = label & " unchanged"
+  else:
+    let (gok, gerr) = startCyberRun(cwd, arg, force = forced,
+                                    messages, session.goalSteps)
+    if not gok:
+      result.ok = false
+      result.line = gerr
+    else:
+      result.armed = true
+      result.armText = arg
+
 proc sandboxRuleBody*(sc: SandboxCmd; messages: var JsonNode;
     ok: var bool): string =
   ## Apply one parsed policy operation from the idle prompt and build its
@@ -3059,6 +3296,211 @@ proc sandboxRuleBody*(sc: SandboxCmd; messages: var JsonNode;
   if res.receipt.len > 0:
     return cmdResponseS(res.receipt)
   cmdResponseS("sandbox unchanged")
+
+# ---------------------------------------------------------------------------
+# Snapshot apply (:snap apply)
+# ---------------------------------------------------------------------------
+
+var pendingApply: ConflictResolution
+var pendingApplyActive = false
+var pendingApplySnap = ""
+
+proc clearPendingApply() =
+  pendingApplyActive = false
+  pendingApplySnap = ""
+  pendingApply = ConflictResolution()
+
+proc buildApplyReconfirm(res: ConflictResolution): ApplyReconfirmProc =
+  ## Reuse the user's approved decisions when a parent drift leaves the
+  ## conflicts byte-for-byte the same; any changed conflict asks for a
+  ## fresh `:snap apply` review instead of auto-applying.
+  result = proc (newPlan: SnapPlan; previousOps: seq[PlanOp]):
+      ApplyReconfirmResult {.closure.} =
+    if not conflictsEqual(res.plan, newPlan):
+      return ApplyReconfirmResult(ok: false, error: "parent changed after " &
+        "approval; run :snap apply again to review the new conflict(s)")
+    var ops = newPlan.ops
+    for fc in res.files:
+      var conf: PlanConflict
+      var found = false
+      for c in newPlan.conflicts:
+        if c.kind == ckTextHunks and c.path == fc.path:
+          conf = c
+          found = true
+          break
+      if not found:
+        return ApplyReconfirmResult(ok: false,
+          error: "approved conflict for " & fc.path &
+            " is gone; run :snap apply again")
+      var sides = initTable[string, HunkSide]()
+      for d in fc.decisions:
+        sides[d.hunkId] = if d.choice == hcSnap: hsSnap else: hsParent
+      let rec = reconstructResolved(newPlan, conf, sides)
+      if not rec.ok:
+        return ApplyReconfirmResult(ok: false, error: rec.error)
+      var tgt: TargetRecord
+      var tgtFound = false
+      for t in newPlan.targets:
+        if t.path == fc.path:
+          tgt = t
+          tgtFound = true
+          break
+      if not tgtFound:
+        return ApplyReconfirmResult(ok: false,
+          error: "target disappeared from the plan: " & fc.path)
+      if not (rec.hash == tgt.parent.hash and
+          rec.executable == tgt.parent.executable):
+        ops.add PlanOp(path: fc.path, kind: poWrite, content: rec.content,
+          hash: rec.hash, executable: rec.executable)
+    ops.sort(proc (x, y: PlanOp): int = cmp(x.path, y.path))
+    ApplyReconfirmResult(ok: true, ops: ops, error: "")
+
+type
+  ApplyRunResult = object
+    ok: bool
+    committed: bool
+    alreadyCommitted: bool
+    noChanges: bool
+    movedOut: bool
+    removed: bool
+    name: string
+    parent: string
+    snapPath: string
+    retained: string
+    error: string
+    appliedCount: int
+    markerFailed: bool
+
+proc finishApplyRetire(session: var Session; ws, name, parent: string;
+    parentLockHeld: bool; committed: bool; changed: int): ApplyRunResult =
+  ## Shared retirement step after a successful commit/no-op. The parent
+  ## lock retained by the commit (`parentLockHeld`) stays held across the
+  ## transition so the session owns the parent it returns to; if the
+  ## session stays in the snapshot the retained lock is released so a
+  ## later retry re-acquires it cleanly.
+  result = ApplyRunResult(name: name, parent: parent, snapPath: ws,
+    committed: committed, noChanges: not committed, appliedCount: changed)
+  let r = retireSnapForSession(session, ws, parentLockHeld = parentLockHeld)
+  result.movedOut = r.movedOut
+  result.removed = r.removed
+  result.retained = r.retained
+  result.error = r.error
+  result.ok = r.ok
+  if not r.movedOut and parentLockHeld:
+    releaseDirLock(parent)
+
+proc runApplyCommit(session: var Session; ws, name, parent: string;
+    plan: SnapPlan; ops: seq[PlanOp]; reconfirm: ApplyReconfirmProc):
+    tuple[commit: ApplyCommitResult; run: ApplyRunResult] =
+  let c = commitSnapApply(ws, plan, ops, ApplyCommitOptions(
+    sessionPath: session.savePath, parentLockHeld: false,
+    holdLockOnSuccess: true, reconfirm: reconfirm))
+  result.commit = c
+  if not c.ok:
+    result.run = ApplyRunResult(name: name, parent: parent, snapPath: ws,
+      error: c.error, appliedCount: ops.len)
+    return
+  let committed = c.outcome == aoCommitted
+  let changed = if committed: c.applied.len else: 0
+  var markerOk = true
+  if committed:
+    markerOk = markApplyCommitted(ws, "files=" & $changed)
+  var run = finishApplyRetire(session, ws, name, parent,
+    parentLockHeld = c.lockHeld, committed = committed, changed = changed)
+  run.markerFailed = not markerOk
+  result.run = run
+
+proc cleanupCommittedApply(session: var Session; ws, name, parent: string):
+    ApplyRunResult =
+  ## Finish a committed apply whose earlier cleanup failed: retire the
+  ## workspace only, never replan or replay the merge.
+  result = ApplyRunResult(name: name, parent: parent, snapPath: ws,
+    committed: true, alreadyCommitted: true)
+  let r = retireSnapForSession(session, ws, parentLockHeld = false)
+  result.movedOut = r.movedOut
+  result.removed = r.removed
+  result.retained = r.retained
+  result.error = r.error
+  result.ok = r.ok
+
+proc formatApplyRun(run: ApplyRunResult):
+    tuple[ok: bool; text: string; isErr: bool] =
+  let name = "'" & run.name & "'"
+  if run.ok:
+    if run.alreadyCommitted:
+      return (true, "snap " & name &
+        " already committed; cleanup complete; working in " & run.parent, false)
+    if run.committed:
+      return (true, "snap " & name & " applied (" & $run.appliedCount &
+        " file" & (if run.appliedCount == 1: "" else: "s") &
+        "); working in " & run.parent, false)
+    return (true, "snap " & name & " had no changes; working in " &
+      run.parent, false)
+  if run.movedOut:
+    let state =
+      if run.alreadyCommitted: "already committed"
+      elif run.committed: "committed"
+      else: "had no changes"
+    var line = "snap apply: snap " & name & " " & state &
+      ", but cleanup remains at "
+    line.add (if run.retained.len > 0: run.retained else: run.snapPath)
+    if run.error.len > 0: line.add ": " & run.error
+    line.add " (reopen with :snap " & run.name &
+      " and run :snap drop to finish cleanup)"
+    return (false, line, true)
+  if run.alreadyCommitted:
+    var line = "snap apply: snap " & name &
+      " already committed; cleanup is pending: "
+    if run.error.len > 0: line.add run.error & " "
+    line.add "(still in snap " & name &
+      "; run :snap apply again to finish cleanup)"
+    return (false, line, true)
+  if run.committed:
+    var line = "snap apply: snap " & name & " committed, but cleanup is pending: "
+    if run.error.len > 0: line.add run.error & " "
+    line.add "(still in snap " & name &
+      "; run :snap apply again to finish cleanup)"
+    if run.markerFailed:
+      line.add " [warning: the committed marker could not be written]"
+    return (false, line, true)
+  var line = "snap apply: "
+  if run.error.len > 0: line.add run.error
+  else: line.add "could not return to the parent"
+  line.add " (still in snap " & name & ")"
+  (false, line, true)
+
+proc formatApplyCommitFailure(c: ApplyCommitResult):
+    tuple[text: string; keepPending: bool] =
+  case c.outcome
+  of aoBusy:
+    result.text = "snap apply: " & c.error &
+      " (nothing applied; retry :snap apply when the parent is free)"
+    result.keepPending = true
+  of aoLockFailed:
+    result.text = "snap apply: " & c.error & " (nothing applied)"
+    result.keepPending = true
+  of aoDrift:
+    result.text = "snap apply: " & c.error &
+      " (nothing applied; run :snap apply again)"
+  of aoUnapproved:
+    result.text = "snap apply: " & c.error &
+      " (nothing applied; run :snap apply again)"
+  of aoInvalid:
+    result.text = "snap apply: " & c.error & " (nothing applied)"
+  of aoFailed:
+    var line = "snap apply: " & c.error
+    if c.backupDir.len > 0:
+      line.add " (backups kept at " & c.backupDir & ")"
+    if c.restored:
+      line.add " (parent restored to its pre-apply state; nothing " &
+        "committed; rerun :snap apply)"
+    else:
+      line.add " (rollback incomplete; nothing committed; inspect the " &
+        "backups before retrying)"
+    result.text = line
+    result.keepPending = c.restored
+  of aoCommitted, aoNoChanges:
+    result.text = "snap apply: unexpected commit outcome"
 
 proc handleCommand*(cmd: string, messages: var JsonNode, session: var Session,
                    prof: var Profile, editor: var minline.LineEditor): bool =
@@ -3145,6 +3587,8 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
   var btwQuestion = ""
   var armClearFollow = ""
   var replayHistory = false
+  var detachReq = false
+  var detachHeadless = false
   template resp(b: string) = body.add cmdResponseS(b)
   template respErr(b: string) = body.add cmdErrorS(b)
   block dispatch:
@@ -3193,33 +3637,262 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           body.add errLnS(InterruptedByUserMsg)
         if code != 0:
           ok = false
-    of ":goal", ":cyber":
-      # The mode-verb grammar lives in `modeVerbResult`; the command name
-      # picks the registry entry (`:goal` #1, `:cyber` #2). An arm sets
-      # `startGoalTurn` so the controller kicks the mode's work off
-      # immediately; the `⚑` kickoff item is the arm's whole announcement,
-      # so an arm answers with no body at all.
-      let m =
-        when cyberneticBuild:
-          if name == ":cyber": cyberneticMode else: goalMode
-        else:
-          goalMode
-      when not cyberneticBuild:
-        # Compiled out of this build: the verb answers and nothing arms.
-        if name == ":cyber":
-          ok = false
-          respErr ":cyber is not compiled into this build"
-          break dispatch
-      let r = modeVerbResult(m, parts, arg, forced, session, messages)
+    of ":goal":
+      let r = modeVerbResult(goalMode, parts, arg, forced, session, messages)
       if not r.ok:
         ok = false
         respErr r.line
       elif r.armed:
         armGoal = true
-        armMode = m
+        armMode = goalMode
         armText = r.armText
       elif r.line.len > 0:
         resp r.line
+    of ":cyber":
+      let r = cyberVerbResult(parts, arg, forced, session, messages)
+      if not r.ok:
+        ok = false
+        respErr r.line
+      elif r.armed:
+        armGoal = true
+        armMode = cyberneticMode
+        armText = r.armText
+      elif r.line.len > 0:
+        resp r.line
+    of ":snap":
+      # `:snap` owns the snapshot lifecycle of this tree: `:snap [NAME]`
+      # enters or reopens a workspace, `:snap apply [yes]` merges it back
+      # into the parent and `:snap drop` discards it. The verb is the
+      # first word, so a workspace may not be named `apply` or `drop`.
+      let verb = if parts.len > 0: parts[0].toLowerAscii else: ""
+      if verb == "apply":
+        # `:snap apply` merges the snapshot's edits back into the parent
+        # three-way, resolves conflicting text hunks through the provider
+        # and asks for explicit approval (`:snap apply yes`), commits
+        # under the parent directory lock (retained across the
+        # transition) and returns the same conversation to the parent
+        # through the shared retirement path. A committed apply whose
+        # cleanup failed leaves a marker in the workspace so a retry can
+        # only finish cleanup and never replay the merge; an unapplied
+        # failure leaves no marker and can be retried normally.
+        let insideSnap = discoverSnapWorkspace(safeCwd())
+        let args = if parts.len > 1: parts[1 .. ^1] else: @[]
+        let confirmMode = args.len == 1 and args[0].toLowerAscii() == "yes"
+        if args.len > 1 or (args.len == 1 and not confirmMode):
+          ok = false
+          respErr "usage: :snap apply [yes]"
+        elif not insideSnap.found:
+          ok = false
+          respErr "snap apply: not inside a snapshot"
+        elif pendingSnapActive():
+          ok = false
+          respErr "snap apply: a pending snap is still waiting to be named"
+        elif turnActive():
+          ok = false
+          respErr "snap apply: cannot apply during an active turn"
+        elif not noMode(activeMode(".", messages, session.goalSteps)):
+          ok = false
+          respErr "snap apply: " &
+            activeMode(".", messages, session.goalSteps).name &
+            " mode is active; cancel or finish it first"
+        else:
+          let ws = insideSnap.root
+          let name = insideSnap.name
+          let parent = insideSnap.parent
+          try:
+            if applyCommitted(ws):
+              # Already committed: never replan or replay the merge. Finish
+              # cleanup when the workspace holds no newer edits; otherwise
+              # leave the workspace intact and refuse.
+              clearPendingApply()
+              let plan = planSnap(ws)
+              if plan.ops.len > 0 or plan.conflicts.len > 0:
+                ok = false
+                respErr "snap apply: snap '" & name & "' was already " &
+                  "committed; the workspace has newer edits that were not " &
+                  "merged (run :snap drop to discard them)"
+              else:
+                let run = cleanupCommittedApply(session, ws, name, parent)
+                let f = formatApplyRun(run)
+                ok = f.ok
+                if f.isErr: respErr f.text else: resp f.text
+            elif confirmMode:
+              if not (pendingApplyActive and pendingApplySnap == ws):
+                ok = false
+                respErr "snap apply: no proposed resolutions to confirm; " &
+                  "run :snap apply first"
+              else:
+                let res = pendingApply
+                if not approveResolution(res,
+                    proc (proposal: string): bool = true):
+                  ok = false
+                  clearPendingApply()
+                  respErr "snap apply: resolutions were not approved"
+                else:
+                  let rc = runApplyCommit(session, ws, name, parent,
+                    res.plan, res.ops, buildApplyReconfirm(res))
+                  if not rc.commit.ok:
+                    let f = formatApplyCommitFailure(rc.commit)
+                    ok = false
+                    if not f.keepPending: clearPendingApply()
+                    respErr f.text
+                  else:
+                    clearPendingApply()
+                    let f = formatApplyRun(rc.run)
+                    ok = f.ok
+                    if f.isErr: respErr f.text else: resp f.text
+            else:
+              clearPendingApply()
+              let plan = planSnap(ws)
+              let res = resolveSnapPlan(prof, plan)
+              if not res.ok:
+                ok = false
+                case res.outcome
+                of roRefused: respErr "snap apply: " & res.error
+                of roInterrupted:
+                  respErr "snap apply: resolution interrupted " &
+                    "(nothing applied)"
+                of roMalformed:
+                  respErr "snap apply: " & res.error & " (nothing applied)"
+                of roCallFailed:
+                  respErr "snap apply: resolution call failed: " &
+                    res.error & " (nothing applied)"
+                else: respErr "snap apply: " & res.error
+              elif res.outcome == roProposed:
+                pendingApply = res
+                pendingApplyActive = true
+                pendingApplySnap = ws
+                ok = true
+                resp renderResolutionProposal(res)
+                resp "apply these resolutions? run :snap apply yes to " &
+                  "approve (nothing changed yet)"
+              else:
+                let rc = runApplyCommit(session, ws, name, parent,
+                  res.plan, res.ops, nil)
+                if not rc.commit.ok:
+                  ok = false
+                  let f = formatApplyCommitFailure(rc.commit)
+                  respErr f.text
+                else:
+                  let f = formatApplyRun(rc.run)
+                  ok = f.ok
+                  if f.isErr: respErr f.text else: resp f.text
+          except CatchableError as e:
+            ok = false
+            respErr "snap apply: " & e.msg
+      elif verb == "drop":
+        # `:snap drop` discards the snapshot this session is in: verify
+        # ownership and parent identity, acquire the parent lock (short
+        # bounded wait; a busy parent leaves the session safely in the
+        # snapshot), stop and reap session-owned children, close
+        # workspace handles, chdir out, then remove only the validated
+        # workspace directory. A deletion failure leaves the session in
+        # the parent and reports the retained cleanup path. The same
+        # conversation and chat file continue.
+        let insideSnap = discoverSnapWorkspace(safeCwd())
+        if parts.len > 1:
+          ok = false
+          respErr "usage: :snap drop"
+        elif not insideSnap.found:
+          ok = false
+          respErr "snap drop: not inside a snapshot"
+        elif pendingSnapActive():
+          ok = false
+          respErr "snap drop: a pending snap is still waiting to be named"
+        elif turnActive():
+          ok = false
+          respErr "snap drop: cannot change workspaces during an active turn"
+        elif not noMode(activeMode(".", messages, session.goalSteps)):
+          ok = false
+          respErr "snap drop: " &
+            activeMode(".", messages, session.goalSteps).name &
+            " mode is active; cancel or finish it first"
+        else:
+          try:
+            let res = retireSnapForSession(session, safeCwd())
+            if res.ok:
+              clearPendingApply()
+              ok = true
+              resp "snap '" & res.name & "' discarded; working in " & res.parent
+            elif res.movedOut:
+              clearPendingApply()
+              ok = false
+              respErr "snap drop: snap '" & res.name &
+                "' discarded, but cleanup remains at " & res.retained &
+                (if res.error.len > 0: ": " & res.error else: "")
+            elif res.stayedInSnap:
+              ok = false
+              respErr "snap drop: " & res.error & " (still in snap '" &
+                res.name & "')"
+            else:
+              ok = false
+              respErr "snap drop: " & res.error
+          except CatchableError as e:
+            ok = false
+            respErr "snap drop: " & e.msg
+      else:
+        # `:snap [NAME]` enters a snapshot workspace of this tree under
+        # the next free name; `:snap NAME` creates that name or reopens
+        # it. The transition moves this live session (same process, same
+        # chat file) through the reversible cwd-transition routine, so
+        # the same conversation continues in the copy. Unsafe transitions
+        # are refused: an active turn, an armed mode (its state is
+        # anchored to the tree being left), an unnamed pending snap, or a
+        # session already inside a snapshot.
+        let insideSnap = discoverSnapWorkspace(safeCwd())
+        if parts.len > 1:
+          ok = false
+          respErr "usage: :snap [name]"
+        elif insideSnap.found:
+          ok = false
+          respErr "snap: already in snap '" & insideSnap.name & "'"
+        elif pendingSnapActive():
+          ok = false
+          respErr "snap: a pending snap is still waiting to be named"
+        elif turnActive():
+          ok = false
+          respErr "snap: cannot switch workspaces during an active turn"
+        elif not noMode(activeMode(".", messages, session.goalSteps)):
+          ok = false
+          respErr "snap: " &
+            activeMode(".", messages, session.goalSteps).name &
+            " mode is active; cancel or finish it first"
+        else:
+          try:
+            let res = enterNamedSnap(absoluteRoot(safeCwd()),
+              if parts.len == 0: "" else: parts[0])
+            if not res.ok:
+              ok = false
+              if res.nameTaken:
+                respErr "snap '" & res.name & "' already exists"
+              else:
+                case res.outcome
+                of coCancelled: respErr "snap: creation cancelled"
+                of coTooManyFiles:
+                  respErr "snap: tree has too many files to snapshot"
+                else: respErr "snap: could not create snap '" & res.name & "'"
+            else:
+              let t = switchCwd(session, res.path)
+              if not t.ok:
+                ok = false
+                if res.created:
+                  respErr "snap: " & t.error & " (created snap '" & res.name &
+                    "' stays at " & res.path & ")"
+                else:
+                  respErr "snap: " & t.error
+              elif res.created:
+                clearPendingApply()
+                resp "snap '" & res.name & "' created; working in " & res.path
+              else:
+                clearPendingApply()
+                resp "continuing existing snap '" & res.name & "' (created " &
+                  formatSnapAge(res.manifest.createdAt) & " ago)"
+          except CatchableError as e:
+            ok = false
+            respErr "snap: " & e.msg
+    of ":detach":
+      detachReq = true
+      detachHeadless = arg.strip.toLowerAscii in ["headless", "--headless", "-h"]
     of ":help", ":?":
       body.add renderHelpS()
     of ":tokens":
@@ -3235,36 +3908,31 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
     of ":clear":
       # A `:clear <text>` arm reports its text through `followPrompt`: the
       # clear ran here, the controller sends `text` as the next ordinary
-      # prompt on the fresh context.
+      # prompt on the fresh context. Keeps the same `.3log` file, session
+      # identity, name, and cumulative usage; pre-clear history is archived
+      # inside the same session so resume replays it with the clear divider.
       armClearFollow = arg
       rememberSpliceSources(session, messages)
-      messages = %* [{"role": "system", "content": buildSystemPrompt(prof)}]
-      # Fresh promptState like the akClear path: the next refresh builds
-      # anew instead of resume-substituting the old conversation's
-      # catalog stamp.
-      session.promptState = PromptState()
-      session.toolLog.setLen 0
-      session.usage = Usage()
-      session.lastPromptTokens = 0
-      session.readCache = nil
-      session.plan.setLen 0
+      var hadContent = false
+      if messages != nil and messages.kind == JArray:
+        for msg in messages:
+          if msg.kind == JObject and msg{"role"}.getStr != "system":
+            hadContent = true
+            break
+      archiveAndClearContext(session, messages, buildSystemPrompt(prof))
       emitFatPromptEvent clearPendingHintEvent()
       emitFatPromptEvent clearBarEvent()
       # Same as akClear: the wiped conversation's resting label must not
       # outlive it into a later usage-less turn end.
       emitFatPromptEvent setRestingLabelEvent("")
-      if session.savePath != "":
-        clearDraft(session)
-        releaseSessionLock(session.savePath)
-        session.savePath = newSessionPath()
-        session.created = $now()
-        session.cwd = safeCwd()
-        # A fresh conversation is an unnamed session: the cleared name
-        # must not follow the new id.
-        session.name = ""
-        acquireSessionLock(session.savePath)
-        updateActiveDirLockSession(session.savePath)
-      resp "════════════════════════════════════════"
+      # Save the archived history only when there is something to keep; a
+      # fresh session cleared before any turn must not materialize an empty
+      # transcript.
+      if session.savePath != "" and
+          (hadContent or hasSavedSession(session.savePath)):
+        try: saveSession(session, messages)
+        except SessionSaveError: discard
+      resp ClearDividerLine
     of ":model":
       body.add cmdModel(arg, prof)
       session.profileName = prof.name
@@ -3580,11 +4248,21 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
         btwQuestion = arg
     else:
       ok = false
-      let suggestion = nearestCommand(name)
-      if suggestion != "":
-        respErr "unknown command: " & c & "  did you mean " & suggestion & "?"
+      # The snapshot verbs live under `:snap` now: a stale `:apply` or
+      # `:drop` is pointed at its new spelling instead of a nearest guess.
+      let moved = case name
+        of ":apply", ":ap": ":snap apply"
+        of ":drop", ":dr": ":snap drop"
+        else: ""
+      if moved.len > 0:
+        respErr "unknown command: " & c & "  did you mean " &
+          (if arg.len > 0: moved & " " & arg else: moved) & "?"
       else:
-        respErr "unknown command: " & c & "  (try :help)"
+        let suggestion = nearestCommand(name)
+        if suggestion != "":
+          respErr "unknown command: " & c & "  did you mean " & suggestion & "?"
+        else:
+          respErr "unknown command: " & c & "  (try :help)"
   let title = commandTitle(name, arg, ok)
   let disposition =
     case kind
@@ -3601,4 +4279,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
                 armText: armText,
                 btwQuestion: btwQuestion,
                 followPrompt: armClearFollow,
-                replayHistory: replayHistory)
+                replayHistory: replayHistory,
+                detachRequested: detachReq,
+                detachForce: forced,
+                detachHeadless: detachHeadless)

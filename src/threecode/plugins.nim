@@ -143,7 +143,7 @@ const HookSyms: array[HookId, string] = [
 # so `3code <word>` keeps meaning exactly one thing.
 const BuiltinCliCommandNames* = [
   "good", "provider", "sandbox", "sb", "box", "wall", "stdio-relay",
-  "setup", "unsetup"]
+  "setup", "unsetup", "attach", "detach", "orchestrator"]
 when computerUseBuild:
   const ComputerLongOptNames: seq[string] = @["computer"]
 else:
@@ -152,7 +152,8 @@ else:
 const BuiltinLongOptNames* = @[
   "model", "config", "resume", "session", "interactive", "list", "all",
   "find", "page", "good", "experimental", "private",
-  "no-sandbox", "debug", "version", "help", "acp"] & ComputerLongOptNames
+  "no-sandbox", "no-rpc", "promoted", "continue", "debug", "version",
+  "help", "acp"] & ComputerLongOptNames
 const BuiltinShortOptChars* = {'m', 's', 'c', 'r', 'i', 'l', 'a', 'f', 'p',
                                'g', 'x', 'D', 'v', 'h'}
 
@@ -946,9 +947,15 @@ proc pluginCliFindOption*(longName: string; short: char): int =
 
 proc pluginCliValueShorts*(): set[char] =
   ## Short flags of registered value-taking plugin options; the
-  # entry point's attached-value expander needs them (`-zvalue`).
+  # entry point's cluster expander needs them (`-zvalue`).
   for o in pluginCliOptions():
     if o.takesValue and o.shortName != '\0': result.incl o.shortName
+
+proc pluginCliFlagShorts*(): set[char] =
+  ## Short flags of registered boolean plugin options; the cluster
+  ## expander needs them to tell a stack (`-lz`) from an attached value.
+  for o in pluginCliOptions():
+    if not o.takesValue and o.shortName != '\0': result.incl o.shortName
 
 proc pluginCliRunCommand*(name: string;
     args: seq[string]): tuple[output: string; code: int] =

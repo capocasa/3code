@@ -115,6 +115,10 @@ var headlessTranscriptHook*: proc(bytes: string) {.closure.}
   ## transcript bytes here instead of painting them. Bytes carry ANSI
   ## styling; stripping is the consumer's job (library.nim owns that).
 
+var mirrorTranscriptHook*: proc(bytes: string) {.closure, gcsafe.}
+  ## When set (interactive RPC mirroring), `appendTranscript` also forwards
+  ## committed transcript bytes here WITHOUT suppressing terminal painting.
+
 var transcriptTailRows*: proc(width, budget: int): seq[string] {.closure, gcsafe.}
   ## Rebreak window source, set by the interactive controller: renders the
   ## committed transcript tail (rows carrying ANSI styling) re-wrapped at
@@ -1628,7 +1632,7 @@ proc commitTranscriptItem(e: var TerminalEngine; transcript: string;
     # editor rows while the terminal still shows the multi-row command:
     # the erase starts inside the editor and strands its top rows (and
     # the bar) above the committed echo as stale scrollback.
-    edPtr[].line = minline.Line(text: "", position: 0)
+    edPtr[].clearEditorDraft()
     edPtr[].renderSuffix = ""
     edPtr[].renderSuffixCursor = false
     edPtr[].renderRow = 0
@@ -1783,6 +1787,8 @@ proc appendTranscript*(transcriptBytes: string;
     if headlessTranscriptHook != nil and transcriptBytes.len > 0:
       headlessTranscriptHook(transcriptBytes)
     return
+  if mirrorTranscriptHook != nil and transcriptBytes.len > 0:
+    mirrorTranscriptHook(transcriptBytes)
   defaultEngine.appendTranscript(
     transcriptBytes,
     liveAnchored,

@@ -24,8 +24,9 @@ when defined(windows):
   proc c_isatty(fd: cint): cint {.header: "<io.h>", importc: "_isatty".}
 import ../runtime
 import ../types, ../util, ../sandboxcmd, ../compact, ../display, ../minline,
-  ../signals, ../terminal as termui, ../session
+  ../signals, ../terminal as termui, ../session, ../attachments
 import ../tabtitle
+import ../snapselect
 import ../engine as termengine
 import rendering
 from ../toolstream import StreamMaxLines, initStreamingView, addLine,
@@ -48,6 +49,15 @@ var contentStreamedLive*: bool = false
   ## to stdout chunk-by-chunk during the SSE read; read (and reset) by
   ## `runTurns` so the same content isn't redrawn a second time at the end
   ## of the turn.
+
+var reasoningStreamedLive*: bool = false
+  ## The reasoning counterpart: set once the live reasoning stream has
+  ## committed rows of this call's reasoning to scrollback, read (and reset)
+  ## by `runTurns` so the finished message's `reasoning_content` isn't
+  ## committed as a second reasoning item. False on the paths where no live
+  ## stream ran (a `streaming = off` call, or a provider that reports its
+  ## reasoning only on the finished message), which is where the turn loop
+  ## commits the item itself.
 
 var followupStartsAfterReceipt*: bool = false
 var receiptTouchesNextResponse*: bool = false
@@ -380,6 +390,14 @@ proc askGateAvailable*(): bool =
   else:
     false
 
+var
+  mirrorContentDelta*: proc(chunk: string) {.closure, gcsafe.}
+  mirrorReasoningDelta*: proc(text: string) {.closure, gcsafe.}
+  mirrorRetryNotice*: proc(msg: string) {.closure, gcsafe.}
+  mirrorFinalUsage*: proc(usage: Usage; window, elapsed: int) {.closure, gcsafe.}
+  mirrorAskArmed*: proc(gen: int) {.closure, gcsafe.}
+  mirrorAskResolved*: proc(gen: int) {.closure, gcsafe.}
+
 proc armAskGate*(): bool =
   ## Arm the ask gate: an answer now arrives as a submission from the
   ## command hook or an answer key, and none of it reaches the editor
@@ -399,8 +417,10 @@ proc armAskGate*(): bool =
     askSubmitSlot = AskSubmit(kind: askNone)
     release(askSubmitLock)
   askGateCancelled.store(false, moRelease)
-  discard askGateArmGen.fetchAdd(1, moRelease)
+  let g = askGateArmGen.fetchAdd(1, moRelease) + 1
   askGatePending.store(true, moRelease)
+  if mirrorAskArmed != nil:
+    mirrorAskArmed(g)
   true
 
 func acceptsAnswer*(answered: bool; answerGen, waitGen: int;
@@ -517,6 +537,8 @@ proc waitAsk*(timeoutMs = -1;
       if onSecond != nil: onSecond(remainS)
     sleep(20)
   askGatePending.store(false, moRelease)
+  if mirrorAskResolved != nil and myGen > 0:
+    mirrorAskResolved(myGen)
   # An explicit decision wins over a stale interrupt flag; a cancel with
   # no decision reports itself so the caller changes no sandbox rule.
   if outcome == awTimeout and askGateCancelled.load(moAcquire):
@@ -1014,9 +1036,6 @@ var apiLiveStream: LiveMarkdownStream
 proc setSpinLabel(s: string) {.gcsafe.} =
   setAnimLabel(s)
 
-proc getSpinLabel(): string {.gcsafe.} =
-  getFrameModel().label
-
 proc setSpinTicker(s: string) {.gcsafe.} =
   setAnimTicker(s)
   {.cast(gcsafe).}:
@@ -1024,9 +1043,6 @@ proc setSpinTicker(s: string) {.gcsafe.} =
       emitFatPromptEvent clearTickerEvent()
     else:
       emitFatPromptEvent setTickerEvent(s)
-
-proc getSpinTicker(): string {.gcsafe.} =
-  getFrameModel().ticker
 
 proc setSpinFrame(frame: string; elapsed: int) {.gcsafe.} =
   setAnimSpinner(frame, elapsed)
@@ -1053,11 +1069,30 @@ proc liveEditorFooterAnchored*(): bool =
   inputThreadRunning and inputEditor != nil and termui.terminalHeight() > 0 and
     termui.stdoutIsTty()
 
+proc freshInputEvent(ev: InputEvent): InputEvent =
+  ## Deep-copy every payload byte while the queue lock excludes destruction
+  ## on the other thread. Plain ORC assignments would share refcount cells.
+  result.kind = ev.kind
+  result.text = freshString(ev.text)
+  result.displayText = freshString(if ev.displayText.len > 0 or
+    ev.attachments.len == 0: ev.displayText else: ev.text)
+  result.echoRows = ev.echoRows
+  result.echoed = ev.echoed
+  for attachment in ev.attachments:
+    result.attachments.add SubmittedAttachment(
+      id: attachment.id,
+      offset: attachment.offset,
+      data: freshString(attachment.data),
+      mimeType: freshString(attachment.mimeType),
+      sourceName: freshString(attachment.sourceName))
+
 proc pushInputEvent*(ev: InputEvent) =
   ## Called by the input thread to queue a completed line/command/interrupt.
+  ## The queue gets a private deep copy; the caller retains its own payload.
+  var owned = freshInputEvent(ev)
   acquire inputStateLock
   try:
-    inputState.eventQueue.add ev
+    inputState.eventQueue.add move(owned)
   finally:
     release inputStateLock
 
@@ -1082,7 +1117,9 @@ proc pollInputEvent*(): InputEvent =
   acquire inputStateLock
   try:
     if inputState.eventQueue.len > 0:
-      result = inputState.eventQueue[0]
+      # The producer made a private queue copy. Move that sole ownership to
+      # the controller instead of incrementing/destroying its ORC cells here.
+      result = move(inputState.eventQueue[0])
       inputState.eventQueue.delete(0)
     else:
       result = InputEvent(kind: ieNone)
@@ -1099,15 +1136,18 @@ proc hasQueuedAutosend*(): bool =
   ## nothing and must not stop the turn — the drain skips those same events.
   acquire inputStateLock
   try:
-    for ev in inputState.eventQueue:
-      if ev.kind == ieLine: return true
-      if ev.kind == ieCommand and ev.echoed: return true
+    for i in 0 ..< inputState.eventQueue.len:
+      let ev = addr inputState.eventQueue[i]
+      if ev[].kind == ieLine: return true
+      if ev[].kind == ieCommand and ev[].echoed: return true
   finally:
     release inputStateLock
 
-proc consumeQueuedInput*(line: var string; echoRows: var int;
-                         cmdWasQuit: var bool;
-                         wasInterrupt: var bool): bool =
+proc consumeQueuedInput*(line: var string;
+                         attachments: var seq[SubmittedAttachment];
+                         echoRows: var int; cmdWasQuit: var bool;
+                         wasInterrupt: var bool;
+                         displayText: var string): bool =
   ## Drain the next line, command, interrupt, or quit event from the queue.
   ## Returns true when a line or command was consumed. ``wasInterrupt`` is
   ## set when an idle Ctrl-C / ESC was handled entirely by the input thread
@@ -1117,10 +1157,14 @@ proc consumeQueuedInput*(line: var string; echoRows: var int;
   case ev.kind
   of ieLine:
     line = ev.text
+    displayText = ev.displayText
+    attachments = ev.attachments
     echoRows = ev.echoRows
     return true
   of ieCommand:
     line = ev.text
+    displayText = ev.displayText
+    attachments = ev.attachments
     echoRows = ev.echoRows
     return true
   of ieQuit:
@@ -1244,54 +1288,11 @@ proc finishForegroundEditorRedraw*() =
 
 # ---------- Bar+prompt state helpers ----------
 
-proc paintBarPrompt(label: string) =
-  ## Paint bar + prompt at the cursor's current row, parking cursor
-  ## at col 0 of the bar row. Caches `label` in the frame model so
-  ## later repaints draw the same content. Clears `currentBarHasGap`
-  ## — during streaming the bar slides flush with content; only
-  ## `endTurn` paints a gap.
-  debugOut "paintBarPrompt label=" & label[0..min(30, label.len-1)]
-  emitFatPromptEvent setBarEvent(label)
-  if liveEditorFooterAnchored():
-    termengine.renderFooter(footerFrame(fatPromptState),
-                             inputThreadRunning, inputEditor,
-                             currentTermW())
-  else:
-    termengine.syncWrite(barFooterBytes(label, currentTermW()))
-
-
 proc setBarPromptState*(label: string) =
   ## Update the logical bar label without painting immediately. Used when a
   ## completed response still needs to be committed to scrollback first; the
   ## subsequent transcript append repaints the footer with this final label.
   emitFatPromptEvent setBarEvent(label)
-
-proc paintBarBelowAtCol(label: string; col: int) =
-  emitFatPromptEvent setBarEvent(label)
-  if liveEditorFooterAnchored():
-    termengine.renderFooter(footerFrame(fatPromptState),
-                             inputThreadRunning, inputEditor,
-                             currentTermW())
-  else:
-    termengine.syncWrite(barFooterBelowAtColBytes(label, col, currentTermW()))
-
-proc clearBarBelowAtCol(col: int) =
-  if liveEditorFooterAnchored():
-    termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
-                             inputEditor)
-  else:
-    termengine.syncWrite(clearBarBelowAtColBytes(col))
-
-proc clearBarPrompt() =
-  ## Erase the bar + prompt rows in place. Cursor parks at col 0 of
-  ## the bar row so the caller can write content there (which then
-  ## pushes the next bar repaint one row down).
-  if liveEditorFooterAnchored():
-    termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
-                             inputEditor,
-                             currentTermW())
-  else:
-    termengine.syncWrite(ClearBarPromptBytes)
 
 proc resetEditorRowModel*(ed: ptr minline.LineEditor) =
   ## Clear the live editor's text and row geometry so it presents as a single
@@ -1299,7 +1300,7 @@ proc resetEditorRowModel*(ed: ptr minline.LineEditor) =
   ## atomically with the transcript append, so background repainters cannot
   ## observe a stale multi-row editor after a prompt is committed as scrollback.
   if ed == nil: return
-  ed[].line = minline.Line(text: "", position: 0)
+  ed[].clearEditorDraft()
   ed[].renderSuffix = ""
   ed[].renderSuffixCursor = false
   # The deferred-submit marker is gone, so its caret suppression must go
@@ -1310,6 +1311,29 @@ proc resetEditorRowModel*(ed: ptr minline.LineEditor) =
   ed[].echoRows = 0
   ed[].prevRowSpans = @[]
 
+proc restoreRefusedSubmission*(ed: ptr minline.LineEditor; text: string;
+    attachments: seq[SubmittedAttachment]; displayText: string): bool =
+  ## Put a refused, already-echoed submission back into the editable prompt
+  ## as one editor operation. Runs on the controller (the post-turn drain),
+  ## mirroring `resetEditorRowModel`: the editor belongs to the input thread,
+  ## but its fields are shared and the terminal write lock is what makes the
+  ## hand-off atomic.
+  if ed == nil: return false
+  withTerminalWriteLock:
+    result = ed[].restoreSubmissionAttachments(text, attachments, displayText)
+    if result:
+      # The refused prompt is the whole draft again (the echo cleared the
+      # buffer), so the caret belongs at its end, not at the prepend join.
+      ed[].line.position =
+        ed[].nearestAttachmentBoundary(ed[].line.text.len)
+      ed[].selAnchor = -1
+      ed[].renderSuffix = ""
+      ed[].renderSuffixCursor = false
+      ed[].pendingCaret = false
+      ed[].renderRow = 0
+      ed[].echoRows = 0
+      ed[].prevRowSpans = @[]
+
 proc echoedQueueTexts(): seq[string] =
   ## Texts of the queue events that have a queue-time echo, in FIFO order.
   ## These are the prompts/commands the engine paints pinned at the bottom;
@@ -1317,9 +1341,11 @@ proc echoedQueueTexts(): seq[string] =
   ## set can never drift from what the drain will actually run.
   acquire inputStateLock
   try:
-    for ev in inputState.eventQueue:
-      if ev.kind in {ieLine, ieCommand} and ev.echoed:
-        result.add ev.text
+    for i in 0 ..< inputState.eventQueue.len:
+      let ev = addr inputState.eventQueue[i]
+      if ev[].kind in {ieLine, ieCommand} and ev[].echoed:
+        result.add freshString(if ev[].displayText.len > 0:
+          ev[].displayText else: ev[].text)
   finally:
     release inputStateLock
 
@@ -1644,7 +1670,7 @@ proc popQueuedEchoTail*(ed: ptr minline.LineEditor): bool =
   ## racing the turn-end drain impossible - the two can never interleave
   ## between the queue mutation and the repaint it must match.
   withTerminalWriteLock:
-    var text = ""
+    var event: InputEvent
     acquire inputStateLock
     try:
       if inputState.eventQueue.len == 0:
@@ -1652,19 +1678,25 @@ proc popQueuedEchoTail*(ed: ptr minline.LineEditor): bool =
       let last = addr inputState.eventQueue[inputState.eventQueue.high]
       if last[].kind notin {ieLine, ieCommand} or not last[].echoed:
         return false
-      text = last[].text
+      # Move the queue's sole payload into this critical section. If editor
+      # restoration fails, move the same event back without copying ORC cells.
+      event = move(last[])
+      if event.attachments.len > 0 and
+          not ed[].restoreSubmissionAttachments(event.text, event.attachments,
+                                                event.displayText):
+        last[] = move(event)
+        return false
       inputState.eventQueue.delete(inputState.eventQueue.high)
     finally:
       release inputStateLock
-    # The model must hold the joined buffer before the repaint: the block
-    # shrink-blanks the popped rows and paints the editor rows from the
-    # model it finds, caret at the join point.
-    ed[].line.text = text & ed[].line.text
-    ed[].line.position = text.len
+    if event.attachments.len == 0:
+      let candidate = ed[].replaceCandidate(0, 0, event.text)
+      ed[].commitCandidate(candidate)
+      ed[].line.position = event.text.len
     termengine.setPinnedEchoItems(echoedQueueTexts())
     termengine.renderFooter(liveFatPromptFrame(), inputThreadRunning,
                             ed, currentTermW())
-    result = true
+  true
 
 proc guiLoop(unused: string) {.thread.} =
   ## The single background painter of `renderFooter`. Replaces the two-
@@ -2004,7 +2036,7 @@ proc snapshotAndSaveDraft() =
   if tryAcquire(termui.terminalLock):
     try:
       if inputEditor != nil:
-        text = freshString(inputEditor[].line.text)
+        text = freshString(inputEditor[].submissionText())
     finally:
       release termui.terminalLock
   if sessionPtr != nil and sessionPtr[].savePath != "":
@@ -2171,8 +2203,14 @@ proc captureMd(s: var LiveMarkdownStream, line: string,
   close(f)
   result = readFile(path)
 
-proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
-  if s.started: return
+proc startLiveContent(started: var bool) =
+  ## Tear the volatile footer chrome down for the first live row of a
+  ## streamed item and restart the spinner so it keeps twirling through the
+  ## streaming phase. Shared by the reply stream and the reasoning stream:
+  ## reasoning opens a live stream before any reply content does, and both
+  ## must enter from the same painted-footer state or the second start walks
+  ## up the wrong geometry.
+  if started: return
   let hadSpinnerFrame = spinnerFramePainted.load(moRelaxed)
   let oldFooter =
     if hadSpinnerFrame:
@@ -2198,7 +2236,7 @@ proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
     oldFooter,
     hadBufferedSubmit,
     flush = false)
-  s.started = true
+  started = true
   # Restart the spinner so it keeps twirling through the streaming phase.
   # The guiLoop's amSpinner paint path paints the tracked live-content rows
   # + the animated footer as one composite (repaintLiveContent), so it can
@@ -2207,55 +2245,8 @@ proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
   # still shows a rotating spinner, instead of a frozen static bar.
   startSpinner("")
 
-proc advanceLiveCol(s: var LiveMarkdownStream, text: string) =
-  let termW = max(1, try: termui.terminalWidth() except CatchableError: 80)
-  s.liveCol += visibleWidth(text)
-  while s.liveCol >= termW:
-    s.liveCol -= termW
-
-proc writeLiveSegment(s: var LiveMarkdownStream, text: string) =
-  if text.len == 0: return
-  if s.liveBarAtCursor:
-    if liveEditorFooterAnchored():
-      termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
-                              inputEditor, currentTermW())
-    else:
-      termengine.syncWrite(ClearBarPromptBytes)
-    s.liveBarAtCursor = false
-  elif s.liveBarBelow:
-    clearBarBelowAtCol(s.liveCol)
-    s.liveBarBelow = false
-  stdout.write text
-  s.advanceLiveCol(text)
-  s.liveLineEmitted = true
-
-proc writeRendered(s: var LiveMarkdownStream, bytes: string,
-                   slurpedNow: int) =
-  if bytes.len == 0: return
-  s.startContent(slurpedNow)
-  var i = 0
-  while i < bytes.len:
-    if bytes[i] == '\n':
-      if s.liveBarBelow:
-        clearBarBelowAtCol(s.liveCol)
-        s.liveBarBelow = false
-      stdout.write "\n"
-      s.liveCol = 0
-      if s.liveLineEmitted:
-        paintBarPrompt(s.currentLabel(slurpedNow))
-        s.liveBarAtCursor = true
-      inc i
-    else:
-      let start = i
-      while i < bytes.len and bytes[i] != '\n':
-        inc i
-      s.writeLiveSegment(bytes[start ..< i])
-  if s.started:
-    if s.liveBarAtCursor:
-      paintBarPrompt(s.currentLabel(slurpedNow))
-    else:
-      paintBarBelowAtCol(s.currentLabel(slurpedNow), s.liveCol)
-      s.liveBarBelow = true
+proc startContent(s: var LiveMarkdownStream, slurpedNow: int) =
+  startLiveContent(s.started)
 
 proc suppressLiveAssistantStream(): bool =
   ## Streaming assistant text writes to the scrollback area while the live
@@ -2489,6 +2480,171 @@ proc finishContent*(s: var LiveMarkdownStream, slurpedNow: int) =
     termengine.clearLiveContent()
     s.partialActive = false
 
+type LiveReasoningStream* = object
+  ## Incremental renderer for the model's reasoning ("thinking") while the
+  ## `show_reasoning` setting is on: a scrollback item streamed the way a
+  ## reply is, instead of the default ticker scrub. Reasoning is scratch
+  ## prose that routinely carries unbalanced fences and tables, so - unlike
+  ## `LiveMarkdownStream` - it gets no markdown walk: each source line is
+  ## wrapped plain and committed in the muted tier under `ReasoningIcon`.
+  ## The commit shape is the one `renderReasoningBytes` reproduces, so a
+  ## resumed replay of the session log's `reasoning` record is byte-identical
+  ## to how it streamed live.
+  baseLabel: string
+  started: bool
+  ## Bytes of the accumulated text already folded in. The provider hook hands
+  ## over the WHOLE accumulated reasoning on every delta (`api.nim` appends
+  ## before firing), so the new tail is the suffix past this.
+  seenLen: int
+  ## The source line still growing. It paints as volatile chrome until a line
+  ## break commits it, the same split `feedContent` keeps between its
+  ## `pendingLine` and the scrollback commit.
+  line: string
+  utf8Pending: string
+  ## A `\r` ended the previous line: swallow the `\n` of a `\r\n` pair so it
+  ## cannot read as an extra blank line. `splitLines` treats the pair as one
+  ## break, and the replay walk must see the same lines.
+  skipLf: bool
+  ## Interior blank source lines coalesce here and flush as the item's
+  ## separator on the next committed line; trailing ones are dropped at
+  ## `finishReasoning`.
+  pendingBlank: bool
+  ## True when the previous commit owns the row above, so this line joins it
+  ## flush (a line break inside one item is not a paragraph break). Clearing
+  ## it arms the separator a deferred blank asked for.
+  committedLine: bool
+  ## True once any row of this item reached scrollback.
+  committedAny: bool
+  partialActive: bool
+
+var apiReasoningStream: LiveReasoningStream
+  ## The live reasoning item for the call in flight: reset by `apiBeforeCall`,
+  ## fed the accumulated text by `apiReasoningDelta`, closed by
+  ## `finishReasoning` when the reasoning ends or the call returns.
+
+proc initLiveReasoningStream*(baseLabel: string): LiveReasoningStream =
+  LiveReasoningStream(baseLabel: baseLabel)
+
+proc reasoningBodyW(): int =
+  ## The wrap budget `renderReasoningBytes` uses. Deliberately the same
+  ## expression rather than `currentTermW`: a width probe that fails must fall
+  ## back identically on both surfaces or the live rows and the replayed rows
+  ## wrap differently.
+  let termW = try: termui.terminalWidth() except CatchableError: 80
+  max(20, termW - 2)
+
+proc reasoningRows(s: LiveReasoningStream; line: string): seq[string] =
+  ## The rows one source line renders as: wrapped plain at the item's budget,
+  ## the marker on the item's very first row and the two-space continuation
+  ## indent on every later one, each muted. Mirrors the row walk in
+  ## `renderReasoningBytes` row for row, which is what makes the commit and
+  ## the replay agree.
+  var firstRow = not s.committedAny
+  for chunk in wrapAnsi(line, reasoningBodyW()):
+    let prefix = if firstRow: ReasoningIcon & " " else: "  "
+    firstRow = false
+    result.add GreyFg & prefix & chunk & Reset
+
+proc commitReasoningLine(s: var LiveReasoningStream) =
+  ## Commit the completed `line` to real scrollback. A deferred paragraph
+  ## break is realized by joining this line to a fresh separator
+  ## (`committedLine` cleared) rather than by committing a blank row of its
+  ## own: the row the engine writes between two items is empty and unstyled,
+  ## which is exactly the blank row `renderReasoningBytes` emits.
+  if s.pendingBlank:
+    s.pendingBlank = false
+    s.committedLine = false
+  let line = s.line
+  s.line = ""
+  let rendered = s.reasoningRows(line).join("\r\n")
+  # A line can commit without the volatile partial ever having painted (every
+  # chunk boundary fell on a line break). The item HAS started streaming, so
+  # the footer teardown has to happen here too.
+  startLiveContent(s.started)
+  commitTranscriptBytes(rendered, flushWithPrevious = s.committedLine)
+  s.committedLine = true
+  s.committedAny = true
+  reasoningStreamedLive = true
+  termengine.clearLiveContent()
+  s.partialActive = false
+
+proc renderReasoningPartial(s: var LiveReasoningStream, slurpedNow: int) =
+  ## Paint the growing line as volatile live content so reasoning flows as
+  ## fast as its deltas arrive. These are the rows `commitReasoningLine` will
+  ## write (same wrap, same marker, same style), so nothing shifts when the
+  ## line break lands. A line with no visible text bails before
+  ## `startLiveContent`: tearing the footer down for rows that would paint
+  ## nothing leaves the engine's gap bookkeeping desynced from the screen.
+  if s.line.strip.len == 0: return
+  startLiveContent(s.started)
+  emitFatPromptEvent setBarEvent(liveLabel(s.baseLabel, slurpedNow))
+  termengine.renderLiveContent(s.reasoningRows(s.line),
+    currentFrameFromModel(), inputThreadRunning, inputEditor,
+    currentTermW())
+  s.partialActive = true
+
+proc feedReasoning*(s: var LiveReasoningStream, reasoning: string;
+                    slurpedNow: int) =
+  ## Fold newly arrived reasoning into the live scrollback item. Complete
+  ## source lines commit; the line still growing stays volatile chrome, the
+  ## same way `feedContent` streams a reply.
+  if reasoning.len <= s.seenLen: return
+  let delta = reasoning[s.seenLen .. ^1]
+  s.seenLen = reasoning.len
+  termui.withTerminalWriteLock:
+    var data = s.utf8Pending & delta
+    s.utf8Pending = ""
+    var i = 0
+    while i < data.len:
+      let ch = data[i]
+      if s.skipLf:
+        s.skipLf = false
+        if ch == '\n':
+          inc i
+          continue
+      if ch == '\n' or ch == '\r':
+        if s.line.strip.len == 0:
+          # A blank source line is a paragraph break once the item has rows
+          # of its own; before that it is leading padding and falls.
+          if s.committedAny: s.pendingBlank = true
+          s.line = ""
+        else:
+          s.commitReasoningLine()
+        s.skipLf = ch == '\r'
+        inc i
+      else:
+        let charLen = utf8LenAt(data, i)
+        if i + charLen > data.len:
+          # Multi-byte character split across deltas: hold the tail until the
+          # next delta completes it, so a truncated sequence never reaches the
+          # wrapper.
+          s.utf8Pending = data[i .. ^1]
+          break
+        s.line.add data[i ..< i + charLen]
+        i += charLen
+    if s.line.len > 0:
+      s.renderReasoningPartial(slurpedNow)
+    stdout.flushFile()
+
+proc finishReasoning*(s: var LiveReasoningStream) =
+  ## Close the live reasoning item: the model started its reply or the call
+  ## returned, so the line still growing commits as the item's last row. A
+  ## deferred paragraph break is dropped - it only meant anything if more
+  ## reasoning followed, and committing it would leave a blank row the next
+  ## item's separator would then double.
+  if s.utf8Pending.len > 0:
+    s.line.add s.utf8Pending
+    s.utf8Pending = ""
+  if s.line.len > 0:
+    if s.line.strip.len == 0:
+      s.line = ""
+    else:
+      s.commitReasoningLine()
+  s.pendingBlank = false
+  if s.partialActive:
+    termengine.clearLiveContent()
+    s.partialActive = false
+
 when defined(posix):
   var
     cancelWatcherStop: Atomic[bool]
@@ -2602,8 +2758,11 @@ proc installWizardVerifyCancel*(jobDone: proc(): bool {.closure.};
 proc apiBeforeCall*(lastPromptTokens, window: int): string =
   let baseLabel = contextLabel(lastPromptTokens, window)
   result = baseLabel
+  snapselect.resetPendingSnapDisplay()
   apiLiveStream = initLiveMarkdownStream(baseLabel)
+  apiReasoningStream = initLiveReasoningStream(baseLabel)
   contentStreamedLive = false
+  reasoningStreamedLive = false
   # A turn can end without `finishContent` clearing the volatile live-content
   # rows (interrupt before any content, a thrown error). Reset the engine's
   # tracker so a leftover from the previous turn can't corrupt this turn's
@@ -2624,6 +2783,10 @@ proc apiBeforeCall*(lastPromptTokens, window: int): string =
     startCancelWatcher()
 
 proc apiAfterCall*() =
+  # A tool-only turn (or an interrupted one) ends with the reasoning item still
+  # open: close it here so its last growing line reaches scrollback before the
+  # receipt paints over the volatile rows.
+  apiReasoningStream.finishReasoning()
   stopQuietWatch()
   if apiCancelWatcherStarted:
     stopCancelWatcher()
@@ -2640,6 +2803,20 @@ proc apiProviderActivity*() =
 
 proc apiReasoningDelta*(reasoning, baseLabel: string; slurped: int;
                         contentStarted: bool) =
+  if mirrorReasoningDelta != nil and reasoning.len > 0 and not contentStarted:
+    mirrorReasoningDelta(reasoning)
+  if showReasoningEnabled:
+    # Reasoning is a scrollback item of its own, streamed the way a reply is.
+    # That replaces the ticker scrub outright: the ticker row is never written
+    # from reasoning in this mode (it stays reserved for retry countdowns and
+    # live notices). The reply starting closes the item so its own stream owns
+    # the volatile live-content rows next.
+    if contentStarted:
+      apiReasoningStream.finishReasoning()
+    else:
+      apiReasoningStream.feedReasoning(reasoning, slurped)
+    requestTestSpinnerFrame()
+    return
   let termW = try: termui.terminalWidth() except CatchableError: 80
   let budget = max(20, termW - 6)
   let tail =
@@ -2652,11 +2829,26 @@ proc apiReasoningDelta*(reasoning, baseLabel: string; slurped: int;
   requestTestSpinnerFrame()
 
 proc apiContentDelta*(chunk, baseLabel: string; slurped: int): bool =
-  apiLiveStream.feedContent(chunk, slurped)
+  # Bare `3code snap`, Turn 1: the pending-snap control tag is held back
+  # (across chunk boundaries) and never reaches the screen.
+  let visible = snapselect.filterPendingSnapDelta(chunk)
+  if mirrorContentDelta != nil and visible.len > 0:
+    mirrorContentDelta(visible)
+  # The reply beginning ends the reasoning item: `renderLiveContent` replaces
+  # the engine's live rows wholesale, so an uncommitted reasoning line would
+  # vanish under the first reply chunk.
+  apiReasoningStream.finishReasoning()
+  apiLiveStream.feedContent(visible, slurped)
   requestTestSpinnerFrame()
   apiLiveStream.started
 
 proc apiContentFinished*(fullContent, baseLabel: string; slurped: int): bool =
+  # Text the Turn-1 filter was still holding (a partial opener that turned
+  # out to be ordinary text) shows now, before the reply is closed.
+  let tail = snapselect.flushPendingSnapStream()
+  if tail.len > 0:
+    apiLiveStream.feedContent(tail, slurped)
+  apiReasoningStream.finishReasoning()
   apiLiveStream.finishContent(slurped)
   if apiLiveStream.started:
     contentStreamedLive = true
@@ -2680,6 +2872,8 @@ proc apiAfterLiveContent*(baseLabel: string; slurped: int) =
 
 proc apiFinalUsage*(usage: Usage; window, elapsed: int;
                     assistantContent: string; streamedLive: bool) =
+  if mirrorFinalUsage != nil:
+    mirrorFinalUsage(usage, window, elapsed)
   let label = tokenLineLabel(usage, window, elapsed)
   let hadTicker = fatPromptState.footer.ticker.len > 0
   setSpinTicker("")
@@ -2740,6 +2934,8 @@ proc apiNoUsage*(elapsed: int) =
   commitTurnEndNotice(&"  · {elapsed}s\r\n")
 
 proc apiRetryNotice*(msg: string) =
+  if mirrorRetryNotice != nil and msg.len > 0:
+    mirrorRetryNotice(msg)
   ## Retry notices no longer commit to scrollback: the message is printed
   ## once on the live notice row (the ticker row above the token bar) and
   ## dynamically replaced with the latest message. The `retryWait` hook
@@ -2813,18 +3009,25 @@ proc installApiHeadlessHooks*(hooks: HeadlessStreamHooks) =
       (if headlessStreamHooks.reasoningDelta != nil:
         headlessStreamHooks.reasoningDelta(reasoning)),
     contentDelta: proc(chunk, baseLabel: string; slurped: int): bool =
-      (if headlessStreamHooks.contentDelta != nil:
-        headlessStreamHooks.contentDelta(chunk)
-       true),
+      let visible =
+        if headlessStreamHooks.contentDelta != nil:
+          snapselect.filterPendingSnapDelta(chunk)
+        else: chunk
+      if visible.len > 0 and headlessStreamHooks.contentDelta != nil:
+        headlessStreamHooks.contentDelta(visible)
+      true,
     contentFinished: proc(fullContent, baseLabel: string;
                           slurped: int): bool =
-      (if headlessStreamHooks.contentFinished != nil:
+      let tail = snapselect.flushPendingSnapStream()
+      if tail.len > 0 and headlessStreamHooks.contentDelta != nil:
+        headlessStreamHooks.contentDelta(tail)
+      if headlessStreamHooks.contentFinished != nil:
         headlessStreamHooks.contentFinished(fullContent)
-       # Report "not streamed live" so runTurns commits the final text
-       # through the transcript hook (the terminal path returns true here
-       # only when its live renderer already painted every byte; a nil
-       # contentDelta consumer would otherwise lose the reply entirely).
-       headlessStreamHooks.contentDelta != nil),
+      # Report "not streamed live" so runTurns commits the final text
+      # through the transcript hook (the terminal path returns true here
+      # only when its live renderer already painted every byte; a nil
+      # contentDelta consumer would otherwise lose the reply entirely).
+      headlessStreamHooks.contentDelta != nil,
     trimTrailingContent: nil,
     afterLiveContent: nil,
     finalUsage: proc(usage: Usage; window, elapsed: int;
@@ -2955,8 +3158,10 @@ proc editBufferInExternalEditor(ed: var minline.LineEditor) =
   if text.endsWith("\n"):
     text.setLen(text.len - 1)
   if text != ed.line.text:
-    ed.line.text = text
-    ed.line.position = text.len
+    if ed.attachments.len > 0:
+      ed.write "\a"  # external text cannot preserve attachment identity
+    else:
+      ed.changeLine(text)
   minline.fullRedraw(ed)
 
 proc clearDraftSidecar() =
@@ -2980,15 +3185,35 @@ proc clearDraftSidecar() =
     try: clearDraft(sessionPtr[])
     except CatchableError: discard
 
+proc submissionEvent*(ed: var minline.LineEditor, echoRows = 0): InputEvent {.gcsafe.} =
+  ## One submission contract for idle, queued, and defensive direct paths.
+  ## Attachments make the buffer a prompt even when its caption starts with
+  ## ':'; commands never carry image payloads.
+  {.cast(gcsafe).}:
+    let displayText = freshString(ed.line.text)
+    if ed.attachments.len > 0 or not startsWithCommandPrefix(displayText):
+      let submitted = ed.submissionDraft()
+      InputEvent(kind: ieLine, text: submitted.text,
+        displayText: displayText, attachments: submitted.attachments,
+        echoRows: echoRows)
+    else:
+      InputEvent(kind: ieLine, text: displayText, displayText: displayText,
+        echoRows: echoRows)
+
 proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
   ## Hand the editor's line to the controller as an idle submit, exactly
   ## as Enter does: recorded in history, pushed as a line event with its
   ## row count, the input thread parked until the controller drains it.
   ## Input-thread context (the editor's own submit hook, `show-last`).
   {.cast(gcsafe).}:
-    # Capture the line first: the controller's echo commit clears the editor
-    # for a prompt, so the buffer may be gone by the time this returns.
+    # Capture text and fresh image bytes before any command cleanup or the
+    # controller clears the editor. Labels remain in the echo; delivery, history
+    # and the draft sidecar all use the stripped text. In particular, an
+    # attachment-bearing ':q' caption
+    # must not lose its image before submissionEvent classifies it.
+    var event = submissionEvent(ed)
     let line = ed.line.text
+    let historyText = ed.submissionText()
     let rows = minline.totalRows(line, ed.promptW,
                                  ed.contPromptW, max(2, ed.width))
     ed.line.position = line.len
@@ -3001,7 +3226,8 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     # text and never matches. Drop only the text: the row model stays for
     # the controller's echo commit walk-up over the rows the terminal
     # still shows.
-    if startsWithCommandPrefix(line):
+    if event.attachments.len == 0 and startsWithCommandPrefix(line):
+      ed.discardLiveAttachments()
       ed.line.text = ""
       ed.line.position = 0
       # A command is never a draft. The typed command's sidecar has to go
@@ -3012,9 +3238,10 @@ proc submitIdleLine(ed: var minline.LineEditor) {.gcsafe.} =
     # The entry is recorded the moment the line leaves the buffer, from the
     # text captured above: on disk before the request goes out, so a request
     # that fails or times out still leaves it recallable after a restart.
-    ed.historyAddEntry(line)
+    ed.historyAddEntry(historyText)
     # Publish last: the controller can release the park immediately.
-    pushInputEvent(InputEvent(kind: ieLine, text: line, echoRows: rows))
+    event.echoRows = rows
+    pushInputEvent(event)
 
 proc showLastKey(ed: var minline.LineEditor) {.gcsafe.} =
   ## Ctrl-O / Ctrl+6: `:show` as a key, the newest bash view expanded.
@@ -3071,7 +3298,7 @@ proc inputThreadProc() {.thread.} =
       # sentence boundary (or is empty, clearing a stale sidecar). A nil or
       # lock-contended session leaves it armed for the next tick.
       if not draftArmed: return
-      let text = freshString(edPtr[].line.text)
+      let text = freshString(edPtr[].submissionText())
       if not draftSaveDue(draftArmed, epochTime() - draftLastKeyAt, text): return
       var sessionPtr: ptr Session = nil
       if tryAcquire(inputStateLock):
@@ -3206,6 +3433,7 @@ proc inputThreadProc() {.thread.} =
           # -1 so readLineWith raises EOFError; otherwise it was just a
           # poll timeout / SIGWINCH, so keep looping.
           maybeSaveDraft()
+          discard edPtr[].expireEditorNotice()
           if stdinEof:
             return -1
           # SIGWINCH is caught with SA_RESTART, so poll() is restarted
@@ -3305,6 +3533,7 @@ proc inputThreadProc() {.thread.} =
                 if b >= 0: noteAskByte()
                 return b
               maybeSaveDraft()
+              discard edPtr[].expireEditorNotice()
               sleep(50)
             return -1
           # Piped stdin: no readiness probe to poll. Tick the debounce
@@ -3357,7 +3586,9 @@ proc inputThreadProc() {.thread.} =
       let turnActive = inputTurnActive.load(moAcquire) or
                        commandStatusActive.load(moAcquire)
       let hasText = ed.line.text.len > 0
-      if (turnActive or askGateArmed()) and hasText and not modal and
+      let hasAttachments = ed.attachments.len > 0
+      if (turnActive or askGateArmed()) and hasText and
+          ed.attachments.len == 0 and not modal and
           startsWithCommandPrefix(ed.line.text):
         let cmd = ed.line.text
         # System commands are prompt-log content like any typed line:
@@ -3380,13 +3611,13 @@ proc inputThreadProc() {.thread.} =
         if activeCommandHook != nil:
           activeCommandHook(cmd)
         else:
-          ed.line = minline.Line(text: "", position: 0)
+          ed.clearEditorDraft()
           ed.renderSuffix = ""
           ed.renderSuffixCursor = false
           ed.renderRow = 0
           ed.echoRows = 0
         return
-      if hasText and not modal:
+      if (hasText or hasAttachments) and not modal:
         # A modal wizard owns the editor; bytes the input thread steals
         # from the wizard's readline must not surface as controller
         # events or the controller will treat them as the next prompt.
@@ -3399,11 +3630,11 @@ proc inputThreadProc() {.thread.} =
           # join semantics). History lands here because the echo commit
           # clears the buffer before readLineWith's own historyAdd runs.
           ed.historyAdd()
-          pushInputEvent(InputEvent(kind: ieLine, text: ed.line.text))
+          pushInputEvent(submissionEvent(ed))
           commitQueuedEcho(ed.line.text)
         else:
           submitIdleLine(ed)
-      elif not hasText and not modal and not turnActive and
+      elif not hasText and not hasAttachments and not modal and not turnActive and
           allowEmptyPromptEnabled:
         # Empty Enter at the idle prompt: an empty submit, queued and parked
         # exactly like a text submit so the controller can continue the
@@ -3640,6 +3871,8 @@ proc inputThreadProc() {.thread.} =
         # Flag the editor as wizard-owned so ctrl+c/ctrl+d/esc behave as
         # the provider wizard wants (clear line vs abort; ctrl+d ignored).
         edPtr[].wizardMode = true
+        let attachmentsWereEnabled = edPtr[].attachmentsEnabled
+        edPtr[].attachmentsEnabled = false
         # The wizard runs on the main prompt's editor, whose Up/Down
         # history navigation is global state. Reset the nav view so
         # arrow keys never leak prompt history into wizard fields
@@ -3676,7 +3909,7 @@ proc inputThreadProc() {.thread.} =
           # deferred-submit marker is irrelevant for an empty line
           # and the persistent prompt's next readLineWith repaints
           # with the restored marker via the `finally` below.
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].echoRows = 0
@@ -3691,6 +3924,7 @@ proc inputThreadProc() {.thread.} =
           edPtr[].deferSubmit = true
           edPtr[].submitIcon = DeferredSubmitMarker
           edPtr[].wizardMode = false
+          edPtr[].attachmentsEnabled = attachmentsWereEnabled
           # The wizard paints its field prompts flush at the cursor with
           # no reserved gap row, so the persistent prompt's gap count
           # (noteFooterPainted(1) from startup / command commits) is a
@@ -3742,19 +3976,12 @@ proc inputThreadProc() {.thread.} =
         # onSubmit already pushed the event and called activeCommandHook.
         # This path fires only when deferSubmit is false (idle Enter),
         # which never happens in practice; still handle it defensively.
-        if text.len == 0:
+        if text.len == 0 and edPtr[].attachments.len == 0:
           continue
-        if startsWithCommandPrefix(text):
-          # idle commands: push a line event since there's no
-          # activeCommandHook wired for idle mode; the controller handles it.
-          pushInputEvent(InputEvent(kind: ieLine, text: text,
-                                     echoRows: edPtr[].echoRows))
-        else:
-          pushInputEvent(InputEvent(kind: ieLine, text: text,
-                                     echoRows: edPtr[].echoRows))
+        pushInputEvent(submissionEvent(edPtr[], edPtr[].echoRows))
         # Submit reset: see the wizard-completion lock comment above.
         termui.withTerminalWriteLock:
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].renderRow = 0
@@ -3770,7 +3997,7 @@ proc inputThreadProc() {.thread.} =
         # own state; we only clear our outer-loop residue.
         # Wizard-switch reset: see the wizard-completion lock comment above.
         termui.withTerminalWriteLock:
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].renderRow = 0
@@ -3786,9 +4013,8 @@ proc inputThreadProc() {.thread.} =
           # An idle `:!` cancel keeps the draft like a turn cancel does:
           # the next readLineWith's resetForRead would otherwise wipe it.
           termui.withTerminalWriteLock:
-            if edPtr[].line.text.len > 0:
-              edPtr[].prefillText = edPtr[].line.text
-              edPtr[].line = minline.Line(text: "", position: 0)
+            if edPtr[].line.text.len > 0 or edPtr[].attachments.len > 0:
+              edPtr[].stashPrefill()
             edPtr[].renderSuffix = ""
             edPtr[].renderSuffixCursor = false
             edPtr[].renderRow = 0
@@ -3806,9 +4032,8 @@ proc inputThreadProc() {.thread.} =
           # retype the whole follow-up.
           # Cancel reset: see the wizard-completion lock comment above.
           termui.withTerminalWriteLock:
-            if edPtr[].line.text.len > 0:
-              edPtr[].prefillText = edPtr[].line.text
-              edPtr[].line = minline.Line(text: "", position: 0)
+            if edPtr[].line.text.len > 0 or edPtr[].attachments.len > 0:
+              edPtr[].stashPrefill()
             edPtr[].renderSuffix = ""
             edPtr[].renderSuffixCursor = false
             edPtr[].renderRow = 0
@@ -3831,7 +4056,7 @@ proc inputThreadProc() {.thread.} =
         # payload the gui tick's diff painter may be walking under this same
         # lock right now; unlocked it reassigns the seq mid-walk.
         termui.withTerminalWriteLock:
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].echoRows = 0
@@ -3891,7 +4116,7 @@ proc inputThreadProc() {.thread.} =
         # Transient-error retry reset: see the wizard-completion lock comment
         # above. The sleep stays outside the lock (retry backoff, not state).
         termui.withTerminalWriteLock:
-          edPtr[].line = minline.Line(text: "", position: 0)
+          edPtr[].clearEditorDraft()
           edPtr[].renderSuffix = ""
           edPtr[].renderSuffixCursor = false
           edPtr[].renderRow = 0
@@ -3996,7 +4221,7 @@ proc wizardReadLine*(editor: var minline.LineEditor, prompt: string,
     wizardResponsePosted.store(false, moRelease)
     # Clear the editor's draft so the persistent prompt repaints
     # cleanly on its next readLineWith.
-    editor.line = minline.Line(text: "", position: 0)
+    editor.clearEditorDraft()
     editor.renderSuffix = ""
     editor.renderSuffixCursor = false
     editor.renderRow = 0

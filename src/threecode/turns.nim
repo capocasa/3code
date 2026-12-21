@@ -17,15 +17,19 @@ import types, util, prompts, session, compact, config, actions, api, plugins,
   display, fatprompt, streamexec, toolstream, transcript, images, screen,
   splice
 from shell import bashMutationPath
+from web import validateWebUrl
 when defined(windows):
   from shell import literalWriteTarget
 from minline import keyLabel
 import snap
 import snapthread
+import snapselect
+import cwdtrans
 import sandbox
 import sandboxcmd
 import tabtitle
 import goal
+import cyber
 import engine as termengine
 
 const
@@ -39,6 +43,7 @@ const
   FlailStreakCluster* = 4    ## near-duplicates forming a tight repeat cluster flag on their own
   FlailStreakStale* = 4      ## consecutive results adding no new output line before the streak can flag
   FlailSeenLinesMax* = 4096  ## per-run output-line memory cap; past it the epoch restarts empty
+  MaxEmptyRetries = 12
 
 type
   FlailVerdict* = enum
@@ -607,22 +612,30 @@ var bashRetryNote = ""
   ## The note a bash run owes the model after a grant re-executed it; the
   ## turn loop moves it into the tool message (see `runBashWithViewport`).
 
-proc askGateDecide(deniedPath: string; cmd: string;
+type
+  AskTarget = object
+    isHost: bool
+    path: string
+    host: string
+    port: uint16
+
+proc askGateDecide(askTarget: AskTarget; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retryNoun: string; clearCard: proc() = nil; readOnly = false):
     tuple[fired, granted: bool, pendingDiff: SandboxDiff] =
   ## The interactive half of the sandbox ask gate: render the key card
-  ## (`Ctrl-G` grants the path, `Ctrl-O` its directory, `Esc` denies it;
-  ## the written `:a` / `:f` / `:d` spell the same answers), count the
-  ## deadline down on the countdown row, and wait for the decision. A
-  ## bare answer arrives as a submission (a key press, or the command the
-  ## input hook parsed) and this - the waiting owner - is the one that
-  ## applies it: allow persists a grant via `sandbox.grantAskReadAsk`
-  ## (when `readOnly` is true, so a later write to the path asks again
-  ## instead of hitting a readonly denial) or `sandbox.grantAskAllow`,
-  ## flipping an ask rule that names the target exactly in place; deny
-  ## (explicit or the timeout) changes no rule at all, so the ask rule
-  ## keeps its meaning and the command is simply not retried.
+  ## (`Ctrl-G` allows the path/host, `Ctrl-O` its directory or entire
+  ## domain, `Esc` denies it; the written `:a` / `:f` / `:d` spell the
+  ## same answers), count the deadline down on the countdown row, and
+  ## wait for the decision. A bare answer arrives as a submission (a key
+  ## press, or the command the input hook parsed) and this - the waiting
+  ## owner - is the one that applies it: allow persists a grant via
+  ## `sandbox.grantAskReadAsk` (when `readOnly` is true, so a later write
+  ## to the path asks again instead of hitting a readonly denial) or
+  ## `sandbox.grantAskAllow` / `sandbox.grantAskAllowHost`, flipping an
+  ## ask rule that names the target exactly in place; deny (explicit or
+  ## the timeout) changes no rule at all, so the ask rule keeps its
+  ## meaning and the command is simply not retried.
   ##
   ## A policy operation typed at the card (`:sandbox readonly P`, `:d @^`,
   ## `:sandbox edit`, ...) is applied here too, through the same executor
@@ -635,26 +648,34 @@ proc askGateDecide(deniedPath: string; cmd: string;
   ## decision.
   ##
   ## No retry runs here: callers that have something to rerun use
-  ## runAskGate, callers that ask pre-emptively (apply_patch) run their
-  ## single action after all asks are decided. The gate says nothing to the
-  ## model: a grant's retried result and a denial's own error are the whole
-  ## story, and a fence the human lifted or confirmed on the fly is not the
-  ## model's business. (The one exception is a bash command a grant made run
-  ## twice: `bashRetryNote` carries that to the caller, which tells the
-  ## model.) The zero-init result
+  ## runAskGate, callers that ask pre-emptively (apply_patch, web_fetch)
+  ## run their action after the ask is decided. The zero-init result
   ## (fired=false) is the not-covered verdict callers break on.
-  ## `clearCard` drops the question rows the moment the answer lands,
-  ## before any resolution line or the change receipt paints: a retry
-  ## can raise the next ask within a frame, and a card that stayed up
-  ## would keep the new question indistinguishable from the answered
-  ## one.
-  let rootPath = sandbox.askRuleRoot(deniedPath)
-  if rootPath.len == 0: return
-  let target = sandbox.askCanonical(deniedPath)
-  let shown = sandbox.askPathDisplay(deniedPath)
-  # `@^` from here on: the operations typed at this card name the path
-  # this ask displays, never a wider directory the grant may widen to.
-  sandbox.noteAskRequested(deniedPath)
+  var target = ""
+  var shown = ""
+  var wideTarget = ""
+  var offerWide = false
+  var wideLabel = ""
+  if askTarget.isHost:
+    if not sandbox.askCoveredHost(askTarget.host, askTarget.port): return
+    target = sandbox.askHostTarget(askTarget.host, askTarget.port)
+    shown = target
+    sandbox.noteAskHostRequested(shown)
+    wideTarget = sandbox.hostDomainComponent(target)
+    offerWide = wideTarget != target
+    wideLabel = "yes, entire domain"
+  else:
+    let rootPath = sandbox.askRuleRoot(askTarget.path)
+    if rootPath.len == 0: return
+    target = sandbox.askCanonical(askTarget.path)
+    shown = sandbox.askPathDisplay(askTarget.path)
+    # `@^` from here on: the operations typed at this card name the path
+    # this ask displays, never a wider directory the grant may widen to.
+    sandbox.noteAskRequested(askTarget.path)
+    wideTarget = sandbox.dirComponent(target)
+    let dirShown = sandbox.askPathDisplay(wideTarget)
+    offerWide = dirShown != shown
+    wideLabel = "yes, with parent directory"
   # Arm before painting: the decision is a submission now, but the arm
   # must still precede the card - a `:a` typed the moment the question
   # shows must post to THIS ask, never queue behind the turn.
@@ -668,16 +689,11 @@ proc askGateDecide(deniedPath: string; cmd: string;
   let askVerb = if readOnly: "read" else: "allow"
   renderLine(display.sandboxAskRow(
     display.SandboxChangeIcon & " " & askVerb & " " & shown & "?"))
-  let dirShown = sandbox.askPathDisplay(sandbox.dirComponent(target))
   proc askLine(remainS: int): string =
     display.sandboxAskRow("  no in " & $remainS & "s")
   # The card leads with the classic keys, each answering exactly the
-  # request on screen: Ctrl-G allows the path, Ctrl-O its containing
-  # directory, Esc denies the request (not the turn). The labels come
-  # from the active shortcut table, so a user override renames them, and
-  # a command with no plain key falls back to its written spelling. Esc
-  # is only offered while the editor still owns it: vi mode takes it for
-  # Normal mode, leaving `:d` as the card's denial.
+  # request on screen: Ctrl-G allows the path/host, Ctrl-O its containing
+  # directory or entire domain, Esc denies the request (not the turn).
   let allowKey = keyLabel("allow")
   let dirKey = keyLabel("allow-dir")
   let denyKey = keyLabel("deny")
@@ -688,8 +704,8 @@ proc askGateDecide(deniedPath: string; cmd: string;
       "  " & alignLeft(key, keyWidth) & alignLeft(cmd, 9) & answer))
   renderLine("")
   choice(allowKey, ":a", "yes")
-  if dirShown != shown:
-    choice(dirKey, ":f", "yes, with parent directory")
+  if offerWide:
+    choice(dirKey, ":f", wideLabel)
   choice(denyKey, ":d", "no")
   renderLine("")
   let budgetMs = askTimeoutMs()
@@ -742,18 +758,17 @@ proc askGateDecide(deniedPath: string; cmd: string;
           result = case sub.kind
           of askAnswer:
             if sub.answer in {saAllow, saAllowDir}:
-              # 'A' (:allow-dir) widens the grant to the path's directory:
-              # an existing directory stays itself, a file's basename is
-              # shaved.
               let allowTarget =
                 if sub.answer == saAllow: target
-                else: sandbox.dirComponent(target)
-              granted =
-                if readOnly:
-                  sandbox.grantAskReadAsk(allowTarget)
-                else:
-                  sandbox.grantAskAllow(allowTarget,
-                    widenMissing = retryNoun in ["command", "launch"])
+                else: wideTarget
+              if askTarget.isHost:
+                granted = sandbox.grantAskAllowHost(allowTarget,
+                  askTarget.host, askTarget.port)
+              elif readOnly:
+                granted = sandbox.grantAskReadAsk(allowTarget)
+              else:
+                granted = sandbox.grantAskAllow(allowTarget,
+                  widenMissing = retryNoun in ["command", "launch"])
               if not granted:
                 notice("· policy update failed  (still waiting)")
                 return true
@@ -800,6 +815,30 @@ proc askGateDecide(deniedPath: string; cmd: string;
   if resolution.len > 0: renderLine(BrightWhiteFg & resolution & Reset)
   (true, granted, default(SandboxDiff))
 
+proc askGateDecide(deniedPath: string; cmd: string;
+    renderLine: proc(line: string); updateLine: proc(line: string);
+    retryNoun: string; clearCard: proc() = nil; readOnly = false):
+    tuple[fired, granted: bool, pendingDiff: SandboxDiff] =
+  askGateDecide(AskTarget(isHost: false, path: deniedPath), cmd,
+                renderLine, updateLine, retryNoun, clearCard,
+                readOnly = readOnly)
+
+proc runAskGate(askTarget: AskTarget; cmd: string;
+    renderLine: proc(line: string); updateLine: proc(line: string);
+    retry: proc(): tuple[output: string, code: int, diff: string];
+    retryNoun: string; clearCard: proc() = nil; readOnly = false):
+    tuple[fired: bool, granted: bool,
+    result: tuple[output: string, code: int, diff: string]] =
+  let decide = askGateDecide(askTarget, cmd, renderLine, updateLine,
+                             retryNoun, clearCard, readOnly = readOnly)
+  if not decide.fired: return
+  var retried: tuple[output: string, code: int, diff: string]
+  let rerun = decide.granted and not isInterrupted()
+  if decide.pendingDiff.removed.len > 0 or decide.pendingDiff.added.len > 0:
+    commitSandboxChangeItem(decide.pendingDiff, rerun)
+  if rerun: retried = retry()
+  (decide.fired, rerun, retried)
+
 proc runAskGate*(deniedPath: string; cmd: string;
     renderLine: proc(line: string); updateLine: proc(line: string);
     retry: proc(): tuple[output: string, code: int, diff: string];
@@ -810,19 +849,20 @@ proc runAskGate*(deniedPath: string; cmd: string;
   ## the single-path file tools. The caller owns the entry conditions
   ## (an ask-covered denied path); on anything but a grant the original
   ## denial stands and the caller's unretried result is the verdict.
-  let decide = askGateDecide(deniedPath, cmd, renderLine, updateLine,
-                             retryNoun, clearCard, readOnly = readOnly)
-  if not decide.fired: return
-  var retried: tuple[output: string, code: int, diff: string]
-  # An interrupt that landed while the decision was being applied outranks
-  # the grant: the user asked to stop, so the command is not re-run and
-  # the caller keeps its original (denied) result. The rule the grant
-  # wrote stays - it was a deliberate edit.
-  let rerun = decide.granted and not isInterrupted()
-  if decide.pendingDiff.removed.len > 0 or decide.pendingDiff.added.len > 0:
-    commitSandboxChangeItem(decide.pendingDiff, rerun)
-  if rerun: retried = retry()
-  (decide.fired, rerun, retried)
+  runAskGate(AskTarget(isHost: false, path: deniedPath), cmd,
+             renderLine, updateLine, retry, retryNoun, clearCard,
+             readOnly = readOnly)
+
+proc runAskHostGate*(deniedHost: string; port: uint16; cmd: string;
+    renderLine: proc(line: string); updateLine: proc(line: string);
+    retry: proc(): tuple[output: string, code: int, diff: string];
+    retryNoun: string; clearCard: proc() = nil):
+    tuple[fired: bool, granted: bool,
+    result: tuple[output: string, code: int, diff: string]] =
+  ## Hostname counterpart of `runAskGate`: prompts for an ask-covered
+  ## `deniedHost:port` (offering `yes, entire domain` for subdomains).
+  runAskGate(AskTarget(isHost: true, host: deniedHost, port: port), cmd,
+             renderLine, updateLine, retry, retryNoun, clearCard)
 
 proc toolAskGateApplies(act: Action): bool =
   ## Pre-emptive mirror of the bash ask gate for the file tools: the
@@ -858,8 +898,20 @@ proc toolAskGateApplies(act: Action): bool =
       if op.path.len > 0 and sandbox.askCoveredPath(op.path):
         return true
     false
+  of akWebFetch:
+    if act.body.len == 0: return false
+    try:
+      let (u, port) = validateWebUrl(act.body)
+      discard sandbox.reloadIfChanged(getCurrentDir())
+      sandbox.askCoveredHost(u.hostname, port)
+    except CatchableError:
+      false
   else:
     false
+
+const MaxBashAskRetries = 3
+  ## Upper bound on the ask-retry loop: each grant lets the command/fetch run
+  ## again and may surface the next ask path/host, each asked once.
 
 proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
     visionDir: string; idx = 0): tuple[output: string, code: int, diff: string] =
@@ -922,16 +974,42 @@ proc runActionWithAskGate(act: Action; cache: ReadCache; vision: bool;
       view.setAlert(true)
       discard askGateDecide(deniedPath, "", renderLine, updateLine,
         "tool", clearCard)
+    result = runAction(act, cache, vision, visionDir)
+  elif act.kind == akWebFetch:
+    var seenHosts: seq[string]
+    try:
+      let (u, port) = validateWebUrl(act.body)
+      if sandbox.askCoveredHost(u.hostname, port):
+        let key = sandbox.askHostTarget(u.hostname, port)
+        seenHosts.add key
+        discard askGateDecide(AskTarget(isHost: true, host: u.hostname,
+                                        port: port),
+                              "", renderLine, updateLine, "tool", clearCard)
+    except CatchableError:
+      discard
+    result = runAction(act, cache, vision, visionDir)
+    # A redirect hop can land on a different ask-covered host (e.g.
+    # google.com -> www.google.com); prompt for each distinct host and retry.
+    for _ in 0 ..< MaxBashAskRetries:
+      if isInterrupted() or result.code == 0: break
+      let blk = lastWebFetchBlockedHost
+      if blk.host.len == 0 or not sandbox.askCoveredHost(blk.host, blk.port):
+        break
+      let key = sandbox.askHostTarget(blk.host, blk.port)
+      if key.len == 0 or key in seenHosts: break
+      seenHosts.add key
+      view.setAlert(true)
+      let dec = askGateDecide(AskTarget(isHost: true, host: blk.host,
+                                        port: blk.port),
+                              "", renderLine, updateLine, "tool", clearCard)
+      if not dec.fired or not dec.granted or isInterrupted(): break
+      result = runAction(act, cache, vision, visionDir)
   else:
     discard askGateDecide(act.path, "", renderLine, updateLine,
       "tool", clearCard, readOnly = act.kind == akRead)
   result = runAction(act, cache, vision, visionDir)
   if result.output.len > 0 and not result.output.endsWith("\n"):
     result.output.add "\n"
-
-const MaxBashAskRetries = 3
-  ## Upper bound on the ask-retry loop: each grant lets the command run
-  ## again and may surface the next ask path, each asked once.
 
 var notifiedOptionalPaths: seq[string]
   ## Display paths of optional-read notices already shown; one notice
@@ -1024,6 +1102,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         takeLine(line)
       var events: seq[sandbox.DenyEvent]
       var fullOut = ""
+      var allowedConns = 0
       proc cardLine(line: string) =
         view.addLine(line)
         renderView()
@@ -1058,38 +1137,29 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       result = runActionStreaming(act, cache, onLine,
                                   denyEvents = addr events,
                                   unclippedOut = addr fullOut,
-                                  timeoutNote = timeoutNote, onSetup = showSetup)
+                                  timeoutNote = timeoutNote, onSetup = showSetup,
+                                  allowedConnects = addr allowedConns)
       # Sandbox ask gate: a command denied by the sandbox on an
-      # `ask`-covered path (not a hard deny) can be redeemed by the
-      # user, one path at a time. The verdict comes from the structured
-      # deny report (the shim's log on Linux, Seatbelt's log on macOS)
-      # ranked against what the command and its output corroborate, with
-      # the stderr wording as fallback. The exit code is not an entry
-      # condition: a piped command (`fenced-prog ... | tail`) reports the
-      # last leg's code, so a real denial can arrive wrapped in a zero
-      # exit. A zero exit with only an uncorroborated read is a notice,
-      # not a question. The question line rides the tool viewport with
-      # its deadline ticking down; the answer is the submitted `:a`/`:d`
-      # the command hook posts to the gate (typing is never diverted).
-      # On allow the denied path lands in the active policy file as
-      # `allow` and the command is retried; a retry may hit the next
-      # ask path, so the loop runs until a grant stops changing
-      # anything (bounded, each path once). A deny (explicit or the
-      # timeout) writes no rule: the denial stands and the result goes
-      # back to the model unretried, so the next attempt asks again.
-      # Canonical paths already asked for in this run, so a grant that
-      # did not lift the fence cannot loop the same question.
+      # `ask`-covered path or host (not a hard deny) can be redeemed by
+      # the user, one target at a time. The verdict comes from the
+      # structured deny report (the shim's log on Linux, Seatbelt's log
+      # on macOS, and the wall proxy's capture for network connects on
+      # all platforms) ranked against what the command and its output
+      # corroborate, with the stderr wording as fallback.
       for attempt in 0 ..< MaxBashAskRetries:
         if isInterrupted() or not sandboxEnabled or not sandbox.active: break
         let semExit = semanticExitNote(act.body, result.code, fullOut).len > 0
         let verdict = sandbox.detectAskNecessity(act.body, fullOut,
                                                  result.code, events,
-                                                 semanticExit = semExit)
+                                                 semanticExit = semExit,
+                                                 allowedConnects = allowedConns)
         if verdict.kind == avOptionalNotice:
-          # The read was skipped, the command did not need it: tell the
-          # human in scrollback only; the model's output stays as is,
+          # The read/connect was skipped, the command did not need it: tell
+          # the human in scrollback only; the model's output stays as is,
           # so no tokens are spent on a non-problem.
-          let shown = sandbox.askPathDisplay(verdict.path)
+          let shown =
+            if verdict.isHost: sandbox.askHostTarget(verdict.host, verdict.port)
+            else: sandbox.askPathDisplay(verdict.path)
           if shown.len > 0 and shown notin notifiedOptionalPaths:
             notifiedOptionalPaths.add shown
             commitTranscriptBytes(display.SandboxChangeIcon &
@@ -1097,8 +1167,14 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
             renderView()
           break
         if verdict.kind != avAsk or not askGateAvailable(): break
-        let deniedPath = verdict.path
-        let canon = sandbox.askCanonical(deniedPath)
+        let askTarget =
+          if verdict.isHost:
+            AskTarget(isHost: true, host: verdict.host, port: verdict.port)
+          else:
+            AskTarget(isHost: false, path: verdict.path)
+        let canon =
+          if verdict.isHost: "host:" & sandbox.askHostTarget(verdict.host, verdict.port)
+          else: sandbox.askCanonical(verdict.path)
         if canon.len == 0 or canon in seenAskPaths: break
         seenAskPaths.add canon
         # Keep the command banner and replace the denial with the prompt.
@@ -1107,13 +1183,15 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         view.total = 0
         renderView()
         emitTestFrameEvent()
-        let gate = runAskGate(deniedPath, "", cardLine, updateCard,
+        let gate = runAskGate(askTarget, "", cardLine, updateCard,
           proc(): tuple[output: string, code: int, diff: string] =
             events.setLen(0)
             fullOut.setLen(0)
+            allowedConns = 0
             runActionStreaming(act, cache, onLine, denyEvents = addr events,
                                unclippedOut = addr fullOut,
-                               timeoutNote = timeoutNote),
+                               timeoutNote = timeoutNote,
+                               allowedConnects = addr allowedConns),
           "command", clearCard, readOnly = verdict.readOnly)
         if not gate.fired: break
         if gate.granted: result = gate.result
@@ -1264,6 +1342,35 @@ proc eraseEphemeralStatus*(messages: JsonNode) =
   termengine.unnoteCommittedRows(2)
   termengine.dropTailRecords(messages.len)
 
+var briefNoticeUntil = 0.0
+  ## Deadline of the brief controller-side status line (a refused submission).
+  ## The idle read loop's poll is what erases it; a later notice overwrites
+  ## the deadline and reuses the same ephemeral slot.
+var briefNoticeMessages: JsonNode
+  ## The session's messages array, kept for the erase: `eraseEphemeralStatus`
+  ## anchors its walk-back and tail-journal cleanup on the current length.
+
+const BriefNoticeS = 4.0
+
+proc showBriefStatus*(messages: JsonNode; text: string) =
+  ## Brief, non-disruptive system line for a controller-side refusal (a
+  ## prompt whose images cannot be delivered). Reuses the ephemeral grey
+  ## slot: committed above the prompt, erased when `pumpBriefStatus` sees
+  ## the deadline pass, so it never accumulates in scrollback.
+  if text.len == 0: return
+  if briefNoticeUntil > 0.0: eraseEphemeralStatus(messages)
+  commitEphemeralStatus("· " & text, messages)
+  briefNoticeMessages = messages
+  briefNoticeUntil = epochTime() + BriefNoticeS
+
+proc pumpBriefStatus*() =
+  ## Idle-loop tick: retire the brief status line once its window passes.
+  if briefNoticeUntil <= 0.0 or epochTime() < briefNoticeUntil: return
+  briefNoticeUntil = 0.0
+  if briefNoticeMessages != nil:
+    eraseEphemeralStatus(briefNoticeMessages)
+    briefNoticeMessages = nil
+
 proc armSnapshotInteractive*(cache: ReadCache; root: string;
                              messages: JsonNode): SnapshotOutcome =
   ## The goal-mode arm that owns its UI: an ephemeral "Snapshotting..."
@@ -1307,28 +1414,358 @@ proc commitHarnessNotice(bytes: string; messages: JsonNode) =
   termengine.noteNonMessageTail(bytes, messages.len)
   commitTranscriptBytes(bytes, true)
 
-proc interruptRetiresMode(session: var Session; mode: ModeDesc;
-                          messages: JsonNode) =
-  ## The user overrides: an interrupt that reaches the mode's end-call
-  ## boundary ends the mode, not just the satisfaction check - the same
-  ## retirement a bare `:verb!` takes, so the loop cannot keep running
-  ## after the user said stop.
-  let label = mode.name
-  if mode.transcript:
-    if retireGoalCancelled(session, messages):
-      commitHarnessNotice(errLnS(label & " cancelled"), messages)
-  else:
-    let (cok, cerr) = cancelMode(mode, session.cwd)
-    if not cok:
-      commitHarnessNotice(errLnS(label & " interrupted but " &
-        mode.fileName & " could not be cancelled: " & cerr), messages)
-    else:
-      commitHarnessNotice(errLnS(label & " cancelled"), messages)
-  # The user said stop: nothing is owed until a new prompt or a new arm.
+type CyberBoundaryAction = enum
+  cbaDone       ## cybernetic run ended or waiting for user input
+  cbaContinue   ## harness appended next cybernetic prompt; continue turn loop
+  cbaInterrupt  ## user interrupted during verifier or snapshot; pause mode
+
+proc sendCyberMsg(session: var Session; messages: var JsonNode; msg: JsonNode) =
   session.goalNotified = true
-  session.modeSnapshot = ""
-  session.changeCountStart = 0
+  messages.add msg
   saveSessionReported(session, messages)
+  commitTranscriptBytes(
+    formatItem(agentPromptItemFor(msg, msg{"content"}.getStr)), true)
+
+proc clearCyberContext(p: Profile; session: var Session;
+                       messages: var JsonNode; flailDet: var FlailDetector) =
+  archiveAndClearContext(session, messages, DefaultSystemPrompt)
+  refreshSystemPrompt(messages, p, session.promptState)
+  flailDet = FlailDetector()
+  emitFatPromptEvent clearPendingHintEvent()
+  emitFatPromptEvent clearBarEvent()
+  emitFatPromptEvent setRestingLabelEvent("")
+  let divBytes = clearDividerBytes()
+  termengine.noteNonMessageTail(divBytes, messages.len)
+  commitTranscriptBytes(divBytes, true)
+  saveSessionReported(session, messages)
+
+proc armCyberTaskSnapshot(session: var Session; cwd: string;
+                          messages: JsonNode): bool =
+  session.readCache = newReadCache()
+  session.changeCountStart = 0
+  let armOutcome = armSnapshotInteractive(session.readCache, cwd, messages)
+  case armOutcome
+  of soCancelled:
+    onTurnInterrupted()
+    saveSessionReported(session, messages)
+    return false
+  of soTooManyFiles, soTooManyBytes:
+    let why =
+      if armOutcome == soTooManyFiles: "tree has too many files to snapshot"
+      else: "tree is too large to snapshot"
+    commitHarnessNotice(
+      receiptBytes("cybernetic: " & why & ", tracking tool-writes only"),
+      messages)
+  of soArmed: discard
+  true
+
+proc startNextCyberTask(session: var Session; messages: var JsonNode;
+                        cwd, planDisplay: string;
+                        st: var CyberState;
+                        doc: CyberPlanDoc): CyberBoundaryAction =
+  let nextIdx = nextPendingTaskIndex(doc)
+  if nextIdx < 0: return cbaDone
+  st.phase = cpTask
+  st.currentTaskIndex = nextIdx
+  saveCyberState(cwd, st)
+  if not armCyberTaskSnapshot(session, cwd, messages): return cbaInterrupt
+  sendCyberMsg(session, messages, cyberTaskKickoffPrompt(doc, nextIdx, planDisplay))
+  debugOut "runTurns: cybernetic starting task " & $(nextIdx + 1) & "/" &
+    $doc.tasks.len
+  cbaContinue
+
+proc runCyberFinalReviewPhase(p: Profile; session: var Session;
+                              messages: var JsonNode;
+                              cwd, planPath, planDisplay: string;
+                              st: var CyberState): CyberBoundaryAction =
+  st.phase = cpFinalReview
+  st.currentTaskIndex = -1
+  saveCyberState(cwd, st)
+  let planBody = readCyberPlan(cwd)
+  let doc = parseCyberPlan(planBody)
+  let anyBlocked = hasBlockedTasks(doc, st.taskOutcomes)
+  var fcheck = runFinalPlanVerify(p, st, planBody, anyBlocked)
+  var retries = 0
+  while true:
+    accountSideCallUsage(session, messages, fcheck.usage, contextWindowFor(p))
+    if isInterrupted():
+      onTurnInterrupted()
+      saveSessionReported(session, messages)
+      return cbaInterrupt
+    if not fcheck.emptyReply: break
+    if retries >= MaxEmptyRetries:
+      session.goalNotified = false
+      commitHarnessNotice(
+        errLnS("no verdict line in the reply - giving up after " &
+          $MaxEmptyRetries & " retries"), messages)
+      break
+    inc retries
+    commitEphemeralBytes(errLnS("no verdict line in the reply, retrying..."),
+                         messages)
+    incEmptyRetryLevel()
+    if emptyReplyWait():
+      eraseEphemeralStatus(messages)
+      saveSessionReported(session, messages)
+      onTurnInterrupted()
+      return cbaInterrupt
+    eraseEphemeralStatus(messages)
+    fcheck = runFinalPlanVerify(p, st, planBody, anyBlocked)
+  if not fcheck.ok:
+    let why = fcheck.err.strip.splitLines[0]
+    emitGoalStep(
+      (if why.len > 0: "cybernetic final check unavailable (" & why & ")"
+       else: "cybernetic final check unavailable") & ", retrying next turn")
+    saveSessionReported(session, messages)
+    return cbaDone
+  case fcheck.verdict.kind
+  of fpvAddTasks:
+    if fcheck.verdict.addedTasks.len > 0:
+      try:
+        writeFile(planPath, appendCyberTasks(planBody, fcheck.verdict.addedTasks))
+      except OSError, IOError:
+        commitHarnessNotice(
+          errLnS("could not append follow-up tasks: " & getCurrentExceptionMsg()),
+          messages)
+        saveSessionReported(session, messages)
+        return cbaDone
+      inc st.expansionRounds
+      saveCyberState(cwd, st)
+      let updatedDoc = parseCyberPlan(readCyberPlan(cwd))
+      return startNextCyberTask(session, messages, cwd, planDisplay, st, updatedDoc)
+    discard retireCyberRun(cwd, CyberConfirmedName, fcheck.verdict.summary)
+    session.goalNotified = false
+    saveSessionReported(session, messages)
+    return cbaDone
+  of fpvSatisfied:
+    discard retireCyberRun(cwd, CyberConfirmedName, fcheck.verdict.summary)
+    session.goalNotified = false
+    saveSessionReported(session, messages)
+    return cbaDone
+  of fpvBlocked:
+    discard retireCyberRun(cwd, CyberBlockedName, fcheck.verdict.summary)
+    session.goalNotified = false
+    saveSessionReported(session, messages)
+    return cbaDone
+  of fpvNone:
+    saveSessionReported(session, messages)
+    return cbaDone
+
+proc handleCyberTurnBoundary(p: Profile; messages: var JsonNode;
+                             session: var Session;
+                             flailDet: var FlailDetector): CyberBoundaryAction =
+  ## End-of-turn orchestrator for cybernetic mode (Phases 1-4).
+  ## Leaves `<store>/cyber` and `<store>/cyber-state.json` intact on user
+  ## interrupt so the user can add comments and auto-resume; explicit
+  ## `:cyber abort` / `:cyber!` or a verifier `ABORT` / terminal verdict
+  ## retires the run.
+  let stepsOut = addr session.goalSteps
+  let owedOut = addr session.goalNotified
+  let msgsRef = addr messages
+  goalStepHook = proc (step: GoalStep) =
+    stepLandsInScrollback(stepsOut[], owedOut[], step, msgsRef[].len)
+    let stepBytes = goalStepBytes(step)
+    termengine.noteNonMessageTail(stepBytes, journalAnchorMessagesLen)
+    commitTranscriptBytes(stepBytes, true)
+  defer: goalStepHook = nil
+
+  let cwd = if session.cwd.len > 0: session.cwd else: "."
+  let planPath = cyberPlanPath(cwd)
+  let planDisplay = cyberPlanDisplayPath(cwd)
+  var st = loadCyberState(cwd)
+  if not st.active or st.phase == cpInactive:
+    session.goalNotified = false
+    return cbaDone
+
+  case st.phase
+  of cpPlanning:
+    let planBody = readCyberPlan(cwd)
+    if not fileExists(planPath) or planBody.strip.len == 0:
+      sendCyberMsg(session, messages, cyberPlanFeedbackPrompt(planDisplay,
+        "The plan file `" & planDisplay & "` has not been created yet. " &
+        "Write `" & planDisplay & "` with ## Background, ## Tasks (~10-20 " &
+        "`- [ ]` items), and an empty ## Implementation Learnings section."))
+      return cbaContinue
+    let verr = validateCyberPlan(planBody, requirePending = true)
+    if verr.len > 0:
+      sendCyberMsg(session, messages, cyberPlanFeedbackPrompt(planDisplay,
+        "Plan structure invalid: " & verr & "."))
+      return cbaContinue
+    let planEvidence = buildGoalEvidence(messages)
+    let planDiff = buildSessionDiff(session.readCache, excludePath = planPath)
+    var check = runPlanVerify(p, st.prompt, planDisplay, planBody,
+                              planEvidence, planDiff)
+    var retries = 0
+    while true:
+      accountSideCallUsage(session, messages, check.usage, contextWindowFor(p))
+      if isInterrupted():
+        onTurnInterrupted()
+        saveSessionReported(session, messages)
+        return cbaInterrupt
+      if not check.emptyReply: break
+      if retries >= MaxEmptyRetries:
+        session.goalNotified = false
+        commitHarnessNotice(
+          errLnS("no verdict line in the reply - giving up after " &
+            $MaxEmptyRetries & " retries"), messages)
+        break
+      inc retries
+      commitEphemeralBytes(errLnS("no verdict line in the reply, retrying..."),
+                           messages)
+      incEmptyRetryLevel()
+      if emptyReplyWait():
+        eraseEphemeralStatus(messages)
+        saveSessionReported(session, messages)
+        onTurnInterrupted()
+        return cbaInterrupt
+      eraseEphemeralStatus(messages)
+      check = runPlanVerify(p, st.prompt, planDisplay, planBody,
+                            planEvidence, planDiff)
+    if not check.ok:
+      let why = check.err.strip.splitLines[0]
+      emitGoalStep(
+        (if why.len > 0: "cybernetic plan check unavailable (" & why & ")"
+         else: "cybernetic plan check unavailable") & ", retrying next turn")
+      saveSessionReported(session, messages)
+      return cbaDone
+    case check.verdict.kind
+    of gvkSatisfied:
+      clearCyberContext(p, session, messages, flailDet)
+      let doc = parseCyberPlan(readCyberPlan(cwd))
+      let nextAct = startNextCyberTask(session, messages, cwd, planDisplay, st, doc)
+      if nextAct != cbaDone: return nextAct
+      return runCyberFinalReviewPhase(p, session, messages, cwd, planPath, planDisplay, st)
+    of gvkFeedback:
+      sendCyberMsg(session, messages, cyberPlanFeedbackPrompt(planDisplay, check.verdict.feedback))
+      return cbaContinue
+    of gvkBlocked:
+      discard retireCyberRun(cwd, CyberBlockedName,
+                             "Plan blocked: " & check.verdict.feedback)
+      session.goalNotified = false
+      saveSessionReported(session, messages)
+      return cbaDone
+    else:
+      saveSessionReported(session, messages)
+      return cbaDone
+
+  of cpTask:
+    let planBody = readCyberPlan(cwd)
+    let doc = parseCyberPlan(planBody)
+    if not doc.valid:
+      commitHarnessNotice(errLnS("cybernetic plan invalid: " & doc.err), messages)
+      saveSessionReported(session, messages)
+      return cbaDone
+    var idx = st.currentTaskIndex
+    if idx < 0 or idx >= doc.tasks.len or doc.tasks[idx].status != ctsPending:
+      idx = nextPendingTaskIndex(doc)
+      if idx < 0:
+        return runCyberFinalReviewPhase(p, session, messages, cwd, planPath, planDisplay, st)
+      st.currentTaskIndex = idx
+      saveCyberState(cwd, st)
+    let taskText = doc.tasks[idx].text
+    var taskEvidence = buildGoalEvidence(messages)
+    if messages.len > 0 and messages[^1]{"role"}.getStr == "assistant":
+      let report = messages[^1]{"content"}.getStr.strip
+      if report.len > 0:
+        taskEvidence.add "\n\nAgent's final report (unverified, for identifying " &
+          "missing prerequisites only):\n" & utf8ByteCutEnd(report, 2000)
+    let taskDiff = buildSessionDiff(session.readCache)
+    let priorBlocked = blockedTaskCount(doc)
+    var check = runCyberTaskVerify(p, doc, idx, taskEvidence, taskDiff,
+                                   priorBlocked)
+    var retries = 0
+    while true:
+      accountSideCallUsage(session, messages, check.usage, contextWindowFor(p))
+      if isInterrupted():
+        onTurnInterrupted()
+        saveSessionReported(session, messages)
+        return cbaInterrupt
+      if not check.emptyReply: break
+      if retries >= MaxEmptyRetries:
+        session.goalNotified = false
+        commitHarnessNotice(
+          errLnS("no verdict line in the reply - giving up after " &
+            $MaxEmptyRetries & " retries"), messages)
+        break
+      inc retries
+      commitEphemeralBytes(errLnS("no verdict line in the reply, retrying..."),
+                           messages)
+      incEmptyRetryLevel()
+      if emptyReplyWait():
+        eraseEphemeralStatus(messages)
+        saveSessionReported(session, messages)
+        onTurnInterrupted()
+        return cbaInterrupt
+      eraseEphemeralStatus(messages)
+      check = runCyberTaskVerify(p, doc, idx, taskEvidence, taskDiff,
+                                 priorBlocked)
+    if not check.ok:
+      let why = check.err.strip.splitLines[0]
+      emitGoalStep(
+        (if why.len > 0: "cybernetic task check unavailable (" & why & ")"
+         else: "cybernetic task check unavailable") & ", retrying next turn")
+      saveSessionReported(session, messages)
+      return cbaDone
+    case check.verdict.kind
+    of gvkFeedback:
+      sendCyberMsg(session, messages, cyberTaskFeedbackPrompt(idx, doc.tasks.len, taskText,
+                                           check.verdict.feedback))
+      return cbaContinue
+    of gvkSatisfied, gvkBlocked:
+      let newStatus = if check.verdict.kind == gvkBlocked: ctsBlocked else: ctsDone
+      let updatedBody = setTaskStatus(planBody, idx, newStatus)
+      try: writeFile(planPath, updatedBody)
+      except OSError, IOError:
+        commitHarnessNotice(
+          errLnS("could not update " & planDisplay & ": " & getCurrentExceptionMsg()),
+          messages)
+      let vText =
+        if check.prose.strip.len > 0: check.prose.strip
+        elif check.verdict.feedback.strip.len > 0: check.verdict.feedback.strip
+        elif check.verdict.kind == gvkBlocked: "Blocked"
+        else: "Satisfied"
+      recordTaskOutcome(st, CyberTaskOutcome(
+        taskIndex: idx,
+        taskText: taskText,
+        verdict: check.verdict.kind,
+        verdictText: vText,
+        evidence: taskEvidence))
+      st.canonicalTasks = parseCyberPlan(updatedBody).tasks
+      st.phase = cpUpdating
+      saveCyberState(cwd, st)
+      sendCyberMsg(session, messages, cyberUpdaterPrompt(planDisplay, idx, doc.tasks.len,
+                                      taskText, check.verdict.kind, vText))
+      return cbaContinue
+    of gvkAbort:
+      let reason = "Aborted on task " & $(idx + 1) & " (" & taskText & "): " &
+        check.verdict.feedback
+      discard retireCyberRun(cwd, CyberAbortedName, reason)
+      session.goalNotified = false
+      saveSessionReported(session, messages)
+      return cbaDone
+    else:
+      saveSessionReported(session, messages)
+      return cbaDone
+
+  of cpUpdating:
+    if fileExists(planPath) and st.canonicalTasks.len > 0:
+      let raw = readCyberPlan(cwd)
+      let protected = restoreCanonicalTasks(raw, st.canonicalTasks)
+      if protected != raw:
+        try: writeFile(planPath, protected)
+        except OSError, IOError: discard
+    st.canonicalTasks.setLen 0
+    clearCyberContext(p, session, messages, flailDet)
+    let doc = parseCyberPlan(readCyberPlan(cwd))
+    let nextAct = startNextCyberTask(session, messages, cwd, planDisplay, st, doc)
+    if nextAct != cbaDone: return nextAct
+    return runCyberFinalReviewPhase(p, session, messages, cwd, planPath, planDisplay, st)
+
+  of cpFinalReview:
+    return runCyberFinalReviewPhase(p, session, messages, cwd, planPath, planDisplay, st)
+
+  of cpInactive:
+    session.goalNotified = false
+    return cbaDone
 
 proc commitAssistantItem(content: string; restoreEditor = true;
                          attachReceipt = true) =
@@ -1432,6 +1869,11 @@ proc revertHistory*(messages: var JsonNode, checkpoint: int): bool =
 
 var pluginTurnCount = 0
 
+var detachYieldHook*: proc(): bool {.closure, gcsafe.}
+  ## Interactive RPC handoff probe: true when a graceful handoff is pending,
+  ## so the turn yields at the next tool-batch step boundary (after the
+  ## batch commits) instead of running to completion.
+
 var turnYieldedToQueue* = false
   ## Set when a turn returns mid-loop because the user queued input (a
   ## prompt or a deferred system command) at a tool boundary: that batch's
@@ -1480,6 +1922,45 @@ func pluginToolBanner*(name, argsJson: string): string =
   if outp.len > 48: outp = outp[0 ..< 48] & "…"
   name & (if outp.len > 0: " " & outp else: "")
 
+proc commitPendingSnapTurn(p: Profile; session: var Session;
+                           messages: var JsonNode; content: string):
+                          tuple[visible: string; error: string] =
+  ## Turn 1 of bare `3code snap`: strip the control tag from the reply
+  ## (display and transcript), then create the workspace the tag names —
+  ## or the lowest free auto name when the tag is missing or malformed —
+  ## and move the session into it, before any tool call of this turn can
+  ## run. Returns the reply text without the tag plus an error message
+  ## ("" when the workspace was entered).
+  result.visible = content
+  if not snapselect.pendingSnapActive(): return
+  let sel = snapselect.applyPendingSnapReply(content)
+  result.visible = sel.visible
+  if isInterrupted():
+    snapselect.abortPendingSnap()
+    prompts.dropPendingSnapPrompt(messages, p, session.promptState)
+    result.error = "snap: cancelled"
+    return
+  var entered: SnapEnterResult
+  if sel.choice.ok:
+    let cancelled = proc (): bool {.gcsafe.} = isInterrupted()
+    entered = createSnapForSession(session, snapselect.pendingSnapParent(),
+                                   sel.choice.name, sel.title,
+                                   sel.choice.explicit,
+                                   snapselect.pendingSnapHonourGitignore(),
+                                   snapselect.pendingSnapAlternateIgnoreFile(),
+                                   cancelled = cancelled)
+  # Either the pending state is spent (the workspace was named) or it is
+  # abandoned with the session staying in the parent: both drop the
+  # Turn-1 instruction from the system prompt.
+  if not sel.choice.ok or not entered.ok:
+    let why = if not sel.choice.ok: sel.choice.rejected else: entered.error
+    snapselect.abortPendingSnap()
+    prompts.dropPendingSnapPrompt(messages, p, session.promptState)
+    result.error = "snap: " & why
+    return
+  snapselect.markPendingSnapEntered(entered.name, entered.title, entered.path)
+  prompts.dropPendingSnapPrompt(messages, p, session.promptState)
+
 proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
     pendingMessage = false): bool =
   ## Returns true if the turn was interrupted by the user (Ctrl-C / ESC).
@@ -1501,6 +1982,20 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
   clearInterrupted()
   turnYieldedToQueue = false
   turnYieldedToolIds.setLen 0
+  # First-turn dispatch gate: a tool must never start while a bare
+  # `3code snap` reply still has to create, lock and enter its workspace.
+  # `commitPendingSnapTurn` resolves the pending state before the loop;
+  # this hook is the last line of defense in the shell executor (including
+  # any tool path that bypasses the turn loop's pre-dispatch commit).
+  let snapGate: streamexec.ToolStartGate =
+    proc (): tuple[ok: bool; error: string] {.closure.} =
+      if snapselect.pendingSnapActive():
+        (false, "snap: workspace not entered before tool dispatch")
+      else:
+        (true, "")
+  let prevToolGate = streamexec.getToolStartGate()
+  streamexec.setToolStartGate(snapGate)
+  defer: streamexec.setToolStartGate(prevToolGate)
   # `beginTurn` hides the terminal cursor for the duration of the
   # turn (streaming + tool exec); the `❯ ` glyph remains on screen as
   # the visible-but-not-blinking caret. `endTurn` shows the cursor again so
@@ -1600,7 +2095,6 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
     MaxConsecutiveShots = 3  # captures without an intervening action, then a note
     MaxLengthEscalations = 3
     MaxSteerAttempts = 1
-    MaxEmptyRetries = 12
     MaxLoopSteers = 2
     EmptyReplySteerMsg = "Your last reply came back empty. Answer now, " &
                         "or continue with a tool call."
@@ -1727,9 +2221,36 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
       # deferred endTurn would erase that and reset the cursor to col 0.
       turnEnded = true
       return true
-    let content = msg{"content"}.getStr("")
+    var content = msg{"content"}.getStr("")
+    if snapselect.pendingSnapActive():
+      # Bare `3code snap`, Turn 1: the reply's `<snap ... />` control tag
+      # names the workspace (no usable tag falls back to the lowest free
+      # auto name). The tag never reaches the transcript, and the workspace
+      # exists and is entered before any tool call of this turn runs.
+      let snapTurn = commitPendingSnapTurn(p, session, messages, content)
+      content = snapTurn.visible
+      if msg{"content"} != nil and msg{"content"}.kind == JString:
+        msg["content"] = %content
+      if snapTurn.error.len > 0:
+        saveSessionReported(session, messages)
+        commitTurnEndNotice(errLnS(snapTurn.error))
+        endTurnAfterTranscriptAppend(failed = true)
+        turnEnded = true
+        return false
     let streamedLive = contentStreamedLive
     contentStreamedLive = false
+    # Reasoning that reached no live stream — a `streaming = off` call, or a
+    # provider that reports it only on the finished message — commits here as
+    # its own item ahead of any assistant content, the position the replay
+    # walk gives it after the session log's `reasoning` record. When the live
+    # stream did paint it, the item is already in scrollback and committing
+    # again would duplicate it.
+    let reasoningLive = reasoningStreamedLive
+    reasoningStreamedLive = false
+    if showReasoningEnabled and not reasoningLive:
+      let reasoning = msg{"reasoning_content"}.getStr("")
+      if reasoning.strip.len > 0:
+        commitTranscriptBytes(formatItem(reasoningItem(reasoning)), true)
     let tcNode = msg{"tool_calls"}
     let toolCalls =
       if tcNode != nil and tcNode.kind == JArray: tcNode
@@ -2146,8 +2667,17 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
                   runActionWithAskGate(act, session.readCache, p.vision,
                                        sessionImageDir(session.savePath), idx)
                 else:
-                  runAction(act, session.readCache, p.vision,
-                            sessionImageDir(session.savePath))
+                  let plain = runAction(act, session.readCache, p.vision,
+                                        sessionImageDir(session.savePath))
+                  if act.kind == akWebFetch and plain.code != 0 and
+                      sandboxEnabled and sandbox.active and askGateAvailable() and
+                      lastWebFetchBlockedHost.host.len > 0 and
+                      sandbox.askCoveredHost(lastWebFetchBlockedHost.host,
+                                             lastWebFetchBlockedHost.port):
+                    runActionWithAskGate(act, session.readCache, p.vision,
+                                         sessionImageDir(session.savePath), idx)
+                  else:
+                    plain
           except CatchableError as e:
             r = "ERROR: tool execution failed: " & e.msg
             code = -1
@@ -2236,6 +2766,10 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
           # before the model-initiated follow-up call. The interactive loop
           # drains the queued user text and starts the next user turn.
           queuedUser = true
+        if not queuedUser and detachYieldHook != nil and detachYieldHook():
+          # Graceful detach: the step just committed its tool results, so
+          # yield here; the drain hands off with continueTurn = true.
+          queuedUser = true
         if act.kind == akDMail:
           # Model-initiated context pruning: pair the tool_call, then
           # truncate the conversation to just before the assistant message
@@ -2266,26 +2800,16 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
                 "on your assistant messages; pick one of those."}
             continue
         if act.kind == akClear:
-          # Rebuild: fresh system prompt + synthetic user message, then
-          # continue the loop so the model processes the prompt.
+          # Rebuild in-session: archive the pre-clear segment (keeping the
+          # same `.3log` file, session identity, name, and cumulative usage),
+          # start a fresh system prompt + synthetic user message, and continue
+          # the loop so the model processes the prompt.
           let freshMsg = act.body
           rememberSpliceSources(session, messages)
-          let rebuilt = newJArray()
-          rebuilt.add %*{"role": "system", "content": DefaultSystemPrompt}
-          rebuilt.add %*{"role": "user", "content": freshMsg}
-          messages.elems.setLen 0
-          for m in rebuilt: messages.add m
-          # Fresh promptState for the rebuilt conversation: resolve the new
-          # system prompt and stamp identity/skills so the persisted header
-          # describes the new message, not the old one.
-          session.promptState = PromptState()
+          archiveAndClearContext(session, messages, DefaultSystemPrompt,
+                                 hideDivider = true)
+          messages.add %*{"role": "user", "content": freshMsg}
           refreshSystemPrompt(messages, p, session.promptState)
-          session.toolLog.setLen 0
-          session.goalSteps.setLen 0
-          session.usage = Usage()
-          session.lastPromptTokens = 0
-          session.readCache = nil
-          session.plan.setLen 0
           flailDet = FlailDetector()  # fresh conversation, fresh ladder
           emitFatPromptEvent clearPendingHintEvent()
           emitFatPromptEvent clearBarEvent()
@@ -2293,19 +2817,6 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
           # one: drop the resting label so a later usage-less turn end does
           # not resurrect a bar with stale context numbers.
           emitFatPromptEvent setRestingLabelEvent("")
-          if session.savePath != "":
-            # Drop the draft belonging to the cleared conversation before the
-            # session path moves to a new id.
-            clearDraft(session)
-            releaseSessionLock(session.savePath)
-            session.savePath = newSessionPath()
-            session.created = $now()
-            session.cwd = safeCwd()
-            # Fresh conversation, unnamed session: the cleared name must
-            # not follow the new id (same rule as the REPL :clear).
-            session.name = ""
-            acquireSessionLock(session.savePath)
-            updateActiveDirLockSession(session.savePath)
           saveSessionReported(session, messages)
           cleared = true
           break
@@ -2437,9 +2948,20 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
     if not noMode(mode):
       if isInterrupted():
         onTurnInterrupted()
-        interruptRetiresMode(session, mode, messages)
+        saveSessionReported(session, messages)
         turnEnded = true
         return true
+      if mode.name == "cybernetic":
+        case handleCyberTurnBoundary(p, messages, session, flailDet)
+        of cbaContinue: continue
+        of cbaInterrupt:
+          turnEnded = true
+          return true
+        of cbaDone:
+          if streamedLive: stopTurnInputForFinalRender()
+          endTurnAfterTranscriptAppend()
+          turnEnded = true
+          break
       if not session.goalNotified:
         # The goal's work is owed: the mode appeared mid-session (a file
         # written during the turn), or the last verdict step reported
@@ -2555,7 +3077,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
                              contextWindowFor(p))
         if isInterrupted():
           onTurnInterrupted()
-          interruptRetiresMode(session, mode, messages)
+          saveSessionReported(session, messages)
           turnEnded = true
           return true
         if not check.emptyReply: break
@@ -2748,7 +3270,7 @@ proc runTurnsInteractive*(p: Profile, messages: var JsonNode,
     try: saveSessionReported(session, messages) except CatchableError: discard
     commitTranscriptBytes(errLnS("working directory gone: " & e.msg), true)
     quit()
-  except CatchableError as e:
+  except CatchableError:
     # Last-resort safety net: anything else that escapes `runTurns`
     # (JsonError, ValueError, KeyError, IOError subtypes, library
     # defects wrapped as CatchableError, etc.). The session was saved
@@ -2766,6 +3288,7 @@ proc runTurnsInteractive*(p: Profile, messages: var JsonNode,
     # developer sees the full stack via Nim's unhandled-exception
     # printer.
     when defined(release):
+      let e = getCurrentException()
       let trace = e.getStackTrace()
       try: saveSessionReported(session, messages) except CatchableError: discard
       stderr.writeLine "3code: internal error during turn: " & e.msg

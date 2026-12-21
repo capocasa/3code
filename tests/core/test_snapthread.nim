@@ -66,7 +66,7 @@ suite "threaded snapshot arm":
         os.sleep(10)
       check terminal
       reapSnapArm()
-      check dirExists(dir / ".3code" / "snapshot" / "many")
+      check dirExists(dir / ".3code" / "goal" / "baseline" / "many")
       check cache.manifestArmed
 
   test "worker thread runs niced (medium nice)":
@@ -117,7 +117,7 @@ suite "threaded snapshot arm":
       reapSnapArm()
       clearInterrupted()
       check interruptsSeen() == seen + 1
-      check not dirExists(dir / ".3code" / "snapshot")
+      check not dirExists(dir / ".3code" / "goal" / "baseline")
       check not cache.manifestArmed
 
   test "a tree over the file-count cap refuses and latches":
@@ -138,7 +138,7 @@ suite "threaded snapshot arm":
       reapSnapArm()
       check cache.snapshotRefused
       check not cache.manifestArmed
-      check not dirExists(dir / ".3code" / "snapshot")
+      check not dirExists(dir / ".3code" / "goal" / "baseline")
       # The latch holds: an immediate re-arm refuses without re-walking
       # (the outcome comes back without touching the tree again).
       var outcome: SnapshotOutcome

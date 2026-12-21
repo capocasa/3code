@@ -1,7 +1,50 @@
 import std/[os, strutils, hashes]
 
-switch("path", "src")
-switch("path", "tests")  # test helpers (tty_expect, stub_helpers, minline_testutils)
+proc normDir(d: string): string =
+  result = d
+  while result.len > 1 and (result.endsWith("/") or result.endsWith("\\")):
+    result.setLen(result.len - 1)
+
+proc nearestConfigDir(): string =
+  ## Closest config.nims at or above the project file. That checkout owns the
+  ## compile; ancestor checkouts that Nim also executes must not inject paths.
+  var dir = normDir(projectDir())
+  while dir.len > 0:
+    if fileExists(dir / "config.nims"): return dir
+    let parent = normDir(parentDir(dir))
+    if parent == dir: break
+    dir = parent
+  ""
+
+proc excludeAncestorModulePaths() =
+  ## Parent config.nims files add that tree's src/ and nimble.paths before this
+  ## file runs. addPath inserts at front, so those paths normally lose to ours.
+  ## `nim c --ic:on` then forwards the list to per-module `nim m` children,
+  ## which insert every `--path` at front again and reverse it, so the ancestor
+  ## src wins. `import threecode/x` then binds the ancestor module: undeclared
+  ## identifiers against this tree's source, and the same hint emitted twice.
+  var dir = normDir(thisDir())
+  while true:
+    let parent = normDir(parentDir(dir))
+    if parent == dir: break
+    dir = parent
+    if not fileExists(dir / "config.nims"): continue
+    switch("excludePath", dir / "src")
+    switch("excludePath", dir / "tests")
+    let pathsFile = dir / "nimble.paths"
+    if not fileExists(pathsFile): continue
+    for line in readFile(pathsFile).splitLines:
+      var s = line.strip()
+      if not s.startsWith("--path:"): continue
+      s = s.substr("--path:".len).strip(chars = {'"', '\''})
+      if s.len > 0: switch("excludePath", s)
+
+let ownsProject = normDir(thisDir()) == nearestConfigDir()
+
+if ownsProject:
+  switch("path", "src")
+  switch("path", "tests")  # test helpers (tty_expect, stub_helpers, minline_testutils)
+  excludeAncestorModulePaths()
 switch("d", "ssl")
 
 when defined(staticSsl):
@@ -117,18 +160,26 @@ when withDir(thisDir(), system.fileExists("config.local.nims")):
   include "config.local.nims"
 
 # begin Nimble config (version 2)
-# A generated `nimble.paths` pins the dependency tree (CI and `nimble setup`
-# trees). A checkout without one (a fresh `git archive`, a harness that
-# copies tracked files only) adds the installed nimble packages directly, so
-# it still builds instead of failing at `import streamhttp`.
-when withDir(thisDir(), system.fileExists("nimble.paths")):
+# Skipped when a closer config.nims owns the compile: including this tree's
+# nimble.paths from an ancestor checkout puts the wrong src/ on the path
+# (see excludeAncestorModulePaths).
+if ownsProject:
   --noNimblePath
-  include "nimble.paths"
-else:
-  for base in [getHomeDir() / ".nimble" / "pkgs2",
-               getHomeDir() / ".nimble" / "pkgs"]:
-    if dirExists(base):
-      for kind, pkg in walkDir(base):
-        if kind == pcDir:
-          switch("path", pkg)
+  # Parsed at runtime, not `include`d: `include` is resolved while compiling
+  # this script, so a missing nimble.paths (fresh archive) would fail even
+  # inside `if fileExists`.
+  let pathsFile = thisDir() / "nimble.paths"
+  if fileExists(pathsFile):
+    for line in readFile(pathsFile).splitLines:
+      var s = line.strip()
+      if not s.startsWith("--path:"): continue
+      s = s.substr("--path:".len).strip(chars = {'"', '\''})
+      if s.len > 0: switch("path", s)
+  else:
+    for base in [getHomeDir() / ".nimble" / "pkgs2",
+                 getHomeDir() / ".nimble" / "pkgs"]:
+      if dirExists(base):
+        for kind, pkg in walkDir(base):
+          if kind == pcDir:
+            switch("path", pkg)
 # end Nimble config

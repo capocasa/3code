@@ -7,10 +7,11 @@
 ## pin the ``editing = readline`` default and the ESC routing rules for
 ## ``both``.
 
-import std/[critbits, unittest, tables]
-import threecode/minline
+import std/[critbits, os, unittest, tables]
+import threecode/[attachments, attachmentstorage, minline]
 import threecode/vim
 import minline_testutils
+import ttty
 import ttty/grid
 
 proc viDriver(): Driver =
@@ -321,6 +322,45 @@ suite "vim mode: emVim without readline letters":
     d.push Esc
     d.pushString "0iX"
     check submit(d, ed) == "Xhello"
+
+suite "vim mode: inline attachments remain atomic":
+  enableVi()
+  proc captured(ed: var LineEditor): DraftAttachment =
+    let result = ed.attachmentStore.captureImage(
+      readFile("testdata/images/tiny.png"), "vim")
+    check result.ok
+    result.attachment
+
+  test "h and l cross a whole attachment and x deletes it":
+    var (d, ed) = newViEd()
+    ed.attachmentsEnabled = true
+    ed.write = proc(s: string) = d.terminal.write(s)
+    check ed.insertAttachment(captured(ed))
+    ed.line.position = ed.line.text.len
+    ed.stashPrefill()
+    d.push Esc
+    d.pushString "hx"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == ""
+    check ed.attachments.len == 0
+    ed.undo()
+    check ed.attachments.len == 1
+    check ed.attachments[0].attachment.data == readFile("testdata/images/tiny.png")
+
+  test "r replaces a whole attachment rather than one label byte":
+    var (d, ed) = newViEd()
+    ed.attachmentsEnabled = true
+    ed.write = proc(s: string) = d.terminal.write(s)
+    check ed.insertAttachment(captured(ed))
+    ed.line.position = 0
+    ed.stashPrefill()
+    d.push Esc
+    d.pushString "0rz"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "z"
+    check ed.attachments.len == 0
+    ed.undo()
+    check ed.attachments.len == 1
 
 suite "readline default is untouched":
   enableReadline()

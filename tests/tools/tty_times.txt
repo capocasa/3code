@@ -1,72 +1,78 @@
-# Wall seconds per tty test on the Linux amd64 runner (run 45727242825;
-# test_spinner_race_stress re-measured after its settle waits became
-# idle waits, 138s).
-# The four soak-tier stems (tests/tools/tty_soak.txt) are dev-box numbers
-# (8-core, Nov 27): that run's log keeps only the last 200 lines, so its
-# [run i/n] lines are lost. parallel_tty.py --shard balances
-# shards with these; a missing stem costs balance, never a run. Refresh
-# from the [run i/n] lines of a full run when the suite changes shape.
-test_429_typing_during_backoff 6.7
-test_ask_answer_no_preload 16.9
-test_ask_escape_interrupt 12.0
-test_ask_matrix 79.0
-test_ask_matrix_tools 29.0
+# Wall seconds per tty test on the Linux amd64 runner (run 50305104699;
+# test_tty_functional re-read from run 50386730038 after the snap cases
+# joined it, 135s).
+# parallel_tty.py --shard balances shards with these; a missing stem
+# costs balance, never a run. Refresh from the [run i/n] lines of a full
+# run when the suite changes shape.
+test_429_typing_during_backoff 7.9
+test_ask_answer_no_preload 17.5
+test_ask_escape_interrupt 16.1
+test_ask_matrix 19.1
+test_ask_matrix_tools 12.2
 test_broken_stdout_exit 0.7
-test_btw_async 5.0
-test_clear_follow_prompt 2.9
-test_computer_shot 0.0
-test_conpty_diag 0.0
-test_cyber_mode_ctrlr 0.0
+test_btw_async 5.1
+test_clear_follow_prompt 3
+test_computer_shot 0
+test_conpty_diag 0
+test_ctrl_o_toggle 10.8
+test_cyber_mode_ctrlr 7.6
+test_detach_promote 2.5
 test_empty_enter_freeze 1.2
 test_empty_prompt_continue 2.1
-test_escape_reassembly 0.0
+test_escape_reassembly 0
 test_expect_contract 0.3
 test_experimental_gate_freeze 0.3
 test_first_prompt_overwrite 0.7
-test_first_submit_blank_row 1.7
-test_frame_contract 3.0
-test_goal_armed_resume 0.9
-test_goal_edit 3.6
-test_goal_mode_ctrlr 14.1
-test_goal_resume_prompt 0.9
-test_gui_join_freeze 11.0
-test_gui_live_basic 66.3
-test_internal_error_survives 1.4
-test_interrupt_network_connect 54.0
-test_interrupt_prestream_freeze 2.9
-test_interrupt_shell_command 9.0
-test_isearch_recall 3.3
+test_first_submit_blank_row 1.8
+test_frame_contract 2.3
+test_goal_armed_resume 1
+test_goal_edit 5.4
+test_goal_mode_ctrlr 18.5
+test_goal_resume_prompt 6.5
+test_gui_join_freeze 19.4
+test_gui_live_basic 42.8
+test_interactive_rpc 2.3
+test_internal_error_survives 1.5
+test_interrupt_network_connect 17.6
+test_interrupt_prestream_freeze 3
+test_interrupt_shell_command 5.5
+test_isearch_recall 3.4
 test_no_config_bootstrap 1.5
-test_opost_discipline 0.5
-test_pause_no_indicator 13.4
+test_opost_discipline 0.6
+test_pause_no_indicator 13.5
+test_prompt_log_on_send 9.7
 test_provider_add_badargs_freeze 1.2
 test_provider_bailout_echo 1.1
-test_provider_edit_crash 1.2
-test_provider_verify_cancel 4.9
-test_provider_wizard_cancel 8.2
-test_provider_wizard_cancel_stress 22.7
+test_provider_edit_crash 1.3
+test_provider_verify_cancel 5
+test_provider_wizard_cancel 8.4
+test_provider_wizard_cancel_stress 22.8
 test_provider_wizard_resize 1.8
-test_provider_wizard_wide_prompt 2.0
-test_quit_signals 11.4
+test_provider_wizard_wide_prompt 5.3
+test_queued_esc_flush 4.5
+test_quit_signals 12.2
+test_reasoning_scrollback 1.5
 test_rebreak_item_order 2.2
 test_repro_spacing 0.6
-test_resize_ticker 8.7
-test_resume_position 4.0
+test_resize_ticker 11.9
+test_resume_position 0.2
 test_resume_replay_bytes 3.5
-test_retry_exhaustion 9.2
-test_retry_fixes 8.3
-test_sandbox_ask_prompt 38.0
-test_scenario_selector 0.0
-test_selection 8.3
-test_settings_midturn 2.7
-test_shell_and_editor 12.2
-test_slurp_resize_reasoning 3.2
-test_spinner_cancel_stress 75.0
-test_spinner_race_stress 71.0
-test_spinner_reset_stress 29.0
-test_spinner_viewport_stress 43.0
+test_retry_exhaustion 9.3
+test_retry_fixes 6.1
+test_sandbox_ask_prompt 52.7
+test_sandbox_host_ask 10.5
+test_sandbox_midturn 6.3
+test_scenario_selector 0
+test_selection 17
+test_settings_midturn 2.8
+test_shell_and_editor 14
+test_slurp_resize_reasoning 1.3
+test_spinner_cancel_stress 65.4
+test_spinner_race_stress 46.1
+test_spinner_reset_stress 18.3
+test_spinner_viewport_stress 36.6
 test_startup_history_leak 0.6
-test_submit_race_real_stream 30
+test_submit_race_real_stream 20
 test_suspend_kitty 18.6
-test_tty_functional 121.2
+test_tty_functional 135.4
 test_typing_during_stream 13.5

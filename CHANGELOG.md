@@ -2,6 +2,26 @@ Changelog
 
 Unreleased
 
+- **`3code snap -l` lists the snapshots of this tree.** `-l` / `--list`
+  combined with a nameless `snap` (`3code snap -l`, `-s -l`, `-l -s`)
+  lists the snapshot store instead of the parent's sessions, newest
+  first, in the same row shape as the session listing (mark, name,
+  quoted title, `(created <age> ago)`); `*` marks the snapshot the
+  process sits in. `3code snap NAME -l` still lists that snapshot's
+  sessions and `-l` alone still lists this directory's.
+- **Short options stack, the value goes to the last one.** `-rs foo`
+  now means `-r -s foo` (previously `-r` took `s` as its value). An
+  attached value still works where the trailing letters cannot be a
+  stack (`-mzai.glm-5.3`), and a value that spells a stack keeps its
+  separator form (`-m=la`, `-s=foo`). The same rule drives the headless
+  parser, `--acp` / `--rpc` and the early `-c` / `-C` config scan, which
+  now read `-cC v` as `-c -C v`.
+- **Snapshot commands live under `:snap`.** `:apply` is now `:snap apply`
+  (`:snap apply yes` for the approved resolutions) and `:drop` is
+  `:snap drop`; the bare `:snap [NAME]` entry is unchanged, and `apply` /
+  `drop` are refused as workspace names. `3code -s NAME` now prints
+  `snap 'NAME' created; working in <path>` when it builds a new
+  workspace, the notice `:snap NAME` prints, instead of entering quietly.
 - **Splice tokens answer across `:clear` and resume.** `@.` `@!` `@$`
   read values a `:clear` had just wiped and `@>` came back empty after a
   resume, so the tokens looked unreplaced. The session now remembers the
@@ -9,6 +29,42 @@ Unreleased
   previous prompt. A token with no value splices nothing instead of a
   `[no ... yet]` note, and a token may start after punctuation, so
   `(@.)` and `"@>"` splice.
+
+- **`3code -s NAME` enters that snapshot.** `-s` / `--snap` is the flag
+  form of `3code snap NAME`: the process roots in `.3code/snaps/NAME`
+  and takes that directory's lock, not the directory it was started in,
+  so several 3code processes can share one tree under different
+  snapshots. A custom transcript path is `--session PATH`.
+- **Dynamic directory tokens in sandbox rules.** A rule target may be a
+  `$token` with an optional subpath (`allow $cache/pip`): `$tmp` (the platform
+  temp dir, `getTempDir`, so it honours `$TMPDIR` and `%TEMP%`), `$usertmp`
+  (your own temp dir: `/var/folders/...` on macOS, `%LOCALAPPDATA%\Temp` on
+  Windows, `/tmp/user/<uid>` on Linux when it exists), `$config`, `$data`,
+  `$cache`, `$state`, `$bin`, `$repo`, resolved per OS when the policy is
+  parsed. The built-in default policy now uses them, so a custom `$TMPDIR` or
+  the macOS per-user `/var/folders/...` temp dir is granted without a
+  hand-written rule. Unknown tokens and a `$repo` with no git root are refused
+  instead of written as dead rules; the completer offers all eight names.
+- **Fenced commands stop leaking preload noise.** An inherited
+  `LD_PRELOAD` entry the policy denies is dropped before the child runs
+  instead of handed down, where `ld.so` printed `cannot be preloaded ...
+  ignored` on the command's own stderr on every exec.
+- **Ask cards only for local fence denials.** Denial-shaped text scraped from
+  a command's output no longer raises a card when the command runs a remote
+  session (`ssh`, `vmssh`, `mosh`, ...) or when the line was merely printed
+  (a source file, a build log) and the path does not exist on this host: no
+  local grant could lift the denial, so the text is ignored.
+- **Reasoning in the scrollback (`show_reasoning`).** Model reasoning used
+  to appear only as a one-line ticker scrub above the prompt, off the
+  record. With `show_reasoning = on` in `[settings]` (off by default)
+  reasoning streams into the scrollback as a plain muted `✻` item - no
+  markdown, wrapped to the terminal width, a two-space continuation indent
+  - committed line by line exactly like a reply, and the ticker row goes
+  off (it stays reserved for retry countdowns and live notices). The
+  setting only affects tokens going forward: reasoning from earlier turns
+  appears after you exit and resume, replayed from the `reasoning` record
+  the session log has always kept next to its assistant message. No
+  `:command`; `show-reasoning` spelling accepted.
 
 - **Long diffs fold between whole hunks.** A patch diff over the
   head/tail budget cut at a fixed line count, so the fold row landed

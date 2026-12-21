@@ -10,7 +10,9 @@ discard """
 import std/[base64, json, os, strutils, unittest]
 import threecode/images
 import threecode/types
-import threecode/[ui, sandbox, splice]
+import threecode/[attachments, ui, sandbox, splice]
+
+let fixtureRoot = getCurrentDir() / "testdata/images"
 
 template withTempCwd(body: untyped) =
   block:
@@ -21,7 +23,7 @@ template withTempCwd(body: untyped) =
     defer:
       try: setCurrentDir(prev) except OSError: discard
       removeDir(root)
-    copyFile("testdata/images/tiny.png", root / "tiny.png")
+    copyFile(fixtureRoot / "tiny.png", root / "tiny.png")
     writeFile(root / "notes.md", "hello notes")
     try: setCurrentDir(root) except OSError: discard
     body
@@ -107,6 +109,217 @@ suite "buildUserMessage: @image attach":
       check m.kind == JString
       check "not a recognized image" in m.getStr
       check imageAttachEcho() == ""
+
+suite "buildUserMessage: captured draft attachments":
+  proc deliveredBytes(content: JsonNode, index: int): string =
+    let uri = content[index]{"image_url"}{"url"}.getStr
+    let comma = uri.find(',')
+    require comma >= 0
+    decode(uri[comma + 1 ..^ 1])
+
+  test "image-only prompt delivers exact encoder bytes without a source path":
+    let work = getTempDir() / ("draft-attach-only-" & $getCurrentProcessId())
+    removeDir(work)
+    createDir(work)
+    defer: removeDir(work)
+    let png = readFile(fixtureRoot / "tiny.png")
+    let sourceName = work / "private-source-name.png"
+    let submitted = SubmittedAttachment(
+      id: AttachmentId(1), offset: 0, data: png,
+      mimeType: "image/png", sourceName: sourceName)
+    let message = buildUserMessage(
+      %*[%*{"role": "user", "content": "earlier"}], "", vision = true,
+      imgDir = work / "delivered", attachments = @[submitted])
+    require message.kind == JArray
+    check message.len == 2
+    check message[0]{"type"}.getStr == "text"
+    check message[0]{"text"}.getStr == ""
+    check message[1]{"type"}.getStr == "image_url"
+    let uri = message[1]{"image_url"}{"url"}.getStr
+    check uri.startsWith("data:image/")
+    let (expected, encodeError) = encodeForVision(
+      fixtureRoot / "tiny.png", work / "expected", 1)
+    require encodeError == ""
+    check deliveredBytes(message, 1) == readFile(expected.path)
+    check uri == "data:image/" & expected.format & ";base64," &
+      encode(readFile(expected.path))
+    for path in walkFiles(work / "delivered" / "*"):
+      check not path.extractFilename.startsWith("3code-draft-")
+    check sourceName notin $message
+    check work / "private-source-name.png" notin $message
+    check not fileExists(sourceName)
+
+  test "mixed prompt preserves text, @file, and draft order and exact bytes":
+    withTempCwd:
+      let imgDir = getTempDir() / ("draft-attach-mixed-" & $getCurrentProcessId())
+      removeDir(imgDir)
+      defer: removeDir(imgDir)
+      copyFile(fixtureRoot / "tiny.jpg", "mentioned.jpg")
+      let png = readFile(fixtureRoot / "tiny.png")
+      let gif = readFile(fixtureRoot / "tiny.gif")
+      let drafts = @[
+        SubmittedAttachment(id: AttachmentId(1), offset: 0,
+          data: png, mimeType: "image/png", sourceName: "/tmp/disposable-first"),
+        SubmittedAttachment(id: AttachmentId(2), offset: "[Image #1]compare @mentioned.jpg with ".len,
+          data: gif, mimeType: "image/gif",
+          sourceName: "/tmp/disposable-second")]
+      let message = buildUserMessage(
+        %*[%*{"role": "user", "content": "earlier"}],
+        "compare @mentioned.jpg with ", vision = true, imgDir = imgDir,
+        attachments = drafts)
+      require message.kind == JArray
+      check message.len == 4
+      check "compare @mentioned.jpg with " in message[0]{"text"}.getStr
+      check "[Image #" notin message[0]{"text"}.getStr
+      let fixtures = ["tiny.jpg", "tiny.png", "tiny.gif"]
+      for index in 1 .. 3:
+        let (expected, encodeError) = encodeForVision(
+          fixtureRoot / fixtures[index - 1], imgDir / "expected", index)
+        require encodeError == ""
+        check message[index]{"image_url"}{"url"}.getStr ==
+          "data:image/" & expected.format & ";base64," &
+          encode(readFile(expected.path))
+        check deliveredBytes(message, index) == readFile(expected.path)
+      check "/tmp/disposable" notin $message
+
+  test "@file images precede drafts and drafts retain editor order":
+    withTempCwd:
+      let imgDir = getTempDir() / ("draft-attach-tie-" & $getCurrentProcessId())
+      removeDir(imgDir)
+      defer: removeDir(imgDir)
+      copyFile(fixtureRoot / "tiny.jpg", "mentioned.jpg")
+      let message = buildUserMessage(
+        %*[%*{"role": "user", "content": "earlier"}], "@mentioned.jpg",
+        vision = true, imgDir = imgDir,
+        attachments = @[SubmittedAttachment(
+          id: AttachmentId(1), offset: 0,
+          data: readFile(fixtureRoot / "tiny.png"), mimeType: "image/png",
+          sourceName: "clipboard")])
+      require message.kind == JArray
+      check message.len == 3
+      for index, fixture in ["tiny.jpg", "tiny.png"]:
+        let (expected, encodeError) = encodeForVision(
+          fixtureRoot / fixture, imgDir / "expected", index + 1)
+        require encodeError == ""
+        check deliveredBytes(message, index + 1) == readFile(expected.path)
+
+  test "draft and @file images share the three-image per-message limit":
+    withTempCwd:
+      let imgDir = getTempDir() / ("draft-attach-limit-" & $getCurrentProcessId())
+      removeDir(imgDir)
+      defer: removeDir(imgDir)
+      copyFile(fixtureRoot / "tiny.png", "mentioned.png")
+      var drafts: seq[SubmittedAttachment]
+      for i in 1 .. 3:
+        drafts.add SubmittedAttachment(
+          id: AttachmentId(i), offset: 0,
+          data: readFile(fixtureRoot / "tiny.png"), mimeType: "image/png",
+          sourceName: "clipboard-" & $i)
+      let message = buildUserMessage(
+        %*[%*{"role": "user", "content": "earlier"}], "@mentioned.png",
+        vision = true, imgDir = imgDir, attachments = drafts)
+      # Four images (one @file mention plus three drafts) exceed the
+      # per-message cap: delivery is refused rather than sending a message
+      # that silently drops one, so the caller can keep the editable draft.
+      check lastDeliveryProblem.len > 0
+      check "at most 3 images" in lastDeliveryProblem
+      check "4 attached" in lastDeliveryProblem
+      # The discarded message still carries its @file images; what matters
+      # is that the caller is told to refuse the submission.
+      discard message
+      # @file mentions alone keep the established overflow note.
+      for name in ["a.png", "b.png", "c.png", "d.png"]:
+        copyFile(fixtureRoot / "tiny.png", name)
+      let filesOnly = buildUserMessage(
+        %*[%*{"role": "user", "content": "earlier"}],
+        "@a.png @b.png @c.png @d.png", vision = true, imgDir = imgDir)
+      check lastDeliveryProblem == ""
+      check filesOnly.kind == JArray
+      check "1 more image(s) not attached" in filesOnly[0]{"text"}.getStr
+
+  test "a draft after the @file mention follows it in the combined order":
+    withTempCwd:
+      let imgDir = getTempDir() / ("draft-attach-order-" & $getCurrentProcessId())
+      removeDir(imgDir)
+      defer: removeDir(imgDir)
+      copyFile(fixtureRoot / "tiny.jpg", "mentioned.jpg")
+      let png = readFile(fixtureRoot / "tiny.png")
+      let message = buildUserMessage(
+        %*[%*{"role": "user", "content": "earlier"}],
+        "compare @mentioned.jpg with ", vision = true, imgDir = imgDir,
+        attachments = @[SubmittedAttachment(
+          id: AttachmentId(1), offset: "compare @mentioned.jpg with ".len,
+          data: png, mimeType: "image/png",
+          sourceName: "clipboard")])
+      require message.kind == JArray
+      check message.len == 3
+      for index, fixture in ["tiny.jpg", "tiny.png"]:
+        let (expected, encodeError) = encodeForVision(
+          fixtureRoot / fixture, imgDir / "expected", index + 1)
+        require encodeError == ""
+        check deliveredBytes(message, index + 1) == readFile(expected.path)
+
+  test "invalid captured data reports an error without staging or source paths":
+    let work = getTempDir() / ("draft-attach-invalid-" & $getCurrentProcessId())
+    removeDir(work)
+    createDir(work)
+    defer: removeDir(work)
+    let privateSource = work / "private-source.png"
+    let message = buildUserMessage(
+      %*[%*{"role": "user", "content": "earlier"}], "look", vision = true,
+      imgDir = work / "delivered", attachments = @[SubmittedAttachment(
+        id: AttachmentId(1), offset: 0, data: "not an image",
+        mimeType: "image/png", sourceName: privateSource)])
+    check message.kind == JString
+    check "image not attached" in message.getStr
+    check privateSource notin message.getStr
+    check "3code-draft-" notin message.getStr
+    check work / "delivered" notin message.getStr
+    for path in walkFiles(work / "delivered" / "*"):
+      check not path.extractFilename.startsWith("3code-draft-")
+
+  test "non-vision draft input remains text and delivers no image block":
+    let draft = SubmittedAttachment(
+      id: AttachmentId(1), offset: 0,
+      data: readFile(fixtureRoot / "tiny.png"), mimeType: "image/png",
+      sourceName: "/tmp/disposable")
+    let message = buildUserMessage(
+      %*[%*{"role": "user", "content": "earlier"}], "look", vision = false,
+      attachments = @[draft])
+    check message.kind == JString
+    check "look" in message.getStr
+    check "base64" notin message.getStr
+
+  test "delivery problems are reported for refused submissions":
+    let png = readFile(fixtureRoot / "tiny.png")
+    proc draft(id: int): SubmittedAttachment =
+      SubmittedAttachment(id: AttachmentId(id), offset: 0, data: png,
+        mimeType: "image/png", sourceName: "clipboard")
+    let work = getTempDir() / ("draft-attach-problem-" & $getCurrentProcessId())
+    removeDir(work)
+    createDir(work)
+    defer: removeDir(work)
+
+    discard buildUserMessage(%*[], "look", vision = false,
+      attachments = @[draft(1)])
+    check lastDeliveryProblem.len > 0
+    check "cannot see images" in lastDeliveryProblem
+
+    discard buildUserMessage(%*[], "look", vision = true,
+      imgDir = work / "ok", attachments = @[draft(1)])
+    check lastDeliveryProblem == ""
+
+    discard buildUserMessage(%*[], "look", vision = true,
+      imgDir = work / "cap", attachments = @[draft(1), draft(2), draft(3),
+        draft(4)])
+    check "at most" in lastDeliveryProblem
+    check "4 attached" in lastDeliveryProblem
+
+    discard buildUserMessage(%*[], "look", vision = true,
+      imgDir = work / "bad", attachments = @[SubmittedAttachment(
+        id: AttachmentId(9), offset: 0, data: "not an image",
+        mimeType: "image/png", sourceName: "clipboard")])
+    check "could not be encoded" in lastDeliveryProblem
 
 suite "prompt reference tokens: @. @> @! @$ @? splice":
   let convo = %*[%*{"role": "user", "content": "earlier"}]

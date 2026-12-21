@@ -16,6 +16,7 @@
 
 import std/[algorithm, hashes, json, options, os, sequtils, strutils, tables]
 import types, util, modelname, anthropic, plugins, screen, buildversion
+import snapselect
 
 # ThinkBackMode moved to types.nim (Profile.params needs it); re-export
 # for modules that historically reached it through prompts.
@@ -4291,25 +4292,63 @@ const ConfigExample* = """  [settings]
 (values are Nim string literals — always wrap them in double quotes.)
 """
 
-when cyberneticBuild:
-  const CyberHelp* = """  :cyber              show the active plan (cybernetic.md in this directory)
-  :cyber TEXT         write a cybernetic.md plan skeleton and start on
-                      it at once: harness-directed checkboxes and
-                      next-step orientation in every check (retired to
-                      cybernetic-confirmed.md)
-  :cyber new TEXT     same, but bawks when a plan is already active
-  :cyber edit         revise cybernetic.md in $VISUAL/$EDITOR,
-                      creating it when missing
-  :cyber cancel       cancel the active plan (same as :cyber!; retires to
-                      cybernetic-cancelled.md)
-  :cyber! TEXT        replace an active plan and restart toward it
-  (goal and cybernetic modes are mutually exclusive: one mode, one
-  verb)
+const CyberHelp* = """  :cyber              show the active cybernetic plan (.3code/cyber)
+  :cyber TEXT         plan ~10-20 tasks in .3code/cyber, verify the plan,
+                      then execute each task in a fresh context with
+                      goal-mode verification and implementation learnings
+                      updates between tasks
+  :cyber new TEXT     same, but balks when a plan is already active
+  :cyber edit         revise .3code/cyber in $VISUAL/$EDITOR
+  :cyber abort        abort the active cybernetic plan (same as :cyber cancel / :cyber!)
+  :cyber! TEXT        replace an active plan and restart
+  (goal and cybernetic modes are mutually exclusive: one mode, one verb)
 """
-  const CyberAbbrev* = ":cy = :cyber, "
-else:
-  const CyberHelp* = ""
-  const CyberAbbrev* = ""
+const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/snaps/<name>):
+                      a complete, isolated copy of this tree that ordinary
+                      tools edit while the parent tree stays untouched.
+                      Bare :snap takes the next free name; an existing
+                      name reopens that snap with its edits preserved.
+                      The same conversation continues in the copy: the
+                      process cwd moves (the parent lock is released and
+                      the snap's lock taken), and shell commands and :!
+                      run in the copy. Refused while a turn runs, while a
+                      mode (goal/cyber) is armed, or inside a snap.
+                      From the shell, `3code snap [name]` and `3code -s NAME`
+                      enter the same workspace and lock that directory, not
+                      the one you started in, so other snapshots can share
+                      it; `--no-gitignore` and `--ignore-file PATH` shape
+                      what gets copied (see 3code -h). `3code snap -l` lists
+                      the snapshots this tree has, with their titles and
+                      ages.
+                      `apply` and `drop` are :snap verbs, not names.
+  :snap apply [yes]   merge the snapshot's edits back into the parent
+                      three-way and return the same conversation to the
+                      parent: parent-only edits are preserved, disjoint
+                      and identical changes merge automatically, and
+                      conflicting text hunks go to the provider for a
+                      proposed resolution shown before anything changes.
+                      Binary, type, add/add, edit/delete and mode
+                      conflicts are refused, never guessed. A busy
+                      parent refuses with nothing applied: wait for the
+                      other 3code to exit and run :snap apply again.
+                      Parent drift during commit replans and revalidates.
+                      `:snap apply yes` approves the proposed resolutions
+                      and commits: the merge runs under the parent
+                      directory lock (kept across the return) and then
+                      the snapshot is retired. A committed apply whose
+                      cleanup fails keeps its workspace marked applied;
+                      reopen it with :snap NAME and finish with
+                      :snap apply (cleanup only, the merge is never
+                      replayed) or :snap drop.
+  :snap drop          discard the current snapshot without applying it
+                      and return to the parent: session-owned children
+                      are stopped and reaped, the snapshot lock released,
+                      the session moves back, then only this snapshot's
+                      directory is removed. A busy parent leaves you in
+                      the snapshot; a removal failure reports the
+                      retained cleanup path to remove manually.
+"""
+const CyberAbbrev* = ":cy = :cyber, "
 
 when computerUseBuild:
   const ComputerHelp* = """  :computer          show computer use (screenshot + shot; off by default)
@@ -4371,11 +4410,11 @@ commands:
   :goal edit          revise the goal text in $VISUAL/$EDITOR; the editor
                       opens at once, even while a turn runs (a changed
                       text re-arms and restarts the work at once)
-  :goal cancel        cancel the active goal (same as :goal!)
+  :goal abort         abort the active goal (same as :goal cancel / :goal!)
   :goal! TEXT         replace an active goal and restart toward it
-  :goal!              cancel the active goal; interrupt only skips one
-                      satisfaction check
-""" & CyberHelp & """  :prompt             show the active system prompt
+  :goal!              abort the active goal; interrupt pauses the turn so
+                      you can add comments and auto-resume
+""" & CyberHelp & SnapHelp & """  :prompt             show the active system prompt
   :show [N]           dump tool call N's full output into scrollback (default:
                       the running call, else the last; a negative N counts back
                       from the last, so -1 is the call before it); while N is
@@ -4407,34 +4446,35 @@ commands:
   :sandbox readonly P  add a read-only rule (readonly P)
   :sandbox read P  allow reads of P, ask for a write (read P)
   :sandbox deny T     add a deny rule (deny T)
-  :sandbox ask P      deny P, but a sandboxed command blocked on P
-                      raises the timed ask card (see input): Ctrl-1 (or
-                      Ctrl-X then 1) or :a allows the path and retries,
-                      Ctrl-2 (Ctrl-X 2) or :f allows its directory,
-                      Ctrl-4 (Ctrl-X 4) or :d (or the countdown) denies
-                      it; a grant persists as a rule (a write ask grants
-                      `allow`, a read ask grants `read`), a denial
-                      writes none
+  :sandbox ask T      deny T, but a sandboxed command or web_fetch blocked
+                      on T raises the timed ask card (see input): Ctrl-G
+                      or :a allows the path/host and retries, Ctrl-O or
+                      :f allows its parent directory or entire domain,
+                      Esc or :d (or the countdown) denies it; a grant
+                      persists as a rule (a write ask grants `allow`, a
+                      read ask grants `read`), a denial writes none
   :sandbox clear T    remove the rule whose target matches T exactly,
                       whatever its verb (the rule is gone, not flipped)
   :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on
                       quit; typed at a waiting ask, a change to the rules
                       ends the question (an added allow retries it)
-  :a / :allow         answer the waiting ask: allow the asked path
+  :a / :allow         answer the waiting ask: allow the asked path or host
                       (bare `:sandbox allow` is that same answer)
-  :a P                write `allow P` - an ordinary rule write, whether
+  :a T                write `allow T` - an ordinary rule write, whether
                       or not an ask waits
-  :f / :allow-dir     answer it: allow the asked path's directory
-  :f P                write `allow P's directory` (basename shaved when
-                      P names a file)
+  :f / :allow-dir     answer it: allow the asked path's parent directory,
+                      or the asked subdomain's entire domain (`*.domain`)
+  :f T                write `allow` for T's parent directory (paths) or
+                      entire domain (subdomains)
   :d / :deny          answer it: decline this once, and write no rule
                       (the next attempt asks again)
-  :d P                write `deny P` without answering anything - the
+  :d T                write `deny T` without answering anything - the
                       rule is persistent
   (T is a path or a host; P a path. Project paths write as ./foo,
-  home paths as ~/foo; a bare word is a host. Policy words: allow,
-  readonly, read, deny, ask; see .sandbox. `@^` is the path the ask
-  named - the card's own path while it waits, else the most recent
+  home paths as ~/foo; a bare word is a host; `%` means all hostnames
+  (`*` is accepted as a deprecated alias). Policy words: allow,
+  readonly, read, deny, ask; see .sandbox. `@^` is the target the ask
+  named - the card's own target while it waits, else the most recent
   one; `@d` is the old spelling of the same token. Any rule command
   typed while a card waits applies to the new policy and ends the
   question.)
@@ -4488,7 +4528,30 @@ input:
   alt+.         insert the last word of the previous entry
   ctrl+_        undo (also ctrl+/); a typed run retracts in one step
   alt+r         revert to the recalled entry (or the empty draft)
-  ctrl+q        insert the next key literally (e.g. a real tab) [also ctrl+v]
+  ctrl+q        insert the next key literally (e.g. a real tab)
+  ctrl+v / alt+v
+                paste the clipboard: a clipboard image attaches as
+                [Image #N], a copied local image file attaches the same
+                way, and anything else pastes as text. The format comes
+                from the bytes (png, jpeg, gif, webp, bmp), never the
+                file name. Windows Terminal keeps Ctrl+V for itself (its
+                paste arrives as text), so alt+v is the key that reads
+                images and files there; on macOS Option+V either sends
+                Alt+V or composes √, which pastes too (ctrl+q √ types a
+                literal one). Over SSH this machine has no clipboard
+                helper: ctrl+v says so and terminal paste still delivers
+                text
+  drag / paste  one quoted local image path delivered by the terminal's
+                bracketed paste (a file dropped on the window, or a
+                pasted path) attaches as [Image #N]; prose, code and
+                several paths stay text. Alacritty inserts nothing for a
+                dropped file, so copy the image itself or paste its path
+                as text there
+  [Image #N]    one attachment at the caret: backspace, delete, word
+                motion, selection, cut, undo and redo treat it as one
+                unit. An unsent image never leaves this process, so a
+                recalled history entry or a resumed draft keeps only
+                your words
   ctrl+]        jump to the next occurrence of the next typed char
   ctrl+@        set the mark; ctrl+x x swaps point and mark (ctrl+space and alt+space too)
   up / down     visual-row up/down inside the buffer; on the top/bottom row recalls history
@@ -5370,26 +5433,46 @@ proc buildSystemPrompt(p: Profile, skills: string): string =
   let override = findSystemPromptOverride(p.family)
   if override != "":
     stderr.writeLine "3code: system prompt overridden by " & override
-    return applyTimeoutTokens(readFile(override))
+    result = applyTimeoutTokens(readFile(override))
       .replace("{{credit}}", buildCredit(p))
       .replace("{{skills}}", skills)
-  var prompt = applyTimeoutTokens(setup(p).prompt)
-    .replace("{{credit}}", buildCredit(p))
-    .replace("{{skills}}", skills)
-  if p.vision:
-    # The base prompts assume a text-only terminal model; a vision profile
-    # can inspect images (`read` on one attaches it to the next message)
-    # and user messages may carry image blocks.
-    prompt.add "\n\n# Images\n\nYou can see images. `read` on an image " &
-      "file attaches it to your next message; user messages may also carry " &
-      "image blocks. Describe what is actually visible — geometry, colors, " &
-      "text — and say so when the resolution is too low to read something. " &
-      "You still cannot prove physical rendering; verify rendered output " &
-      "from the artifact itself."
-  prompt
+  else:
+    result = applyTimeoutTokens(setup(p).prompt)
+      .replace("{{credit}}", buildCredit(p))
+      .replace("{{skills}}", skills)
+    if p.vision:
+      # The base prompts assume a text-only terminal model; a vision profile
+      # can inspect images (`read` on one attaches it to the next message)
+      # and user messages may carry image blocks.
+      result.add "\n\n# Images\n\nYou can see images. `read` on an image " &
+        "file attaches it to your next message; user messages may also carry " &
+        "image blocks. Describe what is actually visible — geometry, colors, " &
+        "text — and say so when the resolution is too low to read something. " &
+        "You still cannot prove physical rendering; verify rendered output " &
+        "from the artifact itself."
+  # Bare `3code snap` has no workspace name yet: ask the model for the
+  # control tag at the start of Turn 1 only, while the pending state still
+  # needs naming (snapselect.nim).
+  let snapNote = snapselect.pendingSnapInstruction()
+  if snapNote.len > 0:
+    result.add "\n\n" & snapNote
 
 proc buildSystemPrompt*(p: Profile): string =
   buildSystemPrompt(p, discoverSkills())
+
+proc dropPendingSnapPrompt*(messages: var JsonNode; p: Profile;
+                            state: var PromptState) =
+  ## Rebuild the system prompt at `messages[0]` once the pending-snap
+  ## instruction is spent (the workspace was named), so later turns
+  ## re-send the prompt without it. Identity and skills stay as they
+  ## stand: only the instruction goes.
+  if messages == nil or messages.kind != JArray or messages.len == 0: return
+  let m = messages[0]
+  if m == nil or m.kind != JObject or m{"role"}.getStr != "system": return
+  let skills = if state.skills.len > 0: state.skills else: discoverSkills()
+  m["content"] = %buildSystemPrompt(p, skills)
+  state.system = m
+  if state.skills.len == 0: state.skills = skills
 
 proc profileIdentity*(p: Profile): string =
   ## Cache identity of a profile: anything that changes the bytes of the

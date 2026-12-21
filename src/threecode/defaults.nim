@@ -19,17 +19,22 @@
 ##   sandbox engine: what the user sees in the policy is the complete set
 ##   of grants enforced by both the in-process file-tool gate and the OS
 ##   sandbox, and removing a line removes that grant;
-## * temp dirs and the project dir are writable;
-## * ~/.cache is writable because the XDG Base Directory spec defines
-##   it as non-essential data (the same reason macOS gets
-##   ~/Library/Caches);
+## * temp dirs (`$tmp`, `$usertmp`) and the project dir are writable: the
+##   tokens resolve per OS when the policy is parsed, so `$tmp` is the
+##   platform temp dir (`$TMPDIR` when set, else `/tmp`; `%TEMP%` on
+##   Windows) and `$usertmp` the user's own (`$TMPDIR`, else
+##   `/tmp/user/<uid>` when owned, else `/tmp` on Linux;
+##   `/var/folders/...` on macOS; `%LOCALAPPDATA%\Temp` on Windows);
+## * the cache dir (`$cache`) is writable because the XDG Base Directory
+##   spec defines it as non-essential data (`~/.cache` on Linux,
+##   `~/Library/Caches` on macOS, `%LOCALAPPDATA%\Cache` on Windows);
 ## * the version-control user config is readable, because the tools
 ##   are *fatal* without it: git aborts every invocation when
 ##   ~/.gitconfig exists but is unreadable (it treats EACCES unlike
 ##   ENOENT). Those lines mirror git's and mercurial's own documented
 ##   config search paths; mercurial and git ride the same tier;
-## * ~/.local/bin is read-only: user-installed executables are code,
-##   not data, matching the system binary directories.
+## * the user bin dir (`$bin`) is read-only: user-installed executables
+##   are code, not data, matching the system binary directories.
 ##
 ## The floor is `ask /`: everything the table does not name stays
 ## closed, but a closed path the agent bumps into offers the user a
@@ -55,13 +60,13 @@
 ## is handled by the caller (streamexec points GIT_CONFIG_GLOBAL at a
 ## seeded copy of the real ~/.gitconfig in the per-run temp dir, keeping
 ## HOME at the real user profile while satisfying git's ownership check
-## for the separate sandbox user). The trailing `allow *` is not
-## optional there, unlike the POSIX line it mirrors: the WFP fence
-## installed by `3code setup` blocks every non-loopback connect for the
-## sandbox user at the kernel, so egress exists only through the wall
-## proxy, and the proxy only runs when the policy names a host. A
-## Windows child with no host rules is not "open network", it is
-## airgapped.
+## for the separate sandbox user). The trailing `ask %` floors all
+## network hosts at interactive ask (`%` means all hostnames, following
+## SQL/MySQL host-ACL precedent so it never reads like a file glob; bare
+## `*` stays accepted as a deprecated alias). On Windows the WFP fence
+## blocks every non-loopback connect for the sandbox user at the kernel,
+## so egress exists only through the wall proxy, which `ask %` arms on
+## every platform.
 
 when defined(windows):
   const baselinePolicyText* = """
@@ -72,11 +77,11 @@ readonly C:\Program Files (x86)
   const defaultPolicyText* =
     "ask *:\\\n" &
     baselinePolicyText & """
-allow ~\AppData\Local\Temp
+allow $usertmp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
-allow *
+ask %
 """
 elif defined(macosx):
   const baselinePolicyText* = """
@@ -102,19 +107,21 @@ allow /dev/ptmx
   const defaultPolicyText* =
     "ask /\n" &
     baselinePolicyText & """
+allow $usertmp
+allow $tmp
 allow /tmp
 allow /var/tmp
 allow ./
 allow ~/.cache
-allow ~/Library/Caches
-readonly ~/.local/bin
+allow $cache
+readonly $bin
 readonly ~/.gitconfig
 readonly ~/.config/git
 readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 """
 else:
   const baselinePolicyText* = """
@@ -138,16 +145,17 @@ allow /dev/ptmx
   const defaultPolicyText* =
     "ask /\n" &
     baselinePolicyText & """
-allow /tmp
+allow $usertmp
+allow $tmp
 allow /var/tmp
 allow ./
-allow ~/.cache
-readonly ~/.local/bin
+allow $cache
+readonly $bin
 readonly ~/.gitconfig
 readonly ~/.config/git
 readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 """

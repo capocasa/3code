@@ -102,6 +102,15 @@ suite "command prefix resolution":
     check r.recognized and not r.ok
     check "did you mean :goal?" in r.body
 
+  test "retired snapshot verbs point at their :snap form":
+    let apply = handleCommandResult(":apply yes", messages, session, prof,
+                                    editor)
+    check apply.recognized and not apply.ok
+    check "did you mean :snap apply yes?" in apply.body
+    let drop = handleCommandResult(":drop", messages, session, prof, editor)
+    check drop.recognized and not drop.ok
+    check "did you mean :snap drop?" in drop.body
+
   test "bang forces :goal over a live goal":
     freshConvo()
     commitArm handleCommandResult(":g first", messages, session, prof,
@@ -185,23 +194,20 @@ suite "goal command verbs":
     check modeArmWrite(":goal! replacement text")
     check modeArmWrite(":cyber ship the plan")
     check not modeArmWrite(":goal cancel")
+    check not modeArmWrite(":goal abort")
+    check not modeArmWrite(":cyber abort")
     check not modeArmWrite(":goal!")
     check not modeArmWrite(":goal edit")
     check not modeArmWrite(":tokens")
     check not modeArmWrite("plain text")
 
-  test ":cyber follows the build flag":
+  test ":cyber is compiled in and starts planning":
     withCommandDir:
       let r = handleCommandResult(":cyber ship the plan", messages, session,
                                   prof, editor)
       check r.recognized
-      when cyberneticBuild:
-        check r.ok and r.startGoalTurn
-        check readFile(".3code" / "cybernetic").startsWith("# ship the plan")
-      else:
-        check not r.ok
-        check "not compiled into this build" in r.body
-        check not fileExists(".3code" / "cybernetic")
+      check r.ok and r.startGoalTurn
+      check fileExists(".3code" / "cyber-state.json")
 
   test ":goal TEXT arms silently; the kickoff item is the announcement":
     freshConvo()

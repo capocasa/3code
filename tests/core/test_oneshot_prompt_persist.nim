@@ -93,7 +93,7 @@ suite "oneshot prompt persistence":
       check "never arrives" notin text
 
   test "a failed transcript save is reported, never swallowed":
-    # The -s target's parent is a regular file: the turn runs, every save
+    # The --session target's parent is a regular file: the turn runs, every save
     # fails, and the CLI must say so on stderr instead of exiting like a
     # normal successful run. Nothing may appear at the target.
     let root = newFixture("oneshot_savefail")
@@ -114,7 +114,7 @@ suite "oneshot prompt persistence":
     env["TERM"] = "dumb"
     mergeChildConf(childConfigFile(env),
       test = [("stub_responses", root / "run" / "stub_responses.json")])
-    let cmdline = "exec " & stub.quoteShell & " -x -s " &
+    let cmdline = "exec " & stub.quoteShell & " -x --session " &
       (root / "blocker" / "x.3log").quoteShell & " " &
       "a castle".quoteShell &
       " > " & (root / "run" / "out.txt").quoteShell &

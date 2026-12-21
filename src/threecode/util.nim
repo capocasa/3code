@@ -77,6 +77,13 @@ const
   BoldOn* = "\x1b[1m"
   BlueFg* = "\x1b[34m"
   Reset* = "\x1b[0m"
+  # Verdict tone for a satisfied check: an almost-white green (xterm 194,
+  # #d7ffd7), bright without shouting the way a saturated green does.
+  VerdictOkFg* = "\x1b[38;5;194m"
+  # Verdict tone for an unmet, blocked or unreadable check: an
+  # almost-white red (xterm 224, #ffd7d7), the failed twin of the
+  # green above so the two read as one family.
+  VerdictFailFg* = "\x1b[38;5;224m"
 
 const SandboxChangeIcon* = "▤"
   ## Leads every sandbox state line and policy-change item. A filled
@@ -718,7 +725,15 @@ proc resolvePath*(path: string): string =
   if p.startsWith("~"): p = expandTilde(p)
   when defined(windows):
     p = msysDrivePath(p)
-  try: absolutePath(p) except CatchableError: p
+  try:
+    result = absolutePath(p)
+    when defined(windows):
+      # Normalize separator spelling for drive/UNC absolute paths so tool
+      # paths (`C:/x`) and action paths (`C:\x`) key the read cache alike.
+      if (result.len >= 2 and result[1] == ':') or result.startsWith("\\"):
+        result = normalizedPath(result)
+  except CatchableError:
+    result = p
 
 proc isCommandPrefix*(c: char): bool =
   ## True when `c` is one of the configured command prefix characters

@@ -330,10 +330,6 @@ proc hookProgress(baseLabel: string; slurped: int) =
   if apiStreamHooks.progress != nil:
     apiStreamHooks.progress(baseLabel, slurped)
 
-proc hookSetStatusLabel(label: string) =
-  if apiStreamHooks.setStatusLabel != nil:
-    apiStreamHooks.setStatusLabel(label)
-
 proc hookStartSpinner(label: string) =
   if apiStreamHooks.startSpinner != nil: apiStreamHooks.startSpinner(label)
 
@@ -813,7 +809,7 @@ proc cachedConnClosedByPeer(): bool =
     if cachedStreamConn == nil: return true
     let fd = cachedStreamConn.getFd
     var buf: array[1, char]
-    let n = posix.recv(posix.SocketHandle(fd), addr buf[0], 1,
+    let n = posix.recv(fd, addr buf[0], 1,
                        (posix.MSG_PEEK or MSG_DONTWAIT).cint)
     if n == 0: return true
     if n > 0: return false
@@ -2704,14 +2700,14 @@ proc stripInternalFields*(messages: JsonNode;
     var node = m
     if m.kind == JObject and
        ("usage" in m or "interrupted" in m or "finish_reason" in m or
-        "agentSent" in m or "goalSent" in m or "harnessNote" in m or
-        "flailNote" in m or "sandboxNote" in m or
+        "agentSent" in m or "goalSent" in m or "cyberSent" in m or
+        "harnessNote" in m or "flailNote" in m or "sandboxNote" in m or
         ("reasoning_blocks" in m and not keepThinkingFields)):
       var clean = newJObject()
       for k, v in m.pairs:
         if k != "usage" and k != "interrupted" and k != "finish_reason" and
-           k != "agentSent" and k != "goalSent" and k != "harnessNote" and
-           k != "flailNote" and k != "sandboxNote" and
+           k != "agentSent" and k != "goalSent" and k != "cyberSent" and
+           k != "harnessNote" and k != "flailNote" and k != "sandboxNote" and
            (k != "reasoning_blocks" or keepThinkingFields):
           clean[k] = v
       node = clean
@@ -3938,6 +3934,30 @@ when providerStub:
   ## callbacks, retry state, `ApiError`, etc.) without exporting them.
   include "../../tests/testdata/stub/provider.nim"
 
+var activeRateLimitUntil*: int64 = 0
+  ## Epoch seconds of the end of the current 429 backoff wait, 0 when not
+  ## waiting. Read by the handoff sidecar so a detached session resumes the
+  ## same rate-limit deadline instead of hammering the provider again.
+
+var seededRateLimitUntil: int64 = 0
+  ## Deadline restored from a handoff sidecar: the next callModel waits out
+  ## the remainder before its first attempt.
+
+var handoffWaitHook*: proc(): bool {.closure, gcsafe.}
+  ## Optional: while a retry countdown is waiting, return true when a
+  ## handoff wants the turn to yield. The wait ends with the rate-limit
+  ## deadline left intact for the sidecar.
+
+proc currentRateLimitUntil*(): int64 = activeRateLimitUntil
+
+proc pendingRateLimitDeadline*(): int64 = seededRateLimitUntil
+
+proc restoreRateLimitDeadline*(untilEpoch: int64) =
+  ## Seed a restored rate-limit deadline (epoch seconds) from a handoff
+  ## sidecar; 0 or past deadlines are ignored.
+  if untilEpoch > int64(epochTime()):
+    seededRateLimitUntil = untilEpoch
+
 proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
     lastPromptTokens: int, maxTokensOverride = 0,
     toolsOverride: JsonNode = nil): JsonNode =
@@ -4063,6 +4083,40 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
   # Publish the profile for the transport's per-profile header lookup
   # (`requestHeaders`); the threaded path hands the worker no Profile.
   extraHeadersProfile = p
+  if seededRateLimitUntil > 0:
+    let untilEpoch = seededRateLimitUntil
+    seededRateLimitUntil = 0
+    var remaining = (untilEpoch - int64(epochTime())) * 1000
+    if remaining > 0:
+      hookRetryNotice "resuming rate limit wait"
+      hookRetryWait("rate limit", int((remaining + 999) div 1000))
+      activeRateLimitUntil = untilEpoch
+      var lastShown = int((remaining + 999) div 1000)
+      var handedOff = false
+      block waitSeed:
+        while remaining > 0:
+          if isInterrupted(): break waitSeed
+          if handoffWaitHook != nil and handoffWaitHook():
+            handedOff = true
+            break waitSeed
+          if takeRetryNow(): break waitSeed
+          let step = min(100, remaining)
+          sleep(step)
+          remaining -= step
+          hookNetPollTick()
+          let shown = int((remaining + 999) div 1000)
+          if shown != lastShown:
+            lastShown = shown
+            hookRetryWaitTick(shown)
+      hookRetryWaitClear()
+      if isInterrupted():
+        activeRateLimitUntil = 0
+        raise newException(ApiError,
+          InterruptedByUserMsg & " during retry backoff")
+      if handedOff:
+        raise newException(ApiError,
+          InterruptedByUserMsg & " for handoff during retry backoff")
+      activeRateLimitUntil = 0
   var attempt = 0
   # Retry-decision state, hoisted out of the loop body so the
   # `NetworkHealthError` handler can set it and fall through into the
@@ -4225,12 +4279,18 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
     # A press that arrived while no countdown was on screen is stale: drop
     # it before showing the new one, so it cannot cut this backoff short.
     discard takeRetryNow()
+    if category == "rate":
+      activeRateLimitUntil = int64(epochTime()) + backoff.int64
     hookRetryWait(retryLabel, backoff)
     block wait:
       var remaining = backoff * 1000
       var lastShown = backoff
       while remaining > 0:
         if isInterrupted(): break wait
+        if handoffWaitHook != nil and handoffWaitHook():
+          hookRetryWaitClear()
+          raise newException(ApiError,
+            InterruptedByUserMsg & " for handoff during retry backoff")
         if takeRetryNow():
           # An immediate retry means someone is watching: the timer resets
           # to zero and the curve restarts from its floor.
@@ -4247,6 +4307,8 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
         if shown != lastShown:
           lastShown = shown
           hookRetryWaitTick(shown)
+    if category == "rate":
+      activeRateLimitUntil = 0
     if isInterrupted():
       # Same interrupt class as `InterruptedByUserMsg` (matched by
       # `isInterruptedMsg`), with the backoff context appended. The turn

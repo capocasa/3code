@@ -25,23 +25,27 @@
 ##     ├── types        shared types + globals
 ##     └── minline      readline-style input
 
-import std/[atomics, json, locks, os, parseopt, strformat, strutils, tables,
-  terminal, times]
+import std/[atomics, json, locks, options, os, parseopt, strformat, strutils,
+  tables, terminal, times]
 import std/exitprocs
 when defined(posix):
   import std/posix
 import threecode/runtime
-import threecode/[types, util, prompts, shell, session, compact,
+import threecode/[types, attachments, util, prompts, shell, session, compact,
                   config, actions, api, display, ui, update, fatprompt,
                   toolstream, turns, transcript, sandbox, box, wall,
                   auth_xai, auth_openai, auth_anthropic,
-                  streamexec, cli, search, tabtitle, plugins, goal,
-                  dirsettings, splice]
+                  streamexec, cli, search, tabtitle, plugins, goal, cyber,
+                  dirsettings, snap, workspace, snapselect, cliargs, splice]
 import threecode/acp
 import threecode/headless
 import threecode/pluginagent
 import threecode/rpc
 import threecode/signals
+import threecode/subcmd
+import threecode/attach
+import threecode/detach
+import threecode/orchestrator
 when not defined(android) and not defined(noNotify):
   import tinotify
 else:
@@ -91,33 +95,16 @@ when defined(startupTrace):
 else:
   template startupTrace(label: string) = discard
 
-proc expandAttachedValues(args: seq[string]): seq[string] =
-  ## Value-taking options accept their value attached to the flag
-  ## (`-rID`, `-mID`, `-r=ID`, `-r:ID`) as well as space-separated
-  ## (`-r ID`). parseopt splits short clusters per letter and only
-  ## recognizes `=`/`:` separators, so `-rabc` would arrive as the four
-  ## flags r, a, b, c. Rewrite any cluster whose value-taking option
-  ## carries trailing characters into the equivalent `-x=v` form; the
-  ## space-separated case is handled by the `pending` mechanism in the
-  ## parse loop. Boolean-only clusters (`-la`) pass through unchanged.
-  ## Must stay in sync with the option table below: every short option
-  ## listed with a value belongs in `valueOpts`, plus the short forms of
-  ## value-taking options registered by plugins (known by the time this
-  ## runs: plugins register their CLI surface before argv is parsed).
-  let valueOpts = {'m', 's', 'c', 'C', 'r'} + pluginCliValueShorts()
-  for a in args:
-    var expanded = false
-    if a.len > 2 and a[0] == '-' and a[1] != '-':
-      for i in 1 ..< a.len:
-        if a[i] notin valueOpts: continue
-        var rest = a[i + 1 ..< a.len]
-        if rest.len == 0: break  # value is the next token; pending covers it
-        if rest[0] in {'=', ':'}: rest = rest[1 ..< rest.len]
-        if rest.len > 0:
-          result.add a[0 .. i] & "=" & rest
-          expanded = true
-        break
-    if not expanded: result.add a
+proc expandCliShortClusters(args: seq[string]): seq[string] =
+  ## Short clusters are stacks whose value belongs to the last option
+  ## (`-rs foo` is `-r -s foo`), expanded by `cliargs` so the parse loop
+  ## below only ever sees one option per token. Must stay in sync with
+  ## the option table below: the built-in sets live in `cliargs`, plus
+  ## the short forms of options registered by plugins (known by the time
+  ## this runs: plugins register their CLI surface before argv is parsed).
+  expandShortClusters(args,
+    cliargs.BuiltinValueShortOpts + pluginCliValueShorts(),
+    cliargs.BuiltinFlagShortOpts + pluginCliFlagShorts())
 
 when computerUseBuild:
   const ComputerCliHelp = """      --computer       computer use for this run: vision models get the
@@ -135,6 +122,12 @@ proc usage() {.noreturn.} =
                                   # vllm, llamacpp; local urls need no flag
        3code sandbox restrict DIR -- CMD   # run CMD sandboxed (alias: sb)
        3code setup                  # one-time elevated sandbox setup (Windows)
+       3code snap [name]            # work in an isolated copy of this tree
+                                  # (.3code/snaps/<name>): create or reopen
+                                  # the named copy, or name a bare `snap`
+                                  # on Turn 1; `:snap apply` merges it back
+                                  # and `:snap drop` discards it (see :help)
+       3code snap -l                # list this tree's snapshots
        3code --headless [opts] [prompt...]
                                   # run the agent with ZERO output (exit code only)
        3code --gui [opts]          # headless + an in-process plugin GUI frontend
@@ -152,14 +145,28 @@ proc usage() {.noreturn.} =
                       position in the --list order (0 = latest, 1 = the one
                       before, ...; so -r1 resumes the previous session)
                       (value options take -r ID | -rID | -r=ID | -r:ID | --resume=ID;
-                      quote names containing spaces)
+                      quote names containing spaces; short flags stack and the
+                      value goes to the last one: -rs foo is -r -s foo)
+  -s, --snap NAME      work in snapshot NAME (.3code/snaps/NAME): same as
+                      `3code snap NAME`. A new workspace reports that it
+                      was created; the directory lock is taken for that
+                      snapshot, not the directory you started in, so
+                      other snapshots can share it
+      --session PATH   write/use the .3log session transcript at PATH
   -i, --interactive    drop into the REPL after running an initial prompt
                       (without it, a prompt runs once and exits)
-  -l, --list           list recent sessions for this directory (max 20) and exit
+  -l, --list           list recent sessions for this directory (max 20) and exit;
+                      with `snap` (3code snap -l): this tree's snapshots
   -a, --all            with -l / -f: every directory, not just this one
   -f, --find TERM...   search session transcripts for TERM... and exit
                       (case-insensitive; a quoted arg is a phrase)
       --page N         later screenful of --list / --find results
+      --ignore-file PATH
+                      with `3code snap`: extra root-scoped ignore file for
+                      the snapshot's selection policy (read after
+                      .gitignore, before .3code/snap)
+      --no-gitignore  with `3code snap`: select snapshot files without
+                      reading .gitignore files
   -g, --good           list known-good provider/variant combos and exit
   -x, --experimental   allow combos outside the known-good list
   -p, --private        private mode: only allow-private providers/models run
@@ -439,6 +446,8 @@ when defined(tcNativeGui):
 proc main() =
   startupTrace("main-enter")
   turns.onAskNotification = proc(shown: string) {.gcsafe.} =
+    if shown.len > 0:
+      interactiveRpcPushEvent("ask", $fatprompt.askGateGeneration() & "\tallow " & shown & "?")
     if notifyEnabled:
       notifyDesktop("Permission needed", shown)
   when defined(tcNativeGui):
@@ -470,19 +479,23 @@ proc main() =
   # layer. Runs before every dispatch so the provider subcommand,
   # headless, rpc and acp all see it; a `-C` skips the walk entirely.
   projectLayer = discoverProjectConfig(safeCwd())
+  let leadSub = scanLeadingSubcommand(rawParams, TopSubcommands, TopAliases)
+  let leadCmd = if leadSub.found and leadSub.match.kind == smMatch:
+                  leadSub.match.canonical
+                else: ""
   # All the early-dispatch subcommands below run with redirected or
   # piped stdio (box children, the stdio relay, elevated setup); their
   # exit procs must not splice terminal-restore escapes into the stream.
-  if rawParams.len > 0 and rawParams[0] in
-      ["sandbox", "sb", "box", "wall", "stdio-relay", "setup", "unsetup"]:
+  if (rawParams.len > 0 and rawParams[0] == "stdio-relay") or
+      leadCmd in ["sandbox", "wall", "setup", "unsetup", "orchestrator"]:
     minline.terminalRestoreSuppressed = true
-  if rawParams.len > 0 and rawParams[0] in ["sandbox", "sb", "box"]:
-    quit(boxMain(rawParams[1 .. ^1]))
+  if leadCmd == "sandbox":
+    quit(boxMain(leadSub.rest))
   # `wall` is the network half of sandwall, same early-dispatch
   # rationale: proxy/connect children skip all of 3code's startup.
   # Internal: the user-facing names are `3code setup` / `3code unsetup`.
-  if rawParams.len > 0 and rawParams[0] == "wall":
-    quit(wallMain(rawParams[1 .. ^1]))
+  if leadCmd == "wall":
+    quit(wallMain(leadSub.rest))
   # The CPLW stdio relay hop: sandwall's Windows backend prefixes the
   # sandboxed command with `<self> stdio-relay --`. Must dispatch before
   # anything interactive or the relay child would hang in the TUI.
@@ -492,10 +505,22 @@ proc main() =
       quit(wallMain(rawParams))
   # One-time elevated sandbox setup / teardown (see wall.nim). The
   # commands exist on every platform; POSIX reports "Windows only".
-  if rawParams.len > 0 and rawParams[0] == "setup":
-    quit(setupMain(rawParams[1 .. ^1]))
-  if rawParams.len > 0 and rawParams[0] == "unsetup":
-    quit(unsetupMain(rawParams[1 .. ^1]))
+  if leadCmd == "setup":
+    quit(setupMain(leadSub.rest))
+  if leadCmd == "unsetup":
+    quit(unsetupMain(leadSub.rest))
+  # Opt-in session orchestrator (`3code orchestrator` / `3code o`): early
+  # dispatch before TLS/model-catalog/plugin startup so idle RSS stays low.
+  if leadCmd == "orchestrator":
+    quit(orchestratorMain(leadSub.rest))
+  # Local/fleet attach viewer (`3code attach` / `3code a`) and detach CLI
+  # (`3code detach` / `3code d`). Work with or without an orchestrator.
+  if leadCmd == "attach":
+    minline.terminalRestoreSuppressed = true
+    quit(attachMain(leadSub.rest))
+  if leadCmd == "detach":
+    minline.terminalRestoreSuppressed = true
+    quit(detachMain(leadSub.rest))
   # ACP frontend: `3code --acp` speaks Agent Client Protocol v1 over
   # stdio (editors, custom clients). Early dispatch like the subcommands
   # above: piped stdio, no terminal setup may run.
@@ -541,37 +566,28 @@ proc main() =
   # the other early subcommands so its own flags (--key, --models) never
   # hit the main option parser. `-c/-x` may precede the subcommand; they
   # are picked out here and the rest goes to providerMain verbatim.
-  block:
-    var rest: seq[string]
-    var isProvider = false
-    var sawBare = false
+  if leadCmd == "provider":
+    var provRest: seq[string]
     var i = 0
-    while i < rawParams.len:
-      case rawParams[i]
+    while i < leadSub.rest.len:
+      case leadSub.rest[i]
       of "-c", "--config":
-        # Already applied to the stack by applyConfigFlags; skip the
-        # pair so the operand never reaches providerMain as a word.
-        if i + 1 >= rawParams.len:
-          if rawParams[0] == "provider":
-            die("option " & rawParams[i] & " requires a value", ExitUsage)
-          break
+        if i + 1 >= leadSub.rest.len:
+          die("option " & leadSub.rest[i] & " requires a value", ExitUsage)
         inc i
       of "-x", "--experimental":
         experimentalEnabled = true
       else:
-        # Only a LEADING bare `provider` dispatches (after any -c/-x);
-        # a prompt word like `3code add a provider for x` must not.
-        if not sawBare and not rawParams[i].startsWith("-"):
-          sawBare = true
-          if rawParams[i] == "provider":
-            isProvider = true
-        else:
-          rest.add rawParams[i]
+        if not leadSub.rest[i].startsWith("--config=") and
+            not leadSub.rest[i].startsWith("-c="):
+          provRest.add leadSub.rest[i]
       inc i
-    if isProvider:
-      var colorKeys: Table[string, string]
-      (activeCurrent, activeProviders, colorKeys) = loadStackOrEmpty()
-      quit(providerMain(rest))
+    for tok in rawParams:
+      if tok in ["-x", "--experimental"]:
+        experimentalEnabled = true
+    var colorKeys: Table[string, string]
+    (activeCurrent, activeProviders, colorKeys) = loadStackOrEmpty()
+    quit(providerMain(provRest))
 
   startupTrace("early-dispatch-done")
   setupTlsEnv()
@@ -605,11 +621,25 @@ proc main() =
   var pageOpt = ""
   var page = 1
   var interactive = false
+  var noRpc = false
+  var promoted = false
+  var continueOnStart = false
+  var snapRequested = false
+  var snapName = ""
+  var snapAwaitingName = false
+  var ignoreFile = ""
+  var noGitignore = false
+  var snapPending = false   # bare `3code snap`: workspace named at Turn 1
   var pluginOptVals: seq[(string, string)]  # plugin option name -> value
-  var p = initOptParser(expandAttachedValues(commandLineParams()))
+  var p = initOptParser(expandCliShortClusters(commandLineParams()))
   for kind, k, v in p.getopt():
     case kind
     of cmdShortOption, cmdLongOption:
+      if kind == cmdLongOption and k == "":
+        # `--` terminates options and subcommands; remaining tokens are prompt.
+        for rem in p.remainingArgs():
+          args.add rem
+        break
       case k
       of "v", "version": echo Version; return
       of "h", "help": usage()
@@ -620,12 +650,29 @@ proc main() =
         when computerUseBuild: computerUseEnabled = true
         else: die("unknown option: --computer", ExitUsage)
       of "no-sandbox": sandboxEnabled = false
+      of "no-rpc": noRpc = true
+      of "promoted": promoted = true
+      of "continue": continueOnStart = true
       of "D", "debug": debugEnabled = true
       of "i", "interactive": interactive = true
       of "m", "model":
         if v != "": model = v
         else: pending = "model"
-      of "s", "session":
+      of "s", "snap":
+        # Named snapshot entry (`3code -s foo` / `--snap foo`). Same
+        # workspace as `3code snap foo`: cwd becomes
+        # `.3code/snaps/<name>` before the directory lock is taken, so
+        # the claim is that workspace's lock, never the invocation
+        # directory's. Distinct names therefore share one tree.
+        snapRequested = true
+        snapAwaitingName = false
+        if v != "":
+          if snapName.len > 0 and snapName != v:
+            die("snap name given twice: " & snapName & " and " & v, ExitUsage)
+          snapName = v
+        else:
+          pending = "snap"
+      of "session":
         if v != "": sessionOut = v
         else: pending = "session"
       of "c", "config":
@@ -640,6 +687,11 @@ proc main() =
         resume = true
         if v != "": resumeId = v
         else: pending = "resume"
+      of "ignore-file":
+        if v != "": ignoreFile = v
+        else: pending = "ignore-file"
+      of "no-gitignore":
+        noGitignore = true
       of "l", "list":
         # Short flags accumulate, so `-la` / `-al` both set this true
         # (parseopt emits one cmdShortOption per clustered letter).
@@ -677,6 +729,13 @@ proc main() =
       elif pending == "session":
         sessionOut = k
         pending = ""
+      elif pending == "snap":
+        if snapName.len > 0 and snapName != k:
+          die("snap name given twice: " & snapName & " and " & k, ExitUsage)
+        snapName = k
+        snapRequested = true
+        snapAwaitingName = false
+        pending = ""
       elif pending == "config" or pending == "config-clear":
         pending = ""
       elif pending == "page":
@@ -685,21 +744,31 @@ proc main() =
       elif pending == "resume":
         resumeId = k
         pending = ""
+      elif pending == "ignore-file":
+        ignoreFile = k
+        pending = ""
       elif pending.startsWith("plugin:"):
         pluginOptVals.add (pending[7 ..^ 1], k)
         pending = ""
+      elif snapAwaitingName:
+        snapName = k
+        snapAwaitingName = false
       else:
         # A LEADING bare word that names a plugin subcommand dispatches
         # verbatim: everything after it is the plugin's to parse (its
         # own flags, `--` and all), like `provider` above. Later bare
         # words stay prompt text, so `3code fix the deploy tool` only
         # dispatches when a plugin claimed the exact first word.
-        if args.len == 0 and pluginCliHasCommand(k):
-          pluginsDeliverCliOptions(pluginOptVals)
-          let (outp, code) = pluginCliRunCommand(k, p.remainingArgs())
-          if outp.len > 0: stdout.writeLine outp
-          quit code
-        args.add k
+        if args.len == 0 and not snapRequested and k == "snap":
+          snapRequested = true
+          snapAwaitingName = true
+        else:
+          if args.len == 0 and pluginCliHasCommand(k):
+            pluginsDeliverCliOptions(pluginOptVals)
+            let (outp, code) = pluginCliRunCommand(k, p.remainingArgs())
+            if outp.len > 0: stdout.writeLine outp
+            quit code
+          args.add k
     of cmdEnd: discard
   # --resume's value is optional: bare `-r` still means "resume the
   # latest session for this directory", so an unconsumed pending value
@@ -707,7 +776,10 @@ proc main() =
   # usage error.
   if pending.startsWith("plugin:"):
     die("option --" & pending[7 ..^ 1] & " requires a value", ExitUsage)
-  if pending != "" and pending != "resume" and pending != "config-clear":
+  # `-s -l` / `-l -s` is the snapshot listing, not a workspace entry: the
+  # unconsumed name slot is the listing's own, tolerated like a bare `-r`.
+  if pending != "" and pending != "resume" and pending != "config-clear" and
+      not (pending == "snap" and listSessions):
     die("option --" & pending & " requires a value", ExitUsage)
   if pageOpt != "":
     try: page = parseInt(pageOpt)
@@ -725,7 +797,102 @@ proc main() =
   applyPalette(cmDark)
   minline.CaretCellFg = OffWhiteFg
 
+  # `3code snap -l` (also `-s -l`, `-l -s`, `snap --list`): this tree's
+  # snapshot store instead of a workspace entry. Listing creates and
+  # enters nothing and takes no lock, so it answers here, before the
+  # entry below; the rows are shaped like `-l`'s session rows.
+  if listSessions and snapRequested and snapName.len == 0:
+    let here = discoverSnapWorkspace(safeCwd())
+    # Inside a workspace the parent's store is the one with siblings;
+    # the mark shows where this process sits.
+    let listRoot = if here.found: here.parent else: safeCwd()
+    let curSnap = if here.found: here.name else: ""
+    let snaps = listSnapWorkspaces(listRoot)
+    if snaps.len == 0:
+      stderr.writeLine "3code: no snapshots for " & listRoot
+      quit ExitConfig
+    let skip = pageSkip(page, snaps.len)
+    let more = if skip + SessionListCap < snaps.len:
+                 "--page " & $(page + 1) & " for more" else: ""
+    printSnapList(snaps, curSnap, skip, more)
+    return
+
+  # Snapshot workspace entry, before any history selection (the -l/-f
+  # listings below and the session lookup/newSessionPath after them).
+  # `3code snap [name]` and `3code -s NAME` create or reopen
+  # `.3code/snaps/<name>` under the invocation directory and root the
+  # process there before any directory lock is taken, so the claim is
+  # the snapshot's lock, not the directory the command was started in.
+  # A process already inside `.3code/snaps/<name>` identifies the same
+  # workspace. Outside a snap nothing is created and no directory lock
+  # is taken.
+  proc announceSnapReuse(res: SnapOpenResult) =
+    stdout.writeLine "Continuing existing snap '" & res.name &
+      "' (created " & formatSnapAge(res.manifest.createdAt) & " ago)"
+  proc announceSnapCreated(res: SnapOpenResult) =
+    ## The same notice `:snap NAME` prints when it builds a new workspace.
+    stdout.writeLine "snap '" & res.name & "' created; working in " &
+      res.path
+  # Set when `-s`/`snap NAME` enters a workspace. The directory lock
+  # below is taken for this path, not the invocation directory.
+  var snapLockDir = ""
+  if snapRequested:
+    requireLiveCwd()
+    if snapName.len > 0:
+      try: discard canonicalSnapName(snapName)
+      except ValueError as e: die(e.msg, ExitUsage)
+    let parentRoot = absoluteRoot(safeCwd())
+    if snapName.len == 0:
+      # Bare `3code snap`: lazy creation. No workspace directory exists and
+      # no directory lock is held yet; the model's Turn-1 `<snap ... />`
+      # tag names the workspace, and runTurns creates and enters it before
+      # any tool call runs (snapselect.nim).
+      snapPending = true
+      beginPendingSnap(parentRoot, honourGitignore = not noGitignore,
+                       alternateIgnoreFile = ignoreFile)
+    else:
+      try:
+        let res = enterNamedSnap(parentRoot, snapName,
+                                 honourGitignore = not noGitignore,
+                                 alternateIgnoreFile = ignoreFile)
+        if not res.ok:
+          if res.nameTaken:
+            die("snap '" & res.name & "' already exists", ExitConfig)
+          case res.outcome
+          of coCancelled: die("snap creation cancelled", ExitConfig)
+          of coTooManyFiles:
+            die("tree has too many files to snapshot", ExitConfig)
+          else:
+            die("could not create snap '" & res.name & "'", ExitConfig)
+        if res.created:
+          announceSnapCreated(res)
+        else:
+          announceSnapReuse(res)
+        setCurrentDir(res.path)
+        # Lock target is the snapshot workspace, computed from the
+        # invocation directory and the `-s` name — not that directory.
+        snapLockDir = snapshotLockDir(parentRoot, res.name)
+        projectLayer = discoverProjectConfig(safeCwd())
+      except ValueError as e:
+        die(e.msg, ExitConfig)
+      except OSError as e:
+        die(e.msg, ExitConfig)
+  else:
+    let direct = enterDirectSnap(safeCwd())
+    if direct.found:
+      requireLiveCwd()
+      if not direct.ws.ok:
+        die("could not reopen snap '" & direct.ws.name & "'", ExitConfig)
+      announceSnapReuse(direct.ws)
+      if absoluteRoot(safeCwd()) != direct.ws.path:
+        setCurrentDir(direct.ws.path)
+        projectLayer = discoverProjectConfig(safeCwd())
+
   if findSessions:
+    if snapPending:
+      # A pending snap has no history yet, and the parent's is not its own.
+      stderr.writeLine "3code: no sessions for a new snap"
+      quit ExitConfig
     for a in args: findTerms.add a
     var terms: seq[string]
     for t in findTerms:
@@ -779,6 +946,12 @@ proc main() =
   # (run it once resumed), so only the id is checked here.
   var resolved = ""
   if resume:
+    if snapPending:
+      # Bare `3code snap` has no workspace yet: `-r` can only ever resolve
+      # against the snap Turn 1 selects, which is freshly created and so
+      # has no history. The parent's sessions are never consulted.
+      die("no saved sessions for a new snap: name it to resume history " &
+          "(3code snap <name> -r)", ExitConfig)
     # A running 3code wins over session availability: when another live
     # process holds this directory, `-r` must report the holder even if
     # the holder has not saved its first session yet (which would
@@ -941,15 +1114,25 @@ proc main() =
           except CatchableError: discard
     startupTrace("sandbox-setup-warn")
 
+  # Named snapshot (`3code -s NAME`): lock `snapshotLockDir`, the
+  # workspace cwd ends up in. A plain start locks `session.cwd` (the
+  # invocation directory — the main lock). Different `-s` names produce
+  # different lock paths, so they can share that directory.
+  let lockDir = if snapLockDir.len > 0: snapLockDir else: session.cwd
+  if snapLockDir.len > 0:
+    session.cwd = lockDir
   try:
-    acquireDirLock(session.cwd, session.savePath)
+    # A bare `3code snap` holds no directory lock until Turn 1 names the
+    # workspace: the parent may keep running its own session meanwhile.
+    if not snapPending:
+      acquireDirLock(lockDir, session.savePath)
   except DirLocked as e:
     die(e.msg, ExitConfig)
 
   try:
     acquireSessionLock(session.savePath)
   except SessionLocked as e:
-    releaseDirLock(session.cwd)
+    releaseDirLock(lockDir)
     die(e.msg, ExitConfig)
 
   # `-p --resume <plain-id>` continues the conversation privately, which
@@ -1021,7 +1204,7 @@ proc main() =
   var prof = resolveSessionProfile(wantedProfile, session.profileName)
   if prof.name.len > 0:
     bumpProviderUsage(prof.name)
-  var editor = welcome(prof)
+  var editor = welcome(prof, quiet = promoted)
   startupTrace("welcome")
   # Terminal, session lock, and thread cleanup all funnel through a single
   # exit proc so every exit path restores the same state. SIGTERM/SIGHUP get
@@ -1129,6 +1312,25 @@ proc main() =
             fatprompt.postAskRule(sc, gen)
           dropQueuedCommand(cmd)
           return
+      let cStripped = colonForm(cmd).strip
+      if cStripped.startsWith(":"):
+        let sp = cStripped.find({' ', '\t', '\n'})
+        var nm = if sp < 0: cStripped else: cStripped[0 ..< sp]
+        let arg = if sp < 0: "" else: cStripped[sp + 1 .. ^1].strip.toLowerAscii
+        let forced = nm.len > 1 and nm.endsWith("!")
+        if forced: nm = nm[0 ..< ^1]
+        let (canon, ambig) = canonicalCommandName(nm)
+        if ambig.len == 0 and canon == ":detach":
+          # Mid-turn detach: graceful yields at the next step boundary,
+          # forced interrupts the running turn now. Either way the main
+          # loop picks the pending handoff up once the turn unwinds.
+          let headless = arg in ["headless", "--headless", "-h"]
+          interactiveRpcRequestHandoff(forced,
+            if headless: "headless" else: "")
+          if forced:
+            requestTurnInterrupt("detach-command")
+          dropQueuedCommand(cmd)
+          return
       let kind = classifyCommand(cmd)
       case kind
       of ckSafeImmediate:
@@ -1179,6 +1381,8 @@ proc main() =
         dropQueuedCommand(cmd)
   )
 
+  proc performInteractiveDetach(force, preferHeadless, contTurn: bool)
+
   proc runModeKickoff(m: ModeDesc; armText = ""): bool
     ## Forward: defined after runTurnWithSafetyNet, used by the command
     ## paths below (runDeferredCommand, the idle loop) and the startup
@@ -1194,7 +1398,8 @@ proc main() =
                               contextWindowFor(prof), prof.family,
                               session.goalSteps,
                               btwAsides = session.btwAsides,
-                              live = true)
+                              live = true,
+                              clearedSegments = session.clearedSegments)
 
   proc runDeferredCommand(cmd: string) =
     ## Execute one command deferred from mid-turn. Identical to the idle
@@ -1231,6 +1436,8 @@ proc main() =
       # themselves inside their output commit.
       commitTranscriptBytes("", restoreEditor = true, reserveFooter = false)
     var res = handleCommandResult(cmd, messages, session, prof, editor)
+    if res.recognized and res.detachRequested:
+      performInteractiveDetach(res.detachForce, res.detachHeadless, contTurn = false)
     if not res.recognized:
       res = CommandResult(recognized: true, ok: false, name: "command",
                           body: "unknown command: " & cmd.strip &
@@ -1285,6 +1492,47 @@ proc main() =
     except SessionSaveError as e:
       commitTranscriptBytes(errLnS(e.msg), true)
 
+  proc performInteractiveDetach(force, preferHeadless, contTurn: bool) =
+    let sid = sessionIdFromPath(session.savePath)
+    let cwdNow = session.cwd
+    let modelNow =
+      if activeCurrent.len > 0: activeCurrent
+      elif prof.name.len > 0: prof.name & "." & prof.model
+      else: prof.model
+    when defined(posix):
+      let localViewer =
+        if not preferHeadless: interactiveRpcPickLocalTtyClient()
+        else: ""
+    else:
+      let localViewer = ""
+    saveSessionReporting(session, messages)
+    saveHandoffSidecar(session.savePath, HandoffState(
+      continueTurn: contTurn,
+      rateLimitUntil: api.currentRateLimitUntil(),
+      promotedFromPid: getCurrentProcessId(),
+      grants: sandbox.sessionGrantsSnapshot(),
+    ))
+    interactiveRpcEmitHandoff(sid, promoteClientId = localViewer)
+    sleep 220
+    stopInteractiveRpc()
+    releaseActiveSessionLock()
+    releaseActiveDirLock()
+    emitFatPromptEvent clearPendingHintEvent()
+    emitFatPromptEvent clearBarEvent()
+    termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
+                            addr editor)
+    if localViewer.len > 0:
+      stdout.writeLine &"● detached {sid} (promoted local viewer)"
+    else:
+      if not notifyOrchestratorAdopt(cwdNow, sid, modelNow, doContinue = contTurn):
+        let pid = spawnDetachedHeadless(cwdNow, sid, modelNow, doContinue = contTurn)
+        if pid <= 0:
+          stderr.writeLine "3code: failed to spawn detached headless session"
+          quit(1)
+      stdout.writeLine &"● detached {sid} (headless)"
+    stdout.flushFile()
+    quit(0)
+
   proc handleBufferedAfterTurn(interrupted: bool): bool =
     ## Drain the queue in order once the turn yields: each queued prompt
     ## runs a full turn (anything queued during that turn drains after
@@ -1308,6 +1556,7 @@ proc main() =
         # and not only in the repl loop's rest spin.
         flushSettingConfig()
         if not interrupted and turnYieldedToQueue and
+            not interactiveRpcHandoffPending() and
             yieldedToolResultsPending(messages):
           # The turn yielded at a tool boundary for the command(s) that
           # just ran (a queued prompt ran its own turn above and cleared
@@ -1332,7 +1581,8 @@ proc main() =
         if prof.name == "":
           editor.prefillText = ev.text
           return false
-        if ev.text.strip == "" and allowEmptyPromptEnabled:
+        if ev.text.strip == "" and ev.attachments.len == 0 and
+            allowEmptyPromptEnabled:
           # An empty submit that raced the drain at the turn boundary (the
           # input thread saw idle before this drain began): same contract
           # as the idle empty prompt — continue the session, append nothing.
@@ -1346,28 +1596,44 @@ proc main() =
         # or its text goes to the model as a second request the turn
         # never asked for, and a queued :q exits through the error path
         # instead of a clean quit.
-        if isQuitLine(ev.text):
+        if ev.attachments.len == 0 and isQuitLine(ev.text):
           return true
-        if startsWithCommandPrefix(ev.text):
+        if ev.attachments.len == 0 and startsWithCommandPrefix(ev.text):
           runDeferredCommand(ev.text)
           continue
         var promptText = ev.text
+        let displayText = if ev.displayText.len > 0: ev.displayText
+                          else: ev.text
+        let userContent = buildUserMessage(messages, promptText,
+          vision = prof.vision,
+          imgDir = sessionImageDir(session.savePath),
+          attachments = ev.attachments,
+          lastLLM = lastAssistantText(messages, session.lastReply),
+          lastPrompt = session.lastPrompt,
+          lastCmd = lastBashCommand(session.toolLog, session.lastCmd),
+          lastBashOut = lastBashOutput(session.toolLog, session.lastBashOut),
+          lastBtw = lastBtwInclude(session.lastBtwQ, session.lastBtwA))
+        if ui.lastDeliveryProblem.len > 0:
+          # Refused at the drain: an echoed item has left the editor, so put
+          # it back (one edit, images re-captured) and drop its hourglass
+          # rows; an un-echoed one is still in the buffer untouched.
+          if ev.echoed:
+            if not fatprompt.restoreRefusedSubmission(addr editor, ev.text,
+                ev.attachments, displayText):
+              # The draft could not be restored (store closed or a modal
+              # editor): keep the wording honest instead of pretending.
+              showBriefStatus(messages, ui.lastDeliveryProblem &
+                " (draft not restored)")
+            dropQueuedEcho()
+          showBriefStatus(messages, ui.lastDeliveryProblem)
+          continue
         pluginOnPrompt(promptText, session.savePath, prof.name, prof.model)
         if not ev.echoed:
           # A submit that raced the drain from the idle prompt never got a
           # queue-time echo; send it through the ordinary transition.
-          commitUserPromptTranscript(promptText & imageAttachEcho())
+          commitUserPromptTranscript(displayText & imageAttachEcho())
           resetEditorRowModel(addr editor)
-        messages.add %*{"role": "user",
-                        "content": buildUserMessage(messages, promptText,
-                          vision = prof.vision,
-                          imgDir = sessionImageDir(session.savePath),
-                          lastLLM = lastAssistantText(messages, session.lastReply),
-                          lastPrompt = session.lastPrompt,
-                          lastCmd = lastBashCommand(session.toolLog, session.lastCmd),
-                          lastBashOut = lastBashOutput(session.toolLog, session.lastBashOut),
-                          lastBtw = lastBtwInclude(session.lastBtwQ,
-                            session.lastBtwA))}
+        messages.add %*{"role": "user", "content": userContent}
         if ev.text.strip.len > 0:
           session.lastPrompt = ev.text
         refreshSystemPrompt(messages, prof, session.promptState)
@@ -1378,7 +1644,7 @@ proc main() =
           # that it runs); any further queued items stay pinned.
           # restoreEditor keeps the user's in-progress draft (if any)
           # painted and in the model.
-          commitQueuedEchoSend(ev.text & imageAttachEcho())
+          commitQueuedEchoSend(displayText & imageAttachEcho())
         clearDraft(session)
         discard runTurnsInteractive(prof, messages, session,
                                     pendingMessage = true)
@@ -1397,9 +1663,14 @@ proc main() =
   # printer instead of the sanitized one-liner.
   proc runTurnWithSafetyNet(): bool =
     ui.publishGoalEditSnapshot(messages, session.goalSteps)
+    let sidNow = sessionIdFromPath(session.savePath)
+    interactiveRpcUpdateMeta(session.cwd, prof.model, sidNow,
+                             busy = true, waitingAsk = false, retrying = false)
     let turnStart = epochTime()
+    var turnInterrupted = false
     try:
       let interrupted = runTurnsInteractive(prof, messages, session)
+      turnInterrupted = interrupted
       exitIfPendingTermSignal()
       when defined(macosx):
         debugOut "safetyNet: turn returned interrupted=" & $interrupted &
@@ -1417,8 +1688,9 @@ proc main() =
         "); session saved. If you ran 3code from a pipe or a now-closed " &
         "terminal, reattach before sending more prompts."
       result = true   # treat as quit so the REPL loop exits cleanly
-    except CatchableError as e:
+    except CatchableError:
       when defined(release):
+        let e = getCurrentException()
         let trace = e.getStackTrace()
         stderr.writeLine "3code: internal error during turn: " & e.msg
         if trace.len > 0:
@@ -1428,6 +1700,13 @@ proc main() =
         result = true
       else:
         raise
+    finally:
+      interactiveRpcPushEvent("end", if turnInterrupted: "cancelled" else: "end_turn")
+      interactiveRpcUpdateMeta(session.cwd, prof.model,
+                               sessionIdFromPath(session.savePath),
+                               busy = false, waitingAsk = false, retrying = false,
+                               scrollbackTsv = formatScrollbackTsv(messages),
+                               updateScrollback = true)
 
   # A mode was just armed (`:goal TEXT`, `:cyber ...`) or detected at
   # startup: append the harness-autosent kickoff prompt and run the
@@ -1445,6 +1724,61 @@ proc main() =
   # kickoff IS the arm, so it is not in the conversation yet); file
   # modes ignore it and read their trigger file.
   proc runModeKickoff(m: ModeDesc; armText = ""): bool =
+    let cwd = if session.cwd.len > 0: session.cwd else: safeCwd()
+    if m.name == "cybernetic":
+      var st = loadCyberState(cwd)
+      if not st.active: return false
+      session.goalNotified = true
+      session.readCache = newReadCache()
+      session.changeCountStart = 0
+      let armOutcome = armSnapshotInteractive(session.readCache, cwd, messages)
+      case armOutcome
+      of soCancelled:
+        return false
+      of soTooManyFiles, soTooManyBytes:
+        let why =
+          if armOutcome == soTooManyFiles: "tree has too many files to snapshot"
+          else: "tree is too large to snapshot"
+        let bytes = receiptBytes("cybernetic: " & why & ", tracking tool-writes only")
+        termengine.noteNonMessageTail(bytes, messages.len)
+        commitTranscriptBytes(bytes, true)
+      of soArmed: discard
+      let other = conflictingMode(m, cwd, messages, session.goalSteps)
+      if not noMode(other):
+        let conflictBytes = receiptBytes(modeConflictLabel(m, other))
+        termengine.noteNonMessageTail(conflictBytes, messages.len)
+        commitTranscriptBytes(conflictBytes, true)
+      let planDisplay = cyberPlanDisplayPath(cwd)
+      var kickoff: JsonNode
+      case st.phase
+      of cpPlanning:
+        let promptText = if armText.len > 0: armText else: st.prompt
+        kickoff = cyberPlanningPrompt(promptText, planDisplay)
+      of cpTask:
+        let doc = parseCyberPlan(readCyberPlan(cwd))
+        var idx = st.currentTaskIndex
+        if idx < 0 or idx >= doc.tasks.len or doc.tasks[idx].status != ctsPending:
+          idx = nextPendingTaskIndex(doc)
+        if idx < 0:
+          return false
+        st.currentTaskIndex = idx
+        saveCyberState(cwd, st)
+        kickoff = cyberTaskKickoffPrompt(doc, idx, planDisplay)
+      of cpUpdating:
+        let doc = parseCyberPlan(readCyberPlan(cwd))
+        let idx = if st.currentTaskIndex >= 0 and st.currentTaskIndex < doc.tasks.len:
+                    st.currentTaskIndex else: 0
+        let taskText = if idx < doc.tasks.len: doc.tasks[idx].text else: ""
+        kickoff = cyberUpdaterPrompt(planDisplay, idx, doc.tasks.len,
+                                     taskText, gvkSatisfied, "")
+      of cpFinalReview, cpInactive:
+        return false
+      messages.add kickoff
+      refreshSystemPrompt(messages, prof, session.promptState)
+      saveSessionReporting(session, messages)
+      commitTranscriptBytes(
+        formatItem(agentPromptItemFor(kickoff, kickoff{"content"}.getStr)), true)
+      return runTurnWithSafetyNet()
     let modeText =
       if m.transcript: armText else: readModeText(m, session.cwd)
     session.goalNotified = true
@@ -1509,14 +1843,77 @@ proc main() =
     # bar+prompt are always visible.
     if restoredDraft.len > 0:
       editor.prefillText = restoredDraft
-    if resume:
+    let handoffResume = loadAndClearHandoffSidecar(session.savePath)
+    if handoffResume.isSome:
+      let hs = handoffResume.get
+      if hs.continueTurn:
+        continueOnStart = true
+      if hs.rateLimitUntil > 0:
+        api.restoreRateLimitDeadline(hs.rateLimitUntil)
+      for g in hs.grants:
+        discard sandbox.applySessionGrantRule(g)
+    # Interactive local RPC host (on by default, opt-out via `--no-rpc` or
+    # `[settings] rpc = off`). Exposes hardened loopback RPC with real-time
+    # mirroring so `3code attach` and mobile/orchestrator can observe, prompt,
+    # and trigger promotion/headless detach.
+    let rpcSettingOff = runtime.get("rpc").toLowerAscii in ["off", "false", "0", "no"]
+    if (prompt == "" or interactive) and not noRpc and not rpcSettingOff:
+      let sid0 = sessionIdFromPath(session.savePath)
+      let rpcPort = startInteractiveRpc(session.cwd, prof.model, sid0,
+                                        formatScrollbackTsv(messages))
+      if rpcPort > 0:
+        termengine.mirrorTranscriptHook = proc(bytes: string) {.gcsafe.} =
+          let plain = stripAnsi(bytes).replace("\r\n", "\n").replace('\r', '\n').strip
+          if plain.len == 0 or plain.startsWith("● ") or plain.startsWith("❯ "):
+            return
+          if plain.startsWith("» ") or plain.startsWith("⚑ "):
+            interactiveRpcPushEvent("notice", plain)
+          else:
+            interactiveRpcPushEvent("tool", plain)
+        fatprompt.mirrorContentDelta = proc(chunk: string) {.gcsafe.} =
+          interactiveRpcPushEvent("delta", chunk)
+        fatprompt.mirrorReasoningDelta = proc(text: string) {.gcsafe.} =
+          interactiveRpcPushEvent("reasoning", text)
+        fatprompt.mirrorRetryNotice = proc(msg: string) {.gcsafe.} =
+          interactiveRpcPushEvent("retry", msg)
+        fatprompt.mirrorFinalUsage = proc(usage: Usage; window, elapsed: int) {.gcsafe.} =
+          let w = if window > 0: $window else: "-"
+          interactiveRpcPushEvent("usage",
+            &"prompt={usage.promptTokens} completion={usage.completionTokens} window={w} elapsed={elapsed}")
+        fatprompt.mirrorAskArmed = proc(gen: int) {.gcsafe.} =
+          interactiveRpcSetWaitingAsk(true)
+        fatprompt.mirrorAskResolved = proc(gen: int) {.gcsafe.} =
+          interactiveRpcAskResolved(gen)
+        ui.remoteInputPollHook = proc(line: var string; emptySubmit: var bool;
+                                      isDetach: var bool; detachForce: var bool;
+                                      detachMode: var string): bool =
+          if interactiveRpcConsumeHandoff(detachForce, detachMode):
+            isDetach = true
+            return true
+          var pText = ""
+          var isCont = false
+          if interactiveRpcPopPrompt(pText, isCont):
+            if isCont:
+              emptySubmit = true
+              line = ""
+            else:
+              line = pText
+            return true
+          false
+        turns.detachYieldHook = proc(): bool {.closure, gcsafe.} =
+          interactiveRpcHandoffPending()
+        api.handoffWaitHook = proc(): bool {.closure, gcsafe.} =
+          interactiveRpcHandoffPending()
+
+    if resume and not promoted:
       stdout.write "\n"
       stdout.styledWriteLine styleDim, &"● resumed {sessionIdFromPath(session.savePath)}", resetStyle
       let window = contextWindowFor(prof)
       let lastUsage = replaySessionTail(messages, session.toolLog,
                                         window, prof.family,
                                         session.goalSteps,
-                                        btwAsides = session.btwAsides)
+                                        btwAsides = session.btwAsides,
+                                        clearedSegments = session.clearedSegments)
       if lastUsage.totalTokens > 0:
         # Same shape as `endTurn`: gap row + bar+prompt in typing-ready
         # state, carrying the last response's usage so
@@ -1537,6 +1934,9 @@ proc main() =
       else:
         paintInitialPrompt(prof)
     else:
+      if promoted:
+        stdout.write "\n"
+        stdout.styledWriteLine styleDim, &"● promoted {sessionIdFromPath(session.savePath)}", resetStyle
       paintInitialPrompt(prof)
     # Plugins registered their CLI surface before argv was parsed; for
     # a run that got this far the load itself already happened there, so
@@ -1547,6 +1947,7 @@ proc main() =
     pluginsDiscoverAndLoad()
     pluginOnSessionStart(session.savePath, session.cwd, prof.name,
                          prof.model, messages.len > 1, messages.len)
+
     # The startup paint is a render boundary the tty harness synchronizes
     # on: without the frame event the first captured frame can predate the
     # chrome (or miss it entirely when the PTY burst is coalesced).
@@ -1585,6 +1986,9 @@ proc main() =
       termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
                               addr editor)
       quit(0)
+    if continueOnStart and prof.name != "" and messages.len > 1:
+      if runTurnWithSafetyNet():
+        quit(0)
     # Rebreak window source: the committed transcript tail is re-rendered
     # above the volatile block - at the new width on a width change (breaks
     # on word boundaries instead of the terminal's mid-word reflow), and at
@@ -1612,6 +2016,7 @@ proc main() =
           journal, width, budget,
           inputSession[].goalSteps,
           btwAsides = inputSession[].btwAsides,
+          clearedSegments = inputSession[].clearedSegments,
           expandedToolIdx = fatprompt.expandedToolIdxNow())
     termengine.transcriptTailRows = tailRowsAt
     while true:
@@ -1623,14 +2028,17 @@ proc main() =
       markReplParked(true)
       var done = false
       var emptySubmit = false
-      var line = readInput(editor, done, emptySubmit)
+      var submittedAttachments: seq[SubmittedAttachment]
+      var displayLine = ""
+      var line = readInput(editor, done, emptySubmit, submittedAttachments,
+        displayLine)
       markReplParked(false)
       exitIfPendingTermSignal()
       journalAnchorMessagesLen = messages.len
       if done:
         echo ""
         break
-      if line == "":
+      if line == "" and submittedAttachments.len == 0:
         # Empty prompt: continue the ongoing session. A turn runs on the
         # messages exactly as they stand — no user message appended, no
         # `❯` echo, nothing written to the .3log — with the previous turn's
@@ -1648,8 +2056,8 @@ proc main() =
           if runTurnWithSafetyNet(): break
         continue
       let t = line.strip
-      if isQuitLine(t): break
-      if startsWithCommandPrefix(line):
+      if isQuitLine(t) and submittedAttachments.len == 0: break
+      if submittedAttachments.len == 0 and startsWithCommandPrefix(line):
         # Unpark before the command runs: an idle `:!` can block in the
         # sandbox ask gate for the whole ask window, and the parked input
         # thread would never read the typed `:a`/`:d` that answers it.
@@ -1662,7 +2070,8 @@ proc main() =
       # announcement), then the text continues as an ordinary prompt on
       # the fresh context by replacing the line below.
       block:
-        let followText = clearFollowText(line)
+        let followText = if submittedAttachments.len > 0: ""
+                         else: clearFollowText(line)
         if followText.len > 0:
           let clearResult = handleCommandResult(":clear", messages, session,
                                                 prof, editor)
@@ -1675,8 +2084,18 @@ proc main() =
             clearEditor = true)
           releaseIdleSubmittedInput()
           line = followText
-      let commandResult = handleCommandResult(line, messages, session, prof, editor)
+          # The typed command line is not what gets echoed: the follow
+          # text is, and it carries no attachment labels.
+          displayLine = ""
+      let commandResult = if submittedAttachments.len > 0:
+                            CommandResult(recognized: false)
+                          else:
+                            handleCommandResult(line, messages, session, prof, editor)
       if commandResult.recognized:
+        if commandResult.detachRequested:
+          performInteractiveDetach(commandResult.detachForce,
+                                   commandResult.detachHeadless,
+                                   contTurn = false)
         if commandResult.disposition == cdModal:
           # The modal wizard runs on the input thread via
           # `wizardReadLine` (see `src/threecode/fatprompt/runtime.nim`).
@@ -1776,14 +2195,23 @@ proc main() =
         releaseIdleSubmittedInput()
         continue
       let rawLine = line
-      pluginOnPrompt(line, session.savePath, prof.name, prof.model)
-      messages.add %*{"role": "user", "content": buildUserMessage(messages, line,
+      let userContent = buildUserMessage(messages, line,
         vision = prof.vision, imgDir = sessionImageDir(session.savePath),
+        attachments = submittedAttachments,
         lastLLM = lastAssistantText(messages, session.lastReply),
         lastPrompt = session.lastPrompt,
         lastCmd = lastBashCommand(session.toolLog, session.lastCmd),
         lastBashOut = lastBashOutput(session.toolLog, session.lastBashOut),
-        lastBtw = lastBtwInclude(session.lastBtwQ, session.lastBtwA))}
+        lastBtw = lastBtwInclude(session.lastBtwQ, session.lastBtwA))
+      if ui.lastDeliveryProblem.len > 0:
+        # Delivery cannot proceed: nothing has cleared the editor, so the
+        # draft (text and live attachments) is still there to edit. Say why
+        # above the prompt and stay at the prompt.
+        showBriefStatus(messages, ui.lastDeliveryProblem)
+        releaseIdleSubmittedInput()
+        continue
+      pluginOnPrompt(line, session.savePath, prof.name, prof.model)
+      messages.add %*{"role": "user", "content": userContent}
       if rawLine.strip.len > 0:
         session.lastPrompt = rawLine
       refreshSystemPrompt(messages, prof, session.promptState)
@@ -1796,20 +2224,38 @@ proc main() =
       # echo the user's input as scroll-history content. Cursor lands
       # on the row directly after the last echo line, where callModel's
       # leading `\n` will set up the new spinner-footer scratch row.
-      emitUserSubmit(line & imageAttachEcho())
+      emitUserSubmit((if displayLine.len > 0: displayLine else: line) &
+        imageAttachEcho())
+      interactiveRpcPushEvent("user", rawLine)
       resetEditorRowModel(addr editor)
       # The prompt is now a committed user turn: drop the draft sidecar so a
       # clean exit doesn't restore text the user already sent.
       clearDraft(session)
-      if runTurnWithSafetyNet(): break
+      let turnEnded = runTurnWithSafetyNet()
+      var hForce = false
+      var hMode = ""
+      if interactiveRpcConsumeHandoff(hForce, hMode):
+        let contTurn = not hForce and
+          (turnYieldedToQueue or
+           api.currentRateLimitUntil() > int64(epochTime()))
+        performInteractiveDetach(hForce, hMode == "headless", contTurn = contTurn)
+      if turnEnded: break
+    if session.savePath.len > 0:
+      let sp = handoffSidecarPath(session.savePath)
+      if fileExists(sp):
+        try: removeFile(sp)
+        except OSError: discard
+    sandbox.clearSessionGrants()
+    stopInteractiveRpc()
     pluginsShutdown()
 
   except IOError as e:
     stderr.writeLine "3code: output stream broken (" & e.msg &
       "); session saved."
     quit(0)
-  except CatchableError as e:
+  except CatchableError:
     when defined(release):
+      let e = getCurrentException()
       let trace = e.getStackTrace()
       stderr.writeLine "3code: internal error: " & e.msg
       if trace.len > 0:
