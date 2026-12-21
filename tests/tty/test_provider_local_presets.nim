@@ -165,7 +165,11 @@ models = "llama3.2:latest"
     tty.expect "❯"
     tty.send ":provider add ollama"
     tty.send "\r"
-    tty.expect "models"
+    # The preset url is unreachable, and the model list probe can stall for
+    # both of its timeouts before the wizard asks (a refused loopback
+    # connect is not instant on Windows), so wait for the prompt itself
+    # instead of the `fetching models...` hint.
+    tty.expect "models (space-sep.)", timeoutMs = 90_000
     tty.send "llama3"
     tty.send "\r"
     tty.expect ".3code/<family>.txt overrides the prompt"
@@ -202,7 +206,7 @@ models = "llama3.2:latest"
     tty.expect "name"
     tty.send "lanbox"
     tty.send "\r"
-    tty.expect "models"
+    tty.expect "models (space-sep.)", timeoutMs = 90_000
     tty.send "llama3.2:latest"
     tty.send "\r"
     tty.expect "family [other]"
