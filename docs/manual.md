@@ -540,8 +540,9 @@ last `:btw` question and answer, `@^` the path a sandbox ask named. They
 exist for what would not reach the model otherwise (`:!` output never
 does), and `@>` is the cheap way to iterate on the same instruction. A
 splice inserts text and never reads a file or expands what it inserted.
-`@?` with no answer yet splices nothing at all; `@^` with no ask yet
-splices `[no sandbox ask yet]`, so the sentence still names the miss.
+A token with no value yet splices nothing at all, so the sentence keeps
+its own spacing. The values outlive a `:clear` boundary, and `@>` also
+outlives a resume.
 
 `@^` is how you talk about the path a permission card asked about
 without retyping it - the card's own path while it waits, and the most
@@ -553,7 +554,10 @@ A mention may carry sentence punctuation or a `:12` line reference
 (`@notes.md,`, `@src/parser.nim:12`) — it rides outside the name, and a
 file that really ends in punctuation still wins. A splice token likewise
 ends at punctuation, so `@.:` splices the model's last output and keeps
-the colon.
+the colon. The boundary before the token is as loose as the one after:
+whitespace or punctuation opens it, so `(@.)` and `"@>"` splice, and
+only a word character glues the `@` into something else (`foo@>` stays
+text).
 
 To run a shell command yourself without sending anything to the model,
 prefix it with `:!`:

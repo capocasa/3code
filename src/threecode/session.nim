@@ -65,6 +65,9 @@ const SessionExt* = ".3log"
 #                 prompt: the dynamic input, persisted so the resume-time
 #                 rebuild reproduces the live prompt bytes. The prompt
 #                 itself is constructed from the profile, never stored.
+#   last_prompt - the raw line the user typed for the newest prompt, kept
+#                 for the `@>` splice: a `user` record holds the expanded
+#                 message, so the raw form needs its own body.
 #   system      - legacy: a system prompt persisted verbatim by older
 #                 3code. Parsed for wire shape; resume still reconstructs.
 #   user        - user input (body = message text).
@@ -89,8 +92,8 @@ const SessionExt* = ".3log"
 #                 the same record, still parsed.
 # ---------------------------------------------------------------------------
 
-const Roles = ["session", "skills", "system", "context", "project_notes",
-               "user", "image", "reasoning", "assistant",
+const Roles = ["session", "skills", "last_prompt", "system", "context",
+               "project_notes", "user", "image", "reasoning", "assistant",
                "tool_use", "tool_result", "tokens", "note", "flail",
                "goal_check", "btw_q", "btw_a", "sandbox_note"]
 
@@ -1247,6 +1250,10 @@ proc renderSession*(session: Session, messages: JsonNode): string =
   # header arg would split on the first space of "Feature xyz".
   if session.name.len > 0: emitRecord s, hdr, session.name
   else: emitHeaderOnly s, hdr
+  # The raw typed line the `@>` splice repeats: the messages carry the
+  # expanded text, so the raw one needs its own record to survive a resume.
+  if session.lastPrompt.len > 0:
+    emitRecord s, "last_prompt", session.lastPrompt
   # The dynamic input the system prompt substituted: persisted so the
   # resume-time rebuild re-sends the exact catalog bytes the live session
   # sent. The prompt template itself is constructed from the profile.
@@ -1910,6 +1917,9 @@ proc loadSessionFile*(path: string): (Session, JsonNode) =
       if sess.promptState.skills.len == 0:
         sess.promptState.skills = r.body
       lastAssistant = nil
+    of "last_prompt":
+      # The raw previous prompt, so `@>` keeps working across a resume.
+      sess.lastPrompt = r.body
     of "system":
       # Legacy verbatim prompt: kept for the wire shape (index 0 must be
       # a system message) but never adopted into PromptState - resume

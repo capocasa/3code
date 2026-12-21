@@ -14,7 +14,8 @@ when defined(windows):
   import std/winlean
 import runtime
 import types, util, prompts, session, compact, config, actions, api, plugins,
-  display, fatprompt, streamexec, toolstream, transcript, images, screen
+  display, fatprompt, streamexec, toolstream, transcript, images, screen,
+  splice
 from shell import bashMutationPath
 when defined(windows):
   from shell import literalWriteTarget
@@ -2268,6 +2269,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
           # Rebuild: fresh system prompt + synthetic user message, then
           # continue the loop so the model processes the prompt.
           let freshMsg = act.body
+          rememberSpliceSources(session, messages)
           let rebuilt = newJArray()
           rebuilt.add %*{"role": "system", "content": DefaultSystemPrompt}
           rebuilt.add %*{"role": "user", "content": freshMsg}

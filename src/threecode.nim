@@ -36,7 +36,7 @@ import threecode/[types, util, prompts, shell, session, compact,
                   toolstream, turns, transcript, sandbox, box, wall,
                   auth_xai, auth_openai, auth_anthropic,
                   streamexec, cli, search, tabtitle, plugins, goal,
-                  dirsettings]
+                  dirsettings, splice]
 import threecode/acp
 import threecode/headless
 import threecode/pluginagent
@@ -1360,10 +1360,10 @@ proc main() =
                         "content": buildUserMessage(messages, promptText,
                           vision = prof.vision,
                           imgDir = sessionImageDir(session.savePath),
-                          lastLLM = lastAssistantText(messages),
+                          lastLLM = lastAssistantText(messages, session.lastReply),
                           lastPrompt = session.lastPrompt,
-                          lastCmd = lastBashCommand(session.toolLog),
-                          lastBashOut = lastBashOutput(session.toolLog),
+                          lastCmd = lastBashCommand(session.toolLog, session.lastCmd),
+                          lastBashOut = lastBashOutput(session.toolLog, session.lastBashOut),
                           lastBtw = lastBtwInclude(session.lastBtwQ,
                             session.lastBtwA))}
         if ev.text.strip.len > 0:
@@ -1479,10 +1479,10 @@ proc main() =
     pluginOnPrompt(text, session.savePath, prof.name, prof.model)
     messages.add %*{"role": "user", "content": buildUserMessage(messages, text,
       vision = prof.vision, imgDir = sessionImageDir(session.savePath),
-      lastLLM = lastAssistantText(messages),
+      lastLLM = lastAssistantText(messages, session.lastReply),
       lastPrompt = session.lastPrompt,
-      lastCmd = lastBashCommand(session.toolLog),
-      lastBashOut = lastBashOutput(session.toolLog),
+      lastCmd = lastBashCommand(session.toolLog, session.lastCmd),
+      lastBashOut = lastBashOutput(session.toolLog, session.lastBashOut),
       lastBtw = lastBtwInclude(session.lastBtwQ, session.lastBtwA))}
     if textIn.strip.len > 0:
       session.lastPrompt = textIn
@@ -1777,10 +1777,10 @@ proc main() =
       pluginOnPrompt(line, session.savePath, prof.name, prof.model)
       messages.add %*{"role": "user", "content": buildUserMessage(messages, line,
         vision = prof.vision, imgDir = sessionImageDir(session.savePath),
-        lastLLM = lastAssistantText(messages),
+        lastLLM = lastAssistantText(messages, session.lastReply),
         lastPrompt = session.lastPrompt,
-        lastCmd = lastBashCommand(session.toolLog),
-        lastBashOut = lastBashOutput(session.toolLog),
+        lastCmd = lastBashCommand(session.toolLog, session.lastCmd),
+        lastBashOut = lastBashOutput(session.toolLog, session.lastBashOut),
         lastBtw = lastBtwInclude(session.lastBtwQ, session.lastBtwA))}
       if rawLine.strip.len > 0:
         session.lastPrompt = rawLine

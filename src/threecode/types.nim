@@ -444,10 +444,14 @@ type
     usage*: Usage
     lastPromptTokens*: int
     toolLog*: seq[ToolRecord]
-    lastPrompt*: string  ## raw previous user input (`@>`); in-memory only
-                          ## for now, not persisted across resume
+    lastPrompt*: string  ## raw previous user input (`@>`), persisted so
+                          ## the splice answers on the far side of a resume
     lastBtwQ*: string    ## last `:btw` question (`@?`); in-memory only
     lastBtwA*: string    ## last `:btw` answer (`@?`); in-memory only
+    lastReply*: string   ## `@.` memory carried across a `:clear`, which
+                          ## wipes the conversation the token reads
+    lastCmd*: string     ## `@!` memory carried across a `:clear`
+    lastBashOut*: string ## `@$` memory carried across a `:clear`
     savePath*: string
     profileName*: string
     created*: string

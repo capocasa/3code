@@ -41,7 +41,7 @@
 import std/[json, os, strutils, tables, times, atomics, locks]
 import types, util, prompts, session, config, actions, api, compact, display,
        ui, plugins, auth_xai, auth_openai, sandbox, minline,
-       transcript, turns, goal
+       transcript, turns, goal, splice
 import btwthread
 import dirsettings
 import fatprompt as fatruntime
@@ -487,10 +487,10 @@ proc promptBodyPtr(s: ptr AgentSessionObj; text: string): string =
                         "content": buildUserMessage(s[].messages, promptText,
                           s[].state.cwd, s[].profile.vision,
                           sessionImageDir(s[].state.savePath),
-                          lastLLM = lastAssistantText(s[].messages),
+                          lastLLM = lastAssistantText(s[].messages, s[].state.lastReply),
                           lastPrompt = s[].state.lastPrompt,
-                          lastCmd = lastBashCommand(s[].state.toolLog),
-                          lastBashOut = lastBashOutput(s[].state.toolLog),
+                          lastCmd = lastBashCommand(s[].state.toolLog, s[].state.lastCmd),
+                          lastBashOut = lastBashOutput(s[].state.toolLog, s[].state.lastBashOut),
                           lastBtw = lastBtwInclude(s[].state.lastBtwQ,
                             s[].state.lastBtwA))}
     if text.strip.len > 0:

@@ -506,6 +506,22 @@ suite "session: renderSession → loadSessionFile round-trip":
     check lm[2]["role"].getStr == "assistant"
     check lm[2]["content"].getStr == "Hi there"
 
+  test "round-trips the raw previous prompt for the @> splice":
+    # The `user` record holds the expanded message, so the raw typed line
+    # needs a record of its own: without it `@>` splices nothing on resume.
+    let sess = Session(created: "20250101T120000", profileName: "test",
+                       cwd: "/tmp", lastPrompt: "run @. again")
+    let msgs = %*[
+      {"role": "system", "content": "sys"},
+      {"role": "user", "content": "run out again"}
+    ]
+    let (ls, lm) = roundTrip(sess, msgs)
+    check ls.lastPrompt == "run @. again"
+    check lm.len == 2
+    # An unset one writes no record: a plain session renders as before.
+    check "last_prompt" notin renderSession(Session(created: "20250101T120000"),
+                                            msgs)
+
   test "round-trips goal verifier steps at their anchored position":
     # The goal verify must survive loading scrollback from disk: each
     # step renders as a goal_check record after the first `after`

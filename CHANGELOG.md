@@ -2,6 +2,14 @@ Changelog
 
 Unreleased
 
+- **Splice tokens answer across `:clear` and resume.** `@.` `@!` `@$`
+  read values a `:clear` had just wiped and `@>` came back empty after a
+  resume, so the tokens looked unreplaced. The session now remembers the
+  newest reply and bash result at the clear boundary and persists the raw
+  previous prompt. A token with no value splices nothing instead of a
+  `[no ... yet]` note, and a token may start after punctuation, so
+  `(@.)` and `"@>"` splice.
+
 - **Long diffs fold between whole hunks.** A patch diff over the
   head/tail budget cut at a fixed line count, so the fold row landed
   inside a hunk and the rows after it resumed mid-hunk with no `@@`

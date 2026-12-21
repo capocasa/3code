@@ -10,7 +10,7 @@ discard """
 import std/[base64, json, os, strutils, unittest]
 import threecode/images
 import threecode/types
-import threecode/[ui, sandbox]
+import threecode/[ui, sandbox, splice]
 
 template withTempCwd(body: untyped) =
   block:
@@ -145,20 +145,18 @@ suite "prompt reference tokens: @. @> @! @$ @? splice":
       check m.getStr ==
         "expand on why nim?\nbecause it compiles fast"
 
-  test "no prior value: bracket notes for the value tokens, nothing for @?":
-    # `@.` `@>` `@!` `@$` name a value the user expects to be there, so
-    # the miss is spelled out. `@?` is a variable: unset, it splices the
-    # empty string, and the sentence around it keeps its own spacing.
+  test "no prior value: every token splices nothing":
+    # An unset token is not worth a placeholder: the sentence keeps its
+    # own spacing, so a prompt that named a value that is not there yet
+    # reads exactly as if the token had not been typed.
     withTempCwd:
       let m = buildUserMessage(convo, "@. @> @! @$ @?", vision = false,
                                imgDir = "")
       require m.kind == JString
-      check m.getStr ==
-        "[no model output yet] [no prompt yet] [no command yet: run :! <command>] " &
-        "[no command output yet: run :! <command>] "
-      for empty in ["@?", "before @? after"]:
+      check m.getStr == "    "
+      for empty in ["@.", "@>", "@!", "@$", "@?", "before @. after"]:
         let e = buildUserMessage(convo, empty, vision = false, imgDir = "")
-        check e.getStr == (if empty == "@?": "" else: "before  after")
+        check e.getStr == (if empty == "before @. after": "before  after" else: "")
 
   test "@^ splices the sandbox ask's path as text, never its contents":
     # Ordered on purpose: the no-ask case must run before anything sets
@@ -166,7 +164,7 @@ suite "prompt reference tokens: @. @> @! @$ @? splice":
     withTempCwd:
       let missing = buildUserMessage(convo, "why @^ ?", vision = false,
                                      imgDir = "")
-      check missing.getStr == "why [no sandbox ask yet] ?"
+      check missing.getStr == "why  ?"
       # A real ask: the path is spliced once per occurrence, the file it
       # names is NOT read, and a suffix keeps the token a plain file
       # mention (never a variable with junk glued on).
@@ -218,6 +216,36 @@ suite "prompt reference tokens: @. @> @! @$ @? splice":
                                lastPrompt = "p")
       require m.kind == JString
       check m.getStr == "p then p but foo@> stays"
+
+  test "prose punctuation before the token is a boundary too":
+    # A token inside parens, quotes or after a dash is still the token;
+    # only a word character glues it into something else.
+    withTempCwd:
+      let m = buildUserMessage(convo,
+        "(@.) \"@>\" -@$ (see @notes.md)", vision = false,
+        imgDir = "", lastLLM = "o", lastPrompt = "p", lastCmd = "c",
+        lastBashOut = "b")
+      require m.kind == JString
+      check m.getStr.startsWith "(o) \"p\" -b (see @notes.md)"
+      check "=== notes.md ===\nhello notes" in m.getStr
+
+  test "carried values answer after a :clear wiped the conversation":
+    var ses = Session()
+    ses.toolLog = @[ToolRecord(kind: akBash, command: "ls", output: "out")]
+    let wiped = %*[%*{"role": "system", "content": "fresh"}]
+    rememberSpliceSources(ses, %*[%*{"role": "assistant", "content": "reply"}])
+    ses.toolLog.setLen 0
+    # The live conversation is a bare fresh segment after the clear, so
+    # every source has to come off the session's memory.
+    check lastAssistantText(messages = wiped, carried = ses.lastReply) == "reply"
+    check lastBashCommand(ses.toolLog, carried = ses.lastCmd) == "ls"
+    check lastBashOutput(ses.toolLog, carried = ses.lastBashOut) == "out"
+    # A live value always wins over the memory, and an empty one never
+    # overwrites it with silence.
+    rememberSpliceSources(ses, wiped)
+    check ses.lastReply == "reply"
+    check lastAssistantText(%*[%*{"role": "assistant", "content": "new"}],
+                            carried = ses.lastReply) == "new"
 
   test "no re-expansion: a spliced @path mention does not inline":
     withTempCwd:

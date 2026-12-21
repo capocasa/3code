@@ -16,6 +16,7 @@ import types, util, prompts, session, config, api, compact, display, minline,
   images, goal, screen, dirsettings, btwthread, terminal as termui,
   transcript
 
+import splice
 export sandboxcmd
 
 
@@ -2208,62 +2209,17 @@ proc sessionPreamble*(cwd: string): string =
   if notes.len > 0:
     result.add "\n\n<project_notes>\n" & notes & "\n</project_notes>"
 
-proc capInclude*(s: string): string =
-  ## Splice-text cap, the file-include rule: over 64KB the head rides with
-  ## a byte-cut and a truncation note.
-  const Cap = 64 * 1024
-  if s.len > Cap:
-    utf8ByteCut(s, Cap) & "\n... [truncated; text is " & $s.len & " bytes]"
-  else:
-    s
-
-proc lastAssistantText*(messages: JsonNode): string =
-  ## The `@.` splice: the newest assistant message's text, checkpoint
-  ## markers stripped and the empty-reply marker read as no output — the
-  ## transcript's visibility rules. "" when the model has not answered yet
-  ## (the caller splices the no-value note in its place).
-  if messages == nil or messages.kind != JArray: return ""
-  for i in countdown(messages.len - 1, 0):
-    let m = messages[i]
-    if m.kind != JObject or m{"role"}.getStr != "assistant": continue
-    let c = m{"content"}
-    if c == nil or c.kind != JString: continue
-    let body = stripCheckpointMarkers(c.str)
-    if isEmptyReplyMsg(body.strip): return ""
-    return capInclude(body)
-  ""
-
-proc lastBashCommand*(toolLog: seq[ToolRecord]): string =
-  ## The `@!` splice: the newest akBash toolLog record's command line — a
-  ## `:!` escape or a model-run call, either lands in the log. "" when no
-  ## command ran yet (the caller splices the no-value note in its place).
-  for i in countdown(toolLog.len - 1, 0):
-    if toolLog[i].kind == akBash: return toolLog[i].command
-  ""
-
-proc lastBashOutput*(toolLog: seq[ToolRecord]): string =
-  ## The `@$` splice: the newest akBash toolLog record's output, capped
-  ## like file includes. `:!` output never reaches the model otherwise.
-  ## "" when no bash ran yet (the caller splices the no-value note).
-  for i in countdown(toolLog.len - 1, 0):
-    let r = toolLog[i]
-    if r.kind != akBash: continue
-    return capInclude(r.output)
-  ""
-
-proc lastBtwInclude*(question, answer: string): string =
-  ## The `@?` splice text: the question, a newline, the answer. "" until
-  ## an answer has landed - and `@?` then splices nothing at all, like a
-  ## variable that is not set yet.
-  if question.len == 0 or answer.strip.len == 0: return ""
-  question & "\n" & capInclude(answer)
-
 const
   SpliceTokenEnds = {' ', '\t', '\r', '\n', ',', ';', ':', '.', '!', '?',
                      ')', ']', '}', '\'', '"', '`'}
     ## What may follow a `@.`-style splice token: whitespace or the
     ## sentence punctuation prose leaves stuck to it (`@.:` is the
     ## model output followed by a colon, not a file mention).
+  TokenWordChars = {'a'..'z', 'A'..'Z', '0'..'9', '_'}
+    ## What may NOT precede a `@` token: glued to a word it is part of
+    ## something else (`mail@host`, `foo@.gitignore`), anything else -
+    ## whitespace, prose punctuation, an opening paren or quote - is a
+    ## boundary the token may start at, so `(@.)` and `"@>"` splice.
   MentionTrailingPunct = {'.', ',', ';', ':', '!', '?', ')', ']', '}', '>',
                           '\'', '"', '`', '*'}
     ## Sentence punctuation a `@mention` may drag along: `@notes.md,` in
@@ -2302,8 +2258,10 @@ proc resolveMention(raw: string): tuple[name, path: string] =
 proc inlineAtFiles*(msg: string, vision: bool, imgDir: string,
     imgs: var seq[ImageInfo]; lastLLM = "", lastPrompt = "",
     lastCmd = "", lastBashOut = "", lastBtw = ""): string =
-  ## Find @path tokens (whitespace-delimited, must follow whitespace or start
-  ## of input). For each that resolves to an existing regular file under cwd,
+  ## Find @path tokens (delimitation on both ends: the token starts at the
+  ## input's first byte or after whitespace/punctuation, never glued to a
+  ## word so `mail@host` stays text). For each that resolves to an existing
+  ## regular file under cwd,
   ## append `\n\n=== {path} ===\n<content>` (capped) after the message text.
   ## Leave the @token visible so the model sees the user's intent. Trailing
   ## sentence punctuation and `:12`-style line references ride outside the
@@ -2318,41 +2276,31 @@ proc inlineAtFiles*(msg: string, vision: bool, imgDir: string,
   ## output, previous prompt, last command, its output, last `:btw`
   ## question and answer, the sandbox ask's path), every occurrence,
   ## token-exact only (`@.gitignore` stays a file mention) and bounded by
-  ## whitespace or punctuation so `@.:` splices the output and keeps the
-  ## colon. One pass over `msg`, so spliced text is never re-expanded:
-  ## `@^` inserts the path as plain text and never reads the file it names.
+  ## whitespace or punctuation on either side so `@.:` splices the output
+  ## and keeps the colon and `(@.)` splices it inside the parens. A token
+  ## with no value splices nothing at all: the sentence keeps its own
+  ## spacing instead of gaining a placeholder. One pass over `msg`, so
+  ## spliced text is never re-expanded: `@^` inserts the path as plain
+  ## text and never reads the file it names.
   result = ""
   var blocks: seq[string]
   var seen: seq[string]
   var i = 0
   while i < msg.len:
-    let prevOk = i == 0 or msg[i-1] in {' ', '\t', '\r', '\n'}
+    let prevOk = i == 0 or (msg[i-1] notin TokenWordChars and msg[i-1] != '@')
     if prevOk and msg[i] == '@' and i + 1 < msg.len and
         msg[i+1] in {'.', '>', '!', '$', '?', '^'} and
         (i + 2 == msg.len or msg[i+2] in SpliceTokenEnds):
       result.add case msg[i+1]
-        of '.':
-          if lastLLM.len > 0: lastLLM
-          else: "[no model output yet]"
-        of '>':
-          if lastPrompt.len > 0: lastPrompt
-          else: "[no prompt yet]"
-        of '!':
-          if lastCmd.len > 0: lastCmd
-          else: "[no command yet: run :! <command>]"
-        of '$':
-          if lastBashOut.len > 0: lastBashOut
-          else: "[no command output yet: run :! <command>]"
-        of '?':
-          # No answer yet is no text: the token disappears instead of
-          # leaving a placeholder sentence in the prompt.
-          lastBtw
+        of '.': lastLLM
+        of '>': lastPrompt
+        of '!': lastCmd
+        of '$': lastBashOut
+        of '?': lastBtw
         else:
           # `@^`: the sandbox ask's path, as the card displays it - plain
           # text once, never the file's contents, and never re-parsed.
-          let askPath = sandbox.lastAskDisplayPath()
-          if askPath.len > 0: askPath
-          else: "[no sandbox ask yet]"
+          sandbox.lastAskDisplayPath()
       inc i, 2
       continue
     if prevOk and msg[i] == '@' and i + 1 < msg.len and msg[i+1] notin {' ', '\t', '\r', '\n', '@'}:
@@ -2415,8 +2363,8 @@ proc buildUserMessage*(messages: JsonNode, raw: string; cwd = safeCwd();
   ## working dir instead of the process's. @image tokens on a vision
   ## profile return a content array (text block first, image blocks after)
   ## instead of a plain string. The `last*` params feed the `@.` `@>` `@!`
-  ## `@$` `@?` `@^` splice tokens; the value ones splice a no-value note
-  ## when empty, the two variables (`@?`, `@^`) splice nothing.
+  ## `@$` `@?` `@^` splice tokens; a token whose value is empty splices
+  ## nothing at all.
   var imgs: seq[ImageInfo]
   lastImageAttachments.setLen 0
   let body = inlineAtFiles(raw, vision, imgDir, imgs, lastLLM, lastPrompt,
@@ -3138,6 +3086,7 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
       # clear ran here, the controller sends `text` as the next ordinary
       # prompt on the fresh context.
       armClearFollow = arg
+      rememberSpliceSources(session, messages)
       messages = %* [{"role": "system", "content": buildSystemPrompt(prof)}]
       # Fresh promptState like the akClear path: the next refresh builds
       # anew instead of resume-substituting the old conversation's
