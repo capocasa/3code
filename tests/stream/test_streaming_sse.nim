@@ -2516,19 +2516,26 @@ suite "custom provider: local mock workflow":
     check not isKnownGood(profiles[0])
     check not isKnownGood(profiles[1])
     check profiles[0].name != activeCurrent
-    check gateExperimental(profiles[0]) == false
-    check gateExperimental(profiles[1]) == false
-    # Uncurated turn, flag off: the gate refuses before any dial.
+    # The mock server is loopback, so these profiles are the local second
+    # category and ungated. A remote url with the same uncurated model
+    # still hits the experimental gate before any dial.
+    check gateExperimental(profiles[0]) == true
+    check gateExperimental(profiles[1]) == true
+    var remoteProfiles = profiles
+    for i in 0 ..< remoteProfiles.len:
+      remoteProfiles[i].url = "https://api.acme.test/v1"
+    check gateExperimental(remoteProfiles[0]) == false
+    check gateExperimental(remoteProfiles[1]) == false
     var blocked = %*[
       {"role": "system", "content": "placeholder"},
       {"role": "user", "content": "should not send"}
     ]
     var blockedSession = Session(cwd: getCurrentDir(), readCache: newReadCache())
-    check runTurnsInteractive(profiles[0], blocked, blockedSession) == false
+    check runTurnsInteractive(remoteProfiles[0], blocked, blockedSession) == false
     check server.served.load(moAcquire) == 0
     experimentalEnabled = true
-    check gateExperimental(profiles[0]) == true
-    check gateExperimental(profiles[1]) == true
+    check gateExperimental(remoteProfiles[0]) == true
+    check gateExperimental(remoteProfiles[1]) == true
     var expected: seq[string]
     for i, p in profiles:
       let t0 = epochTime()
@@ -2573,16 +2580,21 @@ suite "custom provider: local mock workflow":
     check p.name == "acme.plain-model"
     check p.family == "other"
     check not isKnownGood(p)
-    check gateExperimental(p) == false
+    # Loopback is the ungated local category; a remote url with the same
+    # uncurated model is still refused until --experimental.
+    check gateExperimental(p) == true
+    var remoteP = p
+    remoteP.url = "https://api.acme.test/v1"
+    check gateExperimental(remoteP) == false
     var blocked = %*[
       {"role": "system", "content": "placeholder"},
       {"role": "user", "content": "should not send"}
     ]
     var blockedSession = Session(cwd: getCurrentDir(), readCache: newReadCache())
-    check runTurnsInteractive(p, blocked, blockedSession) == false
+    check runTurnsInteractive(remoteP, blocked, blockedSession) == false
     check server.served.load(moAcquire) == 0
     experimentalEnabled = true
-    check gateExperimental(p) == true
+    check gateExperimental(remoteP) == true
     let prompt = buildSystemPrompt(p)
     check "not identified" in prompt
     check "GLM edition" notin prompt

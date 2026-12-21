@@ -11,10 +11,13 @@
 ## the CLI convention (die: 1/2/3).
 ##
 ## `add` mirrors the wizard's resolution of the first field (catalog
-## name, url, api key, subscription login) but takes the key and models
-## from flags instead of prompts. Like the wizard's registry-trusted
-## path, no verification ping runs: a bad key surfaces on the first
-## turn. Subscription logins (chatgpt, claudecode,
+## name, local preset name, url, api key, subscription login) but takes
+## the key and models from flags instead of prompts. Local/LAN servers
+## (presets such as `ollama`, or any local url) need no `--key` and no
+## `--experimental`; without `--models` their list is discovered live
+## from the running server, with model ids stored verbatim. Like the
+## wizard's registry-trusted path, no verification ping runs: a bad key
+## surfaces on the first turn. Subscription logins (chatgpt, claudecode,
 ## supergrok) open the browser OAuth flow, which is the one
 ## interactive step; everything else is pipeable.
 
@@ -23,9 +26,13 @@ import types, util, config, prompts, display, ui, providerops
 
 proc providerUsage(): string =
   result.add "usage: 3code provider list\n"
-  result.add "       3code provider add <name|url|api-key> [--key KEY] [--models \"a b c\"]\n"
+  result.add "       3code provider add <name|preset|url|api-key> [--key KEY] [--models \"a b c\"]\n"
   result.add "       3code provider models <name> <model...>\n"
-  result.add "       3code provider rm <name>"
+  result.add "       3code provider rm <name>\n"
+  result.add localPresetsLine() & "\n"
+  result.add "       " & localDefaultsLine() & "\n"
+  result.add "       (local servers need no --key or --experimental; " &
+             "their models are discovered when --models is omitted)"
 
 proc cliErr(msg: string) =
   stderr.writeLine "3code: " & msg
@@ -51,14 +58,24 @@ proc providerAdd(entry, keyFlag, modelsFlag: string) =
     cliErr err
     quit ExitConfig
   echo &"added {prov.name} ({prov.models.len} models) -> {configPath()}"
+  if isLocalProvider(prov):
+    let fam = if prov.family != "": prov.family else: "other"
+    echo "  family: " & fam & " ([provider] family = changes it; " &
+         ".3code/" & fam & ".txt overrides its prompt)"
+    echo "  " & localDefaultsLine()
+    let cwLine = contextWindowLine(prov.name, prov.models)
+    if cwLine != "": echo cwLine
 
 proc providerModels(name: string, models: seq[string]) =
   let err = setProviderModels(name, models)
   if err != "":
     cliErr err
     quit ExitConfig
-  let n = activeProviders.filterIt(it.name == name)[0].models.len
-  echo &"{name}: {n} models"
+  let prov = activeProviders.filterIt(it.name == name)[0]
+  echo &"{name}: {prov.models.len} models"
+  if isLocalProvider(prov):
+    let cwLine = contextWindowLine(prov.name, prov.models)
+    if cwLine != "": echo cwLine
 
 proc providerRm(name: string) =
   let err = removeProvider(name)

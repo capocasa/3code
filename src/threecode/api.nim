@@ -24,6 +24,10 @@ import types, util, prompts, plugins, streamexec, netthread, auth_openai,
 type
   VerifyProfileHook* = proc(p: Profile): (bool, string) {.closure.}
   FetchModelsHook* = proc(url, key: string): (seq[string], string) {.closure.}
+  LocalContextWindowHook* = proc(url, key, model: string): int {.closure.}
+    ## Test seam for best-effort local context-window detection. Nil uses
+    ## the real metadata probes; a set hook (including one returning 0)
+    ## owns the answer and performs no network calls.
   CodexModelsHook* = proc(url: string): seq[string] {.closure.}
     ## Model slugs from the ChatGPT Codex backend. The subscription OAuth
     ## token is not valid against api.openai.com/v1/models (403,
@@ -41,6 +45,7 @@ type
 var
   verifyProfileHook*: VerifyProfileHook
   fetchModelsHook*: FetchModelsHook
+  localContextWindowHook*: LocalContextWindowHook
   codexModelsHook*: CodexModelsHook
   bearerHook*: BearerHook
   extraHeadersHook*: ExtraHeadersHook
@@ -4461,11 +4466,9 @@ proc verifyProfile*(p: Profile): (bool, string) =
     return (false, sse[start ..< min(start + 200, sse.len)])
   (true, "")
 
-proc fetchModels*(url, key: string): (seq[string], string) =
+proc fetchOpenAiModels(url, key: string): (seq[string], string) =
   ## GET /models on the provider. Returns (models, error) — error is empty on
   ## success. Callers are responsible for displaying the error.
-  if fetchModelsHook != nil:
-    return fetchModelsHook(url, key)
   when providerStub:
     if isStubUrl(url):
       return (stubModels(), "")
@@ -4534,6 +4537,301 @@ proc fetchModels*(url, key: string): (seq[string], string) =
     return (models, "")
   except CatchableError as e:
     return (@[], e.msg)
+
+proc isLocalBase(url: string): bool =
+  ## Local/LAN host check for the discovery fallback. Same policy as
+  ## `util.plainHttpHost`, which also gates plain `http://`.
+  let host = try: parseUri(url).hostname except CatchableError: return false
+  plainHttpHost(host)
+
+proc localModelsRoot(url: string): string =
+  ## The server root for a local inference server's native listing: the
+  ## chat base with a trailing `/v1` stripped (`http://localhost:11434/v1`
+  ## -> `http://localhost:11434`).
+  var base = url.strip
+  while base.endsWith("/"):
+    base = base[0 ..< base.len - 1]
+  if base.endsWith("/v1"):
+    base = base[0 ..< base.len - "/v1".len]
+  base
+
+proc fetchOllamaModels(url, key: string): (seq[string], string) =
+  ## Ollama's native listing (`GET <root>/api/tags`), the fallback for
+  ## local servers that have no OpenAI-compatible `/models` route. Both
+  ## this endpoint and the `/v1` chat base ride the same server; the
+  ## bearer is the `local` placeholder local servers ignore.
+  try:
+    let client = newHttpClient(timeout = 20_000,
+                               userAgent = modelUserAgent(),
+                               sslContext = bundledSslContext())
+    defer: client.close()
+    client.headers["Authorization"] = "Bearer " & key
+    let listUrl = localModelsRoot(url) & "/api/tags"
+    let resp = guardedHttp(client.get(listUrl), IOError,
+                           "fetching " & listUrl)
+    if resp.code.int != 200:
+      return (@[], "HTTP " & $resp.code.int & " — " &
+                   resp.body[0 ..< min(120, resp.body.len)])
+    let j = parseJson(resp.body)
+    if j.kind != JObject or "models" notin j or
+        j["models"].kind != JArray:
+      return (@[], "unexpected response shape: " &
+                   resp.body[0 ..< min(120, resp.body.len)])
+    var models: seq[string]
+    for item in j["models"]:
+      if item.kind != JObject: continue
+      var id = ""
+      if "name" in item and item["name"].kind == JString:
+        id = item["name"].getStr
+      elif "model" in item and item["model"].kind == JString:
+        id = item["model"].getStr
+      if id != "": models.add id
+    return (models, "")
+  except CatchableError as e:
+    return (@[], e.msg)
+
+proc fetchModels*(url, key: string): (seq[string], string) =
+  ## Live model discovery. GET `/models` on the provider; a local/LAN
+  ## server additionally falls back to Ollama's `GET <root>/api/tags`
+  ## when `/models` is missing or empty. Returns (models, error) — error
+  ## is empty on success. Callers are responsible for displaying the
+  ## error.
+  if fetchModelsHook != nil:
+    return fetchModelsHook(url, key)
+  let (models, err) = fetchOpenAiModels(url, key)
+  if not isLocalBase(url) or (err == "" and models.len > 0):
+    return (models, err)
+  let (tags, tagsErr) = fetchOllamaModels(url, key)
+  if tagsErr == "" and tags.len > 0:
+    return (tags, "")
+  if err == "":
+    return (models, "")
+  (models, err)
+
+const LocalContextTimeoutMs = 500
+  ## Metadata probes are best-effort and must never stall setup.
+
+proc ctxPositiveInt(node: JsonNode): int =
+  if node == nil: return 0
+  case node.kind
+  of JInt: result = node.getInt
+  of JFloat: result = int(node.getFloat)
+  of JString:
+    try: result = parseInt(node.getStr.strip)
+    except ValueError: result = 0
+  else: result = 0
+  if result <= 0: result = 0
+
+proc ctxFirstPositive(obj: JsonNode; keys: openArray[string]): int =
+  if obj == nil or obj.kind != JObject: return 0
+  for k in keys:
+    if k in obj:
+      let v = ctxPositiveInt(obj[k])
+      if v > 0: return v
+  0
+
+proc ctxFromModelObject(item: JsonNode): int =
+  if item == nil or item.kind != JObject: return 0
+  result = ctxFirstPositive(item, [
+    "loaded_context_length", "max_context_length", "max_model_len",
+    "context_length", "context_window", "contextLength", "n_ctx_train",
+    "n_ctx"])
+  if result > 0: return
+  if "meta" in item and item["meta"].kind == JObject:
+    result = ctxFirstPositive(item["meta"], ["n_ctx_train", "n_ctx",
+      "context_length", "max_model_len"])
+    if result > 0: return
+  if "architecture" in item and item["architecture"].kind == JObject:
+    result = ctxFirstPositive(item["architecture"], ["context_length"])
+
+proc ctxModelId(item: JsonNode): string =
+  if item == nil or item.kind != JObject: return ""
+  for k in ["id", "name", "model"]:
+    if k in item and item[k].kind == JString:
+      let s = item[k].getStr
+      if s != "": return s
+  ""
+
+proc ctxAbsorbModelsPayload(body: string; wanted: seq[string];
+    found: var Table[string, int]) =
+  try:
+    let j = parseJson(body)
+    let arr =
+      if j.kind == JArray: j
+      elif j.kind == JObject and "data" in j and j["data"].kind == JArray:
+        j["data"]
+      elif j.kind == JObject and "models" in j and
+          j["models"].kind == JArray: j["models"]
+      else: return
+    for item in arr:
+      if item.kind != JObject: continue
+      let id = ctxModelId(item)
+      if id == "" or id notin wanted: continue
+      let w = ctxFromModelObject(item)
+      if w > 0: found[id] = w
+  except CatchableError:
+    discard
+
+proc ctxHaveAll(wanted: seq[string]; found: Table[string, int]): bool =
+  for m in wanted:
+    if m notin found: return false
+  true
+
+type LocalCtxResp = object
+  transportOk: bool
+  code: int
+  body: string
+
+proc localCtxGet(url, key: string): LocalCtxResp =
+  try:
+    let client = newHttpClient(timeout = LocalContextTimeoutMs,
+                               userAgent = modelUserAgent(),
+                               sslContext = bundledSslContext())
+    defer: client.close()
+    client.headers["Authorization"] = "Bearer " & key
+    let resp = client.get(url)
+    result.transportOk = true
+    result.code = resp.code.int
+    result.body = resp.body
+  except CatchableError as e:
+    result.transportOk = false
+    result.body = e.msg
+
+proc localCtxPostJson(url, key: string; payload: JsonNode): LocalCtxResp =
+  try:
+    let client = newHttpClient(timeout = LocalContextTimeoutMs,
+                               userAgent = modelUserAgent(),
+                               sslContext = bundledSslContext())
+    defer: client.close()
+    client.headers["Authorization"] = "Bearer " & key
+    client.headers["Content-Type"] = "application/json"
+    let resp = client.post(url, body = $payload)
+    result.transportOk = true
+    result.code = resp.code.int
+    result.body = resp.body
+  except CatchableError as e:
+    result.transportOk = false
+    result.body = e.msg
+
+proc ctxFromOllamaShow(body: string): int =
+  try:
+    let j = parseJson(body)
+    if j.kind != JObject: return 0
+    if "parameters" in j and j["parameters"].kind == JString:
+      for line in j["parameters"].getStr.splitLines:
+        let parts = line.strip.splitWhitespace
+        if parts.len >= 2 and parts[0] == "num_ctx":
+          var w = 0
+          try: w = parseInt(parts[1].strip)
+          except ValueError: w = 0
+          if w > 0: return w
+    if "model_info" in j and j["model_info"].kind == JObject:
+      let mi = j["model_info"]
+      var arch = ""
+      if "general.architecture" in mi and
+          mi["general.architecture"].kind == JString:
+        arch = mi["general.architecture"].getStr
+      if arch != "":
+        let k = arch & ".context_length"
+        if k in mi:
+          let w = ctxPositiveInt(mi[k])
+          if w > 0: return w
+      for k, v in mi.pairs:
+        if k.endsWith(".context_length"):
+          let w = ctxPositiveInt(v)
+          if w > 0: return w
+    result = ctxFirstPositive(j, ["context_length", "context_window",
+      "max_model_len", "n_ctx"])
+  except CatchableError:
+    result = 0
+
+proc fetchLocalContextWindows*(url, key: string;
+    models: seq[string]): Table[string, int] =
+  ## Best-effort context-window detection from a local/LAN server's own
+  ## metadata. Tries the OpenAI `/models` fields first (vLLM
+  ## `max_model_len`, llama.cpp `meta.n_ctx_train`), then LM Studio's
+  ## `/api/v0/models`, llama.cpp's `/props`, and Ollama's `/api/ps` +
+  ## `/api/show`. Every probe is short-timeout and failures are ignored:
+  ## setup never depends on it and the heuristic defaults still apply.
+  result = initTable[string, int]()
+  if not isLocalBase(url): return
+  var wanted: seq[string]
+  for m in models:
+    if m.len > 0 and m notin wanted: wanted.add m
+  if wanted.len == 0: return
+  if localContextWindowHook != nil:
+    for m in wanted:
+      let w = try: localContextWindowHook(url, key, m)
+              except CatchableError: 0
+      if w > 0: result[m] = w
+    return
+  if fetchModelsHook != nil:
+    # A test that stubbed listing owns the whole server conversation.
+    return
+  var base = url.strip
+  while base.endsWith("/"):
+    base = base[0 ..< base.len - 1]
+  let root = localModelsRoot(url)
+  var r = localCtxGet(base & "/models", key)
+  if not r.transportOk: return
+  if r.code == 200:
+    ctxAbsorbModelsPayload(r.body, wanted, result)
+    if ctxHaveAll(wanted, result): return
+  r = localCtxGet(root & "/api/v0/models", key)
+  if not r.transportOk: return
+  if r.code == 200:
+    ctxAbsorbModelsPayload(r.body, wanted, result)
+    if ctxHaveAll(wanted, result): return
+  r = localCtxGet(root & "/props", key)
+  if not r.transportOk: return
+  if r.code == 200 and wanted.len == 1 and wanted[0] notin result:
+    try:
+      let j = parseJson(r.body)
+      var w = 0
+      if j.kind == JObject:
+        if "default_generation_settings" in j and
+            j["default_generation_settings"].kind == JObject:
+          w = ctxFirstPositive(j["default_generation_settings"],
+            ["n_ctx", "n_ctx_train", "context_length"])
+        if w == 0:
+          w = ctxFirstPositive(j, ["n_ctx", "n_ctx_train", "context_length"])
+      if w > 0: result[wanted[0]] = w
+    except CatchableError:
+      discard
+    if ctxHaveAll(wanted, result): return
+  r = localCtxGet(root & "/api/tags", key)
+  if not r.transportOk: return
+  if r.code != 200: return
+  var isOllama = false
+  try:
+    let j = parseJson(r.body)
+    if j.kind == JObject and "models" in j and j["models"].kind == JArray:
+      isOllama = true
+  except CatchableError:
+    isOllama = false
+  if not isOllama: return
+  r = localCtxGet(root & "/api/ps", key)
+  if not r.transportOk: return
+  if r.code == 200:
+    try:
+      let j = parseJson(r.body)
+      if j.kind == JObject and "models" in j and j["models"].kind == JArray:
+        for item in j["models"]:
+          if item.kind != JObject: continue
+          let id = ctxModelId(item)
+          if id == "" or id notin wanted: continue
+          let w = ctxFirstPositive(item, ["context_length", "n_ctx",
+            "context_window"])
+          if w > 0: result[id] = w
+    except CatchableError:
+      discard
+  for m in wanted:
+    if m in result: continue
+    let show = localCtxPostJson(root & "/api/show", key, %*{"model": m})
+    if not show.transportOk: break
+    if show.code != 200: continue
+    let w = ctxFromOllamaShow(show.body)
+    if w > 0: result[m] = w
 
 var systemOneHook*: proc (p: Profile, body: JsonNode): JsonNode {.closure.}
   ## Test seam: when set, `callSystemOne` answers from here instead of the

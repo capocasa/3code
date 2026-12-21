@@ -1,6 +1,10 @@
-import std/[net, os, osproc, posix, sequtils, streams, strtabs, strutils,
-               times, unittest]
+import std/[os, osproc, posix, sequtils, streams, strtabs, strutils, times,
+               unittest]
+import std/net except send
 import threecode/[defaults, session]
+
+proc send(client: Socket; data: string) =
+  net.send(client, data, flags = {})
 
 const binName = when defined(windows): "3code.exe" else: "3code"
 
@@ -14,6 +18,67 @@ proc spawnEnv(pairs: openArray[(string, string)]): StringTableRef =
   result = newStringTable(pairs)
   let t = getEnv("TMPDIR")
   if t.len > 0: result["TMPDIR"] = t
+
+proc setSocketTimeoutMs(sock: Socket; ms: int) =
+  when defined(posix):
+    var tv: Timeval
+    tv.tv_sec = posix.Time(ms div 1000)
+    tv.tv_usec = Suseconds((ms mod 1000) * 1000)
+    discard setsockopt(sock.getFd(), SOL_SOCKET, SO_RCVTIMEO,
+                       addr tv, sizeof(tv).SockLen)
+
+type
+  CliModelsServer = ref object
+    listener: Socket
+    thread: Thread[CliModelsServer]
+    port: int
+    stop: bool
+
+proc serveCliModels(s: CliModelsServer) {.thread.} =
+  {.cast(gcsafe).}:
+    while not s.stop:
+      var client: Socket
+      try:
+        s.listener.accept(client)
+      except CatchableError:
+        continue
+      defer:
+        try: client.close() except CatchableError: discard
+      client.setSocketTimeoutMs(1000)
+      var head = ""
+      while "\r\n\r\n" notin head and head.len < 8192:
+        let chunk = try: client.recv(4096) except CatchableError: ""
+        if chunk.len == 0: break
+        head.add chunk
+      let ok = "/models" in head
+      let body = if ok:
+          """{"data":[{"id":"llama3.2:latest"},{"id":"Qwen/Qwen3-8B"}]}"""
+        else:
+          """{"error":"not found"}"""
+      let status = if ok: "200 OK" else: "404 Not Found"
+      try:
+        client.send("HTTP/1.1 " & status & "\r\n" &
+          "Content-Type: application/json\r\n" &
+          "Connection: close\r\n" &
+          "Content-Length: " & $body.len & "\r\n\r\n" & body)
+      except CatchableError:
+        discard
+
+proc newCliModelsServer(): CliModelsServer =
+  result = CliModelsServer()
+  result.listener = newSocket(buffered = false)
+  result.listener.setSockOpt(OptReuseAddr, true)
+  result.listener.bindAddr(Port(0), "127.0.0.1")
+  result.listener.listen()
+  result.listener.setSocketTimeoutMs(200)
+  let (_, port) = result.listener.getLocalAddr()
+  result.port = port.int
+  createThread(result.thread, serveCliModels, result)
+
+proc stop(s: CliModelsServer) =
+  s.stop = true
+  try: s.listener.close() except CatchableError: discard
+  joinThread(s.thread)
 
 when defined(posix):
   when defined(macosx):
@@ -1136,6 +1201,44 @@ suite "cli provider subcommand":
     # defaultNameFromUrl takes the second label from the right
     check "added x" in r2.o
 
+  test "add a local preset needs no key and no flag":
+    let r = runP(["provider", "add", "ollama", "--models",
+                  "llama3.2:latest Qwen/Qwen3-8B"])
+    check r.code == 0
+    check "added ollama (2 models)" in r.o
+    # The local category surfaces its family and off-table token defaults.
+    check "family: other" in r.o
+    check ".3code/other.txt overrides its prompt" in r.o
+    check "local defaults: 128k context" in r.o
+    check "8192 max output" in r.o
+    let cfg = configText()
+    check "name = \"ollama\"" in cfg
+    check "url = \"http://localhost:11434/v1\"" in cfg
+    check "key = \"local\"" in cfg
+    check "models = \"llama3.2:latest Qwen/Qwen3-8B\"" in cfg
+    check "current = \"ollama.llama3.2:latest\"" in cfg
+
+  test "add a LAN url needs no key and no flag":
+    let r = runP(["provider", "add", "http://192.168.1.50:8080/v1",
+                  "--models", "hf.co/a/Repo-GGUF"])
+    check r.code == 0
+    check "added ip-192-168-1-50" in r.o
+    let cfg = configText()
+    check "url = \"http://192.168.1.50:8080/v1\"" in cfg
+    check "key = \"local\"" in cfg
+    check "models = \"hf.co/a/Repo-GGUF\"" in cfg
+
+  test "local models keep arbitrary ids verbatim":
+    discard runP(["provider", "add", "ollama", "--models",
+                  "llama3.2:latest"])
+    let r = runP(["provider", "models", "ollama", "Qwen/Qwen3-8B",
+                  "qwen3-8b", "mlx-community/Qwen3.6-30B-A3B:latest"])
+    check r.code == 0
+    check "ollama: 3 models" in r.o
+    let cfg = configText()
+    check "models = \"Qwen/Qwen3-8B qwen3-8b " &
+          "mlx-community/Qwen3.6-30B-A3B:latest\"" in cfg
+
   test "models replaces the list and repairs current":
     discard runP(["provider", "add", "zai", "--key", "k",
                   "--models", "glm-5.3 glm-5.2"])
@@ -1160,6 +1263,17 @@ suite "cli provider subcommand":
     let cfg = configText()
     check "name = \"zai\"" notin cfg
     check "current = \"mistral." in cfg
+
+  test "add discovers a local server's models when --models is omitted":
+    let srv = newCliModelsServer()
+    defer: srv.stop()
+    let r = runP(["provider", "add",
+                  "http://127.0.0.1:" & $srv.port & "/v1"])
+    check r.code == 0
+    check "added ip-127-0-0-1 (2 models)" in r.o
+    let cfg = configText()
+    check "key = \"local\"" in cfg
+    check "models = \"llama3.2:latest Qwen/Qwen3-8B\"" in cfg
 
   test "rm of the last provider clears current":
     discard runP(["provider", "add", "zai", "--key", "k"])

@@ -285,6 +285,10 @@ proc wizardProviderCandidates(): seq[string] =
   ## (--experimental) or the known-good set, alphabetical so a user can
   ## scan for theirs.
   for n in ["supergrok", "chatgpt", "claudecode"]: result.add n
+  # Local server presets are the ungated second category: offered in
+  # both modes.
+  for (n, _) in LocalProviderPresets:
+    if n notin result: result.add n
   if experimentalEnabled:
     for (n, _) in ProviderCatalog:
       if n notin result: result.add n
@@ -364,14 +368,17 @@ proc completionFor*(line: string): seq[string] =
     if idx >= 0:
       let pr = activeProviders[idx]
       if providerAllowed(pr.name):
+        let local = isLocalProvider(pr)
         for m in orderedModels(pr):
-          if experimentalEnabled or knownGoodFamily(pr.name, m) != "":
-            result.add pr.name & "." & shortModel(m)
+          if experimentalEnabled or local or knownGoodFamily(pr.name, m) != "":
+            result.add pr.name & "." & (if local: m else: shortModel(m))
         return
     let prov = currentProvider()
+    let localProv = isLocalProvider(prov)
     for m in orderedModels(prov):
-      if experimentalEnabled or knownGoodFamily(prov.name, m) != "":
-        result.add shortModel(m)
+      if experimentalEnabled or localProv or
+          knownGoodFamily(prov.name, m) != "":
+        result.add (if localProv: m else: shortModel(m))
     return
   if words[0] == ":reasoning" and words.len == 2:
     let prov = currentProvider()
@@ -561,6 +568,7 @@ proc printSupported() =
     if combo.provider notin seen: seen.add combo.provider
   seen.sort(cmpIgnoreCase)
   subtleWriteLn(stdout, "  supported: " & seen.join(", "))
+  subtleWriteLn(stdout, localPresetsLine())
 
 proc openBrowserUrl(url: string) {.gcsafe.} =
   # The browser inherits our fds; Chrome-family startup chatter
@@ -756,6 +764,37 @@ const BedrockRegions* = [
   ## rejects anything else (the host builder assumes `.amazonaws.com`,
   ## so the cn partitions' `.amazonaws.com.cn` are out by construction).
 
+proc promptLocalFamily(editor: var minline.LineEditor,
+                       current = ""): string =
+  ## Optional prompt family for a local/LAN provider. Enter keeps an
+  ## existing family or selects `"other"` for a new provider; a custom
+  ## name only selects the prompt override file `.3code/<family>.txt`,
+  ## while a built-in name also picks that family's tools and wire knobs.
+  let suggested = if current != "": current else: "other"
+  hintLn "  family: optional; .3code/<family>.txt overrides the prompt",
+    resetStyle
+  hintLn "  " & localDefaultsLine(), resetStyle
+  while true:
+    let entered = readOptional(editor, &"  family [{suggested}]  : ").toLowerAscii
+    if entered == "": return suggested
+    if validFamilyName(entered): return entered
+    errLn "family must be one filename component (letters, digits, . _ -)"
+
+proc recordLocalContextWindowsHint(name, url, key: string;
+    models: seq[string]): string =
+  ## Best-effort metadata probe for a local/LAN provider. Records any
+  ## detected window as a model-scoped [params] entry (an explicit
+  ## [params] context-window still wins) and returns the hint line, or
+  ## "" when the server advertises nothing.
+  if not isLocalUrl(url) or models.len == 0: return ""
+  let detected = fetchLocalContextWindows(url, key, models)
+  let recorded = recordDetectedContextWindows(name, models, detected)
+  if recorded.len == 0: return ""
+  var parts: seq[string]
+  for (m, w) in recorded:
+    parts.add m & "=" & $w
+  "  context window: " & parts.join(", ")
+
 proc promptNewProvider*(editor: var minline.LineEditor,
                         prefilled = ""): ProviderRec =
   # A prefilled first field (`:provider add <entry>`) already answers the
@@ -807,12 +846,25 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     api.codexModelsHook = auth_openai.fetchCodexModels
     api.bearerHook = subscriptionBearer
     api.extraHeadersHook = extraHeadersFor
+  elif localPresetUrl(entryLower) != "":
+    # Local server preset (ollama, lmstudio, vllm, llamacpp): the second
+    # provider category, supported and ungated, no api key (the
+    # placeholder bearer stands in). The preset name is the provider name.
+    name = entryLower
+    url = localPresetUrl(name)
+    key = LocalKeyDefault
+    ensureUniqueName(name)
   elif isUrl:
-    if not experimentalEnabled:
+    url = entry.strip(chars = {'/', ' '})
+    # A local/LAN url is the second provider category: supported and
+    # ungated, and it needs no api key (the placeholder bearer stands in).
+    let local = isLocalUrl(url)
+    if not experimentalEnabled and not local:
       hintLn "  custom urls need --experimental", resetStyle
       raise newException(minline.InputCancelled, "")
-    url = entry.strip(chars = {'/', ' '})
-    let suggested = defaultNameFromUrl(url)
+    let presetName = localPresetNameForUrl(url)
+    let suggested =
+      if presetName != "": presetName else: defaultNameFromUrl(url)
     let namePrompt =
       if suggested == "": "  name                 : "
       else: &"  name [{suggested}]     : "
@@ -822,7 +874,9 @@ proc promptNewProvider*(editor: var minline.LineEditor,
       errLn "name required"
       raise newException(minline.InputCancelled, "name required")
     ensureUniqueName(name)
-    key = readRequired(editor, "  api key              : ", hidden = true)
+    if local: key = LocalKeyDefault
+    else:
+      key = readRequired(editor, "  api key              : ", hidden = true)
   elif inferredFromKey != "":
     # API keys are not unique across providers; only the name is.
     if not experimentalEnabled and curatedFor(inferredFromKey).len == 0:
@@ -902,7 +956,7 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     if key == "":
       key = readRequired(editor, "  api key              : ", hidden = true)
 
-  if not experimentalEnabled:
+  if not experimentalEnabled and not isLocalUrl(url):
     let curated = curatedFor(name)
     for m in curated:
       hintLn "    ", resetStyle, shortModel(m)
@@ -940,15 +994,25 @@ proc promptNewProvider*(editor: var minline.LineEditor,
                            models: models)
   hint "  fetching models...   ", resetStyle
   stdout.flushFile
+  # Local servers own their model ids: the server decides what it serves,
+  # so the offer is the raw list (no curated aliasing, no normalizing
+  # twin-collapse) and every entered id is stored verbatim.
+  let local = isLocalUrl(url)
   let (available, fetchErr) = fetchModels(modelsListUrl(name, url), fetchKeyFor(name, key))
   # One model under two spellings (mistral serves `glm-5-2` and
   # `zai-glm-5-2`) collapses to one offer. preferCurated first so the
   # surviving twin is the curated wire id the known-good pre-fill
   # matches against.
   var offered = available.sorted
-  preferCurated(name, offered)
-  let sortedAvailable = dedupModels(offered)
-  let lookup = shortToFull(sortedAvailable)
+  if not local: preferCurated(name, offered)
+  let sortedAvailable =
+    if local: dedupModelsExact(offered)
+    else: dedupModels(offered)
+  let lookup =
+    if local: initTable[string, string]()
+    else: shortToFull(sortedAvailable)
+  let shown = proc(m: string): string =
+    if local: m else: shortModel(m)
   if fetchErr.len > 0:
     errLn "unavailable — ", fetchErr
   elif sortedAvailable.len == 0:
@@ -956,20 +1020,21 @@ proc promptNewProvider*(editor: var minline.LineEditor,
   else:
     hintLn &"{sortedAvailable.len} available", resetStyle
     for m in sortedAvailable:
-      hintLn "    ", resetStyle, shortModel(m)
+      hintLn "    ", resetStyle, shown(m)
   let prevCb = editor.completionCallback
   editor.completionCallback = proc(ed: LineEditor): seq[string] =
-    for m in sortedAvailable: result.add shortModel(m)
+    for m in sortedAvailable: result.add shown(m)
   defer: editor.completionCallback = prevCb
   # Pre-populate with known-good models for this provider (KnownGoodCombos order).
   var knownGoodInit: seq[string]
-  let kgName = canonicalKnownGoodProvider(name)
-  for combo in KnownGoodCombos:
-    if combo.provider.toLowerAscii == kgName:
-      for avail in sortedAvailable:
-        if avail == combo.model:
-          knownGoodInit.add shortModel(combo.model)
-          break
+  if not local:
+    let kgName = canonicalKnownGoodProvider(name)
+    for combo in KnownGoodCombos:
+      if combo.provider.toLowerAscii == kgName:
+        for avail in sortedAvailable:
+          if avail == combo.model:
+            knownGoodInit.add shortModel(combo.model)
+            break
   var prev = knownGoodInit.join(" ")
   while true:
     let prompt =
@@ -977,7 +1042,7 @@ proc promptNewProvider*(editor: var minline.LineEditor,
       else: &"  models [{prev}]  : "
     let entered = readOptional(editor, prompt)
     let raw = if entered == "": prev else: entered
-    let rawModels = splitModels(raw)
+    let rawModels = if local: splitModelsExact(raw) else: splitModels(raw)
     # Resolve each entered name (short or full) to its full id using the
     # fetched list. If the user typed a short name, `lookup` resolves it;
     # if they typed a full id that was in the list, it passes through
@@ -986,16 +1051,26 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     for rm in rawModels:
       models.add lookup.getOrDefault(rm, rm)
     # Listed-but-unserved ids (see preferCurated).
-    preferCurated(name, models)
+    if not local: preferCurated(name, models)
     if models.len == 0:
       errLn "need at least one model"
       continue
-    let res = verifyModels(name, url, key, models)
+    let res =
+      if local:
+        # Local models are the user's responsibility and a cold load can
+        # take tens of seconds: accept the list without a 1-token ping.
+        VerifyResult(kept: models)
+      else:
+        verifyModels(name, url, key, models)
     if res.cancelled:
       raise newException(minline.InputCancelled, "cancelled by user")
     if res.kept.len > 0:
+      if local:
+        let cwLine = recordLocalContextWindowsHint(name, url, key, res.kept)
+        if cwLine != "": hintLn cwLine, resetStyle
+      let family = if local: promptLocalFamily(editor) else: ""
       return ProviderRec(name: name, url: url, key: key, auth: auth,
-                         models: res.kept)
+                         models: res.kept, family: family)
     prev = models.mapIt(shortModel(it)).join(" ")
     let choice = readOptional(editor,
       "  [enter]=retry models, k=re-enter key, c=cancel : ").toLowerAscii
@@ -1005,14 +1080,22 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     elif choice == "c":
       raise newException(minline.InputCancelled, "cancelled by user")
 
+proc exactLookup(models: seq[string]): Table[string, string] =
+  ## Identity map: a local/LAN server owns its model ids, so a typed id
+  ## resolves to itself and nothing else (no short-name aliasing).
+  for m in models:
+    result[m] = m
+
 proc offeredModels(name, url, key, label: string): seq[string] =
   ## Everything the wizard would offer right now: the curated known-good
-  ## registry in regular mode (offline; new releases grow it), or the
-  ## live /models endpoint under --experimental, twin-collapsed onto
-  ## curated wire ids like the wizard's offered list. `label` prefixes
-  ## the fetching hint when several providers fetch in a row
-  ## (`:provider new` over all configured providers).
-  if not experimentalEnabled:
+  ## registry in regular mode (offline; new releases grow it), the live
+  ## /models endpoint under --experimental, twin-collapsed onto curated
+  ## wire ids like the wizard's offered list, or — for a local/LAN server,
+  ## which is its own registry — the live list with ids verbatim.
+  ## `label` prefixes the fetching hint when several providers fetch in a
+  ## row (`:provider new` over all configured providers).
+  let local = isLocalUrl(url)
+  if not experimentalEnabled and not local:
     return curatedFor(name)
   if label != "":
     hint &"  {label}: ", resetStyle
@@ -1028,6 +1111,11 @@ proc offeredModels(name, url, key, label: string): seq[string] =
   # stay out of the turn-model catalog: they are verifiers, reachable
   # only through `:verifier`.
   var offered = available.filterIt(not isDecisionModel(it)).sorted
+  if local:
+    # The user is responsible for the local weights, so every id the
+    # server lists is offered as spelled: no curated aliasing, no
+    # normalized collapsing.
+    return dedupModelsExact(offered)
   preferCurated(name, offered)
   dedupModels(offered)
 
@@ -1037,14 +1125,18 @@ proc promptModelsSelection(editor: var minline.LineEditor, name, url,
   ## name/url/key prompts) and `:provider update` (which asks nothing
   ## else): prints the offered list, reads a space-separated selection
   ## with `current` as the enter-to-keep default, and verifies each pick
-  ## with a one-token call under --experimental. Retries the field on
+  ## with a one-token call under --experimental. A local/LAN server is
+  ## offered live with its ids verbatim and never pinged (cold loads take
+  ## tens of seconds; the user owns the weights). Retries the field on
   ## empty/unknown picks or an all-fail verification.
   # Experimental mode offers the full /models endpoint output; regular
   # mode trusts the known-good registry, not /models: endpoints
-  # routinely list stale ids (or omit live ones).
+  # routinely list stale ids (or omit live ones). A local/LAN server is
+  # its own registry: always live, ids verbatim.
+  let local = isLocalUrl(url)
   let curated = curatedFor(name)
   let sortedAvailable =
-    if experimentalEnabled:
+    if experimentalEnabled or local:
       offeredModels(name, url, key, "")
     else:
       if curated.len == 0:
@@ -1053,24 +1145,30 @@ proc promptModelsSelection(editor: var minline.LineEditor, name, url,
       curated
   let prevCb = editor.completionCallback
   editor.completionCallback = proc(ed: LineEditor): seq[string] =
-    sortedAvailable.mapIt(shortModel(it))
+    if local: sortedAvailable
+    else: sortedAvailable.mapIt(shortModel(it))
   defer: editor.completionCallback = prevCb
   if sortedAvailable.len > 0:
     hintLn &"  {sortedAvailable.len} available", resetStyle
     for m in sortedAvailable:
-      hintLn "    ", resetStyle, shortModel(m)
+      hintLn "    ", resetStyle, (if local: m else: shortModel(m))
   # Resolve short names against the offered list; unknown names pass
   # through as-is (full id entered by the user).
-  let lookup = shortToFull(sortedAvailable)
+  let lookup =
+    if local: exactLookup(sortedAvailable)
+    else: shortToFull(sortedAvailable)
   var chosen = current
   while true:
-    let prefill = chosen.mapIt(shortModel(it)).join(" ")
+    let prefill =
+      if local: chosen.join(" ")
+      else: chosen.mapIt(shortModel(it)).join(" ")
     let entered = readOptional(editor, &"  models [{prefill}]  : ")
-    if entered != "": chosen = splitModels(entered)
+    if entered != "":
+      chosen = if local: splitModelsExact(entered) else: splitModels(entered)
     var models = chosen.mapIt(lookup.getOrDefault(it, it))
     # Same listed-but-unserved guard as the add wizard.
-    preferCurated(name, models)
-    if not experimentalEnabled:
+    if not local: preferCurated(name, models)
+    if not experimentalEnabled and not local:
       # Regular mode trusts the curated list only; free-text model ids
       # are experimental. Unknown names re-prompt like the add wizard.
       var unknown: seq[string]
@@ -1082,9 +1180,12 @@ proc promptModelsSelection(editor: var minline.LineEditor, name, url,
     if models.len == 0:
       errLn "need at least one model"
       continue
-    if not experimentalEnabled:
-      # Registry-trusted: no verification ping. A bad key surfaces on
-      # the first turn instead.
+    if not experimentalEnabled or local:
+      # Registry-trusted (or the user's own local weights): no
+      # verification ping. A bad key surfaces on the first turn instead.
+      if local:
+        let cwLine = recordLocalContextWindowsHint(name, url, key, models)
+        if cwLine != "": hintLn cwLine, resetStyle
       return models
     let res = verifyModels(name, url, key, models)
     if res.cancelled:
@@ -1110,13 +1211,19 @@ proc promptEditProvider*(editor: var minline.LineEditor,
       if clash:
         errLn &"name already used: {name}"
         continue
+    let existingLocal = isLocalUrl(existing.url)
     let url =
-      if not experimentalEnabled:
+      if not experimentalEnabled and not existingLocal:
         existing.url
       else:
         let newUrl = readOptional(editor,
           &"  url [{existing.url}]  : ").strip(chars = {'/', ' '})
-        if newUrl == "": existing.url else: newUrl
+        let candidate = if newUrl == "": existing.url else: newUrl
+        if not experimentalEnabled and not isLocalUrl(candidate):
+          hintLn "  custom urls need --experimental", resetStyle
+          raise newException(minline.InputCancelled, "")
+        candidate
+    let local = isLocalUrl(url)
     # Subscription twins (supergrok, chatgpt, claudecode)
     # authenticate with a login token from the auth store, not an api
     # key: no key field. Renewal is the optional browser re-login here;
@@ -1128,18 +1235,32 @@ proc promptEditProvider*(editor: var minline.LineEditor,
         if relogin.toLowerAscii.startsWith("y"):
           discard oauthLoginFor(existing.name)
         existing.key
+      elif local:
+        # A local/LAN server needs no api key: no key field. Keep an
+        # existing local provider's key; a cloud key from a remote
+        # provider never moves to a local server (placeholder stands in).
+        if existingLocal: existing.key else: LocalKeyDefault
       else:
+        let keep = if existingLocal: "" else: existing.key
         let newKey = readOptional(editor,
           "  api key [keep existing] : ", hidden = true)
-        if newKey == "": existing.key else: newKey
+        if newKey == "": keep else: newKey
+    if existing.auth != "oauth" and not local and key == "":
+      errLn "api key required"
+      continue
     let models = promptModelsSelection(editor, name, url, key,
                                        existing.models)
-    return ProviderRec(name: name, url: url, key: key,
-                       auth: existing.auth, models: models,
-                       family: existing.family,
-                       reasoning: existing.reasoning,
-                       reasonings: existing.reasonings,
-                       currentModel: existing.currentModel)
+    let family =
+      if local: promptLocalFamily(editor, existing.family)
+      else: existing.family
+    var updated = ProviderRec(name: name, url: url, key: key,
+                              auth: existing.auth, models: models,
+                              family: family,
+                              reasoning: existing.reasoning,
+                              reasonings: existing.reasonings,
+                              currentModel: existing.currentModel)
+    updated.ensureLocalKey()
+    return updated
 
 proc persistCurrent() =
   ## Flush the config and the per-directory sticky current, so a
@@ -1188,8 +1309,10 @@ proc cmdProviderList(prof: Profile): string =
     # not worth the visual noise on every line.
     if current and pr.models.len > 0:
       result.add pr.name & "  " & BrightWhiteFg &
-        "[" & shortModel(prof.model) & "]" & Reset & "\r\n"
-    elif not experimentalEnabled and not hasKnownGoodModel(pr):
+        "[" & (if isLocalProvider(pr): prof.model else: shortModel(prof.model)) &
+        "]" & Reset & "\r\n"
+    elif not experimentalEnabled and not isLocalProvider(pr) and
+        not hasKnownGoodModel(pr):
       result.add GreyFg & pr.name & Reset & "\r\n"
     else:
       result.add hintLnS(pr.name)
@@ -1294,8 +1417,9 @@ proc cmdProviderUpdate(target: string, editor: var minline.LineEditor,
 proc cmdProviderNew(target: string): string =
   ## Models the provider serves that its stored config doesn't list
   ## yet — the curated registry's growth since the provider was
-  ## configured (regular mode), or the endpoint's current output minus
-  ## the stored list (--experimental). No target: every provider.
+  ## configured (regular mode), the endpoint's current output minus the
+  ## stored list (--experimental), or a local/LAN server's live list
+  ## (ids verbatim). No target: every provider.
   var targets: seq[ProviderRec]
   if target != "":
     let idx = providerIndex(target)
@@ -1308,13 +1432,16 @@ proc cmdProviderNew(target: string): string =
     return hintLnS("no providers")
   var anyNew = false
   for pr in targets:
-    let newOnes = offeredModels(pr.name, pr.url, pr.key, pr.name)
-      .filterIt(pr.findModel(it) < 0)
+    let local = isLocalProvider(pr)
+    let offered = offeredModels(pr.name, pr.url, pr.key, pr.name)
+    let newOnes =
+      if local: offered.filterIt(it notin pr.models)
+      else: offered.filterIt(pr.findModel(it) < 0)
     if newOnes.len == 0: continue
     anyNew = true
     result.add hintLnS(&"{pr.name}  {newOnes.len} new")
     for m in newOnes:
-      result.add hintLnS("    " & shortModel(m))
+      result.add hintLnS("    " & (if local: m else: shortModel(m)))
   if not anyNew:
     result.add hintLnS("no new models")
 
@@ -1327,7 +1454,8 @@ proc cmdProviderPull(target: string, models: seq[string],
   ## models field). Nothing is removed; the wizard-entered order of the
   ## existing list is kept, new models append in offered order.
   ## Verification under --experimental follows the wizard: only models
-  ## whose one-token ping passes land in the config.
+  ## whose one-token ping passes land in the config. A local/LAN server's
+  ## ids are taken verbatim and never pinged.
   var idxs: seq[int]
   if target != "":
     let idx = providerIndex(target)
@@ -1341,13 +1469,16 @@ proc cmdProviderPull(target: string, models: seq[string],
   var anyAdded = false
   for idx in idxs:
     let pr = activeProviders[idx]
+    let local = isLocalProvider(pr)
     let offered = offeredModels(pr.name, pr.url, pr.key, pr.name)
     var picks: seq[string]
     if models.len > 0:
-      let lookup = shortToFull(offered)
+      let lookup =
+        if local: exactLookup(offered)
+        else: shortToFull(offered)
       picks = models.mapIt(lookup.getOrDefault(it, it))
-      preferCurated(pr.name, picks)
-      if not experimentalEnabled:
+      if not local: preferCurated(pr.name, picks)
+      if not experimentalEnabled and not local:
         # Regular mode trusts the curated list only; free-text model
         # ids are experimental, same guard as the wizards.
         var unknown: seq[string]
@@ -1356,27 +1487,33 @@ proc cmdProviderPull(target: string, models: seq[string],
         if unknown.len > 0:
           return errLnS("unknown known-good model: " & unknown.join(", "))
     else:
-      picks = offered.filterIt(pr.findModel(it) < 0)
+      picks =
+        if local: offered.filterIt(it notin pr.models)
+        else: offered.filterIt(pr.findModel(it) < 0)
     # Already-stored names (lenient match, same as :model) skip; a
-    # named repeat collapses through dedupModels.
+    # named repeat collapses through dedupModels. Local ids are exact.
     var fresh: seq[string]
     for m in picks:
-      if pr.findModel(m) < 0: fresh.add m
-    fresh = dedupModels(fresh)
+      if (if local: m in pr.models else: pr.findModel(m) >= 0): discard
+      else: fresh.add m
+    fresh = if local: dedupModelsExact(fresh) else: dedupModels(fresh)
     var kept = fresh
-    if experimentalEnabled and fresh.len > 0:
+    if experimentalEnabled and not local and fresh.len > 0:
       let res = verifyModels(pr.name, pr.url, pr.key, fresh)
       if res.cancelled:
         raise newException(minline.InputCancelled, "cancelled by user")
       kept = res.kept
     if kept.len == 0: continue
+    if local:
+      let cwLine = recordLocalContextWindowsHint(pr.name, pr.url, pr.key, kept)
+      if cwLine != "": result.add hintLnS(cwLine)
     var updated = pr
     updated.models.add kept
     activeProviders[idx] = updated
     applyProviderUpdate(pr.name, updated, prof)
     anyAdded = true
     result.add hintLnS(&"{pr.name}  +{kept.len}  " &
-      kept.mapIt(shortModel(it)).join(" "))
+      kept.mapIt(if local: it else: shortModel(it)).join(" "))
   if not anyAdded:
     result.add hintLnS("no new models")
 
@@ -1442,12 +1579,13 @@ proc cmdModelList(prof: Profile): string =
     return hintLnS("no provider selected")
   if prov.models.len == 0:
     return hintLnS(&"{prov.name}: no models")
+  let local = isLocalProvider(prov)
   for m in orderedModels(prov):
-    let short = shortModel(m)
+    let short = if local: m else: shortModel(m)
     let kg = knownGoodFamily(prov.name, m)
     if m == prof.model:
       result.add BrightWhiteFg & short & "*" & Reset & "\r\n"
-    elif kg == "" and not experimentalEnabled:
+    elif kg == "" and not experimentalEnabled and not local:
       result.add GreyFg & short & Reset & "\r\n"
     else:
       result.add hintLnS(short)
@@ -1464,12 +1602,22 @@ func dottedHeadListed(p: ProviderRec; target: string): bool =
   let cut = target.find('.')
   if cut <= 0: return true
   "." & target[0 ..< cut] & "." in ("." & p.models.join("."))
+
+func exactModelIndex(p: ProviderRec; target: string): int =
+  ## The position of `target` spelled exactly as stored. `findModel` also
+  ## matches short and normalized spellings, which collapses two look-alike
+  ## ids onto the first entry: a local server can serve both
+  ## `Qwen/Qwen3-8B` and `qwen3-8b`, and `:model` must reach either.
+  for i, m in p.models:
+    if m == target: return i
+  -1
+
 proc pickModel*(target: string): tuple[prov: ProviderRec, idx: int, rest: string] =
   ## Resolution for `:model <target>`. A bare name goes to the current
-  ## provider, exactly first (full id or short name), normalized only as
-  ## the last resort: the normalized pass strips author prefixes, so run
-  ## before the split readings it would resolve a `provider.model` spec
-  ## to a same-named model on the *current* provider. Between the
+  ## provider, an exact stored id first, then its short name, normalized
+  ## only as the last resort: the normalized pass strips author prefixes,
+  ## so run before the split readings it would resolve a `provider.model`
+  ## spec to a same-named model on the *current* provider. Between the
   ## two, `provider.model` and `provider/model` switch provider in the
   ## same step; the split point is the first separator because provider
   ## names carry neither dots nor slashes while model ids carry both
@@ -1479,8 +1627,10 @@ proc pickModel*(target: string): tuple[prov: ProviderRec, idx: int, rest: string
   ## prefix selected (its list lacks `rest`), or is empty when no
   ## reading matched.
   let cur = currentProvider()
+  let curExact = exactModelIndex(cur, target)
+  if curExact >= 0: return (cur, curExact, target)
   for i, m in cur.models:
-    if m == target or shortModel(m) == target:
+    if shortModel(m) == target:
       return (cur, i, target)
   var near: ProviderRec
   var rest = target
@@ -1490,11 +1640,12 @@ proc pickModel*(target: string): tuple[prov: ProviderRec, idx: int, rest: string
     let head = target[0 ..< cut]
     for pr in activeProviders:
       if pr.name != head: continue
-      let j = pr.findModel(target[cut + 1 .. ^1])
-      if j >= 0: return (pr, j, target[cut + 1 .. ^1])
+      let tail = target[cut + 1 .. ^1]
+      let j = pr.findModel(tail)
+      if j >= 0: return (pr, j, tail)
       if near.name == "":
         near = pr
-        rest = target[cut + 1 .. ^1]
+        rest = tail
       break
   if near.name != "": return (near, -1, rest)
   let k = cur.findModel(target)

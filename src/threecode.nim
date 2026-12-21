@@ -129,8 +129,10 @@ else:
 proc usage() {.noreturn.} =
   stderr.writeLine """usage: 3code [options] [prompt...]
        3code good                   # list known-good provider/variant combos
-       3code provider add <name|url|api-key> [--key KEY] [--models "a b c"]
+       3code provider add <name|preset|url|api-key> [--key KEY] [--models "a b c"]
                                   # configure a provider without the wizard
+                                  # local presets (no key/flag): ollama, lmstudio,
+                                  # vllm, llamacpp; local urls need no flag
        3code sandbox restrict DIR -- CMD   # run CMD sandboxed (alias: sb)
        3code setup                  # one-time elevated sandbox setup (Windows)
        3code --headless [opts] [prompt...]

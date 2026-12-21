@@ -79,10 +79,14 @@ is unset.
 
 ## What is deliberately still the environment
 
-Only OS-standard variables, consumed — never configured — by 3code:
+Only OS-standard and foreign-tool variables, consumed — never configured —
+by 3code:
 
 - `XDG_CONFIG_HOME` / `XDG_DATA_HOME`: locating the config/data roots
   before a config file can be read (discovery, not a knob).
+- `OLLAMA_HOST`: Ollama's own address variable, consumed only as the
+  default URL for the `ollama` local preset (normalized to a `/v1` base).
+  An explicit provider `url` or any other preset does not consult it.
 - `PATH`, `HOME`, `TMPDIR`, `TERM`, `DISPLAY`/`WAYLAND_DISPLAY`,
   `EDITOR`/`VISUAL`, the Windows profile variables: process plumbing
   every program consumes.

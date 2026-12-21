@@ -85,14 +85,19 @@ proc shortToFull*(models: seq[string]): Table[string, string] =
       result[s] = m
 
 func findModel*(p: ProviderRec, name: string): int =
-  ## Matches by full model id, by canonical short name, or by normalized
-  ## name. Short-name matching handles
+  ## Matches by full model id first, then by canonical short name, or by
+  ## normalized name. Short-name matching handles
   ## `:variant <name>` from users who type the bare model name and old
   ## `current = provider.shortname` config values that haven't been
   ## rewritten yet. Normalized matching lets any provider spelling
   ## (`zai-glm-5-3-flash`, `glm-5p3-flash`) select the canonical entry.
+  ## Exact ids come first so that two look-alike ids coexisting in one
+  ## list (a local server serving both `Qwen/Qwen3-8B` and `qwen3-8b`)
+  ## each stay reachable by their own spelling.
   for i, m in p.models:
-    if m == name or shortModel(m) == name: return i
+    if m == name: return i
+  for i, m in p.models:
+    if shortModel(m) == name: return i
   let wanted = normalizeModelName(name)
   for i, m in p.models:
     if normalizeModelName(m) == wanted: return i
@@ -199,12 +204,112 @@ var verifierExplicitSeen* = false
   ## defaults to enabled, and only an explicit `verifier` line may say
   ## otherwise. The parse-time twin of parseConfigFile's old local.
 
+proc isLocalUrl*(url: string): bool =
+  ## True when the url addresses this machine or the LAN (loopback,
+  ## mDNS `.local` names, RFC1918/link-local/ULA IPs) per
+  ## `util.plainHttpHost`. Scheme is irrelevant: https to localhost is
+  ## still local. Local models are the second provider category:
+  ## supported and ungated, but never known-good.
+  let host = try: parseUri(url).hostname except CatchableError: return false
+  plainHttpHost(host)
+
+proc isLocalProvider*(prov: ProviderRec): bool =
+  ## True when the provider's url is local/LAN (see `isLocalUrl`).
+  isLocalUrl(prov.url)
+
+proc isLocalProfile*(p: Profile): bool =
+  ## True when the profile's url is local/LAN (see `isLocalUrl`).
+  isLocalUrl(p.url)
+
+const LocalKeyDefault* = "local"
+  ## Placeholder credential stored for a keyless local/LAN provider: the
+  ## second category needs no api key, but the profile-completeness checks
+  ## require a non-empty key and the wire always sends
+  ## `Authorization: Bearer <key>` (which local servers ignore).
+
+proc keyRequired*(prov: ProviderRec): bool =
+  ## True when the provider has no credential and needs one: every remote
+  ## provider does, a local/LAN provider never does, and a subscription
+  ## login resolves its token elsewhere.
+  prov.key == "" and prov.auth != "oauth" and not isLocalProvider(prov)
+
+proc ensureLocalKey*(prov: var ProviderRec) =
+  ## Canonicalize a keyless local/LAN provider's empty key to
+  ## `LocalKeyDefault` at add time. Remote providers and subscription
+  ## logins are left untouched.
+  if prov.key == "" and prov.auth != "oauth" and isLocalProvider(prov):
+    prov.key = LocalKeyDefault
+
+const LocalProviderPresets*: seq[(string, string)] = @[
+  ("ollama",   "http://localhost:11434/v1"),
+  ("lmstudio", "http://localhost:1234/v1"),
+  ("vllm",     "http://localhost:8000/v1"),
+  ("llamacpp", "http://localhost:8080/v1"),
+]
+  ## Presets for the local/LAN OpenAI-compatible servers: the second
+  ## provider category, supported and ungated but never known-good.
+  ## Deliberately separate from `ProviderCatalog` (which feeds
+  ## `catalogUrl` and remote validation) and from `KnownGoodCombos`.
+
+proc localBaseFromAddr*(raw: string): string =
+  ## Normalize a server address the way `OLLAMA_HOST` spells it
+  ## (`127.0.0.1:11434`, `http://host:port`, a bare host) to the
+  ## `<base>/v1` OpenAI-compatible base the chat and model endpoints hang
+  ## off. Empty when `raw` is empty.
+  var s = raw.strip()
+  if s == "": return ""
+  if "://" notin s: s = "http://" & s
+  while s.endsWith("/"): s.setLen(s.len - 1)
+  if s.endsWith("/v1"): return s
+  s & "/v1"
+
+proc localPresetUrl*(name: string): string =
+  ## Base url for a local server preset name, with the `OLLAMA_HOST`
+  ## environment override applied to the ollama default. "" for names
+  ## that are not local presets.
+  let n = name.strip().toLowerAscii
+  for (pn, pu) in LocalProviderPresets:
+    if pn == n:
+      if pn == "ollama":
+        let ov = localBaseFromAddr(getEnv("OLLAMA_HOST"))
+        if ov != "": return ov
+      return pu
+  ""
+
+proc localPresets*(): seq[(string, string)] =
+  ## Effective local preset list (name, base url), `OLLAMA_HOST` applied.
+  for (pn, _) in LocalProviderPresets:
+    result.add (pn, localPresetUrl(pn))
+
+proc localPresetNameForUrl*(url: string): string =
+  ## Preset name whose base url matches `url`, "" when none does. Lets a
+  ## pasted `http://localhost:11434/v1` be named `ollama` instead of
+  ## `defaultNameFromUrl`'s `localhost`.
+  let want = url.strip().strip(chars = {'/'}).toLowerAscii
+  if want == "": return ""
+  for (pn, pu) in LocalProviderPresets:
+    if want == localPresetUrl(pn).strip(chars = {'/'}) or
+       want == pu.strip(chars = {'/'}):
+      return pn
+  ""
+
+proc localPresetsLine*(): string =
+  ## The second-category hint line printed beside the known-good
+  ## "supported:" list. Local presets are never merged into that list.
+  var parts: seq[string]
+  for (pn, pu) in localPresets():
+    parts.add pn & " (" & pu & ")"
+  "  local: " & parts.join(", ")
+
 proc gateExperimental*(p: Profile): bool =
   ## True if the profile is allowed to run a turn under current policy:
-  ## empty profile (caller handles that), known-good model, or the
-  ## `--experimental` override. False otherwise — caller should bail out
-  ## and call `explainExperimentalGate` for the user-facing hint.
-  p.name == "" or isKnownGood(p) or experimentalEnabled
+  ## empty profile (caller handles that), known-good model, local/LAN
+  ## provider (the second category: supported and ungated, never
+  ## known-good), or the `--experimental` override. False otherwise —
+  ## caller should bail out and call `explainExperimentalGate` for the
+  ## user-facing hint.
+  p.name == "" or isKnownGood(p) or isLocalProfile(p) or
+    experimentalEnabled
 
 proc emitTestFrameEvent*() =
   ## Same hook as turns.nim's emitTestFrameEvent, for render boundaries that
@@ -407,6 +512,24 @@ proc splitModels*(s: string): seq[string] =
     let m = raw.strip(chars = {',', ' '})
     if m.len > 0: result.add m
   result = dedupModels(result)
+
+func dedupModelsExact*(models: seq[string]): seq[string] =
+  ## Local servers own their model ids: two ids that only differ in
+  ## spelling (case, author prefix, tag) are two models the server
+  ## serves, so only exact repeats collapse.
+  var seen: seq[string]
+  for m in models:
+    if m notin seen:
+      seen.add m
+      result.add m
+
+proc splitModelsExact*(s: string): seq[string] =
+  ## Whitespace- (and comma-) separated local model ids, kept verbatim:
+  ## no `normalizeModelName` rewriting, no curated aliasing.
+  for raw in s.splitWhitespace:
+    let m = raw.strip(chars = {',', ' '})
+    if m.len > 0: result.add m
+  result = dedupModelsExact(result)
 
 proc formatModels*(models: seq[string]): string = models.join(" ")
 
@@ -682,7 +805,7 @@ proc permittedKey(section, key: string): bool =
   of "shortcuts": key in minline.ShortcutNames
   else: false
 
-func validFamilyName(s: string): bool =
+func validFamilyName*(s: string): bool =
   ## One relative filename component: `[A-Za-z0-9][A-Za-z0-9._-]*`.
   ## Rejects `/`, `\`, `.`, `..`, absolute paths, empty components, and
   ## any other name that is not that single component. `s` is stripped.
@@ -964,6 +1087,18 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
          prov.name.toLowerAscii in
            ["supergrok", "chatgpt", "claudecode"]:
         prov.auth = "oauth"
+      # A local/LAN provider needs no api key: canonicalize the empty key
+      # to the placeholder bearer here so every completeness check below
+      # (buildProfile, buildVerifierProfile, loadProfile) sees a complete
+      # provider. Remote providers keep their strict key requirement.
+      ensureLocalKey(prov)
+      # A local/LAN server owns its model ids: two ids that only differ in
+      # spelling are two models it serves, so only exact repeats collapse.
+      # Remote providers keep the canonical-name collapsing (mistral serves
+      # `glm-5-2` and `zai-glm-5-2`: one model, one row).
+      prov.models =
+        if isLocalUrl(prov.url): dedupModelsExact(prov.models)
+        else: dedupModels(prov.models)
       providers.add prov
       prov = ProviderRec()
       inProvider = false
@@ -1069,7 +1204,7 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
           # the `family = ` line `writeConfigFile` emits share one
           # spelling. Empty (after strip) stays unset: no override.
           prov.family = v.strip.toLowerAscii
-        of "models": prov.models = splitModels(v)
+        of "models": prov.models = splitModelsExact(v)
         of "reasoning": prov.reasoning = v.strip.toLowerAscii
         of "reasonings": prov.reasonings = splitModels(v).mapIt(it.toLowerAscii)
         of "current_model", "current-model":
@@ -1394,8 +1529,12 @@ proc writeConfigFile*(path: string, current: string,
       persisted.add pr
   providers = persisted
   for pr in providers.mitems:
-    pr.models = dedupModels(pr.models.mapIt(
-      if knownGoodWireModel(pr.name, it) != "": normalizeModelName(it) else: it))
+    let mapped = pr.models.mapIt(
+      if knownGoodWireModel(pr.name, it) != "": normalizeModelName(it) else: it)
+    # A local/LAN server owns its ids: only exact repeats collapse on the
+    # way out either, so `Qwen/Qwen3-8B` and `qwen3-8b` both persist.
+    pr.models = if isLocalUrl(pr.url): dedupModelsExact(mapped)
+                else: dedupModels(mapped)
   var current = current
   if not mergeForeignEdits(path, current, providers): return
   # A current naming a provider that is not being persisted (it lives in
@@ -2079,6 +2218,49 @@ proc resolveParams*(list: seq[ParamsRec], provider, model: string): ModelParams 
                         not paramsModelMatches(e.model, model)): continue
       patchParams(result, e.params)
 
+proc contextWindowParam*(provider, model: string): int =
+  ## The resolved `[params] context-window` for this pair, 0 when unset.
+  let w = resolveParams(activeParams, provider, model).contextWindow
+  if w.isSome: w.get else: 0
+
+proc recordDetectedContextWindow*(provider, model: string;
+    window: int): bool =
+  ## Persist a best-effort detected context window as a model-scoped
+  ## `[params] context-window` entry. An explicit setting (model-scoped or
+  ## provider-wide) always wins and is never overwritten. True when the
+  ## entry was stored.
+  if window <= 0 or model == "": return false
+  if resolveParams(activeParams, provider, model).contextWindow.isSome:
+    return false
+  for i in 0 ..< activeParams.len:
+    if activeParams[i].provider == provider and
+        activeParams[i].model == model:
+      activeParams[i].params.contextWindow = some(window)
+      return true
+  activeParams.add ParamsRec(provider: provider, model: model,
+    params: ModelParams(contextWindow: some(window)))
+  true
+
+proc recordDetectedContextWindows*(provider: string; models: seq[string];
+    detected: Table[string, int]): seq[(string, int)] =
+  ## Record detected windows for the requested models in their list order.
+  ## Returns only the pairs actually stored (explicit settings skipped).
+  for m in models:
+    let w = detected.getOrDefault(m, 0)
+    if w > 0 and recordDetectedContextWindow(provider, m, w):
+      result.add (m, w)
+
+proc contextWindowLine*(provider: string; models: seq[string]): string =
+  ## One-line summary of the stored context windows for `models`, or ""
+  ## when none are set. Shared by the CLI add confirmation and the wizard
+  ## hint after best-effort detection.
+  var parts: seq[string]
+  for m in models:
+    let w = contextWindowParam(provider, m)
+    if w > 0: parts.add m & "=" & $w
+  if parts.len == 0: return ""
+  "  context window: " & parts.join(", ")
+
 proc privateAllowed*(p: Profile): bool =
   ## May this profile run under private mode? An explicit `[params]
   ## allow-private` wins (either way, so `allow-private = false` can also
@@ -2152,8 +2334,7 @@ proc buildProfile*(current: string, providers: seq[ProviderRec],
   var model = if dot < 0: "" else: pick[dot + 1 .. ^1]
   for pr in providers:
     if pr.name == name:
-      if pr.url == "" or (pr.key == "" and pr.auth != "oauth") or
-         pr.models.len == 0:
+      if pr.url == "" or keyRequired(pr) or pr.models.len == 0:
         return Profile()
       var fullModel =
         if model == "": firstModel(pr)
@@ -2166,8 +2347,14 @@ proc buildProfile*(current: string, providers: seq[ProviderRec],
       # the known-good table when the pair is curated.
       let wire = knownGoodWireModel(pr.name, fullModel)
       if wire != "": fullModel = wire
+      # An in-memory local provider (never parsed from config) still
+      # needs the placeholder bearer on the wire; oauth profiles keep the
+      # empty key and vend their token through `subscriptionBearer`.
+      let wireKey =
+        if pr.key == "" and pr.auth != "oauth": LocalKeyDefault
+        else: pr.key
       var prof = Profile(name: pr.name & "." & fullModel, url: pr.url,
-                         key: pr.key, model: fullModel)
+                         key: wireKey, model: fullModel)
       prof.family = resolveFamily(pr, prof)
       let (_, ver, vrt) = knownGoodTags(pr.name, fullModel)
       prof.version = ver
@@ -2335,7 +2522,7 @@ proc buildVerifierProfile*(spec: string,
         "(limitproviders)")
     if pr.url == "":
       return (Profile(), &"provider '{name}': url not set")
-    if pr.key == "" and pr.auth != "oauth":
+    if keyRequired(pr):
       return (Profile(), &"provider '{name}': key not set")
     let wire = verifierWireModel(pr.name, model)
     let fullModel =
@@ -2428,7 +2615,7 @@ proc loadProfile*(wanted: string): Profile =
   if not found:
     die &"provider '{name}' not found in {path}", ExitConfig
   if prov.url == "": die &"provider '{name}': url not set in {path}", ExitConfig
-  if prov.key == "" and prov.auth != "oauth":
+  if keyRequired(prov):
     die &"provider '{name}': key not set in {path}", ExitConfig
   if prov.models.len == 0: die &"provider '{name}': models not set in {path}", ExitConfig
   var fullModel =

@@ -15,7 +15,7 @@
 ## globals.
 
 import std/[strformat, strutils, tables]
-import types, config, prompts, auth_anthropic
+import types, config, prompts, auth_anthropic, api
 
 type
   OauthLoginProc* = proc(name: string): string
@@ -29,6 +29,13 @@ proc providerNameTaken*(name: string): bool =
   for pr in activeProviders:
     if pr.name == name: return true
   false
+
+proc detectLocalContextWindows(prov: ProviderRec) =
+  ## Best-effort: record a local/LAN server's advertised context windows
+  ## as model-scoped [params] entries. Failures leave the defaults alone.
+  if not isLocalProvider(prov) or prov.models.len == 0: return
+  let detected = fetchLocalContextWindows(prov.url, prov.key, prov.models)
+  discard recordDetectedContextWindows(prov.name, prov.models, detected)
 
 proc resolveProviderEntry*(entry, keyFlag: string;
                             oauthLogin: OauthLoginProc = nil): ProviderRec {.raises: [ValueError].} =
@@ -56,19 +63,37 @@ proc resolveProviderEntry*(entry, keyFlag: string;
       else: catalogUrl(canonicalKnownGoodProvider(entryLower))
     return ProviderRec(name: entryLower, url: url, auth: auth)
   if entry.startsWith("http://") or entry.startsWith("https://"):
-    if not experimentalEnabled:
-      raise newException(ValueError, "custom urls need --experimental")
-    if keyFlag == "":
-      raise newException(ValueError, "--key required with a url entry")
     let url = entry.strip(chars = {'/', ' '})
-    var name = defaultNameFromUrl(url)
+    # A local/LAN url is the second provider category: supported and
+    # ungated, and it needs no api key (`ensureLocalKey` fills the
+    # placeholder bearer). Remote urls keep both requirements.
+    let local = isLocalUrl(url)
+    if not experimentalEnabled and not local:
+      raise newException(ValueError, "custom urls need --experimental")
+    if keyFlag == "" and not local:
+      raise newException(ValueError, "--key required with a url entry")
+    var name = localPresetNameForUrl(url)
+    if name == "": name = defaultNameFromUrl(url)
     if name == "": name = keyFlag
     if name == "":
       raise newException(ValueError, "cannot infer a name from " & url &
         "; use a catalog name entry instead")
     if providerNameTaken(name):
       raise newException(ValueError, "already configured: " & name)
-    return ProviderRec(name: name, url: url, key: keyFlag)
+    var prov = ProviderRec(name: name, url: url, key: keyFlag)
+    prov.ensureLocalKey()
+    return prov
+  # Local server preset name (ollama, lmstudio, vllm, llamacpp): the
+  # second provider category, supported and ungated, no api key. The
+  # preset name is the provider name.
+  let presetUrl = localPresetUrl(entry)
+  if presetUrl != "":
+    let name = entry.strip().toLowerAscii
+    if providerNameTaken(name):
+      raise newException(ValueError, "already configured: " & name)
+    var prov = ProviderRec(name: name, url: presetUrl, key: keyFlag)
+    prov.ensureLocalKey()
+    return prov
   let inferred = inferProvider(entry)
   if inferred != "":
     if not experimentalEnabled and curatedFor(inferred).len == 0:
@@ -97,6 +122,33 @@ proc resolveProviderModels*(prov: ProviderRec, modelsFlag: string): seq[string] 
   ## (short or full spelling); unknown names are an error unless
   ## --experimental, where they pass through verbatim.
   let curated = curatedFor(prov.name)
+  if isLocalProvider(prov):
+    # Local models are the second category: the server decides what it
+    # serves, so entered ids pass through verbatim (no curated list, no
+    # --experimental). With no --models, ask the running server (the
+    # same live discovery the wizard uses; no verification ping).
+    if modelsFlag == "":
+      var live: seq[string]
+      var fetchErr = ""
+      try:
+        (live, fetchErr) = fetchModels(prov.url, prov.key)
+      except Exception as e:
+        fetchErr = e.msg
+      if fetchErr == "":
+        for m in dedupModelsExact(live):
+          result.add m
+        if result.len > 0:
+          return result
+        raise newException(ValueError, "no models for " & prov.name &
+          "; pass --models")
+      raise newException(ValueError, "no models for " & prov.name &
+        " (" & fetchErr & "); pass --models")
+    for rm in splitModelsExact(modelsFlag):
+      result.add rm
+    if result.len == 0:
+      raise newException(ValueError, "no models for " & prov.name &
+        "; pass --models")
+    return result
   if modelsFlag == "":
     if curated.len == 0:
       raise newException(ValueError, "no known-good models for " &
@@ -139,6 +191,7 @@ proc addProvider*(entry, keyFlag, modelsFlag: string;
   except ValueError as e:
     return (e.msg, ProviderRec())
   activeProviders.add prov
+  detectLocalContextWindows(prov)
   if activeCurrent == "":
     activeCurrent = prov.name & "." & firstModel(prov)
     setCurrentModel(prov.name, firstModel(prov))
@@ -157,6 +210,7 @@ proc setProviderModels*(name: string, models: seq[string]): string =
   except ValueError as e:
     return e.msg
   activeProviders[idx] = prov
+  detectLocalContextWindows(prov)
   reconcileCurrentFor(name)
   writeConfigFile(configPath(), activeCurrent, activeProviders)
   ""
@@ -190,26 +244,37 @@ proc upsertProviderRec*(p: ProviderRec; keepMissingSecrets: bool): string =
   ## when `p` leaves them at their defaults. The current selection is
   ## reconciled the way an in-place model-list edit is.
   var idx = -1
+  var incoming = p
+  # A local/LAN provider needs no api key: canonicalize the form's empty
+  # key to the placeholder bearer before it is stored.
+  incoming.ensureLocalKey()
   for i, pr in activeProviders:
-    if pr.name == p.name: idx = i; break
+    if pr.name == incoming.name: idx = i; break
+  var finalProv = incoming
   if idx < 0:
-    activeProviders.add p
+    activeProviders.add incoming
     if activeCurrent == "":
-      activeCurrent = p.name & "." & firstModel(p)
-      setCurrentModel(p.name, firstModel(p))
+      activeCurrent = incoming.name & "." & firstModel(incoming)
+      setCurrentModel(incoming.name, firstModel(incoming))
   else:
-    var merged = p
+    var merged = incoming
     let stored = activeProviders[idx]
     if keepMissingSecrets:
       if merged.url == "": merged.url = stored.url
-      if merged.key == "": merged.key = stored.key
+      # The keyless-local placeholder is not a secret: a form that moves
+      # the provider to a remote url without a key must not inherit it.
+      if merged.key == "" and
+         not (stored.key == LocalKeyDefault and not isLocalUrl(merged.url)):
+        merged.key = stored.key
       if merged.auth == "": merged.auth = stored.auth
       if merged.family == "": merged.family = stored.family
       if merged.reasoning == "": merged.reasoning = stored.reasoning
       if merged.reasonings.len == 0: merged.reasonings = stored.reasonings
       if merged.currentModel == "": merged.currentModel = stored.currentModel
     activeProviders[idx] = merged
-  reconcileCurrentFor(p.name)
+    finalProv = merged
+  detectLocalContextWindows(finalProv)
+  reconcileCurrentFor(incoming.name)
   writeConfigFile(configPath(), activeCurrent, activeProviders)
   ""
 

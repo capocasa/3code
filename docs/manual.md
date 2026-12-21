@@ -32,7 +32,9 @@ contributing, in the [developer docs](dev.html).
 First, give 3code somewhere to run inference: an API provider or a local
 OpenAI-compatible server. Local models can work (Ollama and friends speak
 the same API), though small ones still have a rough time with difficult
-coding tasks.
+coding tasks. A local server needs no API key and no `--experimental`:
+`:provider add ollama` (or `lmstudio`, `vllm`, `llamacpp`) discovers its
+models live — see [Local models](#local-models).
 
 ### Get a provider
 
@@ -173,32 +175,45 @@ straight to the setup wizard. You can return to the wizard later with:
 The first field accepts:
 
 - a catalog name, such as `nvidia`, `zai`, `xai`, or `openai`
-- a provider URL when `--experimental` is enabled
+- a local server preset (`ollama`, `lmstudio`, `vllm`, `llamacpp`) or any
+  local/LAN server URL — no API key and no `--experimental` needed
+- a remote provider URL when `--experimental` is enabled
 - an API key with a recognized prefix
 - `supergrok` for SuperGrok or X Premium+ login
 - `chatgpt` for ChatGPT Plus/Pro login
 - `claudecode` for Claude Pro/Max login
 
-The wizard lists the provider's known-good models (a curated registry of
-combinations 3code has tested) and saves your selection as-is. With
-`--experimental` the wizard queries the provider's models endpoint and
+For a catalog provider the wizard lists its known-good models (a curated
+registry of combinations 3code has tested) and saves your selection as-is.
+With `--experimental` the wizard queries the provider's models endpoint and
 verifies each selection with a 1-token call; press Esc to stop verification.
+
+A local server is the second, ungated category: the wizard never asks for
+an API key, discovers models live from the running server (OpenAI `/models`,
+falling back to Ollama `/api/tags`), accepts any model id verbatim, and
+skips the verification ping because cold loads can take tens of seconds. It
+asks an optional family after the models (`other` on Enter). The supported
+list prints the curated providers, with local presets on a separate
+`local:` line. See [Local models](#local-models).
 
 The same steps work without the wizard, from the command line:
 
 ```
 3code provider add zai --key $ZAI_KEY
 3code provider add zai --key $ZAI_KEY --models "glm-5.3 glm-5.3-flash"
+3code provider add ollama
 3code provider models zai glm-5.3
 3code provider list
 3code provider rm zai
 ```
 
-`add` takes the same first field as the wizard (catalog name, URL under
-`--experimental`, API key, or a subscription login name) plus `--key` and
-`--models`; without `--models` it stores the provider's full known-good
-list. `models` replaces the list. No verification ping runs; a bad key
-surfaces on the first turn.
+`add` takes the same first field as the wizard (catalog name, local preset
+name, URL, API key, or a subscription login name) plus `--key` and
+`--models`. Local presets and local/LAN URLs need neither `--key` nor
+`--experimental`; without `--models` their model list is discovered live
+from the server and stored verbatim. For a remote provider without
+`--models` it stores the full known-good list. `models` replaces the list.
+No verification ping runs; a bad key surfaces on the first turn.
 
 ### Run your first prompt
 
@@ -256,10 +271,10 @@ follows suit: type the provider and the dot, get that provider's models.
 
 When a provider ships new models, `:provider update <name>` re-runs just
 the models step of the wizard: the offered list refreshes (curated in
-regular mode, the provider's `/models` endpoint under `--experimental`)
-and Enter keeps the current selection. Name, URL, and key pass through
-untouched; `:provider edit <name>` is the full wizard when those need
-changing too.
+regular mode, live discovery for a local/LAN server, the provider's
+`/models` endpoint under `--experimental`) and Enter keeps the current
+selection. Name, URL, and key pass through untouched; `:provider edit <name>`
+is the full wizard when those need changing too.
 
 To see what you are missing without entering the wizard,
 `:provider new` lists every configured provider's not-yet-configured
@@ -268,13 +283,16 @@ models (`:provider new <name>` for one provider), and
 down to named models: `:provider pull nvidia glm-5.4`. New models
 append to the stored list; nothing is removed, and under
 `--experimental` each addition is verified with a one-token call
-first.
+first (local/LAN additions are accepted verbatim without a ping).
 
 ### API keys
 
 Most providers use an API key, and the wizard recognizes the common prefixes.
-For an unknown provider or a custom URL, start 3code with `--experimental`.
-The flag is deliberate: compatibility is likely, not promised.
+For an unknown remote provider or a custom remote URL, start 3code with
+`--experimental`. The flag is deliberate: compatibility is likely, not
+promised. Local/LAN servers are the exception: they need no API key and no
+flag, and an omitted or empty key is canonicalized to `local` (see
+[Local models](#local-models)).
 
 Keys die: they expire, get revoked, get rotated on you. Nothing breaks
 at startup, the provider's own 401 just shows up on the next turn. To
@@ -511,6 +529,10 @@ route before blaming the model.
 The known-good registry also covers a few providers that are not in the
 wizard catalog: TensorX (EU, Dublin and Helsinki), poolside, kilo, LongCat,
 and LiteLLM. Add those by hand as custom providers when wanted.
+
+Local inference servers are not part of this catalog: they are the separate,
+ungated second category. Add them by preset or local/LAN URL; see
+[Local models](#local-models).
 
 ## Interactive use
 
@@ -1361,6 +1383,101 @@ brave-key = "..."
 There is no automatic failover between engines; the chosen one is used as
 is. See [search in the reference](reference.html#search) for all keys.
 
+## Local models
+
+Local inference servers are a second provider category: **supported and
+ungated, but not known-good**. 3code does not ship weights or vouch for
+their quality; you pick the model and are responsible for its results.
+They never require `--experimental`, never require an API key, and accept
+any model id the server serves. `3code --good` keeps the curated registry
+and prints the local presets separately.
+
+### Local servers and presets
+
+| preset | default base URL |
+| --- | --- |
+| `ollama` | `http://localhost:11434/v1` |
+| `lmstudio` | `http://localhost:1234/v1` |
+| `vllm` | `http://localhost:8000/v1` |
+| `llamacpp` | `http://localhost:8080/v1` |
+
+Any other OpenAI-compatible server on a local or LAN host works too; pass
+its `/v1` base URL. A host counts as local/LAN when it is loopback
+(`localhost`, `::1`, `*.localhost`), an mDNS name (`.local`,
+`.localdomain`), or a private/link-local/ULA address (RFC1918 IPv4,
+`169.254.0.0/16`, `fe80::/10`, `fc00::/7`). Plain `http://` is allowed
+only for these hosts; remote hosts stay `https://`-only. A name that needs
+DNS lookup, such as `nas.lan`, is not in the local set — use its IP
+address or an mDNS name. The scheme does not decide the category:
+`https://localhost:...` is local too.
+
+`OLLAMA_HOST`, when set (for example `127.0.0.1:11434` or
+`http://192.168.1.9:11434`), overrides the `ollama` preset's URL and is
+normalized to a `/v1` base. It affects only the `ollama` preset, not other
+presets or a URL you paste yourself.
+
+### Setup and model discovery
+
+In the first-run wizard or `:provider add`, enter a preset name or paste a
+local base URL. Alternatively one CLI command sets up and discovers:
+
+```
+3code provider add ollama
+3code provider add lmstudio --models "qwen3-coder-30b"
+3code provider add http://127.0.0.1:8080/v1
+```
+
+No API key is prompted or needed, and no `--experimental` flag is needed.
+The wizard/CLI discovers the live model list by calling
+`GET <base>/models`, falling back for local/LAN hosts to Ollama's
+`GET <root>/api/tags` (where `<root>` is the base URL without `/v1`). You
+can pick from that list or type any model ids yourself; ids are stored
+verbatim, including case, slashes, tags, and quant names, and any id is
+accepted without a verification ping. If the server is unreachable, the
+wizard accepts a typed model list (and the CLI takes `--models`) and setup
+still succeeds; start the server later.
+
+A local provider needs no key in the config. An omitted or empty `key` on
+a local/LAN `url` is canonicalized to `local`; requests still send
+`Authorization: Bearer local`, which local servers ignore or accept. The
+wizard also asks an optional `family` after the models (Enter =
+`other`); a built-in family such as `qwen` or `glm` selects that family's
+prompt and wire behavior, while a custom name such as `local-coding`
+points at the system-prompt override `.3code/local-coding.txt` (see
+[System prompt override](#system-prompt-override)). `:provider edit`
+changes url, key, models, and family later; `:provider update`,
+`:provider new`, `:provider pull`, `:model`, and tab completion work the
+same as for curated providers, ungated, with local model ids kept
+verbatim. Local providers are never greyed out in `:provider`.
+
+Hand-written config looks the same, with `key` optional and `family`
+optional:
+
+```
+[provider]
+name = "ollama"
+url = "http://localhost:11434/v1"
+key = "local"
+models = "qwen3:32b qwen3-coder:480b"
+```
+
+### Defaults and context window
+
+Local profiles are off the known-good table and use its generic defaults:
+128,000-token context window (the model-slug heuristic may give more for
+recognized names such as `claude`), 8,192-token output budget clamped to
+the effective context, and no temperature field. `[params]` overrides each
+field per provider or model.
+
+At add/edit/update/pull time, 3code makes a best-effort, short-timeout
+probe of server metadata for the real context window (OpenAI `/models`,
+LM Studio `/api/v0/models`, llama.cpp `/props`, and Ollama `/api/tags`,
+`/api/ps`, `/api/show`). Detected values are recorded as model-scoped
+`[params] context-window` entries, and the CLI prints a
+`context window: model=...` line when one was stored. An explicit
+`[params]` `context-window` always wins; probe failures are ignored and
+never block setup.
+
 ## Known-good models
 
 Provider APIs differ in small, consequential ways. 3code therefore keeps a
@@ -1374,8 +1491,10 @@ Print the current registry with:
 ```
 
 For combinations outside the registry, `--experimental` opens the gate.
-The flag is still required to run a turn on an uncurated provider/model
-pair; it does not gate family selection or the prompt override below.
+The flag is still required to run a turn on an uncurated remote
+provider/model pair; local/LAN servers are the second, ungated category
+(see [Local models](#local-models)) and never need it. `--good` prints the
+curated list and, separately, the local presets and their defaults.
 
 A profile's family is resolved independently of `--experimental`, in this
 order (first non-empty wins):
@@ -1401,7 +1520,7 @@ window, and no temperature field. Curated pairs keep their table values.
 window, `max-tokens` sets the request budget (including `0`, which omits
 the field), and `temperature` sets sampling. A provider-wide `[params]`
 section yields to a model-scoped one, and among equals the last section in
-the file wins.
+the file wins. This is also the default for local/LAN profiles.
 
 ## System prompt override
 
@@ -1438,7 +1557,8 @@ with a prompt in `.3code/local-coding.txt` gives both models on that
 provider the same custom prompt. If the file is absent, they fall back to
 the generic `other` prompt rather than failing to start. When an override
 matches, startup announces it on stderr, and `:prompt` shows the exact
-prompt in effect.
+prompt in effect. The wizard's optional family prompt sets `family` for a
+local server; `key` may be omitted for a local/LAN url.
 
 Two placeholders are substituted into the file: `{{credit}}` (the
 provider credit line) and `{{skills}}` (the discovered skill catalog).

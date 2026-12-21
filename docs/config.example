@@ -148,14 +148,22 @@ current = "ollama.qwen3-coder:480b"
 
 # Providers. One block per provider; `name` prefixes its models in `:model`
 # and in `current` above. Two shapes are shown: a local OpenAI-compatible
-# server (no account, no spend, works offline) and one keyed aggregator;
-# every other provider follows the same block shape.
+# server (no account, no key, no --experimental, no spend, works offline)
+# and one keyed aggregator; every other provider follows the same block
+# shape. Local/LAN providers are a second, ungated category (not
+# known-good): presets are ollama, lmstudio, vllm, llamacpp, and any
+# local/LAN url works with verbatim model ids and live discovery.
 
 [provider]
 name = "ollama"
 url = "http://localhost:11434/v1"
-key = "ollama"    ; ollama never checks it, but the config wants one
-models = "qwen3-coder:480b"
+; key is optional for a local/LAN url: omitted or empty is canonicalized
+; to "local" and sent as Authorization: Bearer local
+key = "local"
+; family is optional: Enter in the wizard gives "other"; `OLLAMA_HOST`
+; overrides the ollama preset's url when adding by preset name
+; family = "other"
+models = "qwen3-coder:480b"      ; local model ids are stored verbatim
 ; current_model = "qwen3-coder:480b"  ; remembered per-provider model: switching
 ;                                       ; back with :provider returns here, not to the
 ;                                       ; first entry. Written automatically by :model.
@@ -200,7 +208,10 @@ models = "openai/gpt-oss-120b"
 #                    all keeps every turn (deepseek demands it, glm/kimi
 #                    preserved thinking rewards it)
 #   context-window   int, tokens; drives compaction thresholds, the
-#                    context gauge, and the generic output-budget clamp
+#                    context gauge, and the generic output-budget clamp.
+#                    Local setup probes server metadata and records
+#                    detected windows as model-scoped entries; an
+#                    explicit provider-wide or model-scoped value wins
 #   allow-private    bool: trust this provider (or just this model) with
 #                    private-mode data (`:private on` gates turns on it;
 #                    see Private mode in the manual). Curated zero-training
@@ -233,13 +244,13 @@ models = "openai/gpt-oss-120b"
 # wire fields use the generic `other` path; a missing file falls back to
 # the generic prompt. One relative filename component only (no `/`, `..`,
 # or absolute path); stored lowercase. `--experimental` is still needed
-# to run a turn on an uncurated provider/model combo.
+# to run a turn on an uncurated remote provider/model combo; local/LAN
+# urls are the ungated second category and need no flag or key.
 ;
 ; A local server with a shared custom prompt in `.3code/local-coding.txt`:
 ; [provider]
 ; name = "local-coding"
 ; url = "http://localhost:11434/v1"
-; key = "ollama"
 ; family = "local-coding"
 ; models = "my-coder other-coder"
 ;
@@ -247,7 +258,6 @@ models = "openai/gpt-oss-120b"
 ; [provider]
 ; name = "ollama-glm"
 ; url = "http://localhost:11434/v1"
-; key = "ollama"
 ; family = "glm"
 ; models = "glm-4.6"
 

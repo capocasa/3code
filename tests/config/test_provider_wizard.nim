@@ -1,5 +1,5 @@
 import std/[algorithm, atomics, json, os, sequtils, strutils, times, unittest]
-import threecode/[api, auth_openai, config, minline, types, ui]
+import threecode/[api, auth_openai, config, minline, prompts, types, ui]
 
 proc stripAnsiCsi(line: string): string =
   var i = 0
@@ -29,6 +29,8 @@ suite "provider wizard configuration":
     savedCurrent: string
     savedProviders: seq[ProviderRec]
     savedExperimental: bool
+    savedParams: seq[ParamsRec]
+    savedContextHook: LocalContextWindowHook
     savedXdg: string
     hadXdg: bool
     tempConfig: string
@@ -41,6 +43,10 @@ suite "provider wizard configuration":
     savedCurrent = activeCurrent
     savedProviders = activeProviders
     savedExperimental = experimentalEnabled
+    savedParams = activeParams
+    savedContextHook = localContextWindowHook
+    localContextWindowHook = proc(url, key, model: string): int = 0
+    activeParams = @[]
     hadXdg = existsEnv("XDG_CONFIG_HOME")
     savedXdg = getEnv("XDG_CONFIG_HOME")
     tempConfig = getTempDir() / ("3code-provider-wizard-" &
@@ -78,6 +84,8 @@ suite "provider wizard configuration":
     activeCurrent = savedCurrent
     activeProviders = savedProviders
     experimentalEnabled = savedExperimental
+    activeParams = savedParams
+    localContextWindowHook = savedContextHook
     if hadXdg:
       putEnv("XDG_CONFIG_HOME", savedXdg)
     else:
@@ -1165,6 +1173,304 @@ suite "provider wizard configuration":
     check activeProviders[0].models == @["acme-1"]
     check verifiedModels == @["acme-1"]
 
+  test "add accepts a local url without an api key":
+    # A local/LAN provider is the keyless second category: the wizard asks
+    # for the name and the models, but never for an api key.
+    experimentalEnabled = true
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (true, "")
+    inputs = @["http://localhost:11434/v1", "ollama", "llama3", ""]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider add", messages, session, prof, editor)
+
+    check not prompts.anyIt(it.startsWith("  api key"))
+    check prompts.anyIt(it.startsWith("  family [other]"))
+    check activeProviders.len == 1
+    check activeProviders[0].name == "ollama"
+    check activeProviders[0].url == "http://localhost:11434/v1"
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["llama3"]
+    check activeProviders[0].family == "other"
+
+  test "add local provider accepts a custom family and surfaces defaults":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["llama3.2:latest"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    inputs = @["ollama", "llama3.2:latest", "bad/family", "Local-Coding"]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    let capturePath = getTempDir() / ("wizard_local_family_" &
+      $getCurrentProcessId() & ".txt")
+    let savedStdout = stdout
+    let captureFile = open(capturePath, fmWrite)
+    stdout = captureFile
+    try:
+      discard handleCommand(":provider add", messages, session, prof, editor)
+    finally:
+      flushFile(stdout)
+      stdout = savedStdout
+      close(captureFile)
+    let output = readFile(capturePath)
+    try: removeFile(capturePath) except OSError: discard
+
+    check prompts.anyIt(it.startsWith("  family [other]"))
+    # The invalid entry re-prompts before the valid custom family lands.
+    check prompts.countIt(it.startsWith("  family [other]")) == 2
+    check output.contains(".3code/<family>.txt overrides the prompt")
+    check output.contains("local defaults:")
+    check activeProviders.len == 1
+    check activeProviders[0].family == "local-coding"
+    check verifiedModels.len == 0
+
+  test "a remote add never asks for a local family field":
+    experimentalEnabled = false
+    inputs = @["nvapi-add", "glm-5.3-flash"]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider add", messages, session, prof, editor)
+
+    check not prompts.anyIt(it.startsWith("  family"))
+    check activeProviders.len == 1
+    check activeProviders[0].family == ""
+
+  test "add resolves a local preset name with no key and no flag":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["llama3.2:latest", "qwen2.5-coder:7b"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    inputs = @["ollama", "llama3.2:latest qwen2.5-coder:7b", ""]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider add", messages, session, prof, editor)
+
+    check not prompts.anyIt(it.startsWith("  api key"))
+    check activeProviders.len == 1
+    check activeProviders[0].name == "ollama"
+    check activeProviders[0].url == "http://localhost:11434/v1"
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["llama3.2:latest", "qwen2.5-coder:7b"]
+    check activeProviders[0].family == "other"
+    check verifiedModels.len == 0
+
+  test "add a pasted preset url defaults the name to the preset":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["llama3.2:latest"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    inputs = @["http://localhost:11434/v1", "", "llama3.2:latest", ""]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider add", messages, session, prof, editor)
+
+    check prompts[1] == "  name [ollama]     : "
+    check activeProviders.len == 1
+    check activeProviders[0].name == "ollama"
+    check activeProviders[0].url == "http://localhost:11434/v1"
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["llama3.2:latest"]
+    check verifiedModels.len == 0
+
+  test "add accepts the other local presets ungated":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["local-model"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    inputs = @["lmstudio", "local-model", ""]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider add", messages, session, prof, editor)
+
+    check activeProviders.len == 1
+    check activeProviders[0].name == "lmstudio"
+    check activeProviders[0].url == "http://localhost:1234/v1"
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["local-model"]
+    check verifiedModels.len == 0
+
+  test "add keeps local model ids verbatim":
+    # A LAN server owns its model ids: the offered list shows the raw ids
+    # (no normalized aliasing) and every id the user types is stored as
+    # spelled, even when two of them collapse under `normalizeModelName`.
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["Qwen/Qwen3-8B", "qwen3-8b", "hf.co/a/Repo-GGUF"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    inputs = @["http://192.168.1.50:8080/v1", "lanbox",
+      "Qwen/Qwen3-8B qwen3-8b hf.co/a/Repo-GGUF", ""]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    let capturePath = getTempDir() / ("wizard_local_ids_" &
+      $getCurrentProcessId() & ".txt")
+    let savedStdout = stdout
+    let captureFile = open(capturePath, fmWrite)
+    stdout = captureFile
+    try:
+      discard handleCommand(":provider add", messages, session, prof, editor)
+    finally:
+      flushFile(stdout)
+      stdout = savedStdout
+      close(captureFile)
+    let output = readFile(capturePath)
+    try: removeFile(capturePath) except OSError: discard
+
+    check output.contains("Qwen/Qwen3-8B")
+    check output.contains("qwen3-8b")
+    check output.contains("hf.co/a/Repo-GGUF")
+    check not output.contains("repo-gguf")
+    check output.contains(".3code/<family>.txt overrides the prompt")
+    check output.contains("local defaults:")
+    check output.contains("8192 max output")
+    check not prompts.anyIt(it.startsWith("  api key"))
+    check activeProviders.len == 1
+    check activeProviders[0].name == "lanbox"
+    check activeProviders[0].url == "http://192.168.1.50:8080/v1"
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["Qwen/Qwen3-8B", "qwen3-8b",
+      "hf.co/a/Repo-GGUF"]
+    check verifiedModels.len == 0
+
+  test "local add records a detected context window as [params]":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["Qwen/Qwen3-8B"], "")
+    localContextWindowHook = proc(url, key, model: string): int =
+      if model == "Qwen/Qwen3-8B": 65536 else: 0
+    inputs = @["http://192.168.1.50:8080/v1", "lanbox", "Qwen/Qwen3-8B", ""]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    let capturePath = getTempDir() / ("wizard_local_cw_" &
+      $getCurrentProcessId() & ".txt")
+    let savedStdout = stdout
+    let captureFile = open(capturePath, fmWrite)
+    stdout = captureFile
+    try:
+      discard handleCommand(":provider add", messages, session, prof, editor)
+    finally:
+      flushFile(stdout)
+      stdout = savedStdout
+      close(captureFile)
+    let output = readFile(capturePath)
+    try: removeFile(capturePath) except OSError: discard
+
+    check output.contains("context window: Qwen/Qwen3-8B=65536")
+    check activeProviders.len == 1
+    check contextWindowParam("lanbox", "Qwen/Qwen3-8B") == 65536
+    let built = buildProfile(activeCurrent, activeProviders, "")
+    check effectiveContextWindow(built) == 65536
+    let cfg = readFile(configPath())
+    check "context-window = \"65536\"" in cfg
+    check "model = \"Qwen/Qwen3-8B\"" in cfg
+
+  test "add local provider offline keeps the typed model":
+    # No server reachable: the wizard says so and takes the typed ids as
+    # they are, still without a key prompt or a verification ping.
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@[], "Connection refused")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    inputs = @["http://localhost:11434/v1", "ollama", "llama3.2:latest", ""]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider add", messages, session, prof, editor)
+
+    check not prompts.anyIt(it.startsWith("  api key"))
+    check activeProviders.len == 1
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["llama3.2:latest"]
+    check verifiedModels.len == 0
+
+  test "prefilled local url asks only for the name and models":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["llama3.2:latest"], "")
+    inputs = @["", "llama3.2:latest", ""]
+    var editor: LineEditor
+    var prof: Profile
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider add http://localhost:11434/v1", messages,
+                          session, prof, editor)
+
+    check prompts[0] == "  name [ollama]     : "
+    check not prompts.anyIt(it.startsWith("  api key"))
+    check activeProviders.len == 1
+    check activeProviders[0].name == "ollama"
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["llama3.2:latest"]
+
+  test ":provider list shows a local server un-greyed and its model verbatim":
+    # The second category is supported and ungated: a local row is printed
+    # plain (never greyed), and the current provider's bracketed model keeps
+    # the server's own spelling (`hf.co/a/Repo-GGUF` must not read
+    # `repo-gguf`).
+    experimentalEnabled = false
+    activeProviders = @[
+      ProviderRec(name: "ollama", url: "http://localhost:11434/v1",
+                  key: LocalKeyDefault, models: @["llama3.2:latest"]),
+      ProviderRec(name: "lanbox", url: "http://192.168.1.50:8080/v1",
+                  key: LocalKeyDefault, models: @["hf.co/a/Repo-GGUF"]),
+      ProviderRec(name: "acme", url: "https://api.acme.test/v1",
+                  key: "acme-key", models: @["acme-1"])
+    ]
+    activeCurrent = "lanbox.hf.co/a/Repo-GGUF"
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    let body = handleCommandResult(":provider", messages, session, prof,
+                                   editor).body
+
+    check body.contains("[hf.co/a/Repo-GGUF]")
+    # Plain row, no style wrapper.
+    check body.contains("ollama\r\n")
+    # An uncurated remote provider is still greyed out in regular mode.
+    check not body.contains("acme\r\n")
+    check body.contains("acme")
+
   test "add accepts an unrecognized api key with a custom name in experimental mode":
     # The key prefix does not resolve, so the entry reads as a provider
     # name; experimental mode asks for the url and key explicitly.
@@ -1332,6 +1638,313 @@ suite "provider wizard configuration":
                           editor)
 
     check activeProviders[0].models == @["z-ai/glm-5.3-flash"]
+    check verifiedModels.len == 0
+
+  test ":provider <local> switches without the experimental gate":
+    experimentalEnabled = false
+    activeProviders = @[
+      ProviderRec(name: "nvidia", url: "https://integrate.api.nvidia.com/v1",
+                  key: "nvapi", models: @["z-ai/glm-5.3-flash"]),
+      ProviderRec(name: "lanbox", url: "http://192.168.1.50:8080/v1",
+                  key: LocalKeyDefault,
+                  models: @["Qwen/Qwen3-8B", "qwen3-8b"])
+    ]
+    activeCurrent = "nvidia.z-ai/glm-5.3-flash"
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    let body = handleCommandResult(":provider lanbox", messages, session,
+                                   prof, editor).body
+
+    check not body.contains("experimental")
+    check body.contains("Qwen/Qwen3-8B")
+    check activeCurrent == "lanbox.Qwen/Qwen3-8B"
+    check prof.model == "Qwen/Qwen3-8B"
+    check gateExperimental(prof)
+
+  test ":model list shows local ids verbatim and un-greyed":
+    experimentalEnabled = false
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://192.168.1.50:8080/v1",
+                  key: LocalKeyDefault,
+                  models: @["Qwen/Qwen3-8B", "hf.co/a/Repo-GGUF"])
+    ]
+    activeCurrent = "lanbox.Qwen/Qwen3-8B"
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    let body = handleCommandResult(":model", messages, session, prof,
+                                   editor).body
+
+    check body.contains("Qwen/Qwen3-8B")
+    check body.contains("hf.co/a/Repo-GGUF")
+    check not body.contains("repo-gguf")
+    # A non-current local model prints as a plain row, never greyed.
+    check body.contains("\r\nhf.co/a/Repo-GGUF\r\n")
+
+  test ":model completion offers local ids verbatim":
+    experimentalEnabled = false
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://192.168.1.50:8080/v1",
+                  key: LocalKeyDefault,
+                  models: @["Qwen/Qwen3-8B", "qwen3-8b"])
+    ]
+    activeCurrent = "lanbox.Qwen/Qwen3-8B"
+
+    check completionFor(":model ") == @["Qwen/Qwen3-8B", "qwen3-8b"]
+    check completionFor(":model lanbox.") ==
+      @["lanbox.Qwen/Qwen3-8B", "lanbox.qwen3-8b"]
+
+  test ":model selects a local model without the experimental gate":
+    experimentalEnabled = false
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://192.168.1.50:8080/v1",
+                  key: LocalKeyDefault,
+                  models: @["Qwen/Qwen3-8B", "qwen3-8b"])
+    ]
+    activeCurrent = "lanbox.Qwen/Qwen3-8B"
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    let body = handleCommandResult(":model lanbox.qwen3-8b", messages,
+                                   session, prof, editor).body
+
+    check not body.contains("experimental")
+    check activeCurrent == "lanbox.qwen3-8b"
+    check prof.model == "qwen3-8b"
+
+  test ":provider new lists the ids a local server adds":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["Qwen/Qwen3-8B", "hf.co/a/Repo-GGUF"], "")
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://192.168.1.50:8080/v1",
+                  key: LocalKeyDefault, models: @["Qwen/Qwen3-8B"])
+    ]
+    activeCurrent = "lanbox.Qwen/Qwen3-8B"
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    let body = handleCommandResult(":provider new lanbox", messages, session,
+                                   prof, editor).body
+
+    check body.contains("lanbox  1 new")
+    check body.contains("hf.co/a/Repo-GGUF")
+    check activeProviders[0].models == @["Qwen/Qwen3-8B"]
+
+  test ":provider pull appends local ids verbatim without a ping":
+    # Two ids that only differ in spelling are two models the server
+    # serves: the pull keeps both, and the named form accepts an id the
+    # live list never mentioned (the user owns the weights).
+    experimentalEnabled = true
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["Qwen/Qwen3-8B", "qwen3-8b", "hf.co/a/Repo-GGUF"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://192.168.1.50:8080/v1",
+                  key: LocalKeyDefault, models: @["llama3.2:latest"])
+    ]
+    activeCurrent = "lanbox.llama3.2:latest"
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider pull lanbox", messages, session, prof,
+                          editor)
+
+    check activeProviders[0].models == @["llama3.2:latest", "Qwen/Qwen3-8B",
+      "hf.co/a/Repo-GGUF", "qwen3-8b"]
+    check verifiedModels.len == 0
+
+    discard handleCommand(":provider pull lanbox my-own-quant", messages,
+                          session, prof, editor)
+
+    check activeProviders[0].models[^1] == "my-own-quant"
+    check verifiedModels.len == 0
+
+  test ":provider update on a local server offers the live list and no ping":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["Qwen/Qwen3-8B", "qwen3-8b"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://192.168.1.50:8080/v1",
+                  key: LocalKeyDefault, models: @["llama3.2:latest"])
+    ]
+    activeCurrent = "lanbox.llama3.2:latest"
+    inputs = @["Qwen/Qwen3-8B qwen3-8b"]
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    let capturePath = getTempDir() / ("wizard_local_update_" &
+      $getCurrentProcessId() & ".txt")
+    let savedStdout = stdout
+    let captureFile = open(capturePath, fmWrite)
+    stdout = captureFile
+    try:
+      discard handleCommand(":provider update lanbox", messages, session,
+                            prof, editor)
+    finally:
+      flushFile(stdout)
+      stdout = savedStdout
+      close(captureFile)
+    let output = readFile(capturePath)
+    try: removeFile(capturePath) except OSError: discard
+
+    check output.contains("2 available")
+    check output.contains("Qwen/Qwen3-8B")
+    check output.contains("qwen3-8b")
+    check not output.contains("no known-good models")
+    check not prompts.anyIt(it.startsWith("  api key"))
+    check activeProviders[0].models == @["Qwen/Qwen3-8B", "qwen3-8b"]
+    check activeProviders[0].key == LocalKeyDefault
+    check verifiedModels.len == 0
+
+  test "edit local provider edits url and stays keyless without --experimental":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["qwen3-8b"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://localhost:11434/v1",
+                  key: LocalKeyDefault, models: @["llama3.2:latest"])
+    ]
+    activeCurrent = "lanbox.llama3.2:latest"
+    inputs = @["", "http://127.0.0.1:1234/v1", "qwen3-8b", ""]
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider edit lanbox", messages, session, prof,
+                          editor)
+
+    check prompts.anyIt(it.startsWith("  url ["))
+    check not prompts.anyIt(it.startsWith("  api key"))
+    check activeProviders[0].url == "http://127.0.0.1:1234/v1"
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["qwen3-8b"]
+    check activeProviders[0].family == "other"
+    check verifiedModels.len == 0
+
+  test "edit local provider offers the existing family and keeps it on enter":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["qwen3-8b"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://localhost:11434/v1",
+                  key: LocalKeyDefault, family: "glm",
+                  models: @["llama3.2:latest"])
+    ]
+    activeCurrent = "lanbox.llama3.2:latest"
+    inputs = @["", "", "qwen3-8b", ""]
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider edit lanbox", messages, session, prof,
+                          editor)
+
+    check prompts.anyIt(it.startsWith("  family [glm]"))
+    check activeProviders[0].models == @["qwen3-8b"]
+    check activeProviders[0].family == "glm"
+    check verifiedModels.len == 0
+
+  test "edit local provider accepts a typed model while offline":
+    experimentalEnabled = false
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@[], "Connection refused")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://localhost:11434/v1",
+                  key: LocalKeyDefault, models: @["llama3.2:latest"])
+    ]
+    activeCurrent = "lanbox.llama3.2:latest"
+    inputs = @["", "", "hf.co/a/Repo-GGUF", ""]
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider edit lanbox", messages, session, prof,
+                          editor)
+
+    check not prompts.anyIt(it.startsWith("  api key"))
+    check activeProviders[0].url == "http://localhost:11434/v1"
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["hf.co/a/Repo-GGUF"]
+    check verifiedModels.len == 0
+
+  test "edit local provider refuses a remote url without --experimental":
+    experimentalEnabled = false
+    activeProviders = @[
+      ProviderRec(name: "lanbox", url: "http://localhost:11434/v1",
+                  key: LocalKeyDefault, models: @["llama3.2:latest"])
+    ]
+    activeCurrent = "lanbox.llama3.2:latest"
+    inputs = @["", "https://api.acme.test/v1"]
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider edit lanbox", messages, session, prof,
+                          editor)
+
+    check activeProviders[0].url == "http://localhost:11434/v1"
+    check activeProviders[0].models == @["llama3.2:latest"]
+    check not prompts.anyIt(it.startsWith("  models"))
+    check verifiedModels.len == 0
+
+  test "edit remote provider to a local url drops the cloud key":
+    experimentalEnabled = true
+    fetchModelsHook = proc(url, key: string): (seq[string], string) =
+      (@["llama3.2:latest"], "")
+    verifyProfileHook = proc(p: Profile): (bool, string) =
+      verifiedModels.add p.model
+      (false, "local models are not pinged")
+    activeProviders = @[
+      ProviderRec(name: "nvidia", url: "https://integrate.api.nvidia.com/v1",
+                  key: "nvapi-old", models: @["z-ai/glm-5.2"])
+    ]
+    activeCurrent = "nvidia.z-ai/glm-5.2"
+    inputs = @["", "http://localhost:11434/v1", "llama3.2:latest", ""]
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider edit nvidia", messages, session, prof,
+                          editor)
+
+    check prompts.anyIt(it.startsWith("  url ["))
+    check not prompts.anyIt(it.startsWith("  api key"))
+    check activeProviders[0].url == "http://localhost:11434/v1"
+    check activeProviders[0].key == LocalKeyDefault
+    check activeProviders[0].models == @["llama3.2:latest"]
     check verifiedModels.len == 0
 
 suite "provider/model order":

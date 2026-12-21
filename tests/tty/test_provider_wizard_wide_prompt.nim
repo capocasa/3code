@@ -52,14 +52,14 @@ proc stubEnv(root: string): seq[EnvVar] =
     (key: "HOME", val: root),
   ]
 
-proc startTty(root: string; cols = 120; experimental = true): TtySession =
+proc startTty(root: string; cols = 120; rows = 40; experimental = true): TtySession =
   let stub = ensureStubBinary()
   newTtySession(stub,
                 args = (if experimental: @["-x", "-i"] else: @["-i"]),
                 cwd = root / "run",
                 env = stubEnv(root),
                 keepHistory = false,
-                cols = cols)
+                cols = cols, rows = rows)
 
 proc countRowsContaining(screen, needle: string): int =
   for row in screen.splitLines():
@@ -104,7 +104,6 @@ suite "provider wizard wrapped prompt":
     tty.send "\x03"
     tty.drain(200)
     tty.send "\x03"
-    tty.drain(300)
     tty.expect "❯"
     tty.send ":q\r"
     tty.expectExit(0, timeoutMs = 5000)
@@ -122,7 +121,11 @@ suite "provider wizard wrapped prompt":
     # No config file under xdg/3code: the binary falls through to the
     # bootstrap provider wizard. 60 cols is narrower than the 80-col
     # default the editor used to assume, which is what tripped the walk-up.
-    let tty = startTty(root, cols = 60, experimental = false)
+    # 60 rows: the curated `supported:` roster plus the separate `local:`
+    # presets line outfill the 40-row default grid at 60 cols, which leaves
+    # the post-wizard prompt on the bottom row for the footer's clear-lines
+    # to scroll away before the prompt can be asserted.
+    let tty = startTty(root, cols = 60, rows = 60, experimental = false)
     defer:
       tty.writeFrameArtifact(root / "frames.txt")
       tty.close()

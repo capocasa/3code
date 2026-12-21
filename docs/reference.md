@@ -12,7 +12,9 @@ exactly what a key does and where it lives.
 ```
 usage: 3code [options] [prompt...]
        3code good                                   # list known-good provider/variant combos
-       3code provider add NAME [--key K] [--models "a b"]  # list / add / models / rm
+       3code provider add <name|preset|url|api-key> [--key KEY] [--models "a b c"]
+                                  # local presets (no key/flag): ollama, lmstudio,
+                                  # vllm, llamacpp; local urls need no flag
        3code sandbox [--policy FILE] restrict DIR -- CMD   # run CMD sandboxed (alias: sb)
        3code setup [--status]                       # elevated Windows sandbox setup / status
        3code --headless [options] [prompt...]       # zero-output oneshot run
@@ -31,8 +33,8 @@ usage: 3code [options] [prompt...]
 | `-a`, `--all` | with `-l` / `-f`: every directory, not just this one |
 | `-f`, `--find TERMS...` | search session transcripts for TERMS and exit (case-insensitive; a quoted arg is a phrase) |
 | `--page N` | later screenful of `--list` / `--find` results |
-| `-g`, `--good` | list known-good provider/variant combos and exit |
-| `-x`, `--experimental` | allow combinations outside the known-good list |
+| `-g`, `--good` | list known-good provider/variant combos plus local presets/defaults and exit |
+| `-x`, `--experimental` | allow combinations outside the known-good list (local/LAN providers are always allowed) |
 | `-p`, `--private` | private mode: only allow-private providers/models run and transcripts save under `sessions-private/` (see [Private mode](index.html#private-mode)) |
 | `--no-sandbox` | disable sandbox enforcement for this run (bash runs unconfined) |
 | `-D`, `--debug` | colored debug trace to stderr |
@@ -44,8 +46,11 @@ usage: 3code [options] [prompt...]
 | `-h`, `--help` | the usage message, including the resolved config read/write stack and any plugin-registered CLI commands/options |
 
 Subcommands: `good` (same as `--good`), `provider` (`list`, `add`, `models`,
-`rm` — non-interactive provider management), `sandbox` / `sb` (run a command
-under a [filesystem policy](index.html#what-is-sandboxed); `--policy FILE`
+`rm` — non-interactive provider management; `add` accepts a catalog name,
+local preset, URL, or API key, and local/LAN providers need no key or flag,
+with live model discovery when `--models` is omitted), `sandbox` / `sb`
+(run a command under a [filesystem policy](index.html#what-is-sandboxed);
+`--policy FILE`
 enforces `FILE` literally with no implicit OS baseline), `setup` (including
 `setup --status` for Windows 32-slot status) and `unsetup` (Windows
 sandbox/network-wall install and removal, see
@@ -92,8 +97,8 @@ on the spot), or the turn's own conduct (`:streaming`, `:retry`,
 | `:provider` | list configured providers; the current one shows its model |
 | `:provider X` | switch to provider X |
 | `:provider add` | add a provider (interactive wizard) |
-| `:provider add X` | same, with X as name, URL, or API key |
-| `:provider edit X` | edit provider X (url, key, models; re-login for OAuth twins) |
+| `:provider add X` | same, with X as name, preset, local URL, or API key |
+| `:provider edit X` | edit provider X (url, key, models; local providers also offer optional family; re-login for OAuth twins) |
 | `:provider update X` | replace provider X's model list (key and url unchanged) |
 | `:provider new [X]` | list models the provider serves that the config doesn't list yet (all providers when X is omitted) |
 | `:provider pull [X [M...]]` | append those models to X's list, or every provider's; specific models optional |
@@ -347,14 +352,28 @@ a config error.
 | key | meaning |
 | --- | --- |
 | `name` | provider name, used in `current` and `:provider` |
-| `url` | OpenAI-compatible base URL |
-| `key` | API key (empty for `auth = "oauth"` subscription logins) |
-| `models` | space-separated model IDs offered by `:model` |
+| `url` | OpenAI-compatible base URL; plain `http://` is allowed only for local/LAN hosts (loopback, mDNS, private/link-local/ULA IPs) |
+| `key` | API key; optional for a local/LAN `url` (omitted or empty is canonicalized to `local` and sent as `Authorization: Bearer local`), required for remote providers; empty for `auth = "oauth"` subscription logins |
+| `models` | space-separated model IDs offered by `:model`; local/LAN ids are stored verbatim |
 | `current_model` | the model `:model` last picked here; switching back to the provider returns to it (`current-model` alias accepted; written automatically) |
 | `reasoning` / `reasonings` | remembered reasoning level (default or per-model map written by `:reasoning`) |
 | `auth` | `oauth` for browser-OAuth subscription logins (`supergrok`, `chatgpt`, `claudecode`) |
-| `family` | family name for the provider's profiles (one relative filename component such as `local-coding` or `glm`, stored lowercase). Resolution order, with or without `--experimental`: a non-empty `family` wins (for curated and uncurated models alike), then the curated known-good family, then the built-in Google/Gemma, Meta, and Muse-host inferences, else `other`. A built-in name keeps its prompt, tool, and wire behavior; a custom name is the identity for the [prompt-file override](index.html#system-prompt-override) while tools and wire fields use the generic `other` path. A missing prompt file falls back to the generic prompt. Path separators, `.`, `..`, and absolute paths are rejected. Decision (`jev`) verification profiles ignore the override. `--experimental` is still required to run a turn on an uncurated provider/model pair |
+| `family` | family name for the provider's profiles (one relative filename component such as `local-coding` or `glm`, stored lowercase). Resolution order, with or without `--experimental`: a non-empty `family` wins (for curated and uncurated models alike), then the curated known-good family, then the built-in Google/Gemma, Meta, and Muse-host inferences, else `other`. A built-in name keeps its prompt, tool, and wire behavior; a custom name is the identity for the [prompt-file override](index.html#system-prompt-override) while tools and wire fields use the generic `other` path. A missing prompt file falls back to the generic prompt. Path separators, `.`, `..`, and absolute paths are rejected. Decision (`jev`) verification profiles ignore the override. `--experimental` is still required to run a turn on an uncurated remote provider/model pair; local/LAN providers are ungated |
 | `model_prefix` | legacy: prepended to bare `models` names; expanded on load, never written back |
+
+A local/LAN provider is the second, ungated category: no `--experimental`,
+no API key, arbitrary model ids stored verbatim, never known-good and
+never greyed out. Setup presets: `ollama` (`http://localhost:11434/v1`,
+overridden by `OLLAMA_HOST`), `lmstudio` (`:1234/v1`), `vllm`
+(`:8000/v1`), and `llamacpp` (`:8080/v1`). Model discovery calls
+`GET <url>/models` and falls back for local/LAN hosts to Ollama
+`GET <root>/api/tags` (where `<root>` strips a trailing `/v1`); no 1-token
+verification runs. Off-table defaults apply (128,000 context heuristic,
+8,192 output budget, no temperature), overridden field by field by
+`[params]`. At add/edit/update/pull time a best-effort metadata probe
+records detected context windows as model-scoped `[params] context-window`
+entries; an explicit `context-window` always wins and probe failures are
+ignored.
 
 ### params
 
@@ -374,7 +393,7 @@ temperature stays omitted.
 | `temperature` | float | sampling temperature; overrides the table and is the only way to set it for an off-table pair |
 | `max-tokens` | int | per-turn output budget (`max_tokens` accepted); `0` omits the field and wins over the table/default |
 | `think-back` | `none`/`turn`/`all` | how much of the assistant's own `reasoning_content` is replayed in request history (`think_back` accepted). `none` strips it everywhere (strict validators), `turn` keeps only the active tool loop, `all` keeps every turn (deepseek demands it; glm/kimi reward it) |
-| `context-window` | int, tokens | effective context window: drives compaction thresholds and the context gauge, and clamps the generic 8192 output budget when smaller (`context_window` accepted) |
+| `context-window` | int, tokens | effective context window: drives compaction thresholds and the context gauge, and clamps the generic 8192 output budget when smaller (`context_window` accepted). Local setup records detected windows as model-scoped entries; an explicit value always wins |
 | `allow-private` | bool | trust this provider (or just this model) with [private mode](index.html#private-mode) data (`allow_private` accepted); model-scoped beats provider-wide, `false` revokes |
 | `vision` | `on`/`off` | override the curated vision mark for this provider/model (see [Images](index.html#images)) |
 
@@ -456,11 +475,14 @@ former knobs — is recorded in [env-to-config](env-to-config.html).
 
 ## Environment variables
 
-3code reads no environment variables of its own. The OS-standard ones it
-consumes:
+3code reads no environment variables of its own. The one foreign-tool
+variable it consults is `OLLAMA_HOST`, only as the default URL for the
+`ollama` local preset (an explicit URL or another preset is unaffected).
+The OS-standard ones it consumes:
 
 | variable | effect |
 | --- | --- |
+| `OLLAMA_HOST` | optional override for the `ollama` local preset's base URL (`127.0.0.1:11434`, `http://host:port`, or a bare host; normalized to a `/v1` base) |
 | `XDG_CONFIG_HOME` | relocates the config root: config file, user skills, global prompts |
 | `XDG_DATA_HOME` | relocates the data root: sessions, history, auth tokens, builtin skills |
 

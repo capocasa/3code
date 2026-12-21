@@ -4855,6 +4855,20 @@ const GenericMaxOutputTokens = 8192
   ## Clamped to the effective context window. Not the escalation
   ## ceiling (`maxOutputTokensFor`).
 
+const LocalDefaultContextWindow = 128_000
+  ## Fallback context window for a model slug the heuristic doesn't
+  ## recognize: the default an off-table (local/LAN) profile runs with.
+
+proc localDefaultsLine*(): string =
+  ## One-line summary of the off-table defaults a local/LAN model runs
+  ## with: the generic context-window heuristic, the clamped output
+  ## budget, and no temperature. `[params]` overrides every field. Printed
+  ## beside the local wizard fields, the CLI usage, and `--good` so the
+  ## second category's defaults are visible without reading the manual.
+  "local defaults: " & $(LocalDefaultContextWindow div 1000) &
+    "k context (model heuristic), " & $GenericMaxOutputTokens &
+    " max output, no temperature; [params] overrides"
+
 proc contextWindowFor*(model: string): int =
   ## Heuristic fallback for models off the known-good table
   ## (experimental, or a provider/model pair we haven't curated).
@@ -4888,7 +4902,7 @@ proc contextWindowFor*(model: string): int =
   elif "minimax" in m: 204_800
   elif "hy4" in m: 1_048_576
   elif "hy3" in m or "hunyuan" in m: 262_144
-  else: 128_000
+  else: LocalDefaultContextWindow
 
 proc effectiveContextWindow*(p: Profile): int =
   ## Context window for compaction and the token bar.

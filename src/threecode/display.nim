@@ -1204,7 +1204,9 @@ proc receiptBytes*(label: string): string =
 
 proc profileLinesS*(p: Profile; bold = false): string =
   ## String form of `showProfile`: provider/model/reasoning rows with
-  ## bright-white values and default (or bold cyan) labels.
+  ## bright-white values and default (or bold cyan) labels. A local/LAN
+  ## provider's model row carries the id verbatim: the server owns the
+  ## spelling (`shortModel` would print an id it never serves).
   if p.name == "": return
   let dot = p.name.find('.')
   let provider = if dot < 0: p.name else: p.name[0 ..< dot]
@@ -1213,7 +1215,8 @@ proc profileLinesS*(p: Profile; bold = false): string =
   result.add labelOn & pad & "provider  " & ansiResetCode &
     BrightWhiteFg & provider & ansiResetCode & "\r\n"
   result.add labelOn & pad & "model     " & ansiResetCode &
-    BrightWhiteFg & shortModel(p.model) & ansiResetCode & "\r\n"
+    BrightWhiteFg & (if isLocalUrl(p.url): p.model
+                     else: shortModel(p.model)) & ansiResetCode & "\r\n"
   if p.reasoning != "":
     result.add labelOn & pad & "reasoning " & ansiResetCode &
       BrightWhiteFg & p.reasoning & ansiResetCode & "\r\n"
@@ -1323,6 +1326,11 @@ proc printKnownGood*() =
     # answers "which of these can see images" without a second command.
     let vis = if c.vision: "  (vision)" else: ""
     echo "  ", id.alignLeft(maxId), "  ", tag, vis
+  echo ""
+  echo "local servers (not known-good; you pick the model, no api key or flag):"
+  echo localPresetsLine()
+  echo "  " & localDefaultsLine()
+  echo "add one with `3code provider add ollama` or `:provider add ollama`."
   echo ""
   echo "pass any of these to --model or :model, e.g. 3code --model ",
        KnownGoodCombos[0].provider, ".", KnownGoodCombos[0].model

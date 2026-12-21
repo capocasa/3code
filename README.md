@@ -55,9 +55,15 @@ Or use your existing subscription:
 
 Also supported: moonshot's Kimi (subscriptions and API), Deepseek, OpenRouter, and many others, plus Kolibri (Aleph Alpha's open-weight German/English model): self-hosted on your own vLLM, or hosted by Tesseracted. The [provider guide](https://3code.capocasa.dev/docs#known-good-models) has the full list.
 
+Local servers are the second, ungated category: not known-good (you pick
+and judge the model), but no API key and no flag. `3code provider add ollama`
+(or `lmstudio`, `vllm`, `llamacpp`) or `:provider add ollama` discovers the
+running server's models live; any OpenAI-compatible server on localhost or
+the LAN works by URL. See [Local models](https://3code.capocasa.dev/docs#local-models).
+
 Tip: you can use expensive models on small subscriptions with 3code. Leave the task and it will continue automatically when your 5h window resets.
 
-**2. Install 3code and enter your API key.**
+**2. Install 3code and enter your API key (or add a local server).**
 
 ```
 # macOS / Linux: download the installer, read it, run it
@@ -83,7 +89,10 @@ $ cd myprojectdir
 $ 3code
 ```
 
-With no provider configured, the setup wizard starts by itself. Enter a provider name or URL, paste your key, done.
+With no provider configured, the setup wizard starts by itself. Enter a
+provider name or URL, paste your key, done — or enter `ollama` (or `lmstudio`,
+`vllm`, `llamacpp`, or a local server URL) to skip the key and discover models
+from the running local server.
 
 On Windows, unpack `3code-windows-amd64.zip` from the
 [releases page](https://github.com/capocasa/3code/releases/latest) anywhere or
@@ -156,6 +165,7 @@ An earlier round on GLM-5.2 against opencode alone: 3code used 75% fewer tokens,
 - **No daemon, no web UI** - run it, use it, done
 - **Low visual noise** - high information density; terse output, nothing wasted
 - **800+ known-good combos** - validated provider + model pairings, just works out of the box
+- **Local servers** - Ollama, LM Studio, llama.cpp, and vLLM presets plus any local/LAN OpenAI-compatible URL; keyless, ungated, live model discovery
 - **Loop guard** - detects runaway autonomous edits, halts at configurable thresholds
 - **Session persistence** - human-readable `.3log` format; resume any past session
 - **Session search** - grep-speed full-text search over every past session (`-f`, `-fa` for all directories)

@@ -859,6 +859,17 @@ when not defined(windows):
       require pro.len == 1
       check "(vision)" notin pro[0]
       check "(vision) = can see images" in listing
+      # Local presets are advertised in their own second-category block,
+      # never mixed into the curated known-good rows.
+      check "local:" in listing
+      check "lmstudio (http://localhost:1234/v1)" in listing
+      check "not known-good" in listing
+      check "local defaults: 128k context" in listing
+      check "8192 max output" in listing
+      check "[params] overrides" in listing
+      let ollamaRows = listing.splitLines.filterIt(
+        it.strip.startsWith("ollama."))
+      check ollamaRows.len == 0
 
     test ":show renders the whole receipt, never the base64":
       let receipt = "image tiny.png 16x12 PNG -> delivered 16x12 JPEG; " &
