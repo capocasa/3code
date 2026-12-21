@@ -4528,6 +4528,19 @@ proc verifyProfile*(p: Profile): (bool, string) =
     return (false, sse[start ..< min(start + 200, sse.len)])
   (true, "")
 
+proc isLocalBase(url: string): bool =
+  ## Local/LAN host check for the discovery fallback. Same policy as
+  ## `util.plainHttpHost`, which also gates plain `http://`.
+  let host = try: parseUri(url).hostname except CatchableError: return false
+  plainHttpHost(host)
+
+const LocalListTimeoutMs = 5_000
+  ## Model listing on a local/LAN server. The host is on loopback or the
+  ## LAN, so an unanswered request means nothing is listening: a stalled
+  ## connect must not hold the wizard for a remote-sized timeout (a closed
+  ## port on Windows can stall for the full budget, and the Ollama
+  ## fallback probes again).
+
 proc fetchOpenAiModels(url, key: string): (seq[string], string) =
   ## GET /models on the provider. Returns (models, error) — error is empty on
   ## success. Callers are responsible for displaying the error.
@@ -4547,7 +4560,8 @@ proc fetchOpenAiModels(url, key: string): (seq[string], string) =
   if nativeGemini and base.endsWith("/openai"):
     base = base[0 ..< base.len - "/openai".len]
   try:
-    let client = newHttpClient(timeout = 20_000,
+    let client = newHttpClient(timeout = (if isLocalBase(url): LocalListTimeoutMs
+                                         else: 20_000),
                                userAgent = modelUserAgent(),
                                sslContext = bundledSslContext())
     defer: client.close()
@@ -4600,12 +4614,6 @@ proc fetchOpenAiModels(url, key: string): (seq[string], string) =
   except CatchableError as e:
     return (@[], e.msg)
 
-proc isLocalBase(url: string): bool =
-  ## Local/LAN host check for the discovery fallback. Same policy as
-  ## `util.plainHttpHost`, which also gates plain `http://`.
-  let host = try: parseUri(url).hostname except CatchableError: return false
-  plainHttpHost(host)
-
 proc localModelsRoot(url: string): string =
   ## The server root for a local inference server's native listing: the
   ## chat base with a trailing `/v1` stripped (`http://localhost:11434/v1`
@@ -4623,7 +4631,7 @@ proc fetchOllamaModels(url, key: string): (seq[string], string) =
   ## this endpoint and the `/v1` chat base ride the same server; the
   ## bearer is the `local` placeholder local servers ignore.
   try:
-    let client = newHttpClient(timeout = 20_000,
+    let client = newHttpClient(timeout = LocalListTimeoutMs,
                                userAgent = modelUserAgent(),
                                sslContext = bundledSslContext())
     defer: client.close()
