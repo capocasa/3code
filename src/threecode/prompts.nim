@@ -1705,6 +1705,29 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("together", "meta-models/Muse-Glimmer-30B", "muse", "", "glimmer-30b", "high", -1.0, 65536, tbNone, false, 131_072, true, true),
     ("together", "meta-models/Muse-Spark-Open-816B-A42B", "muse", "", "open", "high", -1.0, 65536, tbNone, false, 1_048_576, true, true),
     ("deepinfra", "meta-models/Muse-Glimmer-30B", "muse", "", "glimmer-30b", "high", -1.0, 65536, tbNone, false, 131_072, false, true),
+
+    # sailresearch (Sail Research, api.sailresearch.com/v1): OpenAI-shaped
+    # chat completions over reference-weight open models, with explicit
+    # quantized ids where a quant is served. Live-checked 2026-12-22:
+    # standard function tool calls, SSE streaming (`reasoning_content`
+    # deltas), top-level model-specific `reasoning_effort` ladders,
+    # replayed `reasoning_content` history, and 128px solid-red image
+    # probes all answered (the probed rows read red). Chat Completions
+    # takes `max_completion_tokens` (see maxTokensField). Inference is
+    # ZDR by default (prompts and outputs are ephemeral, never trained
+    # on), so the rows carry allowPrivate. Qwen/Qwen3.6-35B-A3B is
+    # Flex-only (background Responses or Batch only, 400 on sync chat),
+    # so it is not curated; Inkling-2-Mini has no known-good row yet.
+    ("sailresearch", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, true, false),
+    ("sailresearch", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, true, true),
+    ("sailresearch", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, true, false),
+    ("sailresearch", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, true, true),
+    ("sailresearch", "deepseek-ai/DeepSeek-V4.1-Flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, true, true),
+    ("sailresearch", "moonshotai/Kimi-K3", "kimi", "3", "", "max", 0.6, 8192, tbAllTurns, false, 1_000_000, true, true),
+    ("sailresearch", "moonshotai/Kimi-K3.1-Pro", "kimi", "3.1", "pro", "max", -1.0, 8192, tbAllTurns, false, 1_000_000, true, true),
+    ("sailresearch", "google/gemma-4-31B-it", "other", "4", "31b", "", 0.2, 16384, tbNone, false, 262_144, true, true),
+    ("sailresearch", "nvidia/Gemma-4-31B-IT-NVFP4", "other", "4", "31b-nvfp4", "", 0.2, 16384, tbNone, false, 262_144, true, true),
+    ("sailresearch", "Amazon-FMR/Ergo", "ergo", "1", "0", "medium", 0.2, 32768, tbCurrentTurn, false, 1_048_568, true, false),
   ]
     ## (provider, model, family, version, variant, reasoning, temperature,
     ## maxTokens, thinkBack, contextWindow) tuples.
@@ -4764,12 +4787,16 @@ proc guessFamily*(model: string): string =
 proc maxTokensField*(p: Profile): string =
   ## Name of the completion-budget field on the wire. OpenAI's post-4o
   ## chat lineup (the `gpt` family: o-series, gpt-5.x) rejects `max_tokens`
-  ## outright and requires `max_completion_tokens`; every other family
-  ## (and the gpt-oss Codex models) takes plain `max_tokens`. A custom
-  ## name is not `gpt`, so it keeps `max_tokens` even when `version`/
-  ## `variant` still carry curated tags or the model id looks like gpt.
+  ## outright and requires `max_completion_tokens`; Sail Research's chat
+  ## surface does the same. Every other family (and the gpt-oss Codex
+  ## models) takes plain `max_tokens`. A custom name is not `gpt`, so it
+  ## keeps `max_tokens` even when `version`/`variant` still carry curated
+  ## tags or the model id looks like gpt.
   let fam = if p.family != "": p.family else: guessFamily(p.model)
-  if fam == "gpt": "max_completion_tokens" else: "max_tokens"
+  if fam == "gpt" or providerOf(p) == "sailresearch":
+    "max_completion_tokens"
+  else:
+    "max_tokens"
 
 proc knownGoodGeneration*(provider, model: string): GenerationDefaults =
   ## Hardcoded generation defaults for a known-good combo. Experimental
@@ -5081,6 +5108,12 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
         # ride it (no thinking surface); it stays the bucket for the
         # next stealth model whose surface hasn't been probed yet.
         return @[]
+      if fam == "kimi" and p == "sailresearch":
+        # Sail's K3 / K3.1 Pro take top-level `reasoning_effort` with
+        # `none` as a true off (see applyKimiReasoning), so its ladder
+        # is the platform's own low/high/max plus off.
+        if combo.version == "3" or combo.version == "3.1":
+          return @["off", "low", "high", "max"]
       if fam == "kimi" and combo.version in ["3.1", "3.2"]:
         # K3.1 Pro and K3.2 Flash (every host) always think; the only
         # knob is the effort. Top-level `reasoning_effort` low/high/max

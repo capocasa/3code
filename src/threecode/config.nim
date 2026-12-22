@@ -2698,6 +2698,13 @@ const ProviderCatalog*: seq[(string, string)] = @[
   ("qwen-cn",     "https://dashscope.aliyuncs.com/compatible-mode/v1"),
   ("qwen-us",     "https://dashscope-us.aliyuncs.com/compatible-mode/v1"),
   ("relace",      "https://models.relace.ai/v1"),
+  # sailresearch (Sail Research, api.sailresearch.com/v1): OpenAI-shaped
+  # chat surface over reference-weight open models. Keys are plain
+  # `sk_...` with no identifying prefix, so the wizard takes the provider
+  # by name rather than inferring it from the key. Inference is ZDR by
+  # default (ephemeral in memory, never trained on), so its rows carry
+  # allowPrivate.
+  ("sailresearch", "https://api.sailresearch.com/v1"),
   ("sambanova",   "https://api.sambanova.ai/v1"),
   ("scaleway",    "https://api.scaleway.ai/v1"),
   # sference (EU-sovereign hosting, off-peak pricing on Europe/Berlin

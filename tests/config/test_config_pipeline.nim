@@ -325,6 +325,48 @@ suite "config: new known-good providers":
     check not knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
     check not knownGoodVision("inceptron", "moonshotai/Kimi-K2.6")
 
+  test "sailresearch covers its already-supported Sail models":
+    check catalogUrl("sailresearch") == "https://api.sailresearch.com/v1"
+    check defaultNameFromUrl("https://api.sailresearch.com/v1") ==
+      "sailresearch"
+    let sail = curatedFor("sailresearch")
+    check "zai-org/GLM-5.3" in sail
+    check "zai-org/GLM-5.3-Flash" in sail
+    check "deepseek-ai/DeepSeek-V4-Flash-0731" in sail
+    check "deepseek-ai/DeepSeek-V4.1-Flash-1017" in sail
+    check "deepseek-ai/DeepSeek-V4.1-Flash-1214" in sail
+    check "moonshotai/Kimi-K3" in sail
+    check "moonshotai/Kimi-K3.1-Pro" in sail
+    check "google/gemma-4-31B-it" in sail
+    check "nvidia/Gemma-4-31B-IT-NVFP4" in sail
+    check "Amazon-FMR/Ergo" in sail
+    # Flex-only on Sail, so it cannot run through synchronous chat.
+    check "Qwen/Qwen3.6-35B-A3B" notin sail
+    check knownGoodFamily("sailresearch", "zai-org/GLM-5.3") == "glm"
+    check knownGoodTags("sailresearch", "deepseek-ai/DeepSeek-V4.1-Flash-1214") ==
+      ("deepseek", "4.1", "flash-1214")
+    check knownGoodTags("sailresearch", "Amazon-FMR/Ergo") == ("ergo", "1", "0")
+    check knownGoodReasonings("sailresearch", "moonshotai/Kimi-K3.1-Pro") ==
+      @["off", "low", "high", "max"]
+    check knownGoodReasonings("sailresearch", "zai-org/GLM-5.3") ==
+      @["low", "high", "max"]
+
+  test "sailresearch wire repair restores the catalog ids":
+    check knownGoodWireModel("sailresearch", "glm-5.3-flash") ==
+      "zai-org/GLM-5.3-Flash"
+    check knownGoodWireModel("sailresearch", "deepseek-4.1-flash-1214") ==
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214"
+    check knownGoodWireModel("sailresearch", "kimi-k3.1-pro") ==
+      "moonshotai/Kimi-K3.1-Pro"
+    check knownGoodWireModel("sailresearch", "ergo") == "Amazon-FMR/Ergo"
+
+  test "sailresearch uses max_completion_tokens":
+    let sail = Profile(name: "sailresearch.glm-5.3",
+                       model: "zai-org/GLM-5.3", family: "glm")
+    check maxTokensField(sail) == "max_completion_tokens"
+    let zai = Profile(name: "zai.glm-5.3", model: "glm-5.3", family: "glm")
+    check maxTokensField(zai) == "max_tokens"
+
   test "ergo rows ride the always-reasons ladder":
     check knownGoodFamily("bedrock", "global.amazon.ergo-1.0") == "ergo"
     check knownGoodTags("bedrock", "us.amazon.ergo-1.0") == ("ergo", "1", "0")

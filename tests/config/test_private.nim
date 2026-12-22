@@ -70,6 +70,7 @@ suite "private mode: known-good curation":
     check knownGoodAllowsPrivate("fireworks", "accounts/fireworks/models/gpt-oss-120b")
     check knownGoodAllowsPrivate("ovh", "gpt-oss-120b")
     check knownGoodAllowsPrivate("novita", "zai-org/glm-5.2")
+    check knownGoodAllowsPrivate("sailresearch", "zai-org/GLM-5.3")
 
   test "everyone else, including first-party labs, is not":
     check not knownGoodAllowsPrivate("zai", "glm-5.2")
