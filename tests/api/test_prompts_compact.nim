@@ -220,6 +220,22 @@ suite "prompts: defaultReasoningsFor":
     check defaultReasoningsFor("neuralwatt", "kimi-k3.1-pro", "kimi") ==
       @["low", "high", "max"]
 
+  test "kimi k3.2 flash grades effort on kimicode":
+    # The Flash model always thinks (thinking-off is a 400) and grades
+    # effort low/high/max, defaulting high upstream; the row's default
+    # is `on`, which sends no wire param on a first-party gateway.
+    check defaultReasoningsFor("kimicode", "k3.2-flash", "kimi") ==
+      @["low", "high", "max"]
+    check defaultReasoningsFor("kimicode", "kimi-k3.2-flash", "kimi") ==
+      @["low", "high", "max"]
+    check knownGoodReasoning("kimicode", "k3.2-flash") == "on"
+    check isKnownGood(Profile(name: "kimicode.k3.2-flash",
+                              model: "k3.2-flash"))
+    check not isKnownGood(Profile(name: "kimi.kimi-k3.2-flash",
+                                 model: "kimi-k3.2-flash"))
+    check not isKnownGood(Profile(name: "openrouter.moonshotai/kimi-k3.2-flash",
+                                 model: "moonshotai/kimi-k3.2-flash"))
+
   test "gpt 6.1 terra keeps a true off, the pro tiers do not":
     check defaultReasoningsFor("openai", "gpt-6.1-terra", "gpt") ==
       @["none", "low", "medium", "high", "xhigh", "max"]
