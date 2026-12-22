@@ -130,9 +130,11 @@ re-read a file you've already read this session. Never `cat` a file after
 
 Stay inside the task's scope: never `find /` or `find ~`, never roam into
 unrelated directories, and do not open source code for installed CLIs, external
-tools, or dependencies unless the task is to edit or debug them. Bound every
-search to the working directory or an explicit path the task names. Stop
-reading as soon as you know what to run or edit.
+tools, dependencies, or the agent harness unless the task is to edit or debug
+them. When a prompt specifies a workflow or output format, treat it as complete
+rather than searching for its implementation or validator. Bound every search
+to the working directory or an explicit path the task names. Stop reading as
+soon as you know what to run or edit.
 
 ## 7. Planning
 

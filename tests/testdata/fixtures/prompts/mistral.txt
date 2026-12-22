@@ -102,7 +102,7 @@ No command injection, XSS, SQL injection, path traversal, or unescaped shell-out
 
 # Skills
 
-Load on demand when a skill fits the task; don't preload the catalog. If the task has more than ~2 moving parts, read cybernetic-plan.md first and follow it. SKILLS
+Load on demand when a skill fits the task; don't preload the catalog. For work with more than ~2 moving parts, lay out a task list first (goal, steps, verification) and keep going until it is met. SKILLS
 
 CREDIT
 

@@ -436,6 +436,7 @@ suite "prompts: setup — mistral":
     check "unverified" in s.prompt
     check "does this look good" notin s.prompt
     check "anything else" notin s.prompt
+    check "cybernetic-plan.md" notin s.prompt
 
   test "older members get the same prompt (no family split)":
     let p = Profile(name: "mistral.mistral-large-2512", url: "x", key: "k",
@@ -567,6 +568,7 @@ suite "prompts: setup — deepseek":
           "incidental wording" in s.prompt
     check "In generated docs and reports: state what is and what changed" in
       s.prompt
+    check "chunked-implementation" notin s.prompt
 
   test "prompt balances orientation against acting and treats CLIs as black boxes":
     let s = setup(Profile(name: "deepseek.deepseek-flash",
@@ -575,6 +577,9 @@ suite "prompts: setup — deepseek":
     check "black boxes" in s.prompt
     check "Verify outputs, not internals" in s.prompt
     check "do not open source code for installed CLIs" in s.prompt
+    check "or the agent harness" in s.prompt
+    check "treat it as complete" in s.prompt
+    check "searching for its implementation or validator" in s.prompt
     check "Never `find /` or `find ~`" in s.prompt or "never `find /` or `find ~`" in s.prompt
     # Guard against the old wording that nudged source-code spelunking.
     check "compiler's lib for stdlib" notin s.prompt
