@@ -59,6 +59,7 @@ import config
 import defaults
 import types
 import util
+import instance
 import sandboxcmd
 import dirsettings
 import hostroots
@@ -249,6 +250,18 @@ var
     ## initSandbox seeds it with the two policy file paths as
     ## read-only.
 
+  workerSandboxArmed {.threadvar.}: bool
+  workerCurrent {.threadvar.}: Policy
+  workerHiddenRules {.threadvar.}: seq[Rule]
+  workerLastMtime {.threadvar.}: Time
+  workerLastPolicyPath {.threadvar.}: string
+
+proc effectivePolicy*(): Policy =
+  if workerSandboxArmed: workerCurrent else: current
+
+proc activeHiddenRules*(): seq[Rule] =
+  if workerSandboxArmed: workerHiddenRules else: hiddenRules
+
 proc activePolicyPath*(projectDir: string): string =
   ## The one policy file in effect, cascading up the parents: each
   ## directory from `projectDir` to the root contributes its store's
@@ -326,7 +339,7 @@ proc wallProxyNeeded*(pol: Policy): bool =
 proc checkRawHostAccess*(host: string; port: uint16): AccessKind =
   ## Effective host access (`akWritable`, `akDeny`, or `akAsk`) under the
   ## current policy. Matches what the wall proxy enforces per connection.
-  wp.toHostList(current.resolve().hosts).checkHost(host, port)
+  wp.toHostList(effectivePolicy().resolve().hosts).checkHost(host, port)
 
 proc checkRawHost*(host: string; port: uint16): bool =
   ## The in-process half of the network fence, for tool calls that run
@@ -705,7 +718,7 @@ proc backendWorks*(exe: string): bool =
       # report "backend unavailable" on hosts whose binaries live in a
       # package store, even though a real launch would work.
       var probePolicy = ""
-      try: probePolicy = defaultPolicyFilePath(getCurrentDir())
+      try: probePolicy = defaultPolicyFilePath(safeCwd())
       except CatchableError: discard
       var probeArgs = @["sandbox"]
       if probePolicy.len > 0: probeArgs.add ["--policy", probePolicy]
@@ -898,12 +911,16 @@ proc loadPolicy*(projectDir: string): Policy =
   ## (`hiddenRules`) are appended last so no rule in the file can
   ## weaken them.
   let p = activePolicyPath(projectDir)
-  lastPolicyPath = p
-  lastMtime = mtimeOf(p)
+  if workerSandboxArmed:
+    workerLastPolicyPath = p
+    workerLastMtime = mtimeOf(p)
+  else:
+    lastPolicyPath = p
+    lastMtime = mtimeOf(p)
   result = parsePolicy(readPolicyText(projectDir),
                        activePolicyRoot(projectDir))
   injectHostRoots(result)
-  result.add hiddenRules
+  result.add activeHiddenRules()
 
 proc reloadIfChanged*(projectDir: string): bool =
   ## Re-load the policy when the active file path or mtime changed on
@@ -914,10 +931,30 @@ proc reloadIfChanged*(projectDir: string): bool =
   if not active: return false
   let p = activePolicyPath(projectDir)
   let now = mtimeOf(p)
+  if workerSandboxArmed:
+    if p == workerLastPolicyPath and now == workerLastMtime: return false
+    workerCurrent = loadPolicy(projectDir)
+    return true
   if p == lastPolicyPath and now == lastMtime: return false
   current = loadPolicy(projectDir)
   syncWallProxyPolicy(projectDir)
   true
+
+proc armWorker*(projectDir: string) =
+  ## Arm thread-local sandbox enforcement for an isolated worker thread
+  ## rooted at `projectDir`. Never mutates the main thread's policy globals.
+  if not active or not sandboxEnabled: return
+  workerHiddenRules = guardRules(projectDir)
+  workerSandboxArmed = true
+  workerCurrent = loadPolicy(projectDir)
+
+proc disarmWorker*() =
+  ## Tear down thread-local worker sandbox state on thread exit.
+  workerSandboxArmed = false
+  workerCurrent = @[]
+  workerHiddenRules = @[]
+  workerLastPolicyPath = ""
+  workerLastMtime = Time()
 
 proc arm*(projectDir: string) =
   ## Arm enforcement for the running session: seed the guard rules,
@@ -965,12 +1002,12 @@ proc policyHint*(): string =
   ## sandbox denial messages so a blocked tool call points at the
   ## unrendered policy instead of dumping a (possibly long) rule list
   ## into the conversation.
-  let f = activePolicyPath(getCurrentDir())
+  let f = activePolicyPath(safeCwd())
   "policy: " & (if fileExists(f): f else: "built-in default")
 
 proc sandboxPathInCwd*(): string =
   ## The repo-level policy file for the current working directory.
-  repoPolicyPath(getCurrentDir())
+  repoPolicyPath(safeCwd())
 
 proc resolveRawPath*(p: string; baseDir = ""): string =
   ## Canonical form of `p`: ~-expanded, absolute, and resolved
@@ -982,7 +1019,7 @@ proc resolveRawPath*(p: string; baseDir = ""): string =
   ## targets may not exist yet, so once a component does not exist on
   ## disk the remaining tail is appended lexically. Empty for empty input.
   ## When `baseDir` is non-empty and absolute, relative paths resolve
-  ## against `baseDir` instead of `getCurrentDir()`.
+  ## against `baseDir` instead of `safeCwd()`.
   ## On Windows the MSYS drive spelling and `*:\` universal root are
   ## mapped first, so a path from a bash child and the native path the
   ## policy names resolve alike.
@@ -995,6 +1032,7 @@ proc resolveRawPath*(p: string; baseDir = ""): string =
   var abs =
     try:
       if baseDir.len > 0 and isAbsolute(baseDir): absolutePath(q, baseDir)
+      elif currentInstanceCwd().len > 0: absolutePath(q, currentInstanceCwd())
       else: absolutePath(q)
     except CatchableError:
       q
@@ -1110,7 +1148,7 @@ proc contractPolicyPath*(resolved: string): string =
   ## so a target carries no trailing separator (display and rule
   ## writes only; the project dir itself keeps its `./` / `.\`
   ## spelling, the tree form every policy file has used).
-  result = sandwall.contractPath(resolved, getCurrentDir())
+  result = sandwall.contractPath(resolved, safeCwd())
   if result == ".":
     result = (when defined(windows): ".\\" else: "./")
 
@@ -1158,10 +1196,10 @@ proc checkRawPath*(path: string; needsWrite: bool): tuple[allowed: bool, reason:
   ## dir matches its own rules. `needsWrite = false` allows read-only and
   ## writable; `true` requires writable.
   if not active or not sandboxEnabled: return (true, "")
-  discard reloadIfChanged(getCurrentDir())
+  discard reloadIfChanged(safeCwd())
   let resolved = resolveRawPath(path)
   if resolved.len == 0: return (true, "")
-  let access = canonicalRules(current).checkPath(resolved)
+  let access = canonicalRules(effectivePolicy()).checkPath(resolved)
   let shown = contractPolicyPath(resolved)
   case access
   of akWritable: (true, "")
@@ -1169,7 +1207,7 @@ proc checkRawPath*(path: string; needsWrite: bool): tuple[allowed: bool, reason:
     if not needsWrite: (true, "")
     else:
       var policySlot = false
-      for r in canonicalRules(current):
+      for r in canonicalRules(effectivePolicy()):
         if r.hidden and r.kind == rkPath and policySlotShaped(r.path) and
             isPathUnder(resolved, r.path):
           policySlot = true
@@ -1217,7 +1255,7 @@ proc renderSandbox*(p: Policy): string =
   ## the project dir, `~/x` under home, absolute otherwise - with
   ## native separators on Windows, where the card and the file carry
   ## them too.
-  sandwall.renderPolicy(p, getCurrentDir())
+  sandwall.renderPolicy(p, safeCwd())
 
 proc targetKey(target: string; projectDir: string): string =
   ## The identity a rule line is matched on: paths compare on their
@@ -1346,7 +1384,7 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
     # Materialize against the cwd's slot, not `sandboxFile.parentDir`:
     # the file may be `<dir>/.3code/sandbox`, whose parent is the store
     # directory, not the project.
-    if not ensureRepoPolicy(getCurrentDir()): return false
+    if not ensureRepoPolicy(safeCwd()): return false
   # Snapshot AFTER materialization: a first-ever edit materializes the
   # whole baseline from the user file, and only the appended rule is
   # this edit's diff.
@@ -1366,7 +1404,7 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
     # any rule naming the same path literally.
     t = t.strip()
   elif t.len > 0 and classifyTarget(t) == rkPath:
-    t = contractPolicyPath(normalizePolicyPath(t, getCurrentDir()))
+    t = contractPolicyPath(normalizePolicyPath(t, safeCwd()))
   elif t.len > 0 and classifyTarget(t) == rkHost:
     try:
       let (h, p) = parseHostTarget(t)
@@ -1377,14 +1415,14 @@ proc appendRule*(sandboxFile, argPath: string; access: AccessKind;
   try:
     let text = if fileExists(sandboxFile): readFile(sandboxFile) else: ""
     let newText =
-      if atEnd: replaceRuleAtEnd(text, t, word, getCurrentDir())
-      else: upsertRule(text, t, word, getCurrentDir())
+      if atEnd: replaceRuleAtEnd(text, t, word, safeCwd())
+      else: upsertRule(text, t, word, safeCwd())
     writeFile(sandboxFile, newText)
   except CatchableError:
     return false
   noteRuleChange(before, policyLinesOf(sandboxFile))
-  current = loadPolicy(getCurrentDir())
-  syncWallProxyPolicy(getCurrentDir())
+  current = loadPolicy(safeCwd())
+  syncWallProxyPolicy(safeCwd())
   true
 
 proc removeRule*(sandboxFile, argPath: string): bool =
@@ -1397,7 +1435,7 @@ proc removeRule*(sandboxFile, argPath: string): bool =
   ## rule is actually removed (never mutating an ancestor or user file).
   ## Reloads so the removal is live for the next check; the diff lands
   ## in `lastRuleDiff`. False when no matching rule exists.
-  let cwd = getCurrentDir()
+  let cwd = safeCwd()
   let lines =
     if fileExists(sandboxFile):
       policyLinesOf(sandboxFile)
@@ -1452,7 +1490,7 @@ proc askCoveredPath*(rawPath: string; forWrite = true): bool =
   if not active or not sandboxEnabled: return false
   let resolved = resolveRawPath(rawPath)
   if resolved.len == 0: return false
-  let access = canonicalRules(current).checkPath(resolved)
+  let access = canonicalRules(effectivePolicy()).checkPath(resolved)
   access == akAsk or (forWrite and access == akReadAsk)
 
 proc coveringAskRule(rawPath: string): Rule =
@@ -1461,7 +1499,7 @@ proc coveringAskRule(rawPath: string): Rule =
   ## checkPath). The zero Rule (empty path) when nothing covers it.
   let resolved = resolveRawPath(rawPath)
   if resolved.len == 0: return
-  for r in canonicalRules(current):
+  for r in canonicalRules(effectivePolicy()):
     if r.kind == rkPath and r.access in {akAsk, akReadAsk} and
         isPathUnder(resolved, r.path):
       result = r
@@ -1593,7 +1631,7 @@ proc expandScopeTarget*(target: string): string =
   if classifyTarget(target) == rkPath:
     let t = target.strip()
     if t.startsWith("$"):
-      let (ok, path) = expandDynamicPath(t, getCurrentDir())
+      let (ok, path) = expandDynamicPath(t, safeCwd())
       if not ok: return t
       return contractPolicyPath(dirComponent(path))
     dirComponent(target)
@@ -1616,14 +1654,14 @@ proc askCoveredHost*(host: string; port: uint16): bool =
   ## Whether `host:port`'s effective access is `ask` (not allowed and not
   ## hard-denied).
   if not active or not sandboxEnabled: return false
-  wallProxyNeeded(current) and checkRawHostAccess(host, port) == akAsk
+  wallProxyNeeded(effectivePolicy()) and checkRawHostAccess(host, port) == akAsk
 
 proc askHostRule*(host: string; port: uint16):
     tuple[found: bool, host: string, port: uint16] =
   ## The last `ask` host rule covering `host:port` when its effective access
   ## is `akAsk`.
   if not active or not sandboxEnabled: return
-  wp.coveringAskHostRule(current, host, port)
+  wp.coveringAskHostRule(effectivePolicy(), host, port)
 
 proc askHostTarget*(host: string; port: uint16): string =
   ## The rule target an ask for `host:port` offers: bare host when the
@@ -2091,7 +2129,7 @@ proc resolveAskCandidate(t: string; quoted: bool; stmts: openArray[ShellStmt];
   if not looksLikePath and not barePathToken(t): return ""
   if not isRelativeRawPath(t):
     return if askCoveredPath(t): t else: ""
-  let rules = canonicalRules(current)
+  let rules = canonicalRules(effectivePolicy())
   let tiers = candidateDirTiers(t, stmts, initialCwd)
   var sawHardDeny = false
   for d in tiers.exact:
@@ -2181,7 +2219,7 @@ proc deniedAskPath*(cmd, rawOut: string): string =
   for line in rawOut.splitLines():
     let t = shimDenyPath(line)
     if t.len > 0 and pathLike(t) and askCoveredPath(t): return t
-  let initialCwd = resolveRawPath(getCurrentDir())
+  let initialCwd = resolveRawPath(safeCwd())
   let stmts = collectShellStmts(cmd, initialCwd)
   var namedDenial = false
   # Phrase-anchored extraction first: the token before the denial
@@ -2270,7 +2308,7 @@ proc extractNoStrerrorAskPath*(rawOut: string; cmd = ""): string =
   ## where no shim ran (Windows, static executables). The parent checks
   ## from outside the fence that the path really exists: a missing
   ## file is a genuine ENOENT the ask gate must not redeem.
-  let initialCwd = resolveRawPath(getCurrentDir())
+  let initialCwd = resolveRawPath(safeCwd())
   let stmts = if cmd.len > 0: collectShellStmts(cmd, initialCwd) else: @[]
   for line in rawOut.splitLines():
     let lo = line.toLowerAscii
@@ -2299,9 +2337,9 @@ proc extractWindowsEisdirPath*(rawOut: string; cmd = ""):
   ## genuine directory errors never match, an ask-covered regular file
   ## triggers the ask gate, and a hard-denied/readonly regular file flags
   ## `hardDenied` so the deny hint fires instead of confusing the model.
-  let initialCwd = resolveRawPath(getCurrentDir())
+  let initialCwd = resolveRawPath(safeCwd())
   let stmts = if cmd.len > 0: collectShellStmts(cmd, initialCwd) else: @[]
-  let rules = canonicalRules(current)
+  let rules = canonicalRules(effectivePolicy())
   for line in rawOut.splitLines():
     let (t, _) = pathBeforePhraseWithQuote(line, "is a directory")
     let looksLikePath = pathLike(t)
@@ -2347,7 +2385,7 @@ proc pathMentionedIn*(path, text: string): bool =
     when defined(windows):
       if d.toLowerAscii in textLow or d.replace('\\', '/').toLowerAscii in textLow:
         return true
-  let cwd = getCurrentDir()
+  let cwd = safeCwd()
   when defined(windows):
     let cwdPrefix = (if cwd.endsWith(DirSep): cwd else: cwd & DirSep).toLowerAscii
     if r.toLowerAscii.startsWith(cwdPrefix):
@@ -2375,7 +2413,7 @@ proc hardDeniedEvent*(e: DenyEvent): bool =
   if e.op == doMeta: return false
   let r = resolveRawPath(e.path)
   if r.len == 0: return false
-  let access = canonicalRules(current).checkPath(r)
+  let access = canonicalRules(effectivePolicy()).checkPath(r)
   access == akDeny or (access == akReadOnly and e.op == doWrite)
 
 const opRank: array[DenyOpKind, int] = [0, 1, 2, 2, 2]
@@ -2412,7 +2450,7 @@ const readOnlyProbeCmds = [
 proc resolvedMutationPath(cmd: string): string =
   ## Canonical mutation target of `cmd`, resolved against the statement's
   ## `cd`-tracked working directory.
-  let initialCwd = resolveRawPath(getCurrentDir())
+  let initialCwd = resolveRawPath(safeCwd())
   for st in collectShellStmts(cmd, initialCwd):
     let mut = bashMutationInStmt(st.tokens)
     if mut.len > 0:
@@ -2474,7 +2512,7 @@ proc eventAskIsReadOnly(e: DenyEvent; askEvents: openArray[DenyEvent];
       let evCanon = resolveRawPath(ev.path)
       if pathSharesAskScope(evCanon, targetCanon, targetRoot):
         return false
-  let stmts = collectShellStmts(cmd, resolveRawPath(getCurrentDir()))
+  let stmts = collectShellStmts(cmd, resolveRawPath(safeCwd()))
   not targetHasMutation(stmts, targetCanon, targetRoot)
 
 proc fallbackAskIsReadOnly(cmd, targetPath: string): bool =
@@ -2485,7 +2523,7 @@ proc fallbackAskIsReadOnly(cmd, targetPath: string): bool =
   if targetCanon.len == 0:
     return false
   let targetRoot = askRuleRoot(targetCanon)
-  let stmts = collectShellStmts(cmd, resolveRawPath(getCurrentDir()))
+  let stmts = collectShellStmts(cmd, resolveRawPath(safeCwd()))
   if targetHasMutation(stmts, targetCanon, targetRoot):
     return false
   var candidateHeads: seq[string]
@@ -2568,7 +2606,7 @@ func isRemoteShellCmd(toks: openArray[string]): bool =
   false
 
 proc invokesRemoteShell(cmd: string): bool =
-  for st in collectShellStmts(cmd, resolveRawPath(getCurrentDir())):
+  for st in collectShellStmts(cmd, resolveRawPath(safeCwd())):
     if isRemoteShellCmd(st.tokens): return true
   false
 
@@ -2909,7 +2947,7 @@ proc grantAskAccess*(target: string; access: AccessKind;
   ## their last word. Any other covering rule keeps its meaning, so the
   ## new rule appends at the end. False means "no write, treat as
   ## denied".
-  let cwd = getCurrentDir()
+  let cwd = safeCwd()
   let f = repoPolicyPath(cwd)
   if not fileExists(f):
     if not ensureRepoPolicy(cwd): return false
@@ -2945,7 +2983,7 @@ proc grantAskAccess*(target: string; access: AccessKind;
     # over an explicit readonly/deny parent).
     let parent = nearestExistingParentDir(resolved)
     if parent.len > 0 and
-        canonicalRules(current).checkPath(parent) in {akAsk, akReadAsk}:
+        canonicalRules(effectivePolicy()).checkPath(parent) in {akAsk, akReadAsk}:
       grantPath = parent
   let before = policyLinesOf(f)
   # A grant whose target IS the rule that denied - the exact answer, or
@@ -2984,7 +3022,7 @@ proc grantAskHostAccess*(target: string; access: AccessKind;
   ## `ask *.example.org` when granting `*.example.org`); appends at the
   ## end when covered by a broader rule (`ask %` or `ask *.example.org`
   ## when granting a single subdomain).
-  let cwd = getCurrentDir()
+  let cwd = safeCwd()
   let f = repoPolicyPath(cwd)
   if not fileExists(f):
     if not ensureRepoPolicy(cwd): return false
@@ -3047,7 +3085,7 @@ proc editPolicy*(sandboxFile: string): string =
   ## user (`VISUAL="/opt/Visual Studio Code"` would try to exec
   ## `/opt/Visual`), same contract as $EDITOR everywhere else.
   if not fileExists(sandboxFile):
-    if not ensureRepoPolicy(getCurrentDir()):
+    if not ensureRepoPolicy(safeCwd()):
       return "error: could not create sandbox file at " & sandboxFile
   # Snapshot AFTER materialization: a first-ever edit materializes the
   # whole baseline from the user file, and only what the editor changed
@@ -3056,8 +3094,8 @@ proc editPolicy*(sandboxFile: string): string =
   let code = runExternalEditor(sandboxFile)
   if code != 0:
     return "error: editor exited with status " & $code
-  current = loadPolicy(getCurrentDir())
-  syncWallProxyPolicy(getCurrentDir())
+  current = loadPolicy(safeCwd())
+  syncWallProxyPolicy(safeCwd())
   noteRuleChange(before, policyLinesOf(sandboxFile))
   "sandbox updated: edited " & sandboxFile
 
@@ -3086,7 +3124,7 @@ proc ruleKeys*(f: string): seq[string] =
   ## drop out, so an edit that only touches those is not a change; two
   ## spellings of one rule collapse to one identity, while a second
   ## identical `allow ./x` counts as one more rule (multiplicity).
-  let dir = getCurrentDir()
+  let dir = safeCwd()
   for raw in policyLinesOf(f):
     let line = raw.strip
     if line.len == 0 or line[0] == '#': continue
@@ -3155,11 +3193,11 @@ proc dynamicTargetError*(target: string): string =
     for v in DynamicVars: known.add "$" & v
     return "unknown dynamic directory: $" & name & " (known: " &
       known.join(", ") & ")"
-  let (ok, _) = expandDynamicPath(t, getCurrentDir())
+  let (ok, _) = expandDynamicPath(t, safeCwd())
   if ok: return ""
   if name == "repo":
     return "$repo needs a git repository: no .git found in " &
-      getCurrentDir() & " or any parent directory"
+      safeCwd() & " or any parent directory"
   "cannot resolve $" & name & " on this system"
 
 proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
@@ -3168,7 +3206,7 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
   ## receipt and the status `receipt`, each emitted once.
   let sf = sandboxPathInCwd()
   if cmd.verb == svEdit:
-    if not fileExists(sf) and not ensureRepoPolicy(getCurrentDir()):
+    if not fileExists(sf) and not ensureRepoPolicy(safeCwd()):
       return SandboxApply(error: "could not create sandbox file at " & sf)
     let before = ruleKeys(sf)
     let status = editPolicy(sf)
@@ -3177,8 +3215,8 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
       # prompt printed before the executor existed. A failing editor may
       # still have written the file, so reload: the active policy and the
       # disk never disagree, whatever the caller reports.
-      current = loadPolicy(getCurrentDir())
-      syncWallProxyPolicy(getCurrentDir())
+      current = loadPolicy(safeCwd())
+      syncWallProxyPolicy(safeCwd())
       return SandboxApply(error: status)
     let after = ruleKeys(sf)
     result.ok = true
@@ -3203,7 +3241,7 @@ proc applySandboxCmd*(cmd: SandboxCmd; askShown = ""): SandboxApply =
     return
   let dynErr = dynamicTargetError(path)
   if dynErr.len > 0: return SandboxApply(error: dynErr)
-  if not fileExists(sf) and not ensureRepoPolicy(getCurrentDir()):
+  if not fileExists(sf) and not ensureRepoPolicy(safeCwd()):
     return SandboxApply(error: "could not write sandbox file at " & sf)
   # Snapshot AFTER materialization: a first-ever edit materializes the
   # whole baseline, and only what this operation adds is its change.

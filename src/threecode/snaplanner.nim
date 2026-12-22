@@ -582,13 +582,13 @@ type
     hsSnap   ## resolve the hunk with the snap side's lines
     hsParent ## resolve the hunk with the parent side's lines
 
-proc reconstructResolved*(plan: SnapPlan; conflict: PlanConflict;
-    sides: Table[string, HunkSide]):
+proc reconstructResolvedLines*(plan: SnapPlan; conflict: PlanConflict;
+    linesById: Table[string, seq[string]]):
     tuple[ok: bool; content: string; hash: string; executable: bool;
           error: string] =
-  ## Rebuild the candidate bytes for one text-hunk conflict from the
-  ## plan's own captured lines: a resolver only picks a side per hunk
-  ## id, the merged file is reconstructed locally and never written.
+  ## Rebuild candidate bytes for one text-hunk conflict using arbitrary
+  ## replacement line sequences per hunk id (supporting snap, parent, or
+  ## synthesized combined lines).
   if conflict.kind != ckTextHunks:
     return (false, "", "", false,
       "conflict is not resolvable text: " & conflict.id)
@@ -611,11 +611,9 @@ proc reconstructResolved*(plan: SnapPlan; conflict: PlanConflict;
   if not execOk:
     return (false, "", "", false,
       "execute bit disagrees: " & conflict.path)
-  var resolved = initTable[string, seq[string]]()
   for h in conflict.hunks:
-    if not sides.hasKey(h.id):
+    if not linesById.hasKey(h.id):
       return (false, "", "", false, "missing resolution for hunk " & h.id)
-    resolved[h.id] = if sides[h.id] == hsSnap: h.snapLines else: h.parentLines
   var baseBytes, snapBytes, parentBytes: string
   try:
     baseBytes = readTreeBytes(plan.base, conflict.path)
@@ -624,7 +622,7 @@ proc reconstructResolved*(plan: SnapPlan; conflict: PlanConflict;
   except CatchableError as e:
     return (false, "", "", false, e.msg)
   let merged = mergeTextCore(conflict.path, baseBytes, snapBytes,
-    parentBytes, resolved, true)
+    parentBytes, linesById, true)
   if not merged.ok:
     return (false, "", "", false,
       "unresolved hunks remain for " & conflict.path)
@@ -633,6 +631,23 @@ proc reconstructResolved*(plan: SnapPlan; conflict: PlanConflict;
   result.hash = hashBytes(merged.merged)
   result.executable = finalExec
   result.error = ""
+
+proc reconstructResolved*(plan: SnapPlan; conflict: PlanConflict;
+    sides: Table[string, HunkSide]):
+    tuple[ok: bool; content: string; hash: string; executable: bool;
+          error: string] =
+  ## Rebuild the candidate bytes for one text-hunk conflict from the
+  ## plan's own captured lines: a resolver only picks a side per hunk
+  ## id, the merged file is reconstructed locally and never written.
+  if conflict.kind != ckTextHunks:
+    return (false, "", "", false,
+      "conflict is not resolvable text: " & conflict.id)
+  var resolved = initTable[string, seq[string]]()
+  for h in conflict.hunks:
+    if not sides.hasKey(h.id):
+      return (false, "", "", false, "missing resolution for hunk " & h.id)
+    resolved[h.id] = if sides[h.id] == hsSnap: h.snapLines else: h.parentLines
+  reconstructResolvedLines(plan, conflict, resolved)
 
 # ---------------------------------------------------------------------------
 # Planning
@@ -1415,7 +1430,10 @@ proc commitSnapApply*(ws: string; plan: SnapPlan; ops: seq[PlanOp];
         acquired = false
       var newPlan: SnapPlan
       try:
-        newPlan = planSnap(wsRoot)
+        if curPlan.base != baseCaptureDirFor(wsRoot):
+          newPlan = planThreeWay(curPlan.base, wsRoot, parentRoot, curPlan.policy)
+        else:
+          newPlan = planSnap(wsRoot)
       except CatchableError as e:
         result.outcome = aoFailed
         result.error = "replan failed: " & e.msg

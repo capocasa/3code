@@ -13,7 +13,7 @@ import std/[algorithm, atomics, json, locks, options, os, sequtils, strformat, s
 import types, util, prompts, session, config, api, compact, display, minline,
   fatprompt, streamexec, sandbox, sandboxcmd, actions, tabtitle, engine as termengine,
   auth_xai, auth_anthropic, auth_openai, oauth, turns, plugins,
-  images, goal, cyber, screen, dirsettings, btwthread, terminal as termui,
+  images, goal, cyber, burst, instance, burstrunner, screen, dirsettings, btwthread, terminal as termui,
   transcript, workspace, cwdtrans, snapselect, snaplanner, snapresolve,
   attachments
 
@@ -119,11 +119,11 @@ proc classifyCommand*(cmd: string): CommandKind =
   if ambig.len > 0:
     return ckUnknown
   case canon
-  of ":help", ":?", ":tokens", ":show", ":s", ":unshow", ":log", ":sessions", ":session", ":prompt", ":version":
+  of ":help", ":?", ":tokens", ":show", ":s", ":unshow", ":log", ":sessions", ":session", ":prompt", ":version", ":agents", ":agent":
     ckSafeImmediate
-  of ":goal", ":cyber":
+  of ":goal", ":cyber", ":burst":
     # Bare `:goal` shows the goal; bare `:goal!` cancels (a rename), and
-    # any text arms or replaces (a write). Same grammar for `:cyber`.
+    # any text arms or replaces (a write). Same grammar for `:cyber` / `:burst`.
     if parts.len == 0 and not forced: ckSafeImmediate else: ckMutating
   of ":snap":
     # One command for the whole snapshot lifecycle: bare `:snap` enters a
@@ -241,7 +241,7 @@ proc modeArmWrite*(cmd: string): bool =
   let (canon, ambig) = canonicalCommandName(name)
   if ambig.len > 0: return false
   case canon
-  of ":goal", ":cyber":
+  of ":goal", ":cyber", ":burst":
     let parts = (if sp < 0: "" else: c[sp+1 .. ^1]).splitWhitespace()
     parts.len > 0 and parts[0] notin ["cancel", "abort", "edit"]
   else: false
@@ -2916,6 +2916,8 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
       # runs on the owning thread instead of dying with the tty raw.
       done = true
       return ""
+    if globalAskQueueLen() > 0:
+      discard pumpGlobalAskQueue()
     if remoteInputPollHook != nil:
       var rLine = ""
       var rEmpty = false
@@ -3334,6 +3336,131 @@ proc cyberVerbResult*(parts: seq[string]; arg: string; forced: bool;
       result.armed = true
       result.armText = arg
 
+proc burstVerbResult*(parts: seq[string]; arg: string; forced: bool;
+                      session: var Session; messages: JsonNode):
+    tuple[ok: bool, line: string, armed: bool, armText: string] =
+  ## Command grammar for `:burst`:
+  ##   - `:burst`                show the active plan (or planning prompt)
+  ##   - `:burst abort|cancel` / `:burst!`  abort and retire active plan
+  ##   - `:burst new TEXT` / `:burst TEXT` / `:burst! TEXT`  start planning
+  ##   - `:burst edit`           edit `<store>/burst` in $VISUAL/$EDITOR
+  result.ok = true
+  let cwd = if session.cwd.len > 0: session.cwd else: "."
+  let label = burstPlanDisplayPath(cwd)
+  if parts.len == 0 and not forced:
+    if burstActive(cwd):
+      let body = readBurstPlan(cwd).strip
+      if body.len > 0:
+        result.line = body
+      else:
+        let st = loadBurstState(cwd)
+        result.line = "burst planning active: " & st.prompt
+    else:
+      result.ok = false
+      result.line = "no burst plan active; arm one with :burst <text>"
+  elif parts.len == 0 or parts[0] in ["cancel", "abort"]:
+    if parts.len > 1:
+      result.ok = false
+      result.line = ":burst " & parts[0] & " takes no argument (abort retires the whole burst plan)"
+    else:
+      interruptAllWorkers()
+      discard cancelAllGlobalAsks()
+      let (cok, cerr) = abortBurstRun(cwd)
+      if not cok:
+        result.ok = false
+        result.line = cerr
+      else:
+        session.goalNotified = false
+        result.line = "burst aborted (" & label & " retired to " &
+          BurstCancelledName & ")"
+  elif parts[0] == "new":
+    if parts.len == 1:
+      result.ok = false
+      result.line = "usage: :burst new <text>"
+    else:
+      let text = arg[parts[0].len .. ^1].strip
+      let (gok, gerr) = startBurstRun(cwd, text, force = forced,
+                                      messages, session.goalSteps)
+      if not gok:
+        result.ok = false
+        result.line = gerr
+      else:
+        result.armed = true
+        result.armText = text
+  elif parts[0] == "edit" and parts.len == 1:
+    let planPath = burstPlanPath(cwd)
+    var created = false
+    if not fileExists(planPath):
+      if goalActiveIn(messages, session.goalSteps):
+        result.ok = false
+        result.line = "goal mode is already active; harness modes are " &
+          "mutually exclusive - abort it first with :goal abort"
+      elif cyberActive(cwd):
+        result.ok = false
+        result.line = "cybernetic mode is already active; harness modes are " &
+          "mutually exclusive - abort it first with :cyber abort"
+      else:
+        try:
+          createDir(planPath.parentDir)
+          writeFile(planPath, "")
+          created = true
+        except OSError, IOError:
+          result.ok = false
+          result.line = getCurrentExceptionMsg()
+    if result.ok:
+      let before = readBurstPlan(cwd)
+      let code = runExternalEditor(planPath)
+      proc createdLeftEmpty(): bool =
+        created and (not fileExists(planPath) or readBurstPlan(cwd).strip.len == 0)
+      if code != 0:
+        result.ok = false
+        result.line = "editor exited with status " & $code
+        if createdLeftEmpty(): discard tryRemoveFile(planPath)
+      elif createdLeftEmpty():
+        if fileExists(planPath): discard tryRemoveFile(planPath)
+        result.line = "burst not armed (nothing written to " & label & ")"
+      elif not fileExists(planPath):
+        discard abortBurstRun(cwd)
+        session.goalNotified = false
+        result.line = "burst aborted (" & label & " removed in the editor)"
+      elif readBurstPlan(cwd).strip.len == 0:
+        let (cok, cerr) = abortBurstRun(cwd)
+        session.goalNotified = false
+        if not cok:
+          result.ok = false
+          result.line = cerr
+        else:
+          result.line = "burst cleared (" & label & " retired to " &
+            BurstCancelledName & ")"
+      else:
+        let after = readBurstPlan(cwd)
+        let verr = validateBurstPlan(after)
+        if verr.len > 0:
+          result.ok = false
+          result.line = verr
+        elif after != before:
+          let doc = parseBurstPlan(after)
+          var st = loadBurstState(cwd)
+          st.active = true
+          if st.prompt.len == 0: st.prompt = doc.title
+          if st.phase in {bpInactive, bpPlanning}:
+            st.phase =
+              if pendingBurstTaskIndices(doc).len > 0: bpRunning
+              else: bpFinalReview
+          saveBurstState(cwd, st)
+          result.armed = true
+        else:
+          result.line = label & " unchanged"
+  else:
+    let (gok, gerr) = startBurstRun(cwd, arg, force = forced,
+                                    messages, session.goalSteps)
+    if not gok:
+      result.ok = false
+      result.line = gerr
+    else:
+      result.armed = true
+      result.armText = arg
+
 proc sandboxRuleBody*(sc: SandboxCmd; messages: var JsonNode;
     ok: var bool): string =
   ## Apply one parsed policy operation from the idle prompt and build its
@@ -3717,6 +3844,39 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
         armText = r.armText
       elif r.line.len > 0:
         resp r.line
+    of ":burst":
+      let r = burstVerbResult(parts, arg, forced, session, messages)
+      if not r.ok:
+        ok = false
+        respErr r.line
+      elif r.armed:
+        armGoal = true
+        armMode = burstMode
+        armText = r.armText
+      elif r.line.len > 0:
+        resp r.line
+    of ":agents":
+      resp formatAgentList()
+    of ":agent":
+      if parts.len == 0:
+        resp formatAgentList()
+      else:
+        let idStr = parts[0].strip(chars = {'#'})
+        try:
+          let targetId = parseInt(idStr)
+          var seqOut = 0'i64
+          let sw = switchAttachedAgent(targetId, seqOut)
+          if not sw.ok:
+            ok = false
+            respErr sw.err
+          else:
+            var outText = sw.header & "\n"
+            for item in sw.replay:
+              outText.add item
+            resp outText
+        except ValueError:
+          ok = false
+          respErr "usage: :agent <id>  (0 for main; :agents to list)"
     of ":snap":
       # `:snap` owns the snapshot lifecycle of this tree: `:snap [NAME]`
       # enters or reopens a workspace, `:snap apply [yes]` merges it back

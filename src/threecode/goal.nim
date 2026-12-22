@@ -42,7 +42,7 @@
 
 import std/[algorithm, json, options, os, sequtils, sets,
            strformat, strutils, tables]
-import types, util, prompts, api, config, actions
+import types, util, instance, prompts, api, config, actions
 import dirsettings
 
 const
@@ -52,6 +52,12 @@ const
   CyberCancelledName* = "cyber-cancelled"
   CyberBlockedName* = "cyber-blocked"
   CyberAbortedName* = "cyber-aborted"
+  BurstFileName* = "burst"                   ## plan file inside the `.3code` store
+  BurstStateFileName* = "burst-state.json"   ## harness state sidecar inside `.3code` store
+  BurstConfirmedName* = "burst-confirmed"
+  BurstCancelledName* = "burst-cancelled"
+  BurstBlockedName* = "burst-blocked"
+  BurstAbortedName* = "burst-aborted"
   EvidenceCapBytes* = 6000  ## evidence summary ceiling
   EvidenceBriefCap* = 160   ## per-call argument digest ceiling
   EvidenceResultCap* = 240  ## per-call result head ceiling
@@ -674,6 +680,9 @@ proc modeArmed*(m: ModeDesc; dir: string; messages: JsonNode;
   elif m.name == "cybernetic":
     fileExists(dirsettings.storeFileFor(dir, CyberStateFileName)) or
       fileExists(dirsettings.storeFileFor(dir, CyberFileName))
+  elif m.name == "burst":
+    fileExists(dirsettings.storeFileFor(dir, BurstStateFileName)) or
+      fileExists(dirsettings.storeFileFor(dir, BurstFileName))
   else: fileExists(modeFilePath(m, dir))
 
 proc stepLandsInScrollback*(steps: var seq[GoalStepRecord]; owed: var bool;
@@ -851,6 +860,29 @@ let cyberneticMode* = ModeDesc(
   judgeStepTruth: false)
 
 modeRegistry.add cyberneticMode
+
+# Entry #3: burst mode (harness-driven parallel task execution; orchestrated
+# by burst.nim + burstrunner.nim; registered here for mutual exclusion).
+let burstMode* = ModeDesc(
+  name: "burst",
+  fileName: BurstFileName,
+  verb: ":burst",
+  confirmedName: BurstConfirmedName,
+  cancelledName: BurstCancelledName,
+  givenUpName: BurstAbortedName,
+  validate: proc (body: string): string = "",
+  composeBody: proc (text: string): string = text.strip & "\n",
+  kickoffMessage: proc (body: string): JsonNode =
+    %*{"role": "user", "agentSent": true, "burstSent": true, "content": body},
+  feedbackMessage: proc (body, fb: string): JsonNode =
+    %*{"role": "user", "agentSent": true, "burstSent": true, "content": fb},
+  taskCounts: proc (body: string): string = "",
+  structureGuard: proc (post: string): string = "",
+  updateNote: proc (worked: bool; pre, post: string): string = "",
+  verifierFeed: proc (pre, post: string): string = "",
+  judgeStepTruth: false)
+
+modeRegistry.add burstMode
 
 proc harnessNote*(content: string): JsonNode =
   ## A harness-autosent continuation carrying fully-formed content (the
@@ -1129,11 +1161,18 @@ var goalStepHook*: proc (step: GoalStep) = nil
   ## in tests and headless use, so a step is data, never a paint
   ## obligation.
 
+var workerGoalStepHook* {.threadvar.}: proc (step: GoalStep)
+  ## Per-thread verifier step hook for isolated worker threads.
+
 proc emitGoalStep*(text: string; verdict = gvkNone) =
   ## Emit a verifier step. A bare verdict with no prose still emits (an
   ## icon-only check is legible); an informational note with neither
   ## prose nor verdict is nothing at all.
-  if goalStepHook != nil and (text.strip.len > 0 or verdict != gvkNone):
+  if text.strip.len == 0 and verdict == gvkNone: return
+  if inWorkerThread():
+    if workerGoalStepHook != nil:
+      workerGoalStepHook(GoalStep(prose: text, verdict: verdict))
+  elif goalStepHook != nil:
     goalStepHook(GoalStep(prose: text, verdict: verdict))
 
 proc runVerifierSideCall*(p: Profile, preamble, prompt: string;

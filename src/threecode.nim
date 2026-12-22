@@ -36,6 +36,7 @@ import threecode/[types, attachments, util, prompts, shell, session, compact,
                   toolstream, turns, transcript, sandbox, box, wall,
                   auth_xai, auth_openai, auth_anthropic,
                   streamexec, cli, search, tabtitle, plugins, goal, cyber,
+                  burst, instance, burstrunner,
                   dirsettings, snap, workspace, snapselect, cliargs, splice]
 import threecode/acp
 import threecode/headless
@@ -1779,6 +1780,46 @@ proc main() =
       commitTranscriptBytes(
         formatItem(agentPromptItemFor(kickoff, kickoff{"content"}.getStr)), true)
       return runTurnWithSafetyNet()
+    if m.name == "burst":
+      var st = loadBurstState(cwd)
+      if not st.active: return false
+      session.goalNotified = true
+      session.readCache = newReadCache()
+      session.changeCountStart = 0
+      let planDisplay = burstPlanDisplayPath(cwd)
+      case st.phase
+      of bpPlanning:
+        let armOutcome = armSnapshotInteractive(session.readCache, cwd, messages)
+        case armOutcome
+        of soCancelled:
+          return false
+        of soTooManyFiles, soTooManyBytes:
+          let why =
+            if armOutcome == soTooManyFiles: "tree has too many files to snapshot"
+            else: "tree is too large to snapshot"
+          let bytes = receiptBytes("burst: " & why & ", tracking tool-writes only")
+          termengine.noteNonMessageTail(bytes, messages.len)
+          commitTranscriptBytes(bytes, true)
+        of soArmed: discard
+        let other = conflictingMode(m, cwd, messages, session.goalSteps)
+        if not noMode(other):
+          let conflictBytes = receiptBytes(modeConflictLabel(m, other))
+          termengine.noteNonMessageTail(conflictBytes, messages.len)
+          commitTranscriptBytes(conflictBytes, true)
+        let promptText = if armText.len > 0: armText else: st.prompt
+        let kickoff = burstPlanningPrompt(promptText, planDisplay)
+        messages.add kickoff
+        refreshSystemPrompt(messages, prof, session.promptState)
+        saveSessionReporting(session, messages)
+        commitTranscriptBytes(
+          formatItem(agentPromptItemFor(kickoff, kickoff{"content"}.getStr)), true)
+        return runTurnWithSafetyNet()
+      of bpRunning, bpFinalReview:
+        var dummyFlail = FlailDetector()
+        discard handleBurstTurnBoundary(prof, messages, session, dummyFlail)
+        return false
+      of bpInactive:
+        return false
     let modeText =
       if m.transcript: armText else: readModeText(m, session.cwd)
     session.goalNotified = true
@@ -1852,6 +1893,10 @@ proc main() =
         api.restoreRateLimitDeadline(hs.rateLimitUntil)
       for g in hs.grants:
         discard sandbox.applySessionGrantRule(g)
+    # Register main instance (#0) in the in-process instance registry so
+    # `:agents` and `:agent 0` always see the primary interactive session.
+    discard ensureMainInstance(session.cwd, prof.model)
+
     # Interactive local RPC host (on by default, opt-out via `--no-rpc` or
     # `[settings] rpc = off`). Exposes hardened loopback RPC with real-time
     # mirroring so `3code attach` and mobile/orchestrator can observe, prompt,

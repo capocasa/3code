@@ -4354,7 +4354,18 @@ const CyberHelp* = """  :cyber              show the active cybernetic plan (.3c
   :cyber edit         revise .3code/cyber in $VISUAL/$EDITOR
   :cyber abort        abort the active cybernetic plan (same as :cyber cancel / :cyber!)
   :cyber! TEXT        replace an active plan and restart
-  (goal and cybernetic modes are mutually exclusive: one mode, one verb)
+  :burst              show the active burst plan (.3code/burst)
+  :burst TEXT         plan independent parallel tasks in .3code/burst, verify
+                      parallelizability (rejecting sequential work toward :cyber),
+                      then execute all tasks simultaneously in isolated
+                      .3code/bursts/ workspaces and auto-merge back to parent
+  :burst new TEXT     same, but balks when a plan is already active
+  :burst edit         revise .3code/burst in $VISUAL/$EDITOR
+  :burst abort        abort the active burst run (same as :burst cancel / :burst!)
+  :burst! TEXT        replace an active plan and restart
+  :agents             list in-process running/finished agent threads
+  :agent ID           attach terminal view & input to agent #ID (0 = main)
+  (goal, cybernetic, and burst modes are mutually exclusive: one mode, one verb)
 """
 const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/snaps/<name>):
                       a complete, isolated copy of this tree that ordinary

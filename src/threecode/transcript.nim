@@ -6,7 +6,7 @@
 
 import std/[json, strutils, tables]
 
-import actions, display, fatprompt, goal, cyber, session, types, util, images
+import actions, display, fatprompt, goal, cyber, burst, session, types, util, images
 import engine as termengine
 
 export isEmptyReplyMsg
@@ -60,16 +60,17 @@ const
   AgentPromptMarker* = "»"   ## the default harness-autosend marker
   GoalPromptMarker* = "⚑"    ## goal-mode autosends: the flag leads
   CyberPromptMarker* = "◈"   ## cybernetic-mode autosends: the diamond leads
+  BurstPromptMarker* = "⚡"   ## burst-mode autosends: lightning leads
 
 proc agentPromptItem*(line: string; marker = AgentPromptMarker): TranscriptItem =
   TranscriptItem(kind: tiAgentPrompt, marker: marker, body: line,
                  attachSeparator: false)
 
 proc agentPromptMarker*(m: JsonNode): string =
-  ## The marker a harness-autosent message replays under: `◈` when the
-  ## message carries the cybernetic-mode mark, `⚑` when it carries the
-  ## goal-mode mark, `»` for every other autosend (steers, flail notes).
+  ## The marker a harness-autosent message replays under: `⚡` for burst mode,
+  ## `◈` for cybernetic mode, `⚑` for goal mode, `»` for other autosends.
   if m != nil and m.kind == JObject:
+    if m{"burstSent"}.getBool(false): return BurstPromptMarker
     if m{"cyberSent"}.getBool(false): return CyberPromptMarker
     if m{"goalSent"}.getBool(false) or
         (m{"agentSent"}.getBool(false) and
@@ -99,7 +100,9 @@ proc agentPromptItemFor*(m: JsonNode; c: string): TranscriptItem =
   ## the marker by marking, and a kickoff's body stripped to its display form
   ## (live and replay alike).
   let body =
-    if m != nil and m.kind == JObject and m{"cyberSent"}.getBool(false):
+    if m != nil and m.kind == JObject and m{"burstSent"}.getBool(false):
+      burstDisplayText(c)
+    elif m != nil and m.kind == JObject and m{"cyberSent"}.getBool(false):
       cyberDisplayText(c)
     elif c.startsWith("Goal armed:"):
       kickoffDisplayText(c)

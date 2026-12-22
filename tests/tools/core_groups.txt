@@ -29,7 +29,7 @@ cli: test_cli_args test_cliargs test_command_prefixes test_command_prefix test_c
 ui: test_display test_screen test_vim test_search test_history test_minline test_inline_attachments test_pastedpaths test_parser test_compact_extra test_btw test_spinner_join test_sync_frames test_rebreak_window
 
 # Goal, attach, plugins, rpc, update, web/dmail, oauth, prompt persistence.
-agent: test_goal test_cyber test_attach test_attachment_contracts test_attachment_lifecycle test_attachment_storage test_attach_detach test_handoff_state test_orchestrator test_acp test_plugins test_plugin_cli test_update test_rpc test_web test_webfetch_gate test_example_webserve test_oauth_loopback test_dmail test_ignore test_oneshot_prompt_persist test_draft_debounce test_runner
+agent: test_goal test_cyber test_burst test_burstmerge test_attach test_attachment_contracts test_attachment_lifecycle test_attachment_storage test_attach_detach test_handoff_state test_orchestrator test_acp test_plugins test_plugin_cli test_update test_rpc test_web test_webfetch_gate test_example_webserve test_oauth_loopback test_dmail test_ignore test_oneshot_prompt_persist test_draft_debounce test_runner
 
 # Pure helpers and the local stores: auth, images, prompt cache, flail.
 util: test_util test_util_extra test_auth_store test_clipboard test_macos_clipboard test_windows_clipboard test_images test_images_persist test_prompt_cache test_flail test_repro_read_banner test_orchservice test_peers test_rpcclient
@@ -54,3 +54,7 @@ solo: test_ask_timeout_reset
 # fold ignores (the module still compiles on macOS and fails on the missing
 # linux-only symbol).
 solo: test_linux_clipboard
+# Kept per-file: spawns concurrent OS worker threads against global instance
+# registry / ask queue / loopback mock server.
+solo: test_instance
+solo: test_burst_e2e

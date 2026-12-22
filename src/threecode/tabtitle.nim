@@ -20,7 +20,7 @@
 
 import std/os
 
-import types
+import types, instance
 import engine as termengine
 
 when defined(posix):
@@ -57,6 +57,7 @@ proc idleTabTitle(label: string): string =
   if label == "" or label == Brand: Brand else: Brand & " " & label
 
 proc writeTabTitle(title: string) =
+  if inWorkerThread(): return
   if not tabTitleEnabled or not isATty(): return
   termengine.syncWrite("\x1b]0;" & title & "\x07")
 

@@ -12,7 +12,7 @@ when defined(posix):
   import std/termios
 else:
   import std/streams
-import types, util, shell, sandbox, sessionprocs
+import types, util, instance, shell, sandbox, sessionprocs
 import runtime
 when defined(windows):
   import registry
@@ -49,7 +49,7 @@ proc setToolWaitTickHook*(hook: proc() {.closure.}) =
   toolWaitTickHook = hook
 
 proc hookToolWaitTick() =
-  if toolWaitTickHook != nil: toolWaitTickHook()
+  if not inWorkerThread() and toolWaitTickHook != nil: toolWaitTickHook()
 
 var cachedPosixShell* {.threadvar.}: string
   ## Memoized ambient POSIX-shell resolution (the part of shPath below
@@ -742,6 +742,36 @@ when defined(posix):
       restoreToolCancelTermios()
       result = result or toolCancelHit.load(moRelaxed)
     toolCancelPid.store(0, moRelaxed)
+
+  type
+    WorkerToolWatch = object
+      pid: int
+      cap: int
+      interruptedPtr: ptr Atomic[bool]
+      stop: Atomic[bool]
+      timedOut: Atomic[bool]
+      cancelled: Atomic[bool]
+
+  proc workerToolWatchLoop(w: ptr WorkerToolWatch) {.thread, nimcall.} =
+    let deadline = epochTime() + w[].cap.float
+    var cancelKillAt = 0.0
+    var escalated = false
+    while not w[].stop.load(moAcquire):
+      if w[].interruptedPtr != nil and w[].interruptedPtr[].load(moAcquire):
+        if not w[].cancelled.exchange(true, moAcquire):
+          signalToolProcessTree(w[].pid, SIGTERM)
+          cancelKillAt = epochTime() + ToolCancelKillGraceS
+        elif not escalated and epochTime() >= cancelKillAt:
+          escalated = true
+          if isAlive(Pid(w[].pid)): signalToolProcessTree(w[].pid, SIGKILL)
+      if epochTime() >= deadline:
+        if w[].pid > 0:
+          w[].timedOut.store(true, moRelease)
+          signalToolProcessTree(w[].pid, SIGTERM)
+          sleep(200)
+          signalToolProcessTree(w[].pid, SIGKILL)
+        return
+      sleep(100)
 else:
   # Windows tool cancel/timeout. POSIX signals the tool's process group;
   # the Windows equivalent is a Job Object the child is assigned to right
@@ -1161,7 +1191,7 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     tuple[rawOut: string, code: int, cap: int] =
   # When the OS sandbox backend is unavailable, bash runs unconfined
   # here; that is announced once at startup (see main), not refused.
-  if toolStartGate != nil:
+  if not inWorkerThread() and toolStartGate != nil:
     let gate = toolStartGate()
     if not gate.ok:
       return ("error: " & gate.error, 1, bashTimeoutSecs(0))
@@ -1173,10 +1203,10 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     if fileExists(p) and cache.state.hasKey(p) and localFileSig(p) == cache.state[p]:
       return (&"[unchanged since prior read of {p} — wasted call; refer to the earlier read instead. Do not re-read to verify; patch/write would have failed if the change had not applied.]", 0, bashTimeoutSecs(0))
 
-  var bashRunSeq {.global.}: int
-  inc bashRunSeq
+  var bashRunSeq {.global.}: Atomic[int]
+  let seqNum = bashRunSeq.fetchAdd(1, moRelaxed) + 1
   let tmp = tempDir() / ("3code_bash_" & $getCurrentProcessId() & "_" &
-    $epochTime().int64 & "_" & $bashRunSeq)
+    $epochTime().int64 & "_" & $seqNum)
   createDir(tmp)
   let scriptPath = tmp / "cmd.sh"
   let stdinPath = tmp / "stdin"
@@ -1229,11 +1259,11 @@ export DEBIAN_FRONTEND=noninteractive
         # under getTempDir(); expose it read-only (sh only reads the
         # script, it never writes there). The policy force-read-only and
         # Landlock writability warning live in box.nim.
-        discard sandbox.reloadIfChanged(getCurrentDir())
+        discard sandbox.reloadIfChanged(safeCwd())
         # A file only: when neither repo nor user policy exists, the
         # built-in default is materialized under tempDir() (which the
         # default itself leaves writable), never into the user config.
-        let policy = sandbox.defaultPolicyFilePath(getCurrentDir())
+        let policy = sandbox.defaultPolicyFilePath(safeCwd())
         var args = @["sandbox"]
         args.add ["--policy", policy]
         args.add "restrict"
@@ -1248,7 +1278,7 @@ export DEBIAN_FRONTEND=noninteractive
         # user config plus, under dirconfig=user, the cascade's store
         # configs — over argv so a fenced command cannot write
         # `sandbox = off` into the files the next session will obey.
-        for p in sandbox.authorityGuardPaths(getCurrentDir()):
+        for p in sandbox.authorityGuardPaths(safeCwd()):
           args.add ["--deny", p]
         args.add "--"
         args.add shell
@@ -1263,7 +1293,7 @@ export DEBIAN_FRONTEND=noninteractive
         var env: StringTableRef = nil
         when defined(posix):
           sandbox.moveWallSock(tmp)
-          let proxied = sandbox.ensureWallProxy(getCurrentDir())
+          let proxied = sandbox.ensureWallProxy(safeCwd())
           var wallConf = ""
           var denyDirForConf = ""
           when sandbox.DenyShimOnLinux:
@@ -1284,7 +1314,7 @@ export DEBIAN_FRONTEND=noninteractive
             args.add ["--policy", policy]
             args.add "restrict"
             args.add tmp
-            for p in sandbox.authorityGuardPaths(getCurrentDir()):
+            for p in sandbox.authorityGuardPaths(safeCwd()):
               args.add ["--deny", p]
             args.add "--"
             args.add shell
@@ -1323,21 +1353,23 @@ export DEBIAN_FRONTEND=noninteractive
           # resolve differently on the two sides of the fence.
           macCapturing = seatbeltBeginCapture()
         childOwnGroup = true
-        startProcess(sandbox.procboxExe, args = args, env = env,
-                     options = {poStdErrToStdOut, poUsePath})
+        startProcess(sandbox.procboxExe, workingDir = safeCwd(), args = args,
+                     env = env, options = {poStdErrToStdOut, poUsePath})
       else:
         # Unconfined path: sandbox off or no working backend.
         let setsidExe = findExe("setsid")
         if setsidExe.len > 0:
           childOwnGroup = true
-          startProcess(setsidExe, args = [shell, "-c", wrapped],
+          startProcess(setsidExe, workingDir = safeCwd(),
+                       args = [shell, "-c", wrapped],
                        options = {poStdErrToStdOut, poUsePath})
         else:
           # macOS has no setsid binary; Nim's poDaemon maps to
           # POSIX_SPAWN_SETPGROUP with pgroup 0, giving the shell its
           # own process group so grandchildren remain killable.
           childOwnGroup = true
-          startProcess(shell, args = ["-c", wrapped],
+          startProcess(shell, workingDir = safeCwd(),
+                       args = ["-c", wrapped],
                        options = {poStdErrToStdOut, poUsePath, poDaemon})
     else:
       let b = resolveBash()
@@ -1409,7 +1441,7 @@ export DEBIAN_FRONTEND=noninteractive
         # full Nim+SSL init per command. Call boxMain in-process and
         # capture the named-pipe pump instead.
         if sandboxEnabled and sandbox.active and sandbox.procboxExe.len > 0:
-          discard sandbox.reloadIfChanged(getCurrentDir())
+          discard sandbox.reloadIfChanged(safeCwd())
           # The sandbox account cannot read the invoking user's profile, and
           # its different SID makes every project repo look like "dubious
           # ownership" to git. Keep HOME at the real user profile above so
@@ -1433,7 +1465,7 @@ export DEBIAN_FRONTEND=noninteractive
             if hadGitGlobal: putenv("GIT_CONFIG_GLOBAL", prevGitGlobal)
             else: delEnv("GIT_CONFIG_GLOBAL")
           var fenced = false
-          if sandbox.wallProxyNeeded(sandbox.current):
+          if sandbox.wallProxyNeeded(sandbox.effectivePolicy()):
             # The cached startup resolution (enum when the token is
             # elevated, behavioral probe otherwise). fenceStatus alone
             # reads as not-installed for a standard user whose engine
@@ -1442,7 +1474,7 @@ export DEBIAN_FRONTEND=noninteractive
             let fenceInstalled = sandbox.netFenceState() == sandbox.nfsInstalled
             if fenceInstalled:
               try:
-                fenced = sandbox.ensureWallProxy(getCurrentDir())
+                fenced = sandbox.ensureWallProxy(safeCwd())
               except CatchableError:
                 fenced = false
             elif sandboxWallWarn and not wallWarnShown:
@@ -1472,7 +1504,7 @@ export DEBIAN_FRONTEND=noninteractive
             childCmd = sandwallWall.wallProxyRegPreamble(
               sandbox.wallProxyPort()) & bashCmd
           let resolved = sandbox.resolve(
-            sandbox.canonicalRules(sandbox.current), includeBaseline = false)
+            sandbox.canonicalRules(sandbox.effectivePolicy()), includeBaseline = false)
           var writable = resolved.writable
           var readonly: seq[string] = @[]
           var readonlySelf: seq[string] = @[]
@@ -1481,7 +1513,7 @@ export DEBIAN_FRONTEND=noninteractive
           # switches, plus ancestor store configs) must stay denied on Windows
           # just like POSIX's `--deny` args - never stamped RX.
           var authKeys: seq[string] = @[]
-          for ap in sandbox.authorityGuardPaths(getCurrentDir()):
+          for ap in sandbox.authorityGuardPaths(safeCwd()):
             let an = sandbox.resolveRawPath(ap)
             if an.len > 0:
               authKeys.add an.toLowerAscii
@@ -1608,7 +1640,7 @@ export DEBIAN_FRONTEND=noninteractive
           return (rawIn, inProcCode, cap)
         else:
           if sandboxEnabled and sandboxWallWarn and not wallWarnShown and
-              sandbox.active and sandbox.wallProxyNeeded(sandbox.current):
+              sandbox.active and sandbox.wallProxyNeeded(sandbox.effectivePolicy()):
             wallWarnShown = true
             if sandbox.setupNeedsUpgrade():
               stderr.writeLine("3code: policy has host rules but the " &
@@ -1620,17 +1652,33 @@ export DEBIAN_FRONTEND=noninteractive
                 "Windows sandbox is not set up; bash runs unfenced. " &
                 "Run `3code setup` once as admin. " &
                 "(disable this warning: [settings] sandbox_wall_warn = off)")
-          startProcess(b, args = ["-c", bashCmd],
+          startProcess(b, workingDir = safeCwd(), args = ["-c", bashCmd],
                        options = {poStdErrToStdOut, poUsePath})
       else:
-        startProcess(b, args = ["-c", bashCmd],
+        startProcess(b, workingDir = safeCwd(), args = ["-c", bashCmd],
                      options = {poStdErrToStdOut, poUsePath})
+  let isWorker = inWorkerThread()
   when defined(posix):
-    trackSessionChild(p.processID, childOwnGroup)
+    var workerWatch: ptr WorkerToolWatch = nil
+    var workerWatchThread: Thread[ptr WorkerToolWatch]
+    if isWorker:
+      workerWatch = cast[ptr WorkerToolWatch](allocShared0(sizeof(WorkerToolWatch)))
+      workerWatch[].pid = p.processID
+      workerWatch[].cap = cap
+      workerWatch[].interruptedPtr = currentInstanceInterruptedPtr()
+      workerWatch[].stop.store(false, moRelease)
+      workerWatch[].timedOut.store(false, moRelease)
+      workerWatch[].cancelled.store(false, moRelease)
+      createThread(workerWatchThread, workerToolWatchLoop, workerWatch)
+    else:
+      trackSessionChild(p.processID, childOwnGroup)
+      startToolCancelWatcher(p.processID)
+      startToolTimeoutWatcher(cap)
   else:
-    trackSessionChild(p.processID)
-  startToolCancelWatcher(p.processID)
-  startToolTimeoutWatcher(cap)
+    if not isWorker:
+      trackSessionChild(p.processID)
+      startToolCancelWatcher(p.processID)
+      startToolTimeoutWatcher(cap)
   var cancelled = false
   var timedOut = false
   var code = 0
@@ -1652,8 +1700,21 @@ export DEBIAN_FRONTEND=noninteractive
                         partialShown, partialText, suppress)
       emitFinalPartial(rawOut, acc, onLine, partialShown, partialText, suppress)
   finally:
-    cancelled = stopToolCancelWatcher()
-    timedOut = stopToolTimeoutWatcher()
+    when defined(posix):
+      if isWorker and workerWatch != nil:
+        workerWatch[].stop.store(true, moRelease)
+        try: joinThread(workerWatchThread) except CatchableError: discard
+        cancelled = workerWatch[].cancelled.load(moAcquire)
+        timedOut = workerWatch[].timedOut.load(moAcquire)
+        deallocShared(workerWatch)
+        workerWatch = nil
+      else:
+        cancelled = stopToolCancelWatcher()
+        timedOut = stopToolTimeoutWatcher()
+    else:
+      if not isWorker:
+        cancelled = stopToolCancelWatcher()
+        timedOut = stopToolTimeoutWatcher()
     code = p.waitForExit()
     p.close()
     when defined(posix):

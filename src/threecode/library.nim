@@ -39,9 +39,14 @@
 ## and rolls back every resource it acquired when it fails.
 
 import std/[json, os, strutils, tables, times, atomics, locks]
-import types, util, prompts, session, config, actions, api, compact, display,
+import types, util, instance, prompts, session, config, actions, api, compact, display,
        ui, plugins, auth_xai, auth_openai, sandbox, minline,
-       transcript, turns, goal, splice
+       transcript, turns, goal, splice, burstrunner
+export instance.InstanceInfo, instance.InstanceState, instance.listInstances,
+       instance.attachedInstanceId, instance.setAttachedInstance,
+       instance.requestInstanceInterrupt,
+       burstrunner.ThreadedAgentHandle, burstrunner.spawnAgentInstance,
+       burstrunner.joinAgentInstance, burstrunner.isDone
 import btwthread
 import dirsettings
 import fatprompt as fatruntime

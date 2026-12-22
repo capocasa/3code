@@ -23,7 +23,7 @@
 ## clean mode switch.
 
 import std/[critbits, exitprocs, json, os, strformat, strutils, tables, terminal, unicode]
-import types, util, config, prompts, session, search, actions, minline,
+import types, util, instance, config, prompts, session, search, actions, minline,
   toolstream, images, screen
 import goal
 import workspace
@@ -175,7 +175,10 @@ const
   ReadTail = 5
 
 proc toolOutDir*(): string =
-  tempDir() / ("3code_out_" & $getCurrentProcessId())
+  if inWorkerThread():
+    tempDir() / ("3code_out_" & $getCurrentProcessId() & "_w" & $currentInstanceId())
+  else:
+    tempDir() / ("3code_out_" & $getCurrentProcessId())
 
 proc dumpToolOutput*(idx: int; body: string; ext = "log"): string =
   ## Write the untruncated tool output to a per-process temp file and
@@ -757,7 +760,8 @@ proc assistantTextBytes*(bytes: string; style = AssistantTextStyle): string =
   style & styled & Reset & tail
 
 proc captureMarkdownBytes(s: MarkdownState; line = ""; finish = false): string =
-  let path = tempDir() / "3code_assistant_md_" & $getCurrentProcessId()
+  let suffix = if inWorkerThread(): "_w" & $currentInstanceId() else: ""
+  let path = tempDir() / "3code_assistant_md_" & $getCurrentProcessId() & suffix
   let f = open(path, fmWrite)
   defer: close(f)
   if finish:

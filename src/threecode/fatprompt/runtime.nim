@@ -23,7 +23,7 @@ when defined(windows):
       importc: "SetConsoleCtrlHandler".}
   proc c_isatty(fd: cint): cint {.header: "<io.h>", importc: "_isatty".}
 import ../runtime
-import ../types, ../util, ../sandboxcmd, ../compact, ../display, ../minline,
+import ../types, ../util, ../instance, ../sandboxcmd, ../compact, ../display, ../minline,
   ../signals, ../terminal as termui, ../session, ../attachments
 import ../tabtitle
 import ../snapselect
@@ -375,6 +375,7 @@ proc noteAskByte*() {.gcsafe.} =
   ## 20ms poll and only compares it for change.
   {.cast(gcsafe).}:
     discard askByteTick.fetchAdd(1, moRelaxed)
+    resetGlobalAskTimer()
 
 proc askGateAvailable*(): bool =
   ## Whether an ask can be answered in this session: the input thread
@@ -444,6 +445,7 @@ proc postAskSubmit*(sub: AskSubmit) =
     askSubmitSlot = sub
     release(askSubmitLock)
   askGateSubmitted.store(true, moRelease)
+  resetGlobalAskTimer()
 
 proc postAskAnswer*(answer: SandboxAnswer; gen = -1) =
   ## Input-thread side: deliver a key decision to the waiting controller.
@@ -820,14 +822,9 @@ proc retryCountdownShown*(): bool {.gcsafe.} =
 proc setAnimViewport*(banner: string; lines: openArray[string];
                       exitCode = -1; idx = 0;
                       maxLines = StreamMaxLines) {.gcsafe.} =
-  ## Push a snapshot of the bash tool viewport's raw inputs into the shared
-  ## model. During `amBarTick` the GUI thread owns the viewport+footer
-  ## composite: it re-derives the wrapped rows from this snapshot at the
-  ## live terminal width each tick (so a resize re-wraps instead of
-  ## replaying stale pre-wrap rows), applies the rotating command symbol,
-  ## and paints the whole composite via `renderToolViewport`. The
-  ## controller calls this instead of rendering the viewport directly,
-  ## removing the two-writer race on `engine.toolViewportRows`.
+  if inWorkerThread():
+    bridgeSetLiveBanner(currentInstanceBridge(), banner)
+    return
   {.cast(gcsafe).}:
     acquire frameModelLock
     frameModelShared.viewport = ViewportSnapshot(
@@ -836,6 +833,10 @@ proc setAnimViewport*(banner: string; lines: openArray[string];
     release frameModelLock
 
 proc clearAnimViewport*() {.gcsafe.} =
+  if inWorkerThread():
+    bridgeSetLiveBanner(currentInstanceBridge(), "")
+    bridgePushEvent(currentInstanceBridge(), iekToolClear, "")
+    return
   ## Mark the viewport snapshot inactive (no live bash tool viewport).
   ## A pending expansion dies with the call: the next one starts capped.
   liveExpanded.store(false, moRelease)
@@ -847,15 +848,11 @@ proc clearAnimViewport*() {.gcsafe.} =
 proc pushAnimViewport*(banner: string; lines: openArray[string];
                        exitCode: int; idx, maxLines: int;
                        flowedDelta = 0; icon = ""; alert = false) {.gcsafe.} =
-  ## `setAnimViewport` with live-follow bookkeeping: `committed` counts
-  ## buffer lines already flowed to scrollback, so a later flush (or
-  ## re-follow) never re-commits them. The turn thread passes
-  ## `flowedDelta` for each line it committed; a new call (idx change)
-  ## resets the count. `icon` overrides the command-row symbol for this
-  ## snapshot (the ask card's sandbox symbol); empty keeps the rotating
-  ## $ ticker. `alert` marks the sandbox ask card: the engine paints
-  ## the banner and the key-combo lines bright white while it is up. All committed-mutations happen under this
-  ## lock, serialized with `startFollowRunning`'s flush grab.
+  if inWorkerThread():
+    bridgeSetLiveBanner(currentInstanceBridge(), banner)
+    if lines.len > 0:
+      bridgePushEvent(currentInstanceBridge(), iekToolLine, lines[^1])
+    return
   {.cast(gcsafe).}:
     acquire frameModelLock
     var committed = frameModelShared.viewport.committed + flowedDelta
@@ -987,12 +984,7 @@ proc ensureTestTickerControlStarted() =
   createThread(testTickerControlThread, testTickerControlLoop)
 
 proc emitFatPromptEvent*(ev: FatPromptEvent) =
-  ## Single state transition entry point for the volatile footer model.
-  ## Terminal bytes are still rendered by the helpers below, but all
-  ## production state changes flow through this event reducer. The apply
-  ## holds `frameModelLock` because `currentFrameFromModel`'s amIdle arm
-  ## reads this state cross-thread (input-thread editor redraws); an
-  ## unlocked string swap here would race its copy's refcount cells.
+  if inWorkerThread(): return
   {.cast(gcsafe).}:
     acquire frameModelLock
     fatPromptState.apply ev
@@ -1355,6 +1347,10 @@ proc commitTranscriptBytes*(transcriptBytes: string; restoreEditor = true;
                             flushWithPrevious = false;
                             clearEditor = false;
                             extraWalkRows = 0) =
+  if inWorkerThread():
+    if transcriptBytes.len > 0:
+      bridgePushEvent(currentInstanceBridge(), iekTranscript, transcriptBytes)
+    return
   ## Commit transcript output while preserving the volatile footer.
   ## The controller owns the transcript bytes and item spacing. This proc owns
   ## the terminal mechanics: clear the volatile footer, append the bytes as
@@ -1961,6 +1957,7 @@ proc stopGui() =
   guiRunning = false
 
 proc startBarTick*(base: string): bool =
+  if inWorkerThread(): return false
   ## Returns true if this call started a new tick, false if one was
   ## already running (idempotent). Lets `withBarTick` know whether it
   ## owns the tick and must stop it on scope exit.
@@ -1987,6 +1984,7 @@ template withBarTick*(label: string; body: untyped) =
       discard stopBarTick()
 
 proc stopBarTick*(): int =
+  if inWorkerThread(): return 0
   ## Stops the bar tick, stops the GUI thread, and returns elapsed seconds.
   debugOut "stopBarTick"
   let m = getFrameModel()
@@ -2075,6 +2073,7 @@ proc promptHasDraft*(): bool {.gcsafe.} =
     release termui.terminalLock
 
 proc startSpinner*(label: string) =
+  if inWorkerThread(): return
   debugOut "startSpinner"
   if not guiRunning:
     # Fresh animation era: the GUI thread (re)starts with a zeroed clock,
@@ -2106,6 +2105,7 @@ proc startSpinner*(label: string) =
   spinnerFramePainted.store(true, moRelaxed)
 
 proc stopSpinner*(clearLiveFooter = true) =
+  if inWorkerThread(): return
   debugOut "stopSpinner"
   clearAnimRetryWait()
   if not guiRunning:
@@ -4312,6 +4312,7 @@ proc emitTestTurnStateEvent*(idle: bool) =
         discard
 
 proc beginTurn*() =
+  if inWorkerThread(): return
   ## Mark the prompt as turn-running. The physical caret stays hidden for
   ## the whole session (hidden once at input-thread startup; the caret is
   ## drawn inside the editor rows), so the turn boundary no longer touches
@@ -4331,6 +4332,7 @@ proc beginTurn*() =
   emitTestTurnStateEvent(idle = false)
 
 proc stopTurnInputForFinalRender*() =
+  if inWorkerThread(): return
   ## Mark the persistent input thread as idle before final assistant text is
   ## committed. The thread itself remains alive so idle and active prompt input
   ## keep the same editor path.
@@ -4344,6 +4346,7 @@ proc stopTurnInputForFinalRender*() =
   emitTestTurnStateEvent(idle = true)
 
 proc endTurn*(repaintPrompt = true) =
+  if inWorkerThread(): return
   ## Transition to typing-ready state: clear the bar at its current
   ## row, advance one row to leave a blank "gap" between the last
   ## content row and the bar, and repaint bar+prompt (the caret stays a
@@ -4399,6 +4402,7 @@ proc endTurn*(repaintPrompt = true) =
   tabtitle.settleTabTitle(true)
 
 proc endTurnAfterTranscriptAppend*(failed = false) =
+  if inWorkerThread(): return
   ## Complete a turn after the controller has already appended the final
   ## assistant transcript item and repainted the live footer. Do not walk
   ## upward or repaint prompt chrome here; this proc only finalizes terminal

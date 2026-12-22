@@ -13,7 +13,7 @@ when defined(posix):
 when defined(windows):
   import std/winlean
 import runtime
-import types, util, prompts, session, compact, config, actions, api, plugins,
+import types, util, instance, prompts, session, compact, config, actions, api, plugins,
   display, fatprompt, streamexec, toolstream, transcript, images, screen,
   splice
 from shell import bashMutationPath
@@ -608,7 +608,7 @@ const AskRetryNote* = "Note: Command was re-executed after user approval"
   ## What the model is told when a grant made bash run
   ## the same command a second time.
 
-var bashRetryNote = ""
+var bashRetryNote {.threadvar.}: string
   ## The note a bash run owes the model after a grant re-executed it; the
   ## turn loop moves it into the tool message (see `runBashWithViewport`).
 
@@ -676,6 +676,41 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
     let dirShown = sandbox.askPathDisplay(wideTarget)
     offerWide = dirShown != shown
     wideLabel = "yes, with parent directory"
+  # Worker thread path: enqueue into the global multiplexed sandbox ask queue
+  # so the single terminal UI displays it with [#workerId], (1 of N), desktop
+  # notification, and the single shared 60s timer — regardless of which agent
+  # is currently attached.
+  if inWorkerThread():
+    let slot = enqueueGlobalAsk(
+      workerId = currentInstanceId(),
+      isHost = askTarget.isHost,
+      readOnly = readOnly,
+      offerWide = offerWide,
+      port = askTarget.port,
+      target = target,
+      shown = shown,
+      host = askTarget.host,
+      wideTarget = wideTarget,
+      wideLabel = wideLabel,
+      cmd = cmd,
+      retryNoun = retryNoun,
+      rootCwd = safeCwd())
+    let ans = waitGlobalAskSlot(slot, proc(): bool {.gcsafe.} = isInterrupted())
+    if ans.decision == adkCancelled:
+      return (true, false, default(SandboxDiff))
+    if ans.granted:
+      discard sandbox.reloadIfChanged(safeCwd())
+    var diff: SandboxDiff
+    if ans.diffRemoved.len > 0:
+      diff.removed = ans.diffRemoved.splitLines()
+    if ans.diffAdded.len > 0:
+      diff.added = ans.diffAdded.splitLines()
+    if diff.removed.len > 0 or diff.added.len > 0:
+      if ans.granted and retryNoun == "command":
+        return (true, true, diff)
+      commitSandboxChangeItem(diff)
+    return (true, ans.granted, default(SandboxDiff))
+
   # Arm before painting: the decision is a submission now, but the arm
   # must still precede the card - a `:a` typed the moment the question
   # shows must post to THIS ask, never queue behind the turn.
@@ -863,6 +898,198 @@ proc runAskHostGate*(deniedHost: string; port: uint16; cmd: string;
   ## `deniedHost:port` (offering `yes, entire domain` for subdomains).
   runAskGate(AskTarget(isHost: true, host: deniedHost, port: port), cmd,
              renderLine, updateLine, retry, retryNoun, clearCard)
+
+proc pumpGlobalAskQueue*(): bool =
+  ## Main-thread UI pump for the global multiplexed sandbox ask queue.
+  ## Displays asks from ANY background worker in the terminal (and fires a
+  ## desktop notification), identifying the worker by numeric ID and showing
+  ## `(1 of N)` when multiple asks are queued. Enforces one shared 60s timer
+  ## across the queue (reset on every new ask, keystroke, or answer); if it
+  ## runs out, all queued asks are denied at once.
+  ## Returns true if at least one ask was processed.
+  var handledAny = false
+  while true:
+    let peek0 = peekGlobalAsk()
+    if not peek0.has:
+      break
+    handledAny = true
+    let snap = peek0.snap
+    # Re-check policy: an earlier grant (e.g. allow-dir) may already satisfy
+    # this queued ask, so resolve it immediately without prompting twice.
+    discard sandbox.reloadIfChanged(safeCwd())
+    let stillCovered =
+      if snap.isHost: sandbox.askCoveredHost(snap.host, snap.port)
+      else: sandbox.askCoveredPath(snap.target, forWrite = not snap.readOnly)
+    if not stillCovered:
+      discard resolveHeadGlobalAsk(snap.askId, adkAllow, granted = true)
+      continue
+
+    if not askGateAvailable():
+      # Headless / non-tty: deny all queued asks cleanly without hanging.
+      discard expireAllGlobalAsks()
+      break
+
+    if snap.isHost:
+      sandbox.noteAskHostRequested(snap.shown)
+    else:
+      sandbox.noteAskRequested(snap.target)
+
+    let armed = armAskGate()
+    if not armed:
+      discard expireAllGlobalAsks()
+      break
+
+    let myGen = askGateGeneration()
+    let askVerb = if snap.readOnly: "read" else: "allow"
+    let allowKey = keyLabel("allow")
+    let dirKey = keyLabel("allow-dir")
+    let denyKey = keyLabel("deny")
+    let keyWidth = max([6, allowKey.len, dirKey.len, denyKey.len]) + 3
+    let barStarted = startBarTick("")
+
+    var curQueueLen = snap.queueLen
+    var shownS = max(1, peek0.remainS)
+    var extraNotices: seq[string] = @[]
+
+    proc paintCard(qLen, remS: int; notes: seq[string]) =
+      var lines: seq[string] = @[]
+      if snap.cmd.len > 0:
+        lines.add BrightWhiteFg & "$ " & snap.cmd & Reset
+        lines.add ""
+      lines.add display.sandboxAskRow(
+        formatAskHeader(snap.workerId, 1, qLen,
+                        display.SandboxChangeIcon, askVerb, snap.shown))
+      lines.add ""
+      proc choiceLine(label, cmd, answer: string): string =
+        let key = if label == "Esc": "ESC" else: label
+        display.sandboxAskRow(
+          "  " & alignLeft(key, keyWidth) & alignLeft(cmd, 9) & answer)
+      lines.add choiceLine(allowKey, ":a", "yes")
+      if snap.offerWide:
+        lines.add choiceLine(dirKey, ":f", snap.wideLabel)
+      lines.add choiceLine(denyKey, ":d", "no")
+      lines.add ""
+      for n in notes:
+        lines.add display.sandboxAskRow(n)
+      lines.add display.sandboxAskRow("  no in " & $remS & "s")
+      let banner =
+        if snap.workerId > 0: "[#" & $snap.workerId & "] sandbox ask"
+        else: "sandbox ask"
+      pushAnimViewport(banner, lines, -1, 0, lines.len + 2,
+                       icon = display.SandboxChangeIcon, alert = true)
+
+    paintCard(curQueueLen, shownS, extraNotices)
+    if onAskNotification != nil:
+      let notifLabel =
+        if snap.workerId > 0: "[#" & $snap.workerId & "] " & snap.shown
+        else: snap.shown
+      onAskNotification(notifLabel)
+
+    var decided = false
+    var timedOutAll = false
+    var cancelled = false
+    var granted = false
+    var decKind = adkDeny
+    var changeDiff: SandboxDiff
+    var resolutionNote = ""
+
+    while not decided:
+      let cur = peekGlobalAsk()
+      if not cur.has or cur.snap.askId != snap.askId:
+        decided = true
+        break
+      if cur.expired:
+        timedOutAll = true
+        decided = true
+        break
+      var needRepaint = false
+      if cur.snap.queueLen != curQueueLen:
+        curQueueLen = cur.snap.queueLen
+        needRepaint = true
+      if cur.remainS != shownS:
+        shownS = cur.remainS
+        needRepaint = true
+      if needRepaint:
+        paintCard(curQueueLen, shownS, extraNotices)
+
+      let sub = takeAskSubmit()
+      if sub.kind != askNone and sub.gen == myGen:
+        case sub.kind
+        of askAnswer:
+          if sub.answer in {saAllow, saAllowDir}:
+            let allowTarget =
+              if sub.answer == saAllow: snap.target
+              else: snap.wideTarget
+            if snap.isHost:
+              granted = sandbox.grantAskAllowHost(allowTarget,
+                snap.host, snap.port)
+            elif snap.readOnly:
+              granted = sandbox.grantAskReadAsk(allowTarget)
+            else:
+              granted = sandbox.grantAskAllow(allowTarget,
+                widenMissing = snap.retryNoun in ["command", "launch"])
+            if not granted:
+              extraNotices.add "· policy update failed  (still waiting)"
+              paintCard(curQueueLen, shownS, extraNotices)
+            else:
+              changeDiff = sandbox.lastRuleDiff
+              decKind = if sub.answer == saAllow: adkAllow else: adkAllowDir
+              decided = true
+          else:
+            granted = false
+            decKind = adkDeny
+            resolutionNote =
+              if snap.retryNoun == "launch": "· denied; not run"
+              else: "· denied; not retried"
+            decided = true
+        of askRule:
+          let res = sandbox.applySandboxCmd(sub.cmd, snap.shown)
+          if not res.ok:
+            extraNotices.add "· " & res.error & "  (still waiting)"
+            paintCard(curQueueLen, shownS, extraNotices)
+          elif not res.changed:
+            extraNotices.add "· no policy change  (still waiting)"
+            paintCard(curQueueLen, shownS, extraNotices)
+          else:
+            changeDiff = res.diff
+            granted = res.addedAllow or (snap.readOnly and res.addedReadOnly)
+            decKind = adkRule
+            decided = true
+        of askNone:
+          discard
+      elif isInterrupted():
+        cancelled = true
+        decided = true
+      else:
+        sleep(20)
+
+    clearAnimViewport()
+    if barStarted:
+      discard stopBarTick()
+
+    if timedOutAll:
+      let n = expireAllGlobalAsks()
+      let msg =
+        if n > 1: "· denied all " & $n & " queued sandbox asks (timeout)"
+        else: "· denied (timeout); not retried"
+      commitTranscriptBytes(BrightWhiteFg & msg & Reset & "\r\n", true)
+      break
+    elif cancelled:
+      discard cancelGlobalAskById(snap.askId)
+      commitTranscriptBytes(BrightWhiteFg & "· cancelled; not retried" & Reset & "\r\n", true)
+      break
+    else:
+      discard resolveHeadGlobalAsk(
+        snap.askId, decKind, granted,
+        diffRemoved = changeDiff.removed.join("\n"),
+        diffAdded = changeDiff.added.join("\n"),
+        resolutionNote = resolutionNote)
+      if changeDiff.removed.len > 0 or changeDiff.added.len > 0:
+        commitSandboxChangeItem(changeDiff, rerun = granted)
+      elif resolutionNote.len > 0:
+        let prefix = if snap.workerId > 0: "[#" & $snap.workerId & "] " else: ""
+        commitTranscriptBytes(BrightWhiteFg & prefix & resolutionNote & Reset & "\r\n", true)
+  handledAny
 
 proc toolAskGateApplies(act: Action): bool =
   ## Pre-emptive mirror of the bash ask gate for the file tools: the
@@ -1414,10 +1641,16 @@ proc commitHarnessNotice(bytes: string; messages: JsonNode) =
   termengine.noteNonMessageTail(bytes, messages.len)
   commitTranscriptBytes(bytes, true)
 
-type CyberBoundaryAction = enum
-  cbaDone       ## cybernetic run ended or waiting for user input
-  cbaContinue   ## harness appended next cybernetic prompt; continue turn loop
+type CyberBoundaryAction* = enum
+  cbaDone       ## mode run ended or waiting for user input
+  cbaContinue   ## harness appended next mode prompt; continue turn loop
   cbaInterrupt  ## user interrupted during verifier or snapshot; pause mode
+
+var burstBoundaryHook*: proc (p: Profile; messages: var JsonNode;
+                              session: var Session;
+                              flailDet: var FlailDetector): CyberBoundaryAction = nil
+  ## Installed by `burstrunner.nim` to orchestrate burst mode (Phases 1-4)
+  ## without introducing an import cycle into `turns.nim`.
 
 proc sendCyberMsg(session: var Session; messages: var JsonNode; msg: JsonNode) =
   session.goalNotified = true
@@ -2944,7 +3177,9 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
     # another project's mode file must not arm a mode for every session
     # it runs, and the end-of-turn verifier call it would fire is a real
     # API call.
-    let mode = activeMode(session.cwd, messages, session.goalSteps)
+    let mode =
+      if inWorkerThread(): ModeDesc()
+      else: activeMode(session.cwd, messages, session.goalSteps)
     if not noMode(mode):
       if isInterrupted():
         onTurnInterrupted()
@@ -2953,6 +3188,17 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
         return true
       if mode.name == "cybernetic":
         case handleCyberTurnBoundary(p, messages, session, flailDet)
+        of cbaContinue: continue
+        of cbaInterrupt:
+          turnEnded = true
+          return true
+        of cbaDone:
+          if streamedLive: stopTurnInputForFinalRender()
+          endTurnAfterTranscriptAppend()
+          turnEnded = true
+          break
+      if mode.name == "burst" and burstBoundaryHook != nil:
+        case burstBoundaryHook(p, messages, session, flailDet)
         of cbaContinue: continue
         of cbaInterrupt:
           turnEnded = true

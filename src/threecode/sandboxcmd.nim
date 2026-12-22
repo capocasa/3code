@@ -19,6 +19,7 @@ when computerUseBuild:
 else:
   const ComputerCommandNames: seq[string] = @[]
 const CommandNames* = @[":help", ":tokens", ":clear", ":goal", ":cyber",
+                      ":burst", ":agents", ":agent",
                       ":snap", ":model",
                       ":provider", ":reasoning", ":tier", ":streaming", ":notify", ":tab-title", ":prompt",
                       ":verifier",
@@ -32,6 +33,9 @@ proc canonicalCommandName*(name: string): tuple[canon, ambig: string] =
   ## must be a prefix of exactly one known command (`:g` -> `:goal`, `:v`
   ## -> `:version`). Unmatched input is returned unchanged (`ambig` lists
   ## the candidates when more than one command matches).
+  if name == ":b":
+    # Preserve `:b` as the established shorthand for `:btw` alongside `:burst`.
+    return (":btw", "")
   if name.startsWith(":!") or name in CommandNames:
     return (name, "")
   var hits: seq[string]

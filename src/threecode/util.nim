@@ -2,6 +2,7 @@ import std/[json, hashes, locks, net, os, sequtils, strformat, strutils, tables,
 import streamhttp
 import runtime
 import types
+import instance
 import threecode/unicodewidth
 from sandwall/paths import msysDrivePath, toMsysDrivePath
 export msysDrivePath, toMsysDrivePath
@@ -726,7 +727,11 @@ proc resolvePath*(path: string): string =
   when defined(windows):
     p = msysDrivePath(p)
   try:
-    result = absolutePath(p)
+    let workerCwd = currentInstanceCwd()
+    if workerCwd.len > 0 and not p.isAbsolute:
+      result = absolutePath(workerCwd / p)
+    else:
+      result = absolutePath(p)
     when defined(windows):
       # Normalize separator spelling for drive/UNC absolute paths so tool
       # paths (`C:/x`) and action paths (`C:\x`) key the read cache alike.
@@ -769,13 +774,12 @@ proc colonForm*(cmd: string): string =
 
 proc safeCwd*(): string =
   ## The current working directory, or ``/`` when the process's cwd has
-  ## been removed or renamed out from under it. Nim's ``getCurrentDir``
-  ## raises ``OSError`` in that case (Linux ``getcwd`` returns ``ENOENT``),
-  ## which would crash the REPL. The filesystem no longer has a name for
-  ## the deleted dir, so callers that only need an absolute path label
-  ## for context, logging, or session identity get ``/`` — every dir-walk,
-  ## ``ls``, ``git`` and ``fileExists`` against it then simply finds
-  ## nothing and degrades gracefully.
+  ## been removed or renamed out from under it. When running inside an
+  ## isolated worker thread (`instance.bindThreadInstance`), returns that
+  ## worker's workspace directory without touching the process-wide OS cwd.
+  let workerCwd = currentInstanceCwd()
+  if workerCwd.len > 0:
+    return workerCwd
   try: getCurrentDir()
   except OSError: "/"
 
@@ -1010,7 +1014,7 @@ proc fileLinkUrl*(path, baseDir: string): string =
   if p.startsWith("~/") or (defined(windows) and p.startsWith("~\\")):
     p = getHomeDir() / p[2 ..^ 1]
   elif not p.isAbsolute:
-    p = (if baseDir.len > 0: baseDir else: getCurrentDir()) / p
+    p = (if baseDir.len > 0: baseDir else: safeCwd()) / p
   fileUrl(normalizedPath(p))
 
 const MarkBoundary = {' ', '\t', '\n', '.', ',', '!', '?', ';', ':',

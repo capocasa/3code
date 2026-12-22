@@ -34,6 +34,7 @@
 import std/os
 import std/strutils except toUpperAscii, toLowerAscii
 import runtime
+import instance
 import minline
 import ./terminal as termio
 import ./fatprompt/rendering
@@ -1783,6 +1784,10 @@ proc appendTranscript*(transcriptBytes: string;
                        reserveFooter = true;
                        flushWithPrevious = false;
                        clearEditor = false) =
+  if inWorkerThread():
+    if transcriptBytes.len > 0:
+      bridgePushEvent(currentInstanceBridge(), iekTranscript, transcriptBytes)
+    return
   if not engineOutputEnabled:
     if headlessTranscriptHook != nil and transcriptBytes.len > 0:
       headlessTranscriptHook(transcriptBytes)

@@ -54,6 +54,9 @@ const
     ## `<store>/snaps/`: the user workspaces (`.3code/snaps/<name>/`).
   SubsDirName* = "subs"
     ## `<store>/subs/`: reserved ephemeral subagent workspaces.
+  BurstDirName* = "bursts"
+    ## `<store>/bursts/`: isolated parallel burst-mode workspaces and shared
+    ## wave merge bases (`.3code/bursts/<runId>/`).
   SnapConfigName* = "snap"
     ## `.3code/snap`: the committable workspace config.
   BaseCaptureDirName* = "snapshot"
@@ -79,7 +82,7 @@ type
   CacheRoot* = enum
     ## The store subdirectories that hold disposable caches: created on
     ## demand, each with its own `.gitignore` and `CACHEDIR.TAG`.
-    crSnaps, crGoal, crSubs
+    crSnaps, crGoal, crSubs, crBurst
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -99,6 +102,10 @@ proc subsDirFor*(root: string): string =
   ## `root/.3code/subs/`: reserved subagent workspaces, in-tree.
   root / dirsettings.StoreDirName / SubsDirName
 
+proc burstDirFor*(root: string): string =
+  ## `root/.3code/bursts/`: parallel burst workspaces, in-tree.
+  root / dirsettings.StoreDirName / BurstDirName
+
 proc goalCacheDirFor*(root: string): string =
   ## `<store>/goal/`: the goal store (prompt plus `baseline/`). Follows
   ## `dirsettings.storeDirFor`, so a `dirconfig = "user"` store keeps its
@@ -113,6 +120,7 @@ proc cacheRootDirFor*(root: string; which: CacheRoot): string =
   of crSnaps: snapsDirFor(root)
   of crGoal: goalCacheDirFor(root)
   of crSubs: subsDirFor(root)
+  of crBurst: burstDirFor(root)
 
 proc baseCaptureDirFor*(ws: string): string =
   ## The merge base of a snap workspace: `<ws>/.3code/snapshot/`, where
@@ -390,7 +398,7 @@ proc deleteTarget*(root, target: string): string =
     raise newException(ValueError,
       "delete target escapes the workspace root: " & target &
       " (root " & root & ")")
-  for which in [crSnaps, crGoal, crSubs]:
+  for which in [crSnaps, crGoal, crSubs, crBurst]:
     if real == canonicalPath(cacheRootDirFor(realRoot, which)):
       raise newException(ValueError,
         "recursive delete target must not be a cache root: " & target)
@@ -431,7 +439,7 @@ proc cacheRootAnchor(root: string; which: CacheRoot): string =
   ## root, or `<user config>/dirs` when `dirconfig = "user"` moved the
   ## store out of the project.
   case which
-  of crSnaps, crSubs:
+  of crSnaps, crSubs, crBurst:
     absoluteRoot(root)
   of crGoal:
     absoluteRoot(dirsettings.storeDirFor(root).parentDir)
@@ -1712,3 +1720,131 @@ proc retireSnapWorkspace*(dir: string; hooks: SnapRetireHooks):
   if not rem.ok:
     result.retained = if rem.retained.len > 0: rem.retained else: target.ws
     result.error = rem.error
+
+# ---------------------------------------------------------------------------
+# Burst-mode shared wave base & worker workspaces (`.3code/burst/`)
+# ---------------------------------------------------------------------------
+
+type
+  BurstWaveBase* = object
+    ## A single read-only wave baseline captured once under
+    ## `<parent>/.3code/burst/<runId>/base/` and shared by all parallel worker
+    ## workspaces launched in that wave.
+    ok*: bool
+    outcome*: CaptureOutcome
+    parent*: string
+    runDir*: string
+    baseDir*: string
+    policyText*: string
+    error*: string
+
+proc copyBaseFilesInto(baseDir, dstDir: string): bool =
+  let baseExt = extPath(baseDir)
+  let dstExt = extPath(dstDir)
+  if not dirExists(baseExt): return false
+  createDir(dstExt)
+  for rawP in walkDirRec(baseExt, yieldFilter = {pcFile}, checkDir = false,
+                         skipSpecial = true):
+    let p = plainPath(rawP)
+    let rel = relativePath(p, plainPath(baseExt))
+    let dstRel =
+      try: safeRelativeTarget(rel)
+      except CatchableError: return false
+    if not copyBeforeBytes(p, dstExt / dstRel): return false
+  true
+
+proc createBurstWaveBase*(root, runId: string;
+                          cancelled: proc (): bool {.gcsafe.} = nil;
+                          honourGitignore = true;
+                          alternateIgnoreFile = ""): BurstWaveBase =
+  ## Capture `root` once into `<root>/.3code/burst/<runId>/base/` using the
+  ## strict complete-copy snapshot policy. All parallel workers in the wave
+  ## materialize their working trees from this immutable base and three-way
+  ## merge against it.
+  result.outcome = coIncomplete
+  let base = absoluteRoot(root)
+  let burstRoot = ensureCacheRoot(base, crBurst)
+  let cleanId = canonicalSnapName(runId)
+  let runDir = burstRoot / cleanId
+  let baseHolder = runDir / ".base-holder"
+  var keep = false
+  defer:
+    if not keep:
+      try:
+        if dirExists(ioPath(runDir)): removeDir(ioPath(runDir))
+      except CatchableError: discard
+  try:
+    createDir(ioPath(baseHolder))
+  except CatchableError as e:
+    result.error = "could not create burst run dir: " & e.msg
+    return
+  let cap = captureComplete(base, baseHolder, cancelled, honourGitignore,
+                            alternateIgnoreFile)
+  if not cap.ok:
+    result.outcome = cap.outcome
+    result.error =
+      case cap.outcome
+      of coCancelled: "burst snapshot cancelled"
+      of coTooManyFiles: "tree has too many files to snapshot for burst mode"
+      else: "could not capture burst baseline"
+    return
+  let capturedDir = baseCaptureDirFor(baseHolder)
+  let finalBase = runDir / "base"
+  try:
+    moveDir(ioPath(capturedDir), ioPath(finalBase))
+    removeDir(ioPath(baseHolder))
+  except CatchableError as e:
+    result.error = "could not finalize burst baseline: " & e.msg
+    return
+  keep = true
+  result.ok = true
+  result.outcome = coComplete
+  result.parent = base
+  result.runDir = runDir
+  result.baseDir = finalBase
+  result.policyText = cap.policy
+
+proc createBurstWorkerWorkspace*(wave: BurstWaveBase;
+                                 workerName: string):
+    tuple[ok: bool, path: string, error: string] =
+  ## Materialize one isolated worker working tree under
+  ## `<wave.runDir>/<workerName>/` from the shared immutable `wave.baseDir`.
+  if not wave.ok or wave.baseDir.len == 0:
+    return (false, "", "burst wave base is not initialized")
+  let clean = canonicalSnapName(workerName)
+  let wsDir = wave.runDir / clean
+  try:
+    if dirExists(ioPath(wsDir)): removeDir(ioPath(wsDir))
+    createDir(ioPath(wsDir))
+  except CatchableError as e:
+    return (false, "", "could not create worker workspace: " & e.msg)
+  if not copyBaseFilesInto(wave.baseDir, wsDir):
+    try: removeDir(ioPath(wsDir))
+    except CatchableError: discard
+    return (false, "", "could not copy wave baseline into " & wsDir)
+  (true, wsDir, "")
+
+proc removeBurstWorkerWorkspace*(wsDir: string): bool =
+  ## Remove a retired burst worker workspace safely.
+  if wsDir.len == 0 or not dirExists(ioPath(wsDir)):
+    return true
+  try:
+    removeDir(ioPath(wsDir))
+    true
+  except CatchableError:
+    false
+
+proc cleanupBurstRunDir*(wave: BurstWaveBase) =
+  ## Remove the shared wave base once all workers finish, and remove `runDir`
+  ## itself if no retained failed-merge workspaces remain inside it.
+  if wave.baseDir.len > 0 and dirExists(ioPath(wave.baseDir)):
+    try: removeDir(ioPath(wave.baseDir))
+    except CatchableError: discard
+  if wave.runDir.len > 0 and dirExists(ioPath(wave.runDir)):
+    var empty = true
+    for _ in walkDir(ioPath(wave.runDir), checkDir = false):
+      empty = false
+      break
+    if empty:
+      try: removeDir(ioPath(wave.runDir))
+      except CatchableError: discard

@@ -457,6 +457,10 @@ proc startCyberRun*(dir, prompt: string; force = false;
   if goalActiveIn(messages, steps):
     return (false, "goal mode is already active; harness modes are mutually " &
       "exclusive - abort it first with :goal abort")
+  if fileExists(dirsettings.storeFileFor(dir, BurstStateFileName)) or
+      fileExists(dirsettings.storeFileFor(dir, BurstFileName)):
+    return (false, "burst mode is already active; harness modes are mutually " &
+      "exclusive - abort it first with :burst abort")
   if cyberActive(dir) and not force:
     return (false, cyberPlanDisplayPath(dir) & " (cybernetic mode) is already " &
       "active; use :cyber! to replace it or :cyber abort to stop it")

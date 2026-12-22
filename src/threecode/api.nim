@@ -18,7 +18,7 @@ when defined(windows):
   import std/winlean
 import streamhttp
 import runtime
-import types, util, prompts, plugins, streamexec, netthread, auth_openai,
+import types, util, instance, prompts, plugins, streamexec, netthread, auth_openai,
        codeassist, anthropic, auth_anthropic, oauth
 
 type
@@ -201,10 +201,20 @@ var interruptCount: Atomic[int32]
   ## flag would cancel an aside asked after the interrupt, and a cleared
   ## one would hide an interrupt that landed mid-call.
 
+var netWorkerInterruptedPtr {.threadvar.}: ptr Atomic[bool]
+  ## Bound inside `networkWorker` when spawned by a worker instance thread so
+  ## stream transports observe THAT worker's interrupt flag instead of main's.
+
 proc isInterrupted*(): bool {.gcsafe.} =
+  if netWorkerInterruptedPtr != nil:
+    return netWorkerInterruptedPtr[].load(moAcquire)
+  if inWorkerThread():
+    return isCurrentInstanceInterrupted()
   interruptedFlag.load(moAcquire)
 
 proc interruptsSeen*(): int32 {.gcsafe.} =
+  if inWorkerThread():
+    return currentInstanceInterruptsSeen()
   interruptCount.load(moAcquire)
 
 var retryNowFlag: Atomic[bool]
@@ -215,12 +225,20 @@ var retryNowFlag: Atomic[bool]
   ## later one. The key handler acts only while the countdown shows.
 
 proc requestRetryNow*() {.gcsafe.} =
-  retryNowFlag.store(true, moRelease)
+  if inWorkerThread():
+    requestCurrentInstanceRetryNow()
+  else:
+    retryNowFlag.store(true, moRelease)
 
 proc takeRetryNow*(): bool {.gcsafe.} =
+  if inWorkerThread():
+    return takeCurrentInstanceRetryNow()
   retryNowFlag.exchange(false, moAcquire)
 
 proc setInterrupted*(value: bool) {.gcsafe.} =
+  if inWorkerThread():
+    setCurrentInstanceInterrupted(value)
+    return
   interruptedFlag.store(value, moRelease)
   if value:
     discard interruptCount.fetchAdd(1, moAcquire)
@@ -296,9 +314,22 @@ type
       ## Leave the countdown: the next HTTP attempt is starting.
 
 var apiStreamHooks*: ApiStreamHooks
+var workerApiStreamHooks {.threadvar.}: ApiStreamHooks
+var hasWorkerApiStreamHooks {.threadvar.}: bool
 
 proc setApiStreamHooks*(hooks: ApiStreamHooks) =
   apiStreamHooks = hooks
+
+proc setWorkerApiStreamHooks*(hooks: ApiStreamHooks) =
+  workerApiStreamHooks = hooks
+  hasWorkerApiStreamHooks = true
+
+proc clearWorkerApiStreamHooks*() =
+  workerApiStreamHooks = ApiStreamHooks()
+  hasWorkerApiStreamHooks = false
+
+template activeStreamHooks(): ApiStreamHooks =
+  (if hasWorkerApiStreamHooks: workerApiStreamHooks else: apiStreamHooks)
 
 var netPollTickHook: proc() {.closure.}
   ## The controller's own in-turn beat: run once per turn of the
@@ -311,88 +342,100 @@ proc setNetPollTickHook*(hook: proc() {.closure.}) =
   netPollTickHook = hook
 
 proc hookNetPollTick() =
-  if netPollTickHook != nil: netPollTickHook()
+  if not inWorkerThread() and netPollTickHook != nil: netPollTickHook()
 
-var sideCallMode* = false
+var sideCallMode* {.threadvar.}: bool
   ## While true, the in-flight call is a harness side call (the goal-mode
   ## verifier): same transport, retries and tool plumbing, but no live
   ## content painting — the side call's prose is verdict machinery, not
-  ## the user's scrollback. The caller owns the flag's scope.
+  ## the user's scrollback. Thread-local so parallel workers never clobber
+  ## each other.
 
 proc hookBeforeCall(lastPromptTokens, window: int): string =
-  if apiStreamHooks.beforeCall != nil:
-    result = apiStreamHooks.beforeCall(lastPromptTokens, window)
+  let h = activeStreamHooks()
+  if h.beforeCall != nil:
+    result = h.beforeCall(lastPromptTokens, window)
 
 proc hookAfterCall() =
-  if apiStreamHooks.afterCall != nil: apiStreamHooks.afterCall()
+  let h = activeStreamHooks()
+  if h.afterCall != nil: h.afterCall()
 
 proc hookProgress(baseLabel: string; slurped: int) =
-  if apiStreamHooks.progress != nil:
-    apiStreamHooks.progress(baseLabel, slurped)
+  let h = activeStreamHooks()
+  if h.progress != nil:
+    h.progress(baseLabel, slurped)
 
 proc hookStartSpinner(label: string) =
-  if apiStreamHooks.startSpinner != nil: apiStreamHooks.startSpinner(label)
+  let h = activeStreamHooks()
+  if h.startSpinner != nil: h.startSpinner(label)
 
 proc hookStopSpinner() =
-  if apiStreamHooks.stopSpinner != nil: apiStreamHooks.stopSpinner()
+  let h = activeStreamHooks()
+  if h.stopSpinner != nil: h.stopSpinner()
 
 proc hookProviderActivity() =
-  if apiStreamHooks.providerActivity != nil:
-    apiStreamHooks.providerActivity()
+  let h = activeStreamHooks()
+  if h.providerActivity != nil:
+    h.providerActivity()
 
 proc hookReasoningDelta(reasoning, baseLabel: string; slurped: int;
                         contentStarted: bool) =
   if sideCallMode: return
-  if apiStreamHooks.reasoningDelta != nil:
-    apiStreamHooks.reasoningDelta(reasoning, baseLabel, slurped,
-                                  contentStarted)
+  let h = activeStreamHooks()
+  if h.reasoningDelta != nil:
+    h.reasoningDelta(reasoning, baseLabel, slurped, contentStarted)
 
 proc hookContentDelta(chunk, baseLabel: string; slurped: int): bool =
   if sideCallMode: return false
-  if apiStreamHooks.contentDelta != nil:
-    result = apiStreamHooks.contentDelta(chunk, baseLabel, slurped)
+  let h = activeStreamHooks()
+  if h.contentDelta != nil:
+    result = h.contentDelta(chunk, baseLabel, slurped)
 
 proc hookContentFinished(fullContent, baseLabel: string; slurped: int): bool =
   if sideCallMode: return false
-  if apiStreamHooks.contentFinished != nil:
-    result = apiStreamHooks.contentFinished(fullContent, baseLabel, slurped)
+  let h = activeStreamHooks()
+  if h.contentFinished != nil:
+    result = h.contentFinished(fullContent, baseLabel, slurped)
 
 proc hookTrimTrailingContent(fullContent, baseLabel: string; slurped: int) =
-  if apiStreamHooks.trimTrailingContent != nil:
-    apiStreamHooks.trimTrailingContent(fullContent, baseLabel, slurped)
+  let h = activeStreamHooks()
+  if h.trimTrailingContent != nil:
+    h.trimTrailingContent(fullContent, baseLabel, slurped)
 
 proc hookAfterLiveContent(baseLabel: string; slurped: int) =
-  if apiStreamHooks.afterLiveContent != nil:
-    apiStreamHooks.afterLiveContent(baseLabel, slurped)
+  let h = activeStreamHooks()
+  if h.afterLiveContent != nil:
+    h.afterLiveContent(baseLabel, slurped)
 
 proc hookFinalUsage(usage: Usage; window, elapsed: int;
                     assistantContent: string; streamedLive: bool) =
-  # A side call never paints the bar: its usage is the caller's to
-  # account (the turn boundary folds it into the session's totals), and
-  # painting it here would replace the turn's own numbers on the bar
-  # with the check's.
   if sideCallMode: return
-  if apiStreamHooks.finalUsage != nil:
-    apiStreamHooks.finalUsage(usage, window, elapsed, assistantContent,
-                              streamedLive)
+  let h = activeStreamHooks()
+  if h.finalUsage != nil:
+    h.finalUsage(usage, window, elapsed, assistantContent, streamedLive)
 
 proc hookNoUsage(elapsed: int) =
   if sideCallMode: return
-  if apiStreamHooks.noUsage != nil: apiStreamHooks.noUsage(elapsed)
+  let h = activeStreamHooks()
+  if h.noUsage != nil: h.noUsage(elapsed)
 
 proc hookRetryNotice(msg: string) =
-  if apiStreamHooks.retryNotice != nil: apiStreamHooks.retryNotice(msg)
+  let h = activeStreamHooks()
+  if h.retryNotice != nil: h.retryNotice(msg)
 
 proc hookRetryWait(label: string; remainingS: int) =
-  if apiStreamHooks.retryWait != nil:
-    apiStreamHooks.retryWait(label, remainingS)
+  let h = activeStreamHooks()
+  if h.retryWait != nil:
+    h.retryWait(label, remainingS)
 
 proc hookRetryWaitTick(remainingS: int) =
-  if apiStreamHooks.retryWaitTick != nil:
-    apiStreamHooks.retryWaitTick(remainingS)
+  let h = activeStreamHooks()
+  if h.retryWaitTick != nil:
+    h.retryWaitTick(remainingS)
 
 proc hookRetryWaitClear() =
-  if apiStreamHooks.retryWaitClear != nil: apiStreamHooks.retryWaitClear()
+  let h = activeStreamHooks()
+  if h.retryWaitClear != nil: h.retryWaitClear()
 
 proc parseUsage*(u: JsonNode): Usage =
   ## Parses an OpenAI-compatible `usage` object. Cached-token accounting
@@ -3620,6 +3663,7 @@ type
     responses: bool  # POST /responses instead of /chat/completions
     codeAssist: bool  # Google Code Assist wire (translate Gemini SSE)
     anthropic: bool  # Anthropic Messages wire (translate /messages SSE)
+    interruptedPtr: ptr Atomic[bool]
 
 type
   RetiredNetJob = object
@@ -3630,11 +3674,11 @@ type
       ## retirement registry stores the single owner pointer instead.
     retiredAt: float
 
-var retiredNetJobs: seq[RetiredNetJob]
+var retiredNetJobs {.threadvar.}: seq[RetiredNetJob]
   ## Jobs whose caller could not (or chose not to) join their worker.
-  ## Main thread only: the worker never touches this, retirement and
-  ## reaping both run on the calling thread, so no lock guards it.
-var netJobsAlive = 0
+  ## Per-calling-thread: each owning thread allocates, retires, and reaps
+  ## only its own jobs (preserving ORC same-thread allocation/free).
+var netJobsAlive {.threadvar.}: int
   ## Main-thread counter of allocated-but-not-freed jobs; the lifecycle
   ## repeat checks assert it returns to zero.
 
@@ -3745,6 +3789,8 @@ proc networkWorker(a: ptr NetWorkerArgs) {.thread.} =
   ## The job/args blocks are main-allocated and outlive this run however
   ## it ends: joined by the caller, or handed to the main-thread reaper.
   {.cast(gcsafe).}:
+    netWorkerInterruptedPtr = a.interruptedPtr
+    defer: netWorkerInterruptedPtr = nil
     var outcome: StreamOutcome
     try:
       when defined(netWorkerTestHooks):
@@ -3851,6 +3897,7 @@ proc callModelThreaded*(p: Profile, bodyStr, baseLabel: string;
   args.responses = responses
   args.codeAssist = googleProfile(p)
   args.anthropic = anthropic
+  args.interruptedPtr = currentInstanceInterruptedPtr()
   let job = args.job
   try:
     createThread(t[], networkWorker, args)

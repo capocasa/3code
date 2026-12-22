@@ -402,7 +402,7 @@ proc parseV4APatch*(text: string): seq[V4AOp] =
     else:
       inc i
 
-var lastWebFetchBlockedHost*: tuple[host: string, port: uint16]
+var lastWebFetchBlockedHost* {.threadvar.}: tuple[host: string, port: uint16]
   ## The host:port most recently blocked by the sandbox during `akWebFetch`
   ## (initial URL or redirect hop), cleared at the start of every `akWebFetch`.
 
@@ -725,8 +725,8 @@ proc runAction*(act: Action, cache: ReadCache = nil, vision = false,
     # checking `wallProxyNeeded` so mid-session host rules take effect.
     var hostGate: proc(host: string; port: uint16) {.closure.} = nil
     if sandboxEnabled and sandbox.active:
-      discard sandbox.reloadIfChanged(getCurrentDir())
-      if sandbox.wallProxyNeeded(sandbox.current):
+      discard sandbox.reloadIfChanged(safeCwd())
+      if sandbox.wallProxyNeeded(sandbox.effectivePolicy()):
         if not sandbox.checkRawHost(initialHost, initialPort):
           lastWebFetchBlockedHost = (initialHost, initialPort)
           return ("error: sandbox: " & initialHost & " is denied by the " &
