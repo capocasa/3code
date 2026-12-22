@@ -1290,6 +1290,9 @@ proc profileLinesS*(p: Profile; bold = false): string =
   if p.reasoning != "":
     result.add labelOn & pad & "reasoning " & ansiResetCode &
       BrightWhiteFg & p.reasoning & ansiResetCode & "\r\n"
+  if p.tier != "":
+    result.add labelOn & pad & "tier      " & ansiResetCode &
+      BrightWhiteFg & p.tier & ansiResetCode & "\r\n"
   # Same conditional style as the reasoning row: present exactly while a
   # dedicated verifier model is enabled, so the intro block always says
   # which model judges goal mode (absent = the session model does, the

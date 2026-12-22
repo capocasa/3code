@@ -20,7 +20,7 @@ else:
   const ComputerCommandNames: seq[string] = @[]
 const CommandNames* = @[":help", ":tokens", ":clear", ":goal", ":cyber",
                       ":snap", ":model",
-                      ":provider", ":reasoning", ":streaming", ":notify", ":tab-title", ":prompt",
+                      ":provider", ":reasoning", ":tier", ":streaming", ":notify", ":tab-title", ":prompt",
                       ":verifier",
                       ":show", ":s", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
                       ":version", ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir",

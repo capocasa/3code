@@ -1180,7 +1180,7 @@ proc endpointUrl*(p: Profile, responses, streaming: bool): string =
   ## (`:streamGenerateContent?alt=sse` on the stream path).
   let base = requestUrl(p)
   if googleProfile(p):
-    geminiApiBase(p) & "/models/" & p.model &
+    geminiApiBase(p) & "/models/" & tierWireModel(p) &
       (if streaming: ":streamGenerateContent?alt=sse"
        else: ":generateContent")
   elif anthropicProfile(p): base & AnthropicMessagesPath
@@ -1868,7 +1868,7 @@ proc buildResponsesBody*(p: Profile, wireMessages: JsonNode,
   ## Responses field naming. `toolsOverride`, when non-nil, replaces the
   ## profile's advertised roster.
   result = %*{
-    "model": p.model,
+    "model": tierWireModel(p),
     "input": responsesInput(wireMessages),
     "stream": streamingEnabled,
   }
@@ -3504,6 +3504,15 @@ proc applyReasoning*(p: Profile, body: JsonNode) =
   # `other` later gets one.
   else: discard
 
+proc applyTier*(p: Profile, body: JsonNode) =
+  ## Wire mapping for `Profile.tier` on the OpenAI-shaped body: the
+  ## field-tier providers take `service_tier` (sailresearch asap/balanced/
+  ## flex, fireworks priority/spot). Model-id tiers are not this proc's
+  ## business: `tierWireModel` swaps the `model` field instead.
+  if p.tier == "": return
+  let st = knownGoodTierServiceTier(providerOf(p), p.model, p.tier)
+  if st != "": body["service_tier"] = %st
+
 proc applyThinkBack*(p: Profile, body: JsonNode) =
   ## Explicit per-provider knob for reasoning replay (`knownGoodThinkBack`).
   ## The history side of the decision lives in callModel: think-back pairs
@@ -4005,7 +4014,7 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
     else:
       block:
         var body = %*{
-          "model": p.model,
+          "model": tierWireModel(p),
           "messages": wireMessages,
           "stream": streamingEnabled,
         }
@@ -4029,6 +4038,7 @@ proc callModel*(p: Profile, messages: JsonNode, usage: var Usage,
           body[maxTokensField(p)] = %maxTokensOverride
         if p.reasoning.len > 0:
           applyReasoning(p, body)
+        applyTier(p, body)
         applyThinkBack(p, body)
         if googleProfile(p):
           # OpenAI-shaped body is only an intermediate: the native
@@ -4393,7 +4403,7 @@ proc verifyBody*(p: Profile): string =
     # Native Gemini ping: the same request shape as a real turn. One
     # output token and the lowest thinking level keep the probe cheap.
     parseJson(geminiBody(%*{
-      "model": p.model,
+      "model": tierWireModel(p),
       "messages": [%*{"role": "user", "content": "ping"}],
       "max_tokens": 1,
       "reasoning_effort": "low"
@@ -4403,7 +4413,7 @@ proc verifyBody*(p: Profile): string =
     # 1-token budget forces the manual-mode thinking degrade inside
     # the translation, so this stays a valid minimal request.
     parseJson(anthropicBody(p, %*{
-      "model": p.model,
+      "model": tierWireModel(p),
       "messages": [%*{"role": "user", "content": "ping"}],
       "max_tokens": 1
     }))
@@ -4411,7 +4421,7 @@ proc verifyBody*(p: Profile): string =
     # Codex backend: SSE-only, server-side storage off, top-level
     # `instructions` mandatory.
     %*{
-      "model": p.model,
+      "model": tierWireModel(p),
       "instructions": "You are a helpful assistant.",
       "input": [%*{"role": "user", "content": "ping"}],
       # No max_output_tokens: the Codex backend 400s on it.
@@ -4424,14 +4434,14 @@ proc verifyBody*(p: Profile): string =
     # ever placed a real request.
     let proBase = proModeBase(p)
     %*{
-      "model": (if proBase != "": proBase else: p.model),
+      "model": (if proBase != "": proBase else: tierWireModel(p)),
       "input": [%*{"role": "user", "content": "ping"}],
       "max_output_tokens": 1,
       "stream": true
     }
   else:
     %*{
-      "model": p.model,
+      "model": tierWireModel(p),
       "messages": [%*{"role": "user", "content": "ping"}],
       maxTokensField(p): 1,
       "stream": true

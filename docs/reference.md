@@ -119,6 +119,8 @@ on the spot), or the turn's own conduct (`:streaming`, `:retry`,
 | `:provider rm X` | remove provider X (`remove` alias) |
 | `:reasoning` | list reasoning levels for the current model, `*` marks active |
 | `:reasoning X` | switch reasoning level |
+| `:tier` | list service tiers for the current model, `*` marks active |
+| `:tier X` | switch service tier (a scheduling/price lane of the same model) |
 | `:streaming` | show streaming mode |
 | `:streaming on/off` | toggle SSE streaming; off is the reliable fallback for flaky SSE |
 | `:verifier` | show the goal-mode verifier (off = the session model checks) |
@@ -383,6 +385,7 @@ a config error.
 | `models` | space-separated model IDs offered by `:model`; local/LAN ids are stored verbatim |
 | `current_model` | the model `:model` last picked here; switching back to the provider returns to it (`current-model` alias accepted; written automatically) |
 | `reasoning` / `reasonings` | remembered reasoning level (default or per-model map written by `:reasoning`) |
+| `tier` / `tiers` | remembered service tier (default or per-model map written by `:tier`) |
 | `auth` | `oauth` for browser-OAuth subscription logins (`supergrok`, `chatgpt`, `claudecode`) |
 | `family` | family name for the provider's profiles (one relative filename component such as `local-coding` or `glm`, stored lowercase). Resolution order, with or without `--experimental`: a non-empty `family` wins (for curated and uncurated models alike), then the curated known-good family, then the built-in Google/Gemma, Meta, and Muse-host inferences, else `other`. A built-in name keeps its prompt, tool, and wire behavior; a custom name is the identity for the [prompt-file override](index.html#system-prompt-override) while tools and wire fields use the generic `other` path. A missing prompt file falls back to the generic prompt. Path separators, `.`, `..`, and absolute paths are rejected. Decision (`jev`) verification profiles ignore the override. `--experimental` is still required to run a turn on an uncurated remote provider/model pair; local/LAN providers are ungated |
 | `model_prefix` | legacy: prepended to bare `models` names; expanded on load, never written back |

@@ -41,8 +41,10 @@ suite "prompts: knownGoodFamily":
   test "MiniMax M2.7 is known-good on the first-party provider":
     check knownGoodFamily("minimax", "MiniMax-M2.7") == "minimax"
 
-  test "MiniMax M2.7-highspeed is known-good":
-    check knownGoodFamily("minimax", "MiniMax-M2.7-highspeed") == "minimax"
+  test "MiniMax M2.7-highspeed is the highspeed tier of M2.7":
+    check knownGoodTiers("minimax", "MiniMax-M2.7") == @["standard", "highspeed"]
+    check knownGoodTierWireModel("minimax", "MiniMax-M2.7", "highspeed") ==
+      "MiniMax-M2.7-highspeed"
 
   test "Hetzner GLM-5.3 is known-good":
     check knownGoodFamily("hetzner", "zai-org/GLM-5.3") == "glm"
@@ -81,12 +83,14 @@ suite "prompts: knownGoodFamily":
     check knownGoodFamily("nanogpt", "deepseek/deepseek-v4-pro-0813") ==
       "deepseek"
 
-  test "approved service suffixes are known-good":
-    check knownGoodFamily("baseten", "zai-org/GLM-5.3-Fast") == "glm"
-    check knownGoodFamily("fireworks",
-      "accounts/fireworks/routers/kimi-k3-fast") == "kimi"
-    check knownGoodFamily("venice", "deepseek-v4-flash-0731-fast") ==
-      "deepseek"
+  test "approved service suffixes are tiers of their base row":
+    check knownGoodTierWireModel("baseten", "zai-org/GLM-5.3", "fast") ==
+      "zai-org/GLM-5.3-Fast"
+    check knownGoodTierWireModel("fireworks",
+      "accounts/fireworks/models/kimi-k3", "fast") ==
+      "accounts/fireworks/routers/kimi-k3-fast"
+    check knownGoodTierWireModel("venice", "deepseek-v4-flash-0731", "fast") ==
+      "deepseek-v4-flash-0731-fast"
 
   test "unverified DeepSeek routing aliases stay experimental":
     check knownGoodFamily("nanogpt", "deepseek/deepseek-v4-flash-latest") == ""
@@ -202,12 +206,11 @@ suite "prompts: defaultReasoningsFor":
       @["off", "on"]
     check defaultReasoningsFor("kimi", "kimi-k2.7-code", "kimi") == newSeq[string]()
     check defaultReasoningsFor("kimicode", "kimi-for-coding", "kimi") == newSeq[string]()
-    check defaultReasoningsFor("kimicode", "kimi-for-coding-highspeed", "kimi") == newSeq[string]()
 
   test "kimi k3.1 grades effort on every host":
     check defaultReasoningsFor("kimicode", "k3.1-pro", "kimi") ==
       @["low", "high", "max"]
-    check defaultReasoningsFor("kimi", "kimi-k3.1-pro-highspeed", "kimi") ==
+    check defaultReasoningsFor("kimi", "kimi-k3.1-pro", "kimi") ==
       @["low", "high", "max"]
     check defaultReasoningsFor("novita", "moonshotai/kimi-k3.1-pro", "kimi") ==
       @["low", "high", "max"]

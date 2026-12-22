@@ -565,6 +565,99 @@ suite "config: resolveReasoning":
     check availableReasonings(prov, "glm", "glm-5.1") == empty
     experimentalEnabled = false
 
+suite "config: tiers":
+  test "sailresearch offers the three service tiers, asap default":
+    check knownGoodTiers("sailresearch", "zai-org/GLM-5.3") ==
+      @["asap", "balanced", "flex"]
+    check knownGoodTiers("sailresearch", "moonshotai/Kimi-K3.1-Pro") ==
+      @["asap", "balanced", "flex"]
+    check knownGoodTierDefault("sailresearch", "zai-org/GLM-5.3") == "asap"
+    check knownGoodTierServiceTier("sailresearch", "zai-org/GLM-5.3", "asap") == ""
+    check knownGoodTierServiceTier("sailresearch", "zai-org/GLM-5.3", "balanced") ==
+      "balanced"
+    check knownGoodTierServiceTier("sailresearch", "zai-org/GLM-5.3", "flex") ==
+      "flex"
+
+  test "fireworks field tiers and the fast lane":
+    check knownGoodTiers("fireworks", "accounts/fireworks/models/kimi-k3") ==
+      @["standard", "priority", "spot", "fast"]
+    check knownGoodTierDefault("fireworks",
+      "accounts/fireworks/models/kimi-k3") == "standard"
+    check knownGoodTierWireModel("fireworks",
+      "accounts/fireworks/models/kimi-k3", "fast") ==
+      "accounts/fireworks/routers/kimi-k3-fast"
+    check knownGoodTierServiceTier("fireworks",
+      "accounts/fireworks/models/kimi-k3", "priority") == "priority"
+    check knownGoodTierServiceTier("fireworks",
+      "accounts/fireworks/models/kimi-k3", "spot") == "spot"
+    # minimax-m3 answered 403 for spot on the probed account
+    check knownGoodTiers("fireworks", "accounts/fireworks/models/minimax-m3") ==
+      @["standard", "priority"]
+
+  test "endpoint-id tiers swap the wire model":
+    check knownGoodTiers("kimi", "kimi-k3.1-pro") == @["standard", "highspeed"]
+    check knownGoodTierWireModel("kimi", "kimi-k3.1-pro", "highspeed") ==
+      "kimi-k3.1-pro-highspeed"
+    check knownGoodTierWireModel("baseten", "zai-org/GLM-5.3", "fast") ==
+      "zai-org/GLM-5.3-Fast"
+    check knownGoodTierWireModel("opencode", "deepseek-v4.1-flash", "free") ==
+      "deepseek-v4.1-flash-free"
+    check knownGoodTierWireModel("kimi", "kimi-k3.1-pro", "standard") == ""
+
+  test "together and off-table pairs have no tier knob":
+    var empty: seq[string]
+    check knownGoodTiers("together", "zai-org/GLM-5.1") == empty
+    check knownGoodTierDefault("together", "zai-org/GLM-5.1") == ""
+    check knownGoodTiers("kimi", "glm-5.3") == empty
+
+  test "the tier ids resolve back to base plus tier":
+    check knownGoodTierFromWireId("kimi", "kimi-k3.1-pro-highspeed") ==
+      ("kimi-k3.1-pro", "highspeed")
+    check knownGoodTierFromWireId("fireworks",
+      "accounts/fireworks/routers/kimi-k3-fast") ==
+      ("accounts/fireworks/models/kimi-k3", "fast")
+    check knownGoodTierFromWireId("kimi", "kimi-k3.1-pro") == ("", "")
+
+  test "tier rows left the model list":
+    check "kimi-k3.1-pro-highspeed" notin curatedFor("kimi")
+    check "zai-org/GLM-5.2-Fast" notin curatedFor("baseten")
+    check "accounts/fireworks/routers/kimi-k3-fast" notin curatedFor("fireworks")
+
+  test "resolveTier: config wins, then implied, then default":
+    let prov = ProviderRec(name: "kimi")
+    let prof = Profile(name: "kimi.kimi-k3.1-pro", model: "kimi-k3.1-pro")
+    check resolveTier(prov, prof) == "standard"
+    check resolveTier(prov, prof, "highspeed") == "highspeed"
+    let picked = ProviderRec(name: "kimi", tier: "highspeed")
+    check resolveTier(picked, prof, "standard") == "highspeed"
+
+  test "experimental skips the default but keeps an implied tier":
+    let prov = ProviderRec(name: "sailresearch")
+    let prof = Profile(name: "sailresearch.zai-org/GLM-5.3",
+                       model: "zai-org/GLM-5.3")
+    experimentalEnabled = true
+    check resolveTier(prov, prof) == ""
+    check resolveTier(prov, prof, "balanced") == "balanced"
+    experimentalEnabled = false
+
+  test "availableTiers honors config overrides":
+    let prov = ProviderRec(name: "kimi", tiers: @["standard", "highspeed", "bulk"])
+    check availableTiers(prov, "kimi-k3.1-pro") == @["standard", "highspeed", "bulk"]
+
+  test "buildProfile resolves tier from the table, config and a tier id":
+    let prov = ProviderRec(name: "kimi", url: "https://api.kimi.example/v1",
+      key: "sk-test", models: @["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"])
+    let base = buildProfile("kimi", @[prov], "kimi.kimi-k3.1-pro")
+    check base.model == "kimi-k3.1-pro"
+    check base.tier == "standard"
+    let fast = buildProfile("kimi", @[prov], "kimi.kimi-k3.1-pro-highspeed")
+    check fast.model == "kimi-k3.1-pro"
+    check fast.tier == "highspeed"
+    var picked = prov
+    picked.tier = "highspeed"
+    let cfg = buildProfile("kimi", @[picked], "kimi.kimi-k3.1-pro")
+    check cfg.tier == "highspeed"
+
 suite "config: buildProfile":
   test "builds profile for valid provider and model":
     let prov = ProviderRec(name: "test", url: "https://api.test.com",

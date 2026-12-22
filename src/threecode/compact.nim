@@ -372,7 +372,7 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
       else:
         kept.add item
     body = %*{
-      "model": p.model,
+      "model": tierWireModel(p),
       "instructions":
         (if instructions == "": "You are a helpful assistant."
          else: instructions),
@@ -392,7 +392,7 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
     # `input` (system is accepted), `max_output_tokens` budget, summary
     # text extracted from output[] in `runMetaRequest`.
     body = %*{
-      "model": (if proBase != "": proBase else: p.model),
+      "model": (if proBase != "": proBase else: tierWireModel(p)),
       "input": payload,
       "max_output_tokens": maxTokens,
       "stream": false
@@ -405,7 +405,7 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
     result.endpoint = baseUrl & "/responses"
   else:
     body = %*{
-      "model": p.model,
+      "model": tierWireModel(p),
       "messages": payload,
       maxTokensField(p): maxTokens,
       "stream": false
@@ -425,12 +425,13 @@ proc buildMetaRequest*(p: Profile, messages: JsonNode, systemPrompt: string,
       applyReasoning(sumProf, body)
     else:
       applyReasoning(p, body)
+    applyTier(p, body)
     if googleProfile(p):
       # Same native wire as the main turn: the model rides in the URL and
       # the API key in the header, and the answer comes back as a
       # GenerateContentResponse that `metaRequestAttempt` translates.
       nativeGemini = true
-      result.endpoint = geminiApiBase(p) & "/models/" & p.model &
+      result.endpoint = geminiApiBase(p) & "/models/" & tierWireModel(p) &
                         ":generateContent"
     else:
       result.endpoint = baseUrl & "/chat/completions"

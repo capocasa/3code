@@ -240,7 +240,8 @@ proc upsertProviderRec*(p: ProviderRec; keepMissingSecrets: bool): string =
   ## settings-form equivalent of the wizard's add/edit pair. With
   ## `keepMissingSecrets`, an empty `key`/`url` keeps the stored value
   ## (a form that never re-shows secrets) and `auth`/`family`/
-  ## `reasoning`/`reasonings`/`currentModel` pass through untouched
+  ## `reasoning`/`reasonings`/`tier`/`tiers`/`currentModel` pass through
+  ## untouched
   ## when `p` leaves them at their defaults. The current selection is
   ## reconciled the way an in-place model-list edit is.
   var idx = -1
@@ -270,6 +271,8 @@ proc upsertProviderRec*(p: ProviderRec; keepMissingSecrets: bool): string =
       if merged.family == "": merged.family = stored.family
       if merged.reasoning == "": merged.reasoning = stored.reasoning
       if merged.reasonings.len == 0: merged.reasonings = stored.reasonings
+      if merged.tier == "": merged.tier = stored.tier
+      if merged.tiers.len == 0: merged.tiers = stored.tiers
       if merged.currentModel == "": merged.currentModel = stored.currentModel
     activeProviders[idx] = merged
     finalProv = merged

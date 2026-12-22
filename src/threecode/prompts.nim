@@ -599,7 +599,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("aihubmix", "minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("nanogpt", "minimax/minimax-m4", "minimax", "4", "", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("minimax", "MiniMax-M2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
-    ("minimax", "MiniMax-M2.7-highspeed", "minimax", "2", "7-high", "on", 0.2, 4096, tbNone, false, 204_800, false, false),
     ("together", "minimaxai/MiniMax-M2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, true, false),
     ("minimax", "MiniMax-M2.5", "minimax", "2", "5", "low", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("deepinfra", "MiniMaxAI/MiniMax-M3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
@@ -705,7 +704,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "TEE/gpt-oss-120b", "gpt-oss", "", "120b", "medium", 0.2, 8192, tbNone, false, 131_072, false, false),
     ("nanogpt", "TEE/kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("nanogpt", "moonshotai/kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
-    ("nanogpt", "moonshotai/kimi-k2.7-code-highspeed", "kimi", "2", "7-code-hs", "on", 0.6, 4096, tbAllTurns, false, 262_144, false, false),
     ("nanogpt", "TEE/qwen3.6-35b-a3b", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nanogpt", "TEE/qwen3.6-27b", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("nanogpt", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
@@ -740,7 +738,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # max, default max), and pins temperature/top_p upstream — omit
     # them like k3 on this gateway.
     ("kimi", "kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
-    ("kimi", "kimi-k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("kimi", "kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("kimi", "kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
 
@@ -751,7 +748,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # K3.1 twins carry K3's constraints verbatim (always-on thinking,
     # reasoning_effort low/high/max, temperature omitted), plus vision.
     ("kimicode", "k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
-    ("kimicode", "k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     # K3.2 Flash (Dec 2026, the first Flash model): 1M window, always
     # thinks with reasoning_effort low/high/max (default high) where the
     # K3 twins default max, and thinking-off is a 400 like them. It
@@ -764,7 +760,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # no Flash model (checked live, Dec 2026).
     ("kimicode", "k3.2-flash", "kimi", "3.2", "flash", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("kimicode", "kimi-for-coding", "kimi", "2", "7-code", "on", 0.6, 8192, tbCurrentTurn, false, 262_144, false, false),
-    ("kimicode", "kimi-for-coding-highspeed", "kimi", "2", "7-code-hs", "on", 0.6, 4096, tbCurrentTurn, false, 262_144, false, false),
     # litellm counting proxy (3code-swe): kimicode gateway behind the
     # proxy. k2.6 route name on the proxy maps to wire id kimi-k2.6;
     # the proxy strips temperature and chat_template_kwargs, so the
@@ -853,10 +848,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # gateway and cheaperinference; venice lists flash only.)
     ("xiaomi", "mimo-v2.6-pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("neuralwatt", "mimo-v2.6-pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
-    ("xiaomi", "mimo-v2.6-pro-ultraspeed", "mimo", "2.6", "pro-us", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("xiaomi", "mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("openrouter", "xiaomi/mimo-v2.6-pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
-    ("openrouter", "xiaomi/mimo-v2.6-pro-ultraspeed", "mimo", "2.6", "pro-us", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("openrouter", "xiaomi/mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     # darkbloom's flash build carries their -mopd suffix (multi-output
     # prediction depth); same V2.6 flash weights, MLX-quantized. The
@@ -869,7 +862,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # venice (api.venice.ai; flattened ids like `zai-org-glm-5-2`,
     # params harvested by tests/tools/harvest_models.nim from sibling entries)
     ("venice", "deepseek-v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbAllTurns, false, 128_000, false, false),
-    ("venice", "deepseek-v4-flash-0731-fast", "deepseek", "4", "flash-fast", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("venice", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("venice", "deepseek-v4-flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("venice", "deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
@@ -899,7 +891,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # reasoning_effort max accepted, temperature omitted fine, image
     # input served). Dash-spelled ids are Venice's own.
     ("venice", "kimi-k3-1-pro", "kimi", "3.1", "pro", "max", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
-    ("venice", "kimi-k3-1-pro-highspeed", "kimi", "3.1", "pro-hs", "max", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("venice", "minimax-m25", "minimax", "2", "5", "low", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("venice", "minimax-m27", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("venice", "minimax-m3-1-flash", "minimax", "3.1", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
@@ -959,11 +950,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("cheaperinference", "grok-4.5", "grok", "4", "5", "high", 0.2, 8192, tbNone, false, 500_000, false, true),
     ("cheaperinference", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("cheaperinference", "kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
-    ("cheaperinference", "kimi-k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("cheaperinference", "minimax-m2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("cheaperinference", "mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("cheaperinference", "mimo-v2.6-pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
-    ("cheaperinference", "mimo-v2.6-pro-ultraspeed", "mimo", "2.6", "pro-us", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("cheaperinference", "qwen3-6-35b-a3b", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("cheaperinference", "qwen3.6-27b", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
 
@@ -974,7 +963,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # enforces it (400 on any other value, verified live); effort and
     # image input verified live here too.
     ("novita", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, true, true),
-    ("novita", "moonshotai/kimi-k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, true, true),
     ("novita", "qwen/qwen3.6-27b", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 128_000, true, false),
     ("novita", "qwen/qwen3.6-35b-a3b", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("novita", "qwen/qwen3.7-max", "qwen", "3.7", "max", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
@@ -1150,7 +1138,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "moonshotai/kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("nanogpt", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("nanogpt", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
-    ("nanogpt", "moonshotai/kimi-k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("nanogpt", "openai/gpt-4.1", "gpt", "", "4.1", "medium", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("nanogpt", "openai/gpt-4.1-mini", "gpt", "", "4.1-mini", "medium", 0.2, 4096, tbNone, false, 1_000_000, false, true),
     ("nanogpt", "openai/gpt-4.1-nano", "gpt", "", "4.1-nano", "medium", 0.2, 4096, tbNone, false, 1_000_000, false, true),
@@ -1181,7 +1168,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "xiaomi/mimo-v2.5", "mimo", "2.5", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "xiaomi/mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("nanogpt", "xiaomi/mimo-v2.6-pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
-    ("nanogpt", "xiaomi/mimo-v2.6-pro-ultraspeed", "mimo", "2.6", "pro-us", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("nanogpt", "xiaomi/mimo-v2.5-pro", "mimo", "2.5", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "z-ai/glm-5-turbo", "glm", "5", "turbo", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
     ("cheaperinference", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
@@ -1312,7 +1298,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("openrouter", "qwen/qwen-plus", "qwen", "3", "plus", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "qwen/qwen3.8-max-0902", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "qwen/qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
-    ("fireworks", "accounts/fireworks/routers/kimi-k3-fast", "kimi", "3", "-fast", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("tensorx", "deepseek/deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("greenpt", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("greenpt", "qwen3-235b-a22b-instruct-2507", "qwen", "3", "235b-a22b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
@@ -1354,8 +1339,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencode", "qwen3.8-flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("opencode", "qwen3.8-max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("opencode", "mistral-large-4", "mistral", "4", "large", "high", 0.2, 32768, tbNone, false, 524_288, false, true),
-    # free tiers of the current line on the zen catalog
-    ("opencode", "deepseek-v4.1-flash-free", "deepseek", "4.1", "flash-free", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    # free tiers of the current line on the zen catalog (deepseek's free id
+    # is the `free` tier of deepseek-v4.1-flash, see TierSpecs)
     ("opencode", "nemotron-3.5-lightning-free", "nemotron", "3.5", "lightning-free", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("opencode", "nemotron-3.5-super-vl-free", "nemotron", "3.5", "super-vl-free", "on", 0.2, 8192, tbNone, false, 1_048_576, false, true),
     ("opencodego", "gpt-6-luna", "gpt", "", "6-luna", "medium", 0.2, 4096, tbNone, false, 1_050_000, false, true),
@@ -1434,10 +1419,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("tencent", "hy3", "hy", "3", "", "no_think", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("tencent", "kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("tencent", "kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
-    ("tencent", "kimi-k2.7-code-highspeed", "kimi", "2", "7-code-hs", "on", 0.6, 4096, tbAllTurns, false, 262_144, false, false),
     ("tencent", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("tencent", "kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
-    ("tencent", "kimi-k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("tencent", "mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("tencent", "mimo-v2.6-pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("tencent", "minimax-m2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
@@ -1445,8 +1428,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("tencent", "minimax-m3.1-flash", "minimax", "3.1", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("opencodego", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("baseten", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
-    ("baseten", "zai-org/GLM-5.2-Fast", "glm", "5", "2-fast", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("baseten", "zai-org/GLM-5.3-Fast", "glm", "5", "3-fast", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("cheaperinference", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("cheaperinference", "gemini-3-5-flash", "gemini", "3", "5-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("cheaperinference", "gemini-3.1-flash-lite", "gemini", "3", "1-flash-lite", "low", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -4414,6 +4395,10 @@ commands:
   :provider rm X      remove provider X
   :reasoning          list reasoning levels for current model (* marks active)
   :reasoning X        switch reasoning level (low / medium / high)
+  :tier               list service tiers for current model (* marks active)
+  :tier X             switch service tier (sailresearch: asap / balanced /
+                      flex; fireworks: standard / priority / spot / fast;
+                      kimi hosts and others: standard / highspeed)
   :streaming          show streaming mode (on = live output, off = request/response)
   :streaming on|off   toggle SSE streaming (off is the reliable fallback for flaky SSE)
   :notify             show notify mode (on = desktop notification when a turn ends)
@@ -4737,6 +4722,9 @@ func buildWireRepairIndex(): Table[string, seq[WireRepairEntry]] =
 
 const wireRepairIndex = buildWireRepairIndex()
 
+func knownGoodTierWireId(provider, model: string): string
+  ## Forward decl: the lookup lives next to `TierSpecs` below.
+
 proc knownGoodWireModel*(provider, model: string): string =
   ## Full wire model id for a known-good (provider, model), or "" when
   ## off the table. Config files persist normalized ids (the author
@@ -4760,6 +4748,10 @@ proc knownGoodWireModel*(provider, model: string): string =
       let tail = norm[entry.wireNorm.len + 1 .. ^1]
       if tail.split('-').allIt(it.len > 0 and it[0] in {'0'..'9'}):
         return entry.wire
+  # A tier sold as a sibling id (kimi-k3.1-pro-highspeed) is still a
+  # curated model: normalize and wire-repair it like the row it replaced.
+  let tierWire = knownGoodTierWireId(p, model)
+  if tierWire != "": return tierWire
   ""
 
 proc knownGoodFamily*(p: Profile): string =
@@ -4828,6 +4820,164 @@ proc knownGoodVision*(provider, model: string): bool =
     if combo.provider.toLowerAscii == p and matchesKnownGoodModel(combo.model, model):
       return combo.vision
   false
+
+type
+  TierSpec* = object
+    ## One `:tier` option for a known-good (provider, model) row. A tier
+    ## never changes what the model can do, only how the endpoint serves
+    ## and prices the request, so all capability metadata stays on the
+    ## base row. Two wire shapes exist: endpoints that sell the tier as a
+    ## sibling model id (`wireModel`) and endpoints that take a
+    ## `service_tier` body field (`serviceTier`). The default tier carries
+    ## neither, so picking it sends nothing extra.
+    provider*: string
+    model*: string       ## base wire id; "" = every curated row of `provider`
+    tier*: string        ## value the user types after `:tier`
+    wireModel*: string   ## request `model` for a model-id tier ("" = keep base)
+    serviceTier*: string ## body `service_tier` for a field tier ("" = none)
+    isDefault*: bool     ## the tier an omitted knob gets
+
+const TierSpecs*: seq[TierSpec] = @[
+  # sailresearch (docs.sailresearch.com/service-tiers): one `service_tier`
+  # body field on the same model id. Omitting it is the low-latency asap
+  # default; balanced and flex cut token cost for latency-tolerant work.
+  # Provider-wide, so the model is a wildcard.
+  TierSpec(provider: "sailresearch", tier: "asap", isDefault: true),
+  TierSpec(provider: "sailresearch", tier: "balanced", serviceTier: "balanced"),
+  TierSpec(provider: "sailresearch", tier: "flex", serviceTier: "flex"),
+
+  # fireworks (docs.fireworks.ai/serverless/serverless-modes): Standard is
+  # the default and sends no parameter. Priority and Spot ride
+  # `service_tier`; probed live 2026-12-22 on every row listed (200). Spot
+  # is per-account and per-model: minimax-m3 answers 403 ("service_tier
+  # spot is not available for this account or model") and gpt-oss-120b /
+  # inkling answer 404 on this account, so neither gets the field tiers.
+  # Fast is a sibling id (routers/kimi-k3-fast). The documented ultrafast
+  # id for kimi-k3p1-pro and the flex ids (glm-5p3, glm-5p3-flash,
+  # deepseek-v4p1-flash-1017/-1214) stay off until a probe confirms them;
+  # those flex models have no curated row to hang a tier on anyway.
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/hy4-flash", tier: "priority", serviceTier: "priority"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/hy4-flash", tier: "spot", serviceTier: "spot"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/qwen4-max", tier: "priority", serviceTier: "priority"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/qwen4-max", tier: "spot", serviceTier: "spot"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/kimi-k3", tier: "priority", serviceTier: "priority"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/kimi-k3", tier: "spot", serviceTier: "spot"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/kimi-k3", tier: "fast", wireModel: "accounts/fireworks/routers/kimi-k3-fast"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/kimi-k3p1-pro", tier: "priority", serviceTier: "priority"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/kimi-k3p1-pro", tier: "spot", serviceTier: "spot"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b", tier: "priority", serviceTier: "priority"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b", tier: "spot", serviceTier: "spot"),
+  TierSpec(provider: "fireworks", model: "accounts/fireworks/models/minimax-m3", tier: "priority", serviceTier: "priority"),
+
+  # Endpoint-id tiers: the provider serves the tier under a sibling model
+  # id rather than a request field, so the tier only swaps the wire model.
+  # -fast, -highspeed and -ultraspeed are speed lanes of the same weights
+  # (Moonshot's highspeed is the same model at 2-3x output speed for twice
+  # the price); opencode's -free is the free-quota lane of the same model.
+  # z.ai's glm-5-turbo is a separately trained model, not a lane, so it
+  # stays its own row.
+  TierSpec(provider: "baseten", model: "zai-org/GLM-5.2", tier: "fast", wireModel: "zai-org/GLM-5.2-Fast"),
+  TierSpec(provider: "baseten", model: "zai-org/GLM-5.3", tier: "fast", wireModel: "zai-org/GLM-5.3-Fast"),
+  TierSpec(provider: "cheaperinference", model: "kimi-k3.1-pro", tier: "highspeed", wireModel: "kimi-k3.1-pro-highspeed"),
+  TierSpec(provider: "cheaperinference", model: "mimo-v2.6-pro", tier: "ultraspeed", wireModel: "mimo-v2.6-pro-ultraspeed"),
+  TierSpec(provider: "kimi", model: "kimi-k3.1-pro", tier: "highspeed", wireModel: "kimi-k3.1-pro-highspeed"),
+  TierSpec(provider: "kimicode", model: "k3.1-pro", tier: "highspeed", wireModel: "k3.1-pro-highspeed"),
+  TierSpec(provider: "kimicode", model: "kimi-for-coding", tier: "highspeed", wireModel: "kimi-for-coding-highspeed"),
+  TierSpec(provider: "minimax", model: "MiniMax-M2.7", tier: "highspeed", wireModel: "MiniMax-M2.7-highspeed"),
+  TierSpec(provider: "nanogpt", model: "moonshotai/kimi-k2.7-code", tier: "highspeed", wireModel: "moonshotai/kimi-k2.7-code-highspeed"),
+  TierSpec(provider: "nanogpt", model: "moonshotai/kimi-k3.1-pro", tier: "highspeed", wireModel: "moonshotai/kimi-k3.1-pro-highspeed"),
+  TierSpec(provider: "nanogpt", model: "xiaomi/mimo-v2.6-pro", tier: "ultraspeed", wireModel: "xiaomi/mimo-v2.6-pro-ultraspeed"),
+  TierSpec(provider: "novita", model: "moonshotai/kimi-k3.1-pro", tier: "highspeed", wireModel: "moonshotai/kimi-k3.1-pro-highspeed"),
+  TierSpec(provider: "opencode", model: "deepseek-v4.1-flash", tier: "free", wireModel: "deepseek-v4.1-flash-free"),
+  TierSpec(provider: "openrouter", model: "xiaomi/mimo-v2.6-pro", tier: "ultraspeed", wireModel: "xiaomi/mimo-v2.6-pro-ultraspeed"),
+  TierSpec(provider: "tencent", model: "kimi-k2.7-code", tier: "highspeed", wireModel: "kimi-k2.7-code-highspeed"),
+  TierSpec(provider: "tencent", model: "kimi-k3.1-pro", tier: "highspeed", wireModel: "kimi-k3.1-pro-highspeed"),
+  TierSpec(provider: "venice", model: "deepseek-v4-flash-0731", tier: "fast", wireModel: "deepseek-v4-flash-0731-fast"),
+  TierSpec(provider: "venice", model: "kimi-k3-1-pro", tier: "highspeed", wireModel: "kimi-k3-1-pro-highspeed"),
+  TierSpec(provider: "xiaomi", model: "mimo-v2.6-pro", tier: "ultraspeed", wireModel: "mimo-v2.6-pro-ultraspeed"),
+]
+
+func tierSpecMatches(s: TierSpec; provider, model: string): bool =
+  s.provider == provider and
+    (s.model == "" or matchesKnownGoodModel(s.model, model))
+
+proc knownGoodTiers*(provider, model: string): seq[string] =
+  ## Values `:tier` offers for a curated (provider, model) pair, default
+  ## first. Empty when the pair is off the table (experimental: free-form)
+  ## or has no tier knob.
+  if knownGoodFamily(provider, model) == "": return @[]
+  let p = canonicalKnownGoodProvider(provider)
+  var hasDefault = false
+  for s in TierSpecs:
+    if tierSpecMatches(s, p, model):
+      if s.isDefault: hasDefault = true
+      result.add s.tier
+  if result.len > 0 and not hasDefault:
+    result.insert("standard", 0)
+
+proc knownGoodTierDefault*(provider, model: string): string =
+  ## The tier an omitted `:tier` gets for a curated pair, "" off-table or
+  ## when the pair has no tiers.
+  if knownGoodFamily(provider, model) == "": return ""
+  let p = canonicalKnownGoodProvider(provider)
+  var any = false
+  for s in TierSpecs:
+    if tierSpecMatches(s, p, model):
+      any = true
+      if s.isDefault: return s.tier
+  if any: "standard" else: ""
+
+proc knownGoodTierWireModel*(provider, model, tier: string): string =
+  ## Request `model` for a model-id tier, "" when the tier keeps the base
+  ## id (field tier, default tier, or an unknown value).
+  let p = canonicalKnownGoodProvider(provider)
+  let t = tier.toLowerAscii
+  for s in TierSpecs:
+    if tierSpecMatches(s, p, model) and s.tier == t and s.wireModel != "":
+      return s.wireModel
+  ""
+
+proc knownGoodTierServiceTier*(provider, model, tier: string): string =
+  ## Body `service_tier` value for a field tier, "" when nothing is sent.
+  ## sailresearch takes the documented values on any of its models, so an
+  ## uncurated row still gets its field (experimental free-form).
+  let p = canonicalKnownGoodProvider(provider)
+  let t = tier.toLowerAscii
+  for s in TierSpecs:
+    if tierSpecMatches(s, p, model) and s.tier == t:
+      return s.serviceTier
+  if p == "sailresearch" and t notin ["", "asap"]: t
+  else: ""
+
+func knownGoodTierWireId(provider, model: string): string =
+  ## Wire id for a model id that spells a tier (`kimi-k3.1-pro-highspeed`),
+  ## "" when the id maps to no tier.
+  let p = canonicalKnownGoodProvider(provider)
+  for s in TierSpecs:
+    if s.provider == p and s.wireModel != "" and
+        matchesKnownGoodModel(s.wireModel, model):
+      return s.wireModel
+  ""
+
+proc knownGoodTierFromWireId*(provider, model: string): (string, string) =
+  ## Reverse lookup for an id that spells a tier (a provider catalog id or
+  ## an old config selection such as `kimi-k3.1-pro-highspeed`): the base
+  ## wire id and the tier, or ("", "") when the id maps to no tier.
+  let p = canonicalKnownGoodProvider(provider)
+  for s in TierSpecs:
+    if s.provider == p and s.wireModel != "" and
+        matchesKnownGoodModel(s.wireModel, model):
+      return (s.model, s.tier)
+  ("", "")
+
+proc tierWireModel*(p: Profile): string =
+  ## Request `model` for the profile after its `:tier`: a model-id tier
+  ## swaps in the provider's sibling id (fireworks routers/kimi-k3-fast,
+  ## the kimi hosts' -highspeed, ...), everything else keeps the base id.
+  ## `Profile.model` stays the base row so every known-good lookup keeps
+  ## matching.
+  let w = knownGoodTierWireModel(providerOf(p), p.model, p.tier)
+  if w != "": w else: p.model
 
 proc guessFamily*(model: string): string =
   ## Heuristic family from a bare model id, for profiles built outside

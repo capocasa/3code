@@ -384,6 +384,13 @@ type
                         ## "high", or "" when the model has no such knob.
                         ## Mapped to a wire field in `callModel` per family
                         ## (gpt-oss: `reasoning_effort`; glm: `thinking.type`).
+    tier*: string       ## service tier for the current model (sailresearch:
+                        ## asap/balanced/flex on `service_tier`; fireworks:
+                        ## standard/priority/spot plus the fast id lane; kimi
+                        ## hosts and friends: highspeed/ultraspeed id lanes),
+                        ## or "" when the model has no tier knob. Mapped on
+                        ## the wire by `applyTier` and the model-id swap in
+                        ## `tierWireModel`.
     params*: ModelParams  ## [params] overrides for this (provider,
                           ## model), resolved at profile-build time.
                           ## Lookups that consult the known-good table

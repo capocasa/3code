@@ -481,7 +481,7 @@ login that rides on `anthropic`.
 | perplexity | US | |
 | neuralwatt | US and EU (multi-region) | energy-metered vLLM fleet: per-request Wh and CO2 on every response, pay-per-kWh or token pricing; one graded reasoning knob across families |
 | relace | US | Relace hosts their open-weight coding line (GLM, DeepSeek, Kimi, all 1M context) behind one `rlc-` key at aggressive prices; **quantized** (fp4 weights, per their /models catalog); their purpose-built apply/search models live on separate endpoints 3code does not use |
-| sailresearch | US (multi-region upstreams) | Sail Research serves reference-weight open models by default (quantized builds use their own ids): GLM-5.3 / 5.3-flash, DeepSeek V4 / V4.1 flash, Kimi K3 / K3.1 Pro, Gemma 4 31B, and Amazon Ergo; zero data retention by default with no training on inference data; `service_tier` defaults to asap; keys are plain `sk_...` with no identifying prefix, so add it by name (`3code provider add sailresearch --key ...`); its Qwen3.6-35B-A3B is Flex-only (background Responses/Batch), so it is not curated |
+| sailresearch | US (multi-region upstreams) | Sail Research serves reference-weight open models by default (quantized builds use their own ids): GLM-5.3 / 5.3-flash, DeepSeek V4 / V4.1 flash, Kimi K3 / K3.1 Pro, Gemma 4 31B, and Amazon Ergo; zero data retention by default with no training on inference data; `service_tier` defaults to asap, and `:tier` picks asap / balanced / flex (balanced and flex trade latency for much lower token prices); keys are plain `sk_...` with no identifying prefix, so add it by name (`3code provider add sailresearch --key ...`); its Qwen3.6-35B-A3B is Flex-only (background Responses/Batch), so it is not curated |
 | darkbloom | varies (provider Macs worldwide) | Eigen Labs' network of people-owned Apple-silicon Macs serving **quantized** MLX builds with per-request hardware attestation; one `sk-db-` key, `/v1/models` is the authoritative catalog and it moves (rows pin what passed a live turn); glm-5.3-flash serves a 262k window there (1M elsewhere); gemma/ternary-bonsai builds stay experimental |
 
 ### EU providers
@@ -1378,6 +1378,34 @@ one-line ticker above the interactive prompt; it is not added to the
 transcript. `show_reasoning = on` in `[settings]` streams it into the
 scrollback as a `✻` item instead (see
 [the thinking ticker](#the-thinking-ticker)).
+
+## Service tiers
+
+A tier is how the endpoint serves and prices the same model: a faster
+lane, a cheaper queue, or a free quota. It never changes what the model
+can do, so it is a separate knob from the model list:
+
+```
+:tier
+:tier balanced
+:tier highspeed
+```
+
+`:tier` lists the lanes the current provider and model actually offer,
+with `*` on the active one. The value is persisted per provider like
+`:reasoning`, and the intro block shows a `tier` row when one is set.
+
+Two wire shapes hide behind the one command. Field providers take a
+`service_tier` body value on the same model id (Sail Research:
+`asap`, `balanced`, `flex`). Endpoint providers sell the lane under a
+sibling model id, so 3code keeps one row per model and swaps the id on
+the wire (Fireworks `fast` for Kimi K3, `priority`/`spot` on
+`service_tier`; `highspeed` on the Kimi hosts, MiniMax, Tencent, Venice,
+Novita, NanoGPT and CheaperInference; `ultraspeed` on the MiMo hosts;
+`fast` on Baseten GLM and Venice DeepSeek; `free` on OpenCode's
+DeepSeek). The old suffixed ids still resolve: picking
+`kimi-k3.1-pro-highspeed` lands on `kimi-k3.1-pro` with tier
+`highspeed`.
 
 ## Web research
 

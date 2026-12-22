@@ -46,6 +46,15 @@ type
     reasonings*: seq[string]  ## available reasoning levels for `:reasoning`
                               ## listing. Empty means "fall back to the
                               ## model default" (`defaultReasoningsFor`).
+    tier*: string  ## persisted current service tier for this provider
+                   ## (`asap`/`balanced`/`flex` on sailresearch, `standard`/
+                   ## `priority`/`spot`/`fast` on fireworks, `highspeed` on
+                   ## kimi hosts), empty if the user hasn't picked one;
+                   ## `buildProfile` then falls back to the known-good
+                   ## default.
+    tiers*: seq[string]  ## available tiers for `:tier` listing. Empty means
+                         ## "fall back to the model default"
+                         ## (`knownGoodTiers`).
     currentModel*: string  ## persisted last-used model for this provider
                            ## (`current_model` in the [provider] section).
                            ## `:provider <name>` switches back to it instead
@@ -781,8 +790,8 @@ const
   ColorKeys = ["bright-white", "off-white", "dim-white", "token-bar",
                "private-bar"]
   ProviderKeys = ["name", "url", "key", "model_prefix", "family",
-                  "models", "reasoning", "reasonings", "auth",
-                  "current_model", "current-model"]
+                  "models", "reasoning", "reasonings", "tier", "tiers",
+                  "auth", "current_model", "current-model"]
   ProviderParamsKeys = ["temperature", "max-tokens", "max_tokens",
                         "think-back", "think_back",
                         "context-window", "context_window",
@@ -1219,6 +1228,8 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
         of "models": prov.models = splitModelsExact(v)
         of "reasoning": prov.reasoning = v.strip.toLowerAscii
         of "reasonings": prov.reasonings = splitModels(v).mapIt(it.toLowerAscii)
+        of "tier": prov.tier = v.strip.toLowerAscii
+        of "tiers": prov.tiers = splitModels(v).mapIt(it.toLowerAscii)
         of "current_model", "current-model":
           prov.currentModel = v.strip
         of "auth": prov.auth = v.strip.toLowerAscii
@@ -1301,6 +1312,7 @@ func sameProvider(a, b: ProviderRec): bool =
   a.name == b.name and a.url == b.url and a.key == b.key and
   a.family == b.family and a.auth == b.auth and a.models == b.models and
   a.reasoning == b.reasoning and a.reasonings == b.reasonings and
+  a.tier == b.tier and a.tiers == b.tiers and
   a.currentModel == b.currentModel
 
 proc buildProfile*(current: string, providers: seq[ProviderRec],
@@ -1689,6 +1701,10 @@ proc writeConfigFile*(path: string, current: string,
       buf.add "reasoning = " & quoteVal(pr.reasoning) & "\n"
     if pr.reasonings.len > 0:
       buf.add "reasonings = " & quoteVal(formatModels(pr.reasonings)) & "\n"
+    if pr.tier != "":
+      buf.add "tier = " & quoteVal(pr.tier) & "\n"
+    if pr.tiers.len > 0:
+      buf.add "tiers = " & quoteVal(formatModels(pr.tiers)) & "\n"
   for pm in activeParams:
     buf.add "\n[params]\n"
     buf.add "provider = " & quoteVal(pm.provider) & "\n"
@@ -2409,6 +2425,42 @@ proc availableReasonings*(prov: ProviderRec, family, model: string): seq[string]
   if prov.reasonings.len > 0: prov.reasonings
   else: defaultReasoningsFor(prov.name, model, family)
 
+proc tierIdResolve(provider: string, fullModel: var string): string =
+  ## A provider catalog id that spells a tier (`kimi-k3.1-pro-highspeed`)
+  ## is the base model plus that tier: rewrite `fullModel` to the base
+  ## wire id and return the tier. "" when the id maps to no tier. Keeps ids
+  ## the curated table used to carry as their own rows selectable.
+  let (base, tier) = knownGoodTierFromWireId(provider, fullModel)
+  if base == "": return ""
+  fullModel = base
+  tier
+
+proc resolveTier*(prov: ProviderRec, prof: Profile, implied = ""): string =
+  ## Tier resolution at profile-build time, mirroring `resolveReasoning`:
+  ## 1. provider config `tier = ...` (user picked / persisted)
+  ## 2. the tier the selected model id spelled (`kimi-k3.1-pro-highspeed`)
+  ## 3. known-good default for this (provider, model)
+  ## 4. "" - caller treats as "no tier knob"
+  ##
+  ## Experimental mode skips the known-good default like reasoning does,
+  ## but keeps an implied tier: the id itself carried it.
+  if prov.tier != "": return prov.tier
+  if implied != "": return implied
+  if not experimentalEnabled:
+    let dot = prof.name.find('.')
+    if dot >= 0:
+      let kg = knownGoodTierDefault(prof.name[0 ..< dot], prof.model)
+      if kg != "": return kg
+  ""
+
+proc availableTiers*(prov: ProviderRec, model: string): seq[string] =
+  ## Value set offered by `:tier` for the active provider+model. The
+  ## per-provider config override wins; otherwise the known-good table's
+  ## per-model lanes. Empty in experimental mode (free-form value).
+  if experimentalEnabled: return @[]
+  if prov.tiers.len > 0: prov.tiers
+  else: knownGoodTiers(prov.name, model)
+
 proc buildProfile*(current: string, providers: seq[ProviderRec],
                   wanted: string): Profile =
   ## Resolve a Profile from in-memory state; empty Profile on failure.
@@ -2434,6 +2486,7 @@ proc buildProfile*(current: string, providers: seq[ProviderRec],
       # the known-good table when the pair is curated.
       let wire = knownGoodWireModel(pr.name, fullModel)
       if wire != "": fullModel = wire
+      let impliedTier = tierIdResolve(pr.name, fullModel)
       # An in-memory local provider (never parsed from config) still
       # needs the placeholder bearer on the wire; oauth profiles keep the
       # empty key and vend their token through `subscriptionBearer`.
@@ -2447,6 +2500,7 @@ proc buildProfile*(current: string, providers: seq[ProviderRec],
       prof.version = ver
       prof.variant = vrt
       prof.reasoning = resolveReasoning(pr, prof)
+      prof.tier = resolveTier(pr, prof, impliedTier)
       prof.params = resolveParams(activeParams, pr.name, fullModel)
       prof.vision = visionCapable(prof)
       return prof
@@ -2612,7 +2666,7 @@ proc buildVerifierProfile*(spec: string,
     if keyRequired(pr):
       return (Profile(), &"provider '{name}': key not set")
     let wire = verifierWireModel(pr.name, model)
-    let fullModel =
+    var fullModel =
       if wire != "": wire
       else:
         let i = pr.findModel(model)
@@ -2620,6 +2674,7 @@ proc buildVerifierProfile*(spec: string,
           return (Profile(), &"provider '{name}': '{model}' is neither a " &
             "verifier model nor in its model list")
         pr.models[i]
+    let impliedTier = tierIdResolve(pr.name, fullModel)
     var prof = Profile(name: pr.name & "." & fullModel, url: pr.url,
                        key: pr.key, model: fullModel)
     # Decision models have no family branch to resolve into: they never
@@ -2630,6 +2685,7 @@ proc buildVerifierProfile*(spec: string,
     prof.version = ver
     prof.variant = vrt
     prof.reasoning = resolveReasoning(pr, prof)
+    prof.tier = resolveTier(pr, prof, impliedTier)
     prof.params = resolveParams(activeParams, pr.name, fullModel)
     prof.vision = visionCapable(prof)
     return (prof, "")
@@ -2716,6 +2772,7 @@ proc loadProfile*(wanted: string): Profile =
     die &"provider '{name}': models list is empty", ExitConfig
   let wire = knownGoodWireModel(prov.name, fullModel)
   if wire != "": fullModel = wire
+  let impliedTier = tierIdResolve(prov.name, fullModel)
   var prof = Profile(name: prov.name & "." & fullModel, url: prov.url,
                      key: prov.key, model: fullModel)
   prof.family = resolveFamily(prov, prof)
@@ -2723,6 +2780,7 @@ proc loadProfile*(wanted: string): Profile =
   prof.version = ver
   prof.variant = vrt
   prof.reasoning = resolveReasoning(prov, prof)
+  prof.tier = resolveTier(prov, prof, impliedTier)
   prof.params = resolveParams(activeParams, prov.name, fullModel)
   prof.vision = visionCapable(prof)
   prof

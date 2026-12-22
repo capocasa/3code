@@ -165,6 +165,9 @@ proc classifyCommand*(cmd: string): CommandKind =
   of ":reasoning":
     if parts.len == 0 or (parts.len == 1 and parts[0] == "list"): ckSafeImmediate
     else: ckMutating
+  of ":tier":
+    if parts.len == 0 or (parts.len == 1 and parts[0] == "list"): ckSafeImmediate
+    else: ckMutating
   of ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir", ":deny":
     # One parse decides: a bare answer writes nothing (with no card up it
     # only reports that nothing waits, so it is safe mid-turn), a policy
@@ -412,6 +415,12 @@ proc completionFor*(line: string): seq[string] =
     let prov = currentProvider()
     let prof = buildProfile(activeCurrent, activeProviders, "")
     for r in availableReasonings(prov, prof.family, prof.model):
+      result.add r
+    return
+  if words[0] == ":tier" and words.len == 2:
+    let prov = currentProvider()
+    let prof = buildProfile(activeCurrent, activeProviders, "")
+    for r in availableTiers(prov, prof.model):
       result.add r
     return
   if words[0] == ":verifier" and words.len == 2:
@@ -1296,6 +1305,8 @@ proc promptEditProvider*(editor: var minline.LineEditor,
                               family: family,
                               reasoning: existing.reasoning,
                               reasonings: existing.reasonings,
+                              tier: existing.tier,
+                              tiers: existing.tiers,
                               currentModel: existing.currentModel)
     updated.ensureLocalKey()
     return updated
@@ -1829,6 +1840,51 @@ proc cmdReasoning(arg: string, prof: var Profile): string =
   else:
     return errLnS("usage: :reasoning [<level>]")
 
+proc cmdTierList(prof: Profile): string =
+  let prov = providerForProfile(prof)
+  if prov.name == "":
+    return hintLnS("no provider selected")
+  if experimentalEnabled:
+    let cur = if prof.tier == "": "(none)" else: prof.tier
+    result.add hintLnS("tier: " & cur)
+    result.add hintLnS("experimental: tier is free-form, type any value")
+    return
+  let tiers = availableTiers(prov, prof.model)
+  if tiers.len == 0:
+    return hintLnS(&"{shortModel(prof.model)}: no tier knob")
+  for t in tiers:
+    let mark = if t == prof.tier: "*" else: " "
+    result.add hintLnS(mark & " " & t)
+
+proc cmdTierSelect(target: string, prof: var Profile): string =
+  let prov = providerForProfile(prof)
+  if prov.name == "":
+    return errLnS("no provider selected")
+  let value = target.toLowerAscii
+  if not experimentalEnabled:
+    let tiers = availableTiers(prov, prof.model)
+    if value notin tiers:
+      return errLnS(&"unknown tier: {target} (choose from {tiers.join(\" \")})")
+  prof.tier = value
+  for i, pr in activeProviders:
+    if pr.name == prov.name:
+      activeProviders[i].tier = value
+      break
+  writeConfigFile(configPath(), activeCurrent, activeProviders)
+  profileLinesS(prof)
+
+proc cmdTier(arg: string, prof: var Profile): string =
+  let parts = arg.splitWhitespace()
+  case parts.len
+  of 0:
+    return cmdTierList(prof)
+  of 1:
+    if parts[0] == "list":
+      return cmdTierList(prof)
+    return cmdTierSelect(parts[0], prof)
+  else:
+    return errLnS("usage: :tier [<lane>]")
+
 var settingConfigWritePending = false
   ## A settings command that ran mid-turn flipped its switch but left
   ## the config write for the next rest.
@@ -2291,6 +2347,8 @@ proc commandTitle(name, arg: string; ok: bool): string =
     if arg.len == 0: "models" else: "profile"
   of ":reasoning":
     if arg.len == 0: "reasoning" else: "profile"
+  of ":tier":
+    if arg.len == 0: "tier" else: "profile"
   of ":streaming":
     "streaming"
   of ":verifier":
@@ -3941,6 +3999,8 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
       session.profileName = prof.name
     of ":reasoning":
       body.add cmdReasoning(arg, prof)
+    of ":tier":
+      body.add cmdTier(arg, prof)
     of ":streaming":
       body.add cmdStreaming(arg)
     of ":verifier":
