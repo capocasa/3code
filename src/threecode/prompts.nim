@@ -138,7 +138,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("openrouter", "z-ai/glm-4.7", "glm", "4", "7", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
     ("openrouter", "z-ai/glm-4.7-flash", "glm", "4", "flash", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
     ("openrouter", "z-ai/glm-5", "glm", "5", "", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
-    ("openrouter", "z-ai/glm-5-turbo", "glm", "5", "turbo", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
     ("openrouter", "z-ai/glm-5.1", "glm", "5", "1", "on", 0.2, 8192, tbAllTurns, false, 200_000, false, false),
     ("openrouter", "z-ai/glm-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("openrouter", "z-ai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
@@ -627,7 +626,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
 
     # hy (Tencent Hunyuan v3)
     ("novita", "tencent/hy3", "hy", "3", "", "no_think", 0.2, 8192, tbNone, false, 262_144, true, false),
-    ("openrouter", "tencent/hy3", "hy", "3", "", "no_think", 0.2, 8192, tbNone, false, 262_144, false, false),
 
     # Hy4 (Tencent Hunyuan v4): 770B total / 49B active, Apache 2.0, 1M
     # ctx (960k in / 64k out), two-level reasoning (high default /
@@ -862,8 +860,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # build is text-only on the fleet (input_modalities says so) unlike
     # the first-party flash, and keeps the full 1M window.
     ("darkbloom", "mimo-v2.6-flash-mopd", "mimo", "2.6", "flash-mopd", "on", 0.2, 8192, tbNone, false, 1_048_576, false, false),
-    ("openrouter", "xiaomi/mimo-v2.5-pro", "mimo", "2.5", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("openrouter", "xiaomi/mimo-v2.5", "mimo", "2.5", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
 
     # venice (api.venice.ai; flattened ids like `zai-org-glm-5-2`,
     # params harvested by tests/tools/harvest_models.nim from sibling entries)
@@ -979,7 +975,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("novita", "qwen/qwen3.7-max", "qwen", "3.7", "max", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("novita", "xiaomimimo/mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, true, true),
     ("novita", "xiaomimimo/mimo-v2.6-pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, true, true),
-    ("openrouter", "meituan/longcat-2.0", "longcat", "2", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "moonshotai/kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("openrouter", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("openrouter", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
@@ -1008,7 +1003,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("openrouter", "openai/gpt-6.1-sol-pro", "gpt", "", "6.1-sol-pro", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("openrouter", "openai/gpt-6.1-terra", "gpt", "", "6.1-terra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("openrouter", "openai/gpt-6.1-terra-pro", "gpt", "", "6.1-terra-pro", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
-    ("openrouter", "openai/o3", "gpt", "", "o3", "medium", 0.2, 8192, tbNone, false, 200_000, false, true),
     ("openrouter", "qwen/qwen3-14b", "qwen", "3", "14b", "on", 0.2, 4096, tbNone, false, 131_072, false, false),
     ("openrouter", "qwen/qwen3-235b-a22b-2507", "qwen", "3", "235b-a22b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("openrouter", "qwen/qwen3-30b-a3b", "qwen", "3", "30b-a3b", "on", 0.2, 8192, tbNone, false, 131_072, false, false),
@@ -1034,7 +1028,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("openrouter", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("openrouter", "qwen/qwen3.8-flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "qwen/qwen3.8-2.4t-a95b", "qwen", "3.8", "2.4t-a95b", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("openrouter", "tencent/hy3-preview", "hy", "3", "preview", "no_think", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("openrouter", "thinkingmachines/inkling", "inkling", "1", "", "medium", 0.2, 8192, tbNone, false, 256_000, false, true),
     ("fireworks", "accounts/fireworks/models/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, true, false),
     # Fireworks spells the dot generation flat: k3p1 = 3.1.
@@ -1295,8 +1288,6 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("openrouter", "google/gemini-3.7-flash", "gemini", "3", "7-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "google/gemini-3.8-flash", "gemini", "3", "8-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "google/gemini-4-argon", "gemini", "4", "argon", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
-    ("openrouter", "mistralai/mistral-large", "mistral", "", "large", "", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("openrouter", "mistralai/mistral-large-2407", "mistral", "", "large", "", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("openrouter", "openai/gpt-6-astra", "gpt", "", "6-astra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("openrouter", "openai/gpt-6-astra-pro", "gpt", "", "6-astra-pro", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     # GPT-6.2 Astra day-one rows, table-verified against the public
@@ -1670,8 +1661,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # reasoning tokens before the tool call shows, so the curated
     # maxTokens stays 65536: a 256-token cap starved the tool call.
     # The Contributor slugs 404 for accounts whose privacy settings
-    # bar training-use endpoints and the `:free`/`-batch` spellings
-    # are routing tiers rather than models, so neither is curated.
+    # bar training-use endpoints. Catalog variants (:free, :batch,
+    # :tee) are not curated as rows; see the openrouter note at the end
+    # of the table.
     ("openrouter", "meta/muse-wonder", "muse", "1", "0", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "meta/muse-spark-1.3", "muse", "1", "3", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "meta/muse-spark-1.2", "muse", "1", "2", "high", -1.0, 65536, tbNone, false, 1_048_576, false, true),
@@ -1728,6 +1720,52 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("sailresearch", "google/gemma-4-31B-it", "other", "4", "31b", "", 0.2, 16384, tbNone, false, 262_144, true, true),
     ("sailresearch", "nvidia/Gemma-4-31B-IT-NVFP4", "other", "4", "31b-nvfp4", "", 0.2, 16384, tbNone, false, 262_144, true, true),
     ("sailresearch", "Amazon-FMR/Ergo", "ergo", "1", "0", "medium", 0.2, 32768, tbCurrentTurn, false, 1_048_568, true, false),
+
+    # openrouter refresh (live /api/v1/models, 489 ids, 2026-12-22).
+    # Rows whose ids openrouter retired were dropped. The rows below are
+    # the current-generation models that arrived since the last pass;
+    # params are copied from their sibling rows on other providers (the
+    # :models loop in tests/tools/harvest_models.nim does the same copy).
+    # Dated gateway snapshots keep vision off until a live image probe
+    # backs one, like the other dated openrouter rows.
+    #
+    # Catalog variants are not rows here:
+    # - `:batch` is a catalog entry served only by the Batch API
+    #   (POST /api/v1/batches, async, 24h window). It has no streaming
+    #   chat endpoint, so a known-good row (or a `:tier` lane, which
+    #   only swaps the model id on the same request) would fail every
+    #   turn. The Batch API takes the base slug and resolves the :batch
+    #   entry itself, so nothing about it belongs in this table.
+    # - `:free` is rate-limited and curated only where a dedicated row
+    #   was worth it (nemotron-3.5-lightning:free, super-vl:free).
+    # - `:tee` rides /chat/completions unchanged (it restricts routing to
+    #   TEE providers and prices higher, no extra parameters). It is a
+    #   lane, so it fits `:tier tee` via a TierSpec wireModel once a
+    #   live probe confirms the TEE endpoints take 3code's defaults
+    #   (some, e.g. Tinfoil, do not list `temperature`).
+    #
+    # anthropic/claude-* is live on openrouter but stays out: family
+    # claude sends the Anthropic Messages wire (x-api-key), and
+    # openrouter's /api/v1/messages wants a Bearer.
+    ("openrouter", "deepseek/deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("openrouter", "deepseek/deepseek-v4.1-flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("openrouter", "google/gemini-4-carbon", "gemini", "4", "carbon", "high", 0.2, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "google/gemini-4-hydrogen", "gemini", "4", "hydrogen", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "google/gemini-4-neon", "gemini", "4", "neon", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "google/gemini-helium", "gemini", "4", "helium", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "google/gemma-4-31b-it", "other", "4", "31b", "", 0.2, 32768, tbNone, false, 262_144, false, false),
+    ("openrouter", "google/gemma-4-26b-a4b-it", "other", "4", "26b-a4b", "", 0.2, 32768, tbNone, false, 262_144, false, false),
+    ("openrouter", "meta/muse-ember-1.1", "muse", "1", "1", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "minimax/minimax-m3.1-flash", "minimax", "3.1", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
+    ("openrouter", "mistralai/mistral-large-2512", "mistral", "", "large", "", 0.2, 8192, tbNone, false, 262_144, false, true),
+    ("openrouter", "nvidia/nemotron-3.5-lightning", "nemotron", "3.5", "lightning", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("openrouter", "nvidia/nemotron-3.5-super-vl:free", "nemotron", "3.5", "super-vl-free", "on", 0.2, 8192, tbNone, false, 1_048_576, false, true),
+    ("openrouter", "openai/gpt-5.4-pro", "gpt", "", "5.4-pro", "high", 0.2, 8192, tbNone, false, 400_000, false, true),
+    ("openrouter", "openai/gpt-6.2-sol", "gpt", "", "6.2-sol", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
+    ("openrouter", "openai/gpt-6.2-sol-pro", "gpt", "", "6.2-sol-pro", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
+    ("openrouter", "qwen/qwen4-35b-a3b", "qwen", "4", "35b-a3b", "high", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("openrouter", "xiaomi/mimo-v2.6-flash-mopd", "mimo", "2.6", "flash-mopd", "on", 0.2, 8192, tbNone, false, 1_048_576, false, false),
+    ("openrouter", "amazon/ergo-1.0", "ergo", "1", "0", "medium", 0.2, 32768, tbCurrentTurn, false, 1_048_568, false, false),
   ]
     ## (provider, model, family, version, variant, reasoning, temperature,
     ## maxTokens, thinkBack, contextWindow) tuples.
@@ -4687,12 +4725,17 @@ proc knownGoodWireModel*(provider, model: string): string =
   if entries.len == 0: return ""
   let m = foldModelIdAliases(model).toLowerAscii
   let norm = normalizeModelName(model)
+  # An exact row wins over the qualifier-tail repair: a curated dated
+  # snapshot (`deepseek-4.1-flash-1214`) must not be shadowed by its own
+  # base row (`deepseek-4.1-flash`) just because the base is listed
+  # earlier in the table.
+  for entry in entries:
+    if entry.wire.toLowerAscii == m or entry.wireNorm == m:
+      return entry.wire
   for entry in entries:
     # Same match as `matchesWireRepairCandidate`, with the combo's
     # normalized form precomputed and `model` normalized once instead
     # of per combo.
-    if entry.wire.toLowerAscii == m or entry.wireNorm == m:
-      return entry.wire
     if norm.startsWith(entry.wireNorm & "-"):
       let tail = norm[entry.wireNorm.len + 1 .. ^1]
       if tail.split('-').allIt(it.len > 0 and it[0] in {'0'..'9'}):

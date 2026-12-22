@@ -532,6 +532,13 @@ suite "config: known-good lookup with normalized pretty names":
   # answers exactly what the scan answered.
   proc referenceWireModel(provider, model: string): string =
     let p = canonicalKnownGoodProvider(provider)
+    # Exact row first, then the qualifier-tail repair, like the index:
+    # a curated dated snapshot wins over its own base row no matter where
+    # the two sit in the table.
+    for combo in KnownGoodCombos:
+      if combo.provider.toLowerAscii == p and
+         matchesKnownGoodModel(combo.model, model):
+        return combo.model
     for combo in KnownGoodCombos:
       if combo.provider.toLowerAscii == p and
          matchesWireRepairCandidate(combo.model, model):

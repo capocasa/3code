@@ -52,10 +52,14 @@ suite "vision: known-good curation":
     # image-probed DeepSeek 4.1 Flash snapshot).
     # 413 with Gemini Helium, which read a solid-color probe.
     # 420 with the seven Sail rows that read red on a live 128px probe.
+    # 430 after the 2026-12-22 openrouter refresh: eleven multimodal rows
+    # in (four Gemini 4, gpt-5.4-pro, the two gpt-6.2-sol rows, muse-ember
+    # 1.1, mistral-large-2512, nemotron-3.5-super-vl:free, qwen4-35b-a3b)
+    # and the retired openrouter o3 row out.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 420
+    check visionRows == 430
 
   test "sailresearch curates vision from live probes":
     check knownGoodVision("sailresearch", "moonshotai/Kimi-K3")
