@@ -2,6 +2,16 @@ Changelog
 
 Unreleased
 
+- **Kimi K3.2 Flash known-good on Kimi Code.** Moonshot's first Flash
+  model (1M window, always thinking, `reasoning_effort` low/high/max with
+  a high default) is live on the Kimi Code gateway as `k3.2-flash`, so the
+  `kimicode` provider gets the row: `-m k3.2-flash`, `kimi-k3.2-flash` and
+  the normalized pretty name all resolve. Temperature is omitted like the
+  k3 rows (models.dev reports the model takes none), `off` is never
+  offered (thinking-off is a 400), and the vision mark stays off until a
+  row is probed with a real image. OpenRouter and the Kimi API platform
+  serve no Flash model yet (live `/models`, Dec 2026), so neither gets a
+  row.
 - **`3code snap -l` lists the snapshots of this tree.** `-l` / `--list`
   combined with a nameless `snap` (`3code snap -l`, `-s -l`, `-l -s`)
   lists the snapshot store instead of the parent's sessions, newest

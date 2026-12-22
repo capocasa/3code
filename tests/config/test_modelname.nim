@@ -97,6 +97,13 @@ suite "modelname: normalizeModelName":
     check normalizeModelName("accounts/fireworks/models/kimi-k3p1-pro") ==
       "kimi-k3.1-pro"
 
+  test "kimi k3.2":
+    check normalizeModelName("moonshotai/Kimi-K3.2-Flash") ==
+      "kimi-k3.2-flash"
+    check normalizeModelName("kimi-k3.2-flash") == "kimi-k3.2-flash"
+    # kimicode's bare wire id
+    check normalizeModelName("k3.2-flash") == "kimi-k3.2-flash"
+
   test "mimo v2.6 hosts":
     check normalizeModelName("xiaomi/mimo-v2.6-pro-ultraspeed") ==
       "mimo-2.6-pro-ultraspeed"

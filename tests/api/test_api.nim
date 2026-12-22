@@ -202,6 +202,20 @@ suite "api request shaping":
     check "temperature" notin body
     check body{"max_tokens"}.getInt == 8192
 
+  test "kimicode k3.2-flash omits temperature and grades effort":
+    var body = %*{"stream": true}
+    let p = Profile(name: "kimicode.k3.2-flash", family: "kimi",
+                    model: "k3.2-flash")
+    applyGenerationDefaults(p, body)
+    check "temperature" notin body
+    check body{"max_tokens"}.getInt == 8192
+    var rbody = %*{"stream": true}
+    let rp = Profile(name: "kimicode.k3.2-flash", family: "kimi",
+                     model: "k3.2-flash", reasoning: "low")
+    applyReasoning(rp, rbody)
+    check rbody{"reasoning_effort"}.getStr == "low"
+    check "chat_template_kwargs" notin rbody
+
   test "kimi k3.1 rows omit temperature (upstream pins it to 1.0)":
     block novita:
       var body = %*{"stream": true}

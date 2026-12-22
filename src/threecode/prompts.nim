@@ -752,6 +752,17 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # reasoning_effort low/high/max, temperature omitted), plus vision.
     ("kimicode", "k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("kimicode", "k3.1-pro-highspeed", "kimi", "3.1", "pro-hs", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
+    # K3.2 Flash (Dec 2026, the first Flash model): 1M window, always
+    # thinks with reasoning_effort low/high/max (default high) where the
+    # K3 twins default max, and thinking-off is a 400 like them. It
+    # advertises image/video input on /models, but the vision mark stays
+    # off until a row is probed with a real image. temperature is not
+    # accepted (models.dev: false) — omit it. Kimi Code's two hosts
+    # (api.kimi.com/coding and api.kimi.ai/coding) are the only ones
+    # serving it: models.dev lists them as kimi-code-plan-cn and
+    # kimi-code-plan-global. OpenRouter and the Kimi API platform have
+    # no Flash model (checked live, Dec 2026).
+    ("kimicode", "k3.2-flash", "kimi", "3.2", "flash", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("kimicode", "kimi-for-coding", "kimi", "2", "7-code", "on", 0.6, 8192, tbCurrentTurn, false, 262_144, false, false),
     ("kimicode", "kimi-for-coding-highspeed", "kimi", "2", "7-code-hs", "on", 0.6, 4096, tbCurrentTurn, false, 262_144, false, false),
     # litellm counting proxy (3code-swe): kimicode gateway behind the
@@ -5133,12 +5144,12 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
         # ride it (no thinking surface); it stays the bucket for the
         # next stealth model whose surface hasn't been probed yet.
         return @[]
-      if fam == "kimi" and combo.version == "3.1":
-        # K3.1 Pro (every host) always thinks; the only knob is the
-        # effort. Top-level `reasoning_effort` low/high/max (default
-        # max) is documented on the platform and verified live on
-        # novita, venice and cheaperinference; venice additionally
-        # rejects `chat_template_kwargs`, so `on` is not offered.
+      if fam == "kimi" and combo.version in ["3.1", "3.2"]:
+        # K3.1 Pro and K3.2 Flash (every host) always think; the only
+        # knob is the effort. Top-level `reasoning_effort` low/high/max
+        # is documented on the platform and verified live on novita,
+        # venice and cheaperinference; venice additionally rejects
+        # `chat_template_kwargs`, so `off`/`on` are not offered.
         return @["low", "high", "max"]
       if fam == "kimi" and p == "neuralwatt":
         # k3 keeps the graded ladder on neuralwatt's vLLM line and
