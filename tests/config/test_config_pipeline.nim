@@ -185,6 +185,16 @@ suite "config: new known-good providers":
     check knownGoodWireModel("engy", "glm-5.3-flash-260828") ==
       "glm-5.3-flash"
 
+  test "a curated dated snapshot wins over its base row":
+    # The 1214 row sits after deepseek-4.1-flash in the table; the exact
+    # row has to win over the qualifier-tail repair onto the base.
+    check knownGoodWireModel("openrouter", "deepseek-4.1-flash-1214") ==
+      "deepseek/deepseek-v4.1-flash-1214"
+    check knownGoodReasoning("openrouter", "deepseek-4.1-flash-1214") == "low"
+    # An uncurated date still repairs onto the base row.
+    check knownGoodWireModel("openrouter", "deepseek-4.1-flash-1231") ==
+      "deepseek/deepseek-v4.1-flash"
+
   test "relace rows ride the hosted families":
     check knownGoodFamily("relace", "z-ai/glm-5.3") == "glm"
     check knownGoodFamily("relace", "moonshotai/kimi-k3") == "kimi"

@@ -54,10 +54,14 @@ suite "vision: known-good curation":
     # 420 with the seven Sail rows that read red on a live 128px probe.
     # 408 after the twelve endpoint-tier rows folded into `:tier` lanes
     # of their base rows (the tier shares the base row's vision flag).
+    # 418 after the 2026-12-22 openrouter refresh: eleven multimodal rows
+    # in (four Gemini 4, gpt-5.4-pro, the two gpt-6.2-sol rows, muse-ember
+    # 1.1, mistral-large-2512, nemotron-3.5-super-vl:free, qwen4-35b-a3b)
+    # and the retired openrouter o3 row out.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 408
+    check visionRows == 418
 
   test "sailresearch curates vision from live probes":
     check knownGoodVision("sailresearch", "moonshotai/Kimi-K3")

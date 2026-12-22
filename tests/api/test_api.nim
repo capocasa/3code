@@ -356,10 +356,10 @@ suite "api request shaping":
 
   test "hy on openrouter normalizes to reasoning.effort":
     var body = %*{"stream": true}
-    let p = Profile(name: "openrouter.tencent/hy3", family: "hy",
-                    model: "tencent/hy3", reasoning: "low")
+    let p = Profile(name: "openrouter.tencent/hy4", family: "hy",
+                    model: "tencent/hy4", reasoning: "high")
     applyReasoning(p, body)
-    check body{"reasoning"}{"effort"}.getStr == "low"
+    check body{"reasoning"}{"effort"}.getStr == "high"
 
   test "hy on tencent sends the top-level depth knob":
     # TokenHub takes `reasoning_effort` at the top level and spells the
@@ -507,7 +507,7 @@ suite "api request shaping":
     check knownGoodReasonings("openrouter", "tencent/hy4") == @["no_think", "high"]
     check knownGoodReasonings("tencent", "hy4") == @["no_think", "high"]
     check knownGoodReasonings("deepinfra", "tencent/Hy4") == @["no_think", "high"]
-    check knownGoodReasonings("openrouter", "tencent/hy3") == @["no_think", "low", "high"]
+    check knownGoodReasonings("tencent", "hy3") == @["no_think", "low", "high"]
     check knownGoodContextWindow("deepinfra", "tencent/Hy4") == 1_048_576
 
   test "a retired hy4 preview resolves onto GA":
@@ -1622,7 +1622,7 @@ suite "api request shaping":
   test "mimo knownGoodReasonings offers off/on":
     check knownGoodReasonings("xiaomi", "mimo-v2.6-pro") == @["off", "on"]
     check knownGoodReasonings("xiaomi", "mimo-v2.6-flash") == @["off", "on"]
-    check knownGoodReasonings("openrouter", "xiaomi/mimo-v2.5-pro") == @["off", "on"]
+    check knownGoodReasonings("nanogpt", "xiaomi/mimo-v2.5-pro") == @["off", "on"]
     check knownGoodReasonings("openrouter", "xiaomi/mimo-v2.6-flash") == @["off", "on"]
     check knownGoodReasonings("opencodego", "mimo-v2.6-pro") == @["off", "on"]
     check knownGoodReasonings("opencode", "mimo-v2.6-flash-free") == @["off", "on"]
