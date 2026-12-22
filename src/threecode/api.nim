@@ -3120,6 +3120,12 @@ proc applyKimiReasoning(p: Profile, body: JsonNode) =
     # default (max on k3).
     if p.reasoning == "off": body["reasoning_effort"] = %"none"
     return
+  if providerOf(p) == "sailresearch":
+    # Sail serves the K3 / K3.1 Pro ladder as top-level reasoning_effort
+    # including `none` (verified live); off maps there rather than to the
+    # vLLM chat_template_kwargs switch, which Sail ignores.
+    if p.reasoning == "off": body["reasoning_effort"] = %"none"
+    return
   case p.reasoning
   of "off":
     body["chat_template_kwargs"] = %*{"enable_thinking": false}

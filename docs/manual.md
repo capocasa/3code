@@ -481,6 +481,7 @@ login that rides on `anthropic`.
 | perplexity | US | |
 | neuralwatt | US and EU (multi-region) | energy-metered vLLM fleet: per-request Wh and CO2 on every response, pay-per-kWh or token pricing; one graded reasoning knob across families |
 | relace | US | Relace hosts their open-weight coding line (GLM, DeepSeek, Kimi, all 1M context) behind one `rlc-` key at aggressive prices; **quantized** (fp4 weights, per their /models catalog); their purpose-built apply/search models live on separate endpoints 3code does not use |
+| sailresearch | US (multi-region upstreams) | Sail Research serves reference-weight open models by default (quantized builds use their own ids): GLM-5.3 / 5.3-flash, DeepSeek V4 / V4.1 flash, Kimi K3 / K3.1 Pro, Gemma 4 31B, and Amazon Ergo; zero data retention by default with no training on inference data; `service_tier` defaults to asap; keys are plain `sk_...` with no identifying prefix, so add it by name (`3code provider add sailresearch --key ...`); its Qwen3.6-35B-A3B is Flex-only (background Responses/Batch), so it is not curated |
 | darkbloom | varies (provider Macs worldwide) | Eigen Labs' network of people-owned Apple-silicon Macs serving **quantized** MLX builds with per-request hardware attestation; one `sk-db-` key, `/v1/models` is the authoritative catalog and it moves (rows pin what passed a live turn); glm-5.3-flash serves a 262k window there (1M elsewhere); gemma/ternary-bonsai builds stay experimental |
 
 ### EU providers
@@ -1282,8 +1283,8 @@ A provider or model is *allow-private* when:
 
 2. or its known-good entry is curated for a provider whose published policy
    is zero data retention with no training on API data. Curated today:
-   `together`, `fireworks`, `ovh`, `novita`. Everything else, including all
-   first-party labs, must be allowed explicitly.
+   `together`, `fireworks`, `ovh`, `novita`, `sailresearch`. Everything else,
+   including all first-party labs, must be allowed explicitly.
 
 Everything else is refused at the gate with a pointer to the fix:
 
@@ -1611,8 +1612,8 @@ Qwen4-Max, Tencent Hy4, Mistral Large 4, and Mistral 5 Flash / Nano.
 Two exceptions stay off:
 nebius, whose proxy rejects image parts outright, and the claude line,
 whose Anthropic Messages wire path has no image translation yet. Gemma 4
-and dated DeepSeek snapshots (`-1017`, `-1214`) stay unmarked until
-probed.
+and dated DeepSeek snapshots (`-1017`, `-1214`) stay unmarked except where a
+live probe earned the mark (Sail Research's rows).
 
 DeepSeek V4/V3 text ids (`deepseek-v4-flash`, `deepseek-v4-pro`, `v3.2`,
 `deepseek-chat`) are text-only weights; `[params] vision = "on"` opts an

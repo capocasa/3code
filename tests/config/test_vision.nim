@@ -51,10 +51,23 @@ suite "vision: known-good curation":
     # 412 with the three rows Mistral hosts (GLM 5.3 Flash, GLM 5.4, the
     # image-probed DeepSeek 4.1 Flash snapshot).
     # 413 with Gemini Helium, which read a solid-color probe.
+    # 420 with the seven Sail rows that read red on a live 128px probe.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 413
+    check visionRows == 420
+
+  test "sailresearch curates vision from live probes":
+    check knownGoodVision("sailresearch", "moonshotai/Kimi-K3")
+    check knownGoodVision("sailresearch", "moonshotai/Kimi-K3.1-Pro")
+    check knownGoodVision("sailresearch", "zai-org/GLM-5.3-Flash")
+    check knownGoodVision("sailresearch", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+    check knownGoodVision("sailresearch", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+    check knownGoodVision("sailresearch", "google/gemma-4-31B-it")
+    check knownGoodVision("sailresearch", "nvidia/Gemma-4-31B-IT-NVFP4")
+    check not knownGoodVision("sailresearch", "zai-org/GLM-5.3")
+    check not knownGoodVision("sailresearch", "deepseek-ai/DeepSeek-V4-Flash-0731")
+    check not knownGoodVision("sailresearch", "Amazon-FMR/Ergo")
 
   test "sference curates vision from its own catalog":
     # GLM-5.3-Flash is multimodal upstream and sference reports
