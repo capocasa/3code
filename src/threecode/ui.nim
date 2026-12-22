@@ -355,7 +355,7 @@ proc completionFor*(line: string): seq[string] =
       let idx = providerIndex(words[2])
       if idx >= 0:
         let pr = activeProviders[idx]
-        for m in curatedFor(pr.name):
+        for m in sortModelsForDisplay(pr.name, curatedFor(pr.name)):
           if pr.findModel(m) < 0: result.add shortModel(m)
       return
   if words[0] == ":model" and words.len == 2:
@@ -958,17 +958,18 @@ proc promptNewProvider*(editor: var minline.LineEditor,
 
   if not experimentalEnabled and not isLocalUrl(url):
     let curated = curatedFor(name)
-    for m in curated:
+    let offered = sortModelsForDisplay(name, curated)
+    for m in offered:
       hintLn "    ", resetStyle, shortModel(m)
     if curated.len == 0:
       # Provider not in known‑good list; give a clear hint.
       hintLn &"  provider {name} not known‑good; enable --experimental to use it", resetStyle
       raise newException(minline.InputCancelled, "")
     let lookup = shortToFull(curated)
-    var prev = curated.mapIt(shortModel(it)).join(" ")
+    var prev = offered.mapIt(shortModel(it)).join(" ")
     let prevCb = editor.completionCallback
     editor.completionCallback = proc(ed: LineEditor): seq[string] =
-      for m in curated: result.add shortModel(m)
+      for m in offered: result.add shortModel(m)
     defer: editor.completionCallback = prevCb
     while true:
       let entered = readOptional(editor, &"  models [{prev}]  : ")
@@ -1007,7 +1008,7 @@ proc promptNewProvider*(editor: var minline.LineEditor,
   if not local: preferCurated(name, offered)
   let sortedAvailable =
     if local: dedupModelsExact(offered)
-    else: dedupModels(offered)
+    else: sortModelsForDisplay(name, dedupModels(offered))
   let lookup =
     if local: initTable[string, string]()
     else: shortToFull(sortedAvailable)
@@ -1025,16 +1026,13 @@ proc promptNewProvider*(editor: var minline.LineEditor,
   editor.completionCallback = proc(ed: LineEditor): seq[string] =
     for m in sortedAvailable: result.add shown(m)
   defer: editor.completionCallback = prevCb
-  # Pre-populate with known-good models for this provider (KnownGoodCombos order).
+  # Pre-populate with known-good models for this provider, in the same
+  # family-sorted order the offer list was printed in.
   var knownGoodInit: seq[string]
   if not local:
-    let kgName = canonicalKnownGoodProvider(name)
-    for combo in KnownGoodCombos:
-      if combo.provider.toLowerAscii == kgName:
-        for avail in sortedAvailable:
-          if avail == combo.model:
-            knownGoodInit.add shortModel(combo.model)
-            break
+    for avail in sortedAvailable:
+      if knownGoodFamily(name, avail) != "":
+        knownGoodInit.add shortModel(avail)
   var prev = knownGoodInit.join(" ")
   while true:
     let prompt =
@@ -1136,13 +1134,15 @@ proc promptModelsSelection(editor: var minline.LineEditor, name, url,
   let local = isLocalUrl(url)
   let curated = curatedFor(name)
   let sortedAvailable =
-    if experimentalEnabled or local:
+    if local:
       offeredModels(name, url, key, "")
+    elif experimentalEnabled:
+      sortModelsForDisplay(name, offeredModels(name, url, key, ""))
     else:
       if curated.len == 0:
         hintLn "  no known-good models for this provider; enable --experimental",
           resetStyle
-      curated
+      sortModelsForDisplay(name, curated)
   let prevCb = editor.completionCallback
   editor.completionCallback = proc(ed: LineEditor): seq[string] =
     if local: sortedAvailable

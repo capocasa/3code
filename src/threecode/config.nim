@@ -2844,6 +2844,33 @@ proc curatedFor*(provider: string): seq[string] =
   for c in KnownGoodCombos:
     if c[0].toLowerAscii == p: result.add c[1]
 
+proc displayFamily(provider, model: string): string =
+  ## Family bucket for the wizard's model offer list: the curated `family`
+  ## tag when the row is curated, else the heuristic family, else the
+  ## leading alpha run of the short name so fetched ids still group by
+  ## their model line.
+  let (family, _, _) = knownGoodTags(provider, model)
+  if family != "": return family.toLowerAscii
+  let g = guessFamily(model)
+  if g != "": return g
+  let s = shortModel(model)
+  var i = 0
+  while i < s.len and s[i] in {'a'..'z', 'A'..'Z'}: inc i
+  if i > 0: s[0 ..< i].toLowerAscii else: s.toLowerAscii
+
+proc sortModelsForDisplay*(provider: string, models: seq[string]): seq[string] =
+  ## Wizard list order: alphabetically by family, reverse alphabetically
+  ## within each family (newest snapshots first, siblings adjacent). A
+  ## long registry table would otherwise bury this release's rows at the
+  ## tail, past the visible screen.
+  let p = canonicalKnownGoodProvider(provider)
+  result = models.sorted(proc (a, b: string): int =
+    result = cmp(displayFamily(p, a), displayFamily(p, b))
+    if result != 0: return
+    result = cmp(shortModel(b), shortModel(a))
+    if result != 0: return
+    result = cmp(b, a))
+
 proc preferCurated*(provider: string, models: var seq[string]) =
   ## Rewrites entries of `models` that spell a curated known-good model
   ## with extra qualifiers to the curated wire id. Endpoints occasionally
