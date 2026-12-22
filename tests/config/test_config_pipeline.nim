@@ -347,7 +347,7 @@ suite "config: new known-good providers":
       ("deepseek", "4.1", "flash-1214")
     check knownGoodTags("sailresearch", "Amazon-FMR/Ergo") == ("ergo", "1", "0")
     check knownGoodReasonings("sailresearch", "moonshotai/Kimi-K3.1-Pro") ==
-      @["off", "low", "high", "max"]
+      @["low", "high", "max"]
     check knownGoodReasonings("sailresearch", "zai-org/GLM-5.3") ==
       @["low", "high", "max"]
 

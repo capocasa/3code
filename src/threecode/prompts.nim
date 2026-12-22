@@ -5108,12 +5108,6 @@ proc knownGoodReasonings*(provider, model: string): seq[string] =
         # ride it (no thinking surface); it stays the bucket for the
         # next stealth model whose surface hasn't been probed yet.
         return @[]
-      if fam == "kimi" and p == "sailresearch":
-        # Sail's K3 / K3.1 Pro take top-level `reasoning_effort` with
-        # `none` as a true off (see applyKimiReasoning), so its ladder
-        # is the platform's own low/high/max plus off.
-        if combo.version == "3" or combo.version == "3.1":
-          return @["off", "low", "high", "max"]
       if fam == "kimi" and combo.version in ["3.1", "3.2"]:
         # K3.1 Pro and K3.2 Flash (every host) always think; the only
         # knob is the effort. Top-level `reasoning_effort` low/high/max
