@@ -1,0 +1,150 @@
+# protocol-fixture: turn_error
+# contract: docs/remote-frontend.md (contract 2, ext=2)
+# generator: tests/tools/gen_protocol_fixtures.nim
+# regenerate: docs/remote-frontend.md section 21
+# scenario: A failed turn: error event, error row with code=internal, end error, session_state back to idle, then a successful turn on the same session.
+# note: row family `error` carries code=internal.
+# note: the second reader uses after=<seq> on the session event ring.
+### POST /prompt?ext=2&op=fixture-error-1
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+crash the turn
+--- status 200
+accepted	op=fixture-error-1	queue_pos=0	turn=1	seq=1
+--- end
+### GET /events?ext=2&after=0&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+1	input_accepted	op=fixture-error-1\tqueue_pos=0\tkind=prompt\tturn=1
+2	user	crash the turn
+3	row	row_id=r1\tfamily=user\tstate=final\ttext=crash the turn\tturn=1
+4	error	unexpected fixture crash
+5	row	row_id=r2\tfamily=error\tstate=final\ttext=unexpected fixture crash\tturn=1\tcode=internal
+6	end	error
+7	session_state	state=idle\tturn=1\tinc=<INC>
+--- end
+### GET /snapshot
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+snapshot	2
+incarnation	<INC>
+session_id	<SID>
+cwd	<ROOT>/run
+model	stub-model
+mode	headless
+state	idle
+turn	1
+watermark	7
+client_count	0
+rows_truncated	0
+omitted_before	-
+row	r1	user	final	3	crash the turn	1															
+row	r2	error	final	5	unexpected fixture crash	1					internal										
+end_snapshot	7
+--- end
+### GET /session/summary
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+incarnation	<INC>
+contract	2
+state	idle
+mode	headless
+first_prompt	crash the turn
+first_prompt_truncated	0
+last_activity_seq	7
+last_activity_ts	<TS>
+turn	1
+last_turn_elapsed_ms	4
+clients	0
+pending_interactions	
+pending_count	0
+--- end
+### POST /prompt?ext=2&op=fixture-error-2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+after the error
+--- status 200
+accepted	op=fixture-error-2	queue_pos=0	turn=2	seq=8
+--- end
+### GET /events?ext=2&after=7&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+8	input_accepted	op=fixture-error-2\tqueue_pos=0\tkind=prompt\tturn=2
+9	session_state	state=running\tturn=1\tinc=<INC>
+10	user	after the error
+11	row	row_id=r3\tfamily=user\tstate=final\ttext=after the error\tturn=2
+12	delta	r
+13	row	row_id=r4\tfamily=assistant\tstate=open\ttext=r\tturn=2
+14	delta	e
+15	row_delta	row_id=r4\ttext=e
+16	delta	c
+17	row_delta	row_id=r4\ttext=c
+18	delta	o
+19	row_delta	row_id=r4\ttext=o
+20	delta	v
+21	row_delta	row_id=r4\ttext=v
+22	delta	e
+23	row_delta	row_id=r4\ttext=e
+24	delta	r
+25	row_delta	row_id=r4\ttext=r
+26	delta	e
+27	row_delta	row_id=r4\ttext=e
+28	delta	d
+29	row_delta	row_id=r4\ttext=d
+30	delta	 
+31	row_delta	row_id=r4\ttext= 
+32	delta	a
+33	row_delta	row_id=r4\ttext=a
+34	delta	f
+35	row_delta	row_id=r4\ttext=f
+36	delta	t
+37	row_delta	row_id=r4\ttext=t
+38	delta	e
+39	row_delta	row_id=r4\ttext=e
+40	delta	r
+41	row_delta	row_id=r4\ttext=r
+42	delta	 
+43	row_delta	row_id=r4\ttext= 
+44	delta	e
+45	row_delta	row_id=r4\ttext=e
+46	delta	r
+47	row_delta	row_id=r4\ttext=r
+48	delta	r
+49	row_delta	row_id=r4\ttext=r
+50	delta	o
+51	row_delta	row_id=r4\ttext=o
+52	delta	r
+53	row_delta	row_id=r4\ttext=r
+54	usage	prompt=2 completion=1 window=- elapsed=<ELAPSED>
+55	row	row_id=r4\tfamily=assistant\tstate=final\ttext=recovered after error\tturn=2
+56	end	end_turn
+57	session_state	state=idle\tturn=2\tinc=<INC>
+--- end
+### GET /snapshot
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+snapshot	2
+incarnation	<INC>
+session_id	<SID>
+cwd	<ROOT>/run
+model	stub-model
+mode	headless
+state	idle
+turn	2
+watermark	57
+client_count	0
+rows_truncated	0
+omitted_before	-
+row	r1	user	final	3	crash the turn	1															
+row	r2	error	final	5	unexpected fixture crash	1					internal										
+row	r3	user	final	11	after the error	2															
+row	r4	assistant	final	55	recovered after error	2															
+end_snapshot	57
+--- end

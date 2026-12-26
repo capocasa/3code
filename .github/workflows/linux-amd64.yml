@@ -2,8 +2,11 @@ name: Linux amd64
 
 on:
   push:
-    # Every pushed branch runs the test suites (a branch merges only once
-    # its CI run is green); binary packaging stays a main/tag concern.
+    # Every pushed branch is built and runs the full suite. Push when you
+    # want that run; a branch merges only once its CI is green. Publishing
+    # to the download site stays main/dev.
+    # Norun: [skip ci] or [no ci] in the commit message pushes without
+    # starting this workflow.
     branches: ['**']
     tags: ['[0-9]+.[0-9]+.[0-9]+']
     paths-ignore:
@@ -22,10 +25,8 @@ concurrency:
 jobs:
   build:
     timeout-minutes: 5
-    # Binary build + packaging on main, the dev channel branch, and tags:
-    # every other branch push exists to run the tests, and no binaries are
-    # published from it.
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/')
+    # Packaged on every push. The deploy job, not this one, decides what
+    # is published (main and dev only).
     runs-on: ubuntu-22.04
     # Frozen toolchain, not the runner image: the ubuntu-22.04 label
     # re-rolls weekly (gcc/glibc/binutils drift). This digest and the
@@ -234,8 +235,8 @@ jobs:
     # Tests stay on the stock runner: they produce no artifacts, and the
     # sandbox/tty tests assume runner-level kernel access (landlock,
     # userns, PTYs) that a container's seccomp profile may not allow.
-    # No needs: build — the tests compile their own binaries, and they
-    # must also run on branch pushes, where the build job is skipped.
+    # No needs: build. The tests compile their own binaries, so a
+    # packaging failure must not skip the suite.
     # Both halves of the suite are split into duration-balanced shards,
     # one per job: the non-tty units (folded config/core/api/stream/shell
     # plus solo matrix files) in three balanced shards (`core-1`..,

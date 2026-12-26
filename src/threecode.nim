@@ -448,8 +448,8 @@ when defined(tcNativeGui):
 proc main() =
   startupTrace("main-enter")
   turns.onAskNotification = proc(shown: string) {.gcsafe.} =
-    if shown.len > 0:
-      interactiveRpcPushEvent("ask", $fatprompt.askGateGeneration() & "\tallow " & shown & "?")
+    # The structured ask event is published by mirrorAskArmed
+    # (interactiveRpcAskArmed). This hook is the desktop notification only.
     if notifyEnabled:
       notifyDesktop("Permission needed", shown)
   when defined(tcNativeGui):
@@ -1345,6 +1345,7 @@ proc main() =
           res = CommandResult(recognized: true, ok: false, name: "command",
                               body: "unknown command: " & cmd.strip &
                                     "  (try :help)\n")
+        interactiveRpcCommandOutput(cmd, res.ok, res.body)
         let bytes = plainCommandBodyBytes(res.body)
         commitTranscriptBytes(bytes, restoreEditor = true, reserveFooter = true,
                               clearEditor = true)
@@ -1444,6 +1445,7 @@ proc main() =
       res = CommandResult(recognized: true, ok: false, name: "command",
                           body: "unknown command: " & cmd.strip &
                                 "  (try :help)\n")
+    interactiveRpcCommandOutput(cmd, res.ok, res.body)
     if res.disposition == cdModal:
       wizardFinish()
     proc clearSubmittedCommandFooter() =
@@ -1501,19 +1503,21 @@ proc main() =
       if activeCurrent.len > 0: activeCurrent
       elif prof.name.len > 0: prof.name & "." & prof.model
       else: prof.model
+    let terminate = interactiveRpcTerminatePending()
     when defined(posix):
       let localViewer =
-        if not preferHeadless: interactiveRpcPickLocalTtyClient()
+        if not terminate and not preferHeadless: interactiveRpcPickLocalTtyClient()
         else: ""
     else:
       let localViewer = ""
     saveSessionReporting(session, messages)
-    saveHandoffSidecar(session.savePath, HandoffState(
-      continueTurn: contTurn,
-      rateLimitUntil: api.currentRateLimitUntil(),
-      promotedFromPid: getCurrentProcessId(),
-      grants: sandbox.sessionGrantsSnapshot(),
-    ))
+    if not terminate:
+      saveHandoffSidecar(session.savePath, HandoffState(
+        continueTurn: contTurn,
+        rateLimitUntil: api.currentRateLimitUntil(),
+        promotedFromPid: getCurrentProcessId(),
+        grants: sandbox.sessionGrantsSnapshot(),
+      ))
     interactiveRpcEmitHandoff(sid, promoteClientId = localViewer)
     sleep 220
     stopInteractiveRpc()
@@ -1523,7 +1527,9 @@ proc main() =
     emitFatPromptEvent clearBarEvent()
     termengine.renderFooter(clearFooterFrame(), inputThreadRunning,
                             addr editor)
-    if localViewer.len > 0:
+    if terminate:
+      stdout.writeLine &"● terminated {sid}"
+    elif localViewer.len > 0:
       stdout.writeLine &"● detached {sid} (promoted local viewer)"
     else:
       if not notifyOrchestratorAdopt(cwdNow, sid, modelNow, doContinue = contTurn):
@@ -1869,7 +1875,8 @@ proc main() =
           let plain = stripAnsi(bytes).replace("\r\n", "\n").replace('\r', '\n').strip
           if plain.len == 0 or plain.startsWith("● ") or plain.startsWith("❯ "):
             return
-          if plain.startsWith("» ") or plain.startsWith("⚑ "):
+          if plain.startsWith("» ") or plain.startsWith("⚑ ") or
+              plain.startsWith("◈ "):
             interactiveRpcPushEvent("notice", plain)
           else:
             interactiveRpcPushEvent("tool", plain)
@@ -1883,11 +1890,13 @@ proc main() =
           let w = if window > 0: $window else: "-"
           interactiveRpcPushEvent("usage",
             &"prompt={usage.promptTokens} completion={usage.completionTokens} window={w} elapsed={elapsed}")
-        fatprompt.mirrorAskArmed = proc(gen: int) {.gcsafe.} =
-          interactiveRpcSetWaitingAsk(true)
-        fatprompt.mirrorAskResolved = proc(gen: int) {.gcsafe.} =
-          interactiveRpcAskResolved(gen)
+        fatprompt.mirrorAskArmed = proc(gen: int; desc: fatprompt.AskDescriptor) {.gcsafe.} =
+          interactiveRpcAskArmed(gen, desc)
+        fatprompt.mirrorAskResolved = proc(res: fatprompt.AskResolution) {.gcsafe.} =
+          interactiveRpcAskResolved(res)
         ui.remoteInputPollHook = proc(line: var string; emptySubmit: var bool;
+                                      literalPrompt: var bool;
+                                      modalCommand: var bool;
                                       isDetach: var bool; detachForce: var bool;
                                       detachMode: var string): bool =
           if interactiveRpcConsumeHandoff(detachForce, detachMode):
@@ -1895,7 +1904,11 @@ proc main() =
             return true
           var pText = ""
           var isCont = false
-          if interactiveRpcPopPrompt(pText, isCont):
+          var isLiteral = false
+          var isModal = false
+          if interactiveRpcPopPrompt(pText, isCont, isLiteral, isModal):
+            literalPrompt = isLiteral
+            modalCommand = isModal
             if isCont:
               emptySubmit = true
               line = ""
@@ -2033,14 +2046,48 @@ proc main() =
       var emptySubmit = false
       var submittedAttachments: seq[SubmittedAttachment]
       var displayLine = ""
+      var literalPrompt = false
+      var remoteModal = false
       var line = readInput(editor, done, emptySubmit, submittedAttachments,
-        displayLine)
+        displayLine, literalPrompt, remoteModal)
       markReplParked(false)
       exitIfPendingTermSignal()
       journalAnchorMessagesLen = messages.len
       if done:
         echo ""
         break
+      if remoteModal and line.len > 0 and submittedAttachments.len == 0:
+        # A remote client asked for a ckModal command on this interactive
+        # session: run the same dispatcher, with the wizard's prompts routed
+        # through structured interactions (the terminal stays a live answer
+        # path via the input-event queue). Local typed modal commands keep
+        # the original terminal wizard path.
+        interactiveRpcModalBegin()
+        commitTranscriptBytes("", restoreEditor = true, reserveFooter = false)
+        var cmdOk = false
+        var cmdBody = ""
+        let prevInterHook = ui.wizardInteractionHook
+        ui.wizardInteractionHook = proc(req: ui.WizardInteractionRequest): string =
+          interactiveRpcInteractionPrompt(req, line)
+        try:
+          let res = handleCommandResult(line, messages, session, prof, editor)
+          cmdOk = res.ok
+          cmdBody = res.body
+        except minline.InputCancelled:
+          discard
+        except CatchableError as e:
+          cmdBody = "error: " & e.msg
+        finally:
+          ui.wizardInteractionHook = prevInterHook
+          discard interactiveRpcCancelInteraction("terminal")
+          interactiveRpcModalEnd()
+        interactiveRpcCommandOutput(line, cmdOk, cmdBody)
+        if cmdBody.len > 0:
+          let bodyBytes = plainCommandBodyBytes(cmdBody)
+          termengine.noteNonMessageTail(bodyBytes, messages.len)
+          commitTranscriptBytes(bodyBytes, restoreEditor = true,
+                                reserveFooter = true)
+        continue
       if line == "" and submittedAttachments.len == 0:
         # Empty prompt: continue the ongoing session. A turn runs on the
         # messages exactly as they stand — no user message appended, no
@@ -2058,9 +2105,10 @@ proc main() =
           resetEditorRowModel(addr editor)
           if runTurnWithSafetyNet(): break
         continue
+      let commandish = not literalPrompt and submittedAttachments.len == 0
       let t = line.strip
-      if isQuitLine(t) and submittedAttachments.len == 0: break
-      if submittedAttachments.len == 0 and startsWithCommandPrefix(line):
+      if commandish and isQuitLine(t): break
+      if commandish and startsWithCommandPrefix(line):
         # Unpark before the command runs: an idle `:!` can block in the
         # sandbox ask gate for the whole ask window, and the parked input
         # thread would never read the typed `:a`/`:d` that answers it.
@@ -2073,7 +2121,7 @@ proc main() =
       # announcement), then the text continues as an ordinary prompt on
       # the fresh context by replacing the line below.
       block:
-        let followText = if submittedAttachments.len > 0: ""
+        let followText = if not commandish: ""
                          else: clearFollowText(line)
         if followText.len > 0:
           let clearResult = handleCommandResult(":clear", messages, session,
@@ -2090,11 +2138,12 @@ proc main() =
           # The typed command line is not what gets echoed: the follow
           # text is, and it carries no attachment labels.
           displayLine = ""
-      let commandResult = if submittedAttachments.len > 0:
+      let commandResult = if not commandish:
                             CommandResult(recognized: false)
                           else:
                             handleCommandResult(line, messages, session, prof, editor)
       if commandResult.recognized:
+        interactiveRpcCommandOutput(line, commandResult.ok, commandResult.body)
         if commandResult.detachRequested:
           performInteractiveDetach(commandResult.detachForce,
                                    commandResult.detachHeadless,

@@ -102,6 +102,7 @@ var quietRunning = false
 var lastProviderActivity: Atomic[int]
 
 var commandStatusActive: Atomic[bool]
+var emptySubmitQueued: Atomic[bool]
 var barTickStart: float
 var commandSymbolIndex: Atomic[int]
   ## Currency-symbol rotation index for the bash tool viewport's command
@@ -336,20 +337,47 @@ type
     askNone     ## nothing posted
     askAnswer   ## a bare decision (the card's keys, `:a` / `:f` / `:d`)
     askRule     ## a policy operation to apply while the question stands
+    askCancel   ## a generation-stamped cancel (a remote `cancel` answer)
   AskSubmit* = object
     kind*: AskSubmitKind
     gen*: int
     answer*: SandboxAnswer
     cmd*: SandboxCmd
+    via*: string
     ## One submission, carrying the parsed operation rather than a
     ## decision char: `:sandbox readonly P` typed at the card is the same
     ## operation an idle prompt would run, and the waiting owner applies
-    ## it under the policy rules it is responsible for.
+    ## it under the policy rules it is responsible for. `via` names where
+    ## the submission came from (`"remote"`, else terminal) so the
+    ## published resolution reports the side the question was answered on.
+
+  AskDescriptor* = object
+    ## What an armed card asks about: the operation, the exact target asked
+    ## about and the grant scopes a decision may write, so a remote
+    ## frontend can describe and validate the ask without parsing the
+    ## rendered card. `scope` is what `allow` grants, `wideScope` what
+    ## `allow-dir` grants (offered only when `wideOffered`).
+    prompt*: string
+    operation*: string
+    target*: string
+    scope*: string
+    wideScope*: string
+    wideOffered*: bool
+    readOnly*: bool
+    expiresMs*: int
+
+  AskResolution* = object
+    ## What the armed card resolved to, reported once by the waiting owner
+    ## after the gate accepts at most one submission.
+    gen*: int
+    outcome*: string   ## `answered` | `cancelled` | `expired`
+    answer*: string    ## canonical token when answered: `allow` | `allow-dir` |
+                       ## `deny` | `cancel` | `policy`
+    by*: string        ## `terminal` | `remote`
 
 var
   askGatePending: Atomic[bool]
   askGateArmGen: Atomic[int]
-  askGateSubmitted: Atomic[bool]
   askGateCancelled: Atomic[bool]
   askSubmitLock: Lock
   askSubmitSlot: AskSubmit
@@ -357,6 +385,10 @@ var
     ## Bumped once per terminal byte the input thread takes off stdin.
     ## The armed ask gate watches it: a key the editor ignores still
     ## proves the user is there, so any press restarts the countdown.
+  askGateDeadline: Atomic[int64]
+    ## Unix milliseconds the armed card's countdown runs out at (0 when no
+    ## card waits). Any terminal byte pushes it forward, so a remote
+    ## frontend can report the ask's real remaining lifetime.
 initLock(askSubmitLock)
 
 const DefaultAskTimeoutMs = 60_000
@@ -395,10 +427,10 @@ var
   mirrorReasoningDelta*: proc(text: string) {.closure, gcsafe.}
   mirrorRetryNotice*: proc(msg: string) {.closure, gcsafe.}
   mirrorFinalUsage*: proc(usage: Usage; window, elapsed: int) {.closure, gcsafe.}
-  mirrorAskArmed*: proc(gen: int) {.closure, gcsafe.}
-  mirrorAskResolved*: proc(gen: int) {.closure, gcsafe.}
+  mirrorAskArmed*: proc(gen: int; desc: AskDescriptor) {.closure, gcsafe.}
+  mirrorAskResolved*: proc(res: AskResolution) {.closure, gcsafe.}
 
-proc armAskGate*(): bool =
+proc armAskGate*(desc = AskDescriptor()): bool =
   ## Arm the ask gate: an answer now arrives as a submission from the
   ## command hook or an answer key, and none of it reaches the editor
   ## draft. Split from the blocking wait so a caller can arm BEFORE
@@ -411,16 +443,18 @@ proc armAskGate*(): bool =
   if not askGateAvailable(): return false
   # A leftover from a card that is gone: cleared before the new arm, so a
   # submission can never outlive the question it was meant for.
-  askGateSubmitted.store(false, moRelease)
   {.cast(gcsafe).}:
     acquire(askSubmitLock)
     askSubmitSlot = AskSubmit(kind: askNone)
     release(askSubmitLock)
   askGateCancelled.store(false, moRelease)
+  askGateDeadline.store(
+    if desc.expiresMs > 0: int64((epochTime() + desc.expiresMs.float / 1000.0) * 1000.0)
+    else: 0'i64, moRelease)
   let g = askGateArmGen.fetchAdd(1, moRelease) + 1
   askGatePending.store(true, moRelease)
   if mirrorAskArmed != nil:
-    mirrorAskArmed(g)
+    mirrorAskArmed(g, desc)
   true
 
 func acceptsAnswer*(answered: bool; answerGen, waitGen: int;
@@ -437,20 +471,24 @@ proc postAskSubmit*(sub: AskSubmit) =
   ## The slot is a lock-protected single entry: an answer for a card the
   ## user already answered, or for a card that expired, is dropped
   ## rather than left to satisfy the next question (the generation on
-  ## the submission is checked by the wait that consumes it).
+  ## the submission is checked by the wait that consumes it). The first
+  ## submission posted to an armed card wins: a second answer for the same
+  ## card (a duplicate, or the terminal and a remote frontend racing) is
+  ## dropped here instead of overwriting the decision already waiting, so
+  ## exactly one answer is ever applied.
   if sub.kind == askNone: return
   {.cast(gcsafe).}:
     acquire(askSubmitLock)
-    askSubmitSlot = sub
+    if askSubmitSlot.kind == askNone:
+      askSubmitSlot = sub
     release(askSubmitLock)
-  askGateSubmitted.store(true, moRelease)
 
-proc postAskAnswer*(answer: SandboxAnswer; gen = -1) =
+proc postAskAnswer*(answer: SandboxAnswer; gen = -1; via = "") =
   ## Input-thread side: deliver a key decision to the waiting controller.
   ## The generation is stamped BEFORE the armed check by the caller, so a
   ## press meant for a card that is gone can never answer the next one.
   postAskSubmit(AskSubmit(kind: askAnswer, answer: answer,
-    gen: if gen >= 0: gen else: askGateArmGen.load(moAcquire)))
+    gen: if gen >= 0: gen else: askGateArmGen.load(moAcquire), via: via))
 
 proc postAskRule*(cmd: SandboxCmd; gen = -1) =
   ## Input-thread side: deliver a policy operation typed at the card. The
@@ -461,14 +499,14 @@ proc postAskRule*(cmd: SandboxCmd; gen = -1) =
 
 proc takeAskSubmit*(): AskSubmit =
   ## Consume the posted submission, if any. Atomic at the protocol level:
-  ## one consumer (the waiting owner) clears the flag before copying, so
+  ## one consumer (the waiting owner) clears the slot before copying, so
   ## a late duplicate can never be applied twice.
   result = AskSubmit(kind: askNone)
-  if not askGateSubmitted.exchange(false, moAcquire): return
   {.cast(gcsafe).}:
     acquire(askSubmitLock)
-    result = askSubmitSlot
-    askSubmitSlot = AskSubmit(kind: askNone)
+    if askSubmitSlot.kind != askNone:
+      result = askSubmitSlot
+      askSubmitSlot = AskSubmit(kind: askNone)
     release(askSubmitLock)
 
 type
@@ -502,6 +540,9 @@ proc waitAsk*(timeoutMs = -1;
   var shownS = -1
   var outcome = awTimeout
   var seenTick = askByteTick.load(moAcquire)
+  askGateDeadline.store(int64(deadline * 1000.0), moRelease)
+  var answerToken = ""
+  var answerBy = ""
   while true:
     let now = epochTime()
     let tick = askByteTick.load(moAcquire)
@@ -511,14 +552,32 @@ proc waitAsk*(timeoutMs = -1;
       # the last millisecond still counts.
       seenTick = tick
       deadline = now + cap.float / 1000.0
+      askGateDeadline.store(int64(deadline * 1000.0), moRelease)
       shownS = -1
     var sub = takeAskSubmit()
     if sub.kind != askNone:
       if sub.gen == myGen:
+        if sub.kind == askCancel:
+          # A cancel names the card it was meant for, so it can never end
+          # the wait for a question that came after it.
+          outcome = awCancelled
+          answerToken = "cancel"
+          answerBy = sub.via
+          break
         let leftMs = max(0, int((deadline - now) * 1000.0))
         let keep = if onSubmission != nil: onSubmission(sub) else: false
         if not keep:
           outcome = awHandled
+          answerToken =
+            case sub.kind
+            of askAnswer:
+              case sub.answer
+              of saAllow: "allow"
+              of saAllowDir: "allow-dir"
+              of saDeny: "deny"
+            of askRule: "policy"
+            else: ""
+          answerBy = sub.via
           break
         # Paused while the handler worked: the user loses none of the
         # deadline to an operation they asked for mid-question.
@@ -537,12 +596,20 @@ proc waitAsk*(timeoutMs = -1;
       if onSecond != nil: onSecond(remainS)
     sleep(20)
   askGatePending.store(false, moRelease)
-  if mirrorAskResolved != nil and myGen > 0:
-    mirrorAskResolved(myGen)
+  askGateDeadline.store(0'i64, moRelease)
   # An explicit decision wins over a stale interrupt flag; a cancel with
   # no decision reports itself so the caller changes no sandbox rule.
   if outcome == awTimeout and askGateCancelled.load(moAcquire):
     outcome = awCancelled
+  if mirrorAskResolved != nil and myGen > 0:
+    var res = AskResolution(gen: myGen,
+      by: (if answerBy.len > 0: answerBy else: "terminal"))
+    case outcome
+    of awHandled: res.outcome = "answered"
+    of awCancelled: res.outcome = "cancelled"
+    of awTimeout: res.outcome = "expired"
+    res.answer = answerToken
+    mirrorAskResolved(res)
   outcome
 
 proc waitAskKey*(timeoutMs = -1; onSecond: proc(remainS: int) = nil): char =
@@ -615,11 +682,22 @@ proc askGateGeneration*(): int =
   ## never satisfy another.
   askGateArmGen.load(moAcquire)
 
-proc postAskCancel*() =
+proc askGateDeadlineMs*(): int64 =
+  ## Unix milliseconds the armed card's countdown runs out at (0 when the
+  ## wait ended or no card was armed). The waiting owner keeps it current as
+  ## terminal bytes extend the countdown.
+  askGateDeadline.load(moAcquire)
+
+proc postAskCancel*(gen = -1; via = "") =
   ## Input-thread side: Ctrl-C while the card waits. Wake the gate
   ## without an answer so it changes no rule and the turn can paint its
-  ## interrupt at once instead of waiting out the countdown.
-  askGateCancelled.store(true, moRelease)
+  ## interrupt at once instead of waiting out the countdown. A cancel that
+  ## names its card (`gen`) travels as a generation-checked submission, so
+  ## a cancel meant for a card that is gone can never end the next one.
+  if gen >= 0:
+    postAskSubmit(AskSubmit(kind: askCancel, gen: gen, via: via))
+  else:
+    askGateCancelled.store(true, moRelease)
 
 func structuralTailByte(b: int): bool =
   ## Structural tail bytes of CSI / OSC replies that can land before the
@@ -1106,6 +1184,25 @@ proc queueEmptySubmit*() =
   ## with no controller draining the queue the event simply sits there,
   ## the old idle no-op.
   pushInputEvent(InputEvent(kind: ieLine, text: ""))
+  emptySubmitQueued.store(true, moRelease)
+
+proc takeQueuedEmptySubmit*(): bool =
+  ## A bare `:retry`'s queued empty submit, taken by a controller that runs
+  ## the turn itself instead of draining the input queue (the non-interactive
+  ## embedding's `AgentSession.commandStatus`, which owns the history). True
+  ## once per queued submit; the queued `ieLine` goes with it so the turn
+  ## loop's queued-input check never sees a stray empty line.
+  result = emptySubmitQueued.exchange(false, moAcquire)
+  if not result: return
+  acquire inputStateLock
+  try:
+    for i in 0 ..< inputState.eventQueue.len:
+      if inputState.eventQueue[i].kind == ieLine and
+          inputState.eventQueue[i].text.len == 0:
+        inputState.eventQueue.delete(i)
+        break
+  finally:
+    release inputStateLock
 
 proc pollInputEvent*(): InputEvent =
   ## Called by the controller to drain the next queued event. Returns
@@ -1121,6 +1218,8 @@ proc pollInputEvent*(): InputEvent =
       # the controller instead of incrementing/destroying its ORC cells here.
       result = move(inputState.eventQueue[0])
       inputState.eventQueue.delete(0)
+      if result.kind == ieLine and result.text.len == 0:
+        emptySubmitQueued.store(false, moRelease)
     else:
       result = InputEvent(kind: ieNone)
   finally:

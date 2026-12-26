@@ -107,6 +107,12 @@ type
 
   AgentSession* = ref AgentSessionObj
 
+  CommandStatus* = object
+    ## Outcome of one non-interactive colon command (`commandStatus`): the
+    ## dispatcher's error flag plus its plain-text body.
+    ok*: bool
+    body*: string
+
   AgentError* = object of CatchableError
     ## Initialization failures (no config, unknown model, locks held),
     ## closed/busy session rejections, and turn-level failures raised to
@@ -129,6 +135,13 @@ type
     join: proc () {.closure.}
 
 var agentSessionOwned: Atomic[bool]
+
+var implicitPromptHook*: proc(text: string) {.gcsafe.}
+  ## Called when a command's dispatch starts a prompt turn on the user's behalf
+  ## (`:clear <text>`'s re-queued line, which the REPL re-submits like a typed
+  ## prompt). A host that publishes prompt echoes into its own event stream
+  ## installs this so the implicit prompt is visible exactly where a typed one
+  ## would be; nil leaves the embedding's stream untouched.
 
 const
   busyTurnMsg = "session busy: a turn is already in flight"
@@ -597,49 +610,64 @@ proc joinTurn*(h: TurnHandle) =
   ## safe to skip: the next `promptAsync` joins a finished worker itself.
   if h.join != nil: h.join()
 
-proc command*(s: AgentSession; cmd: string): string =
-  ## Run a colon command (`:tokens`, `:model ...`, `:sandbox show`, ...)
-  ## exactly as the REPL would and return its plain-text body. Modal
-  ## commands that need an interactive terminal (`:provider add/edit`)
-  ## return an error string. `:quit` raises `AgentError` — quitting is
-  ## the embedder's `close`. Raises `AgentError` on a closed session or
-  ## while a turn is running (commands mutate the conversation).
+proc commandStatus*(s: AgentSession; cmd: string;
+                   allowModal = false): CommandStatus =
+  ## Run a colon command exactly as `command` does and also report the
+  ## dispatcher's `ok` flag, so a frontend publishing a `command_output`
+  ## row carries the same status the terminal body shows. With `allowModal`
+  ## a `ckModal` command is dispatched through the same handler; the RPC
+  ## host installs `ui.wizardInteractionHook` so the wizard's prompts become
+  ## structured interactions instead of terminal reads.
   requireIdle(s)
   case classifyCommand(cmd)
   of ckModal:
-    return "command requires an interactive terminal: " & cmd.strip
+    if not allowModal:
+      return CommandStatus(ok: false,
+        body: "command requires an interactive terminal: " & cmd.strip)
   of ckQuit:
     raise newException(AgentError, "use close() to end a session")
   else: discard
   let res = handleCommandResult(cmd, s.messages, s.state, s.profile, s.editor)
   if not res.recognized:
-    return "unknown command: " & cmd.strip & "  (try :help)"
-  result = normalizeItem(res.body)
+    return CommandStatus(ok: false,
+      body: "unknown command: " & cmd.strip & "  (try :help)")
+  result = CommandStatus(ok: res.ok, body: normalizeItem(res.body))
   if res.startGoalTurn and not noMode(res.armMode):
-    # The REPL controller appends the kickoff message and runs the
-    # kickoff turn the moment a mode-verb arm yields; this API is the
-    # controller here, so the arm does the same before it returns. A
-    # transcript mode IS its kickoff message - skipping this would
-    # validate the arm and then drop it on the floor.
-    s.state.goalNotified = true
-    s.state.modeSnapshot =
-      if res.armMode.transcript: res.armText
-      else: readModeText(res.armMode, s.state.cwd, s.messages)
-    if s.state.readCache != nil:
-      s.state.changeCountStart = s.state.readCache.changes.len
-    s.messages.add res.armMode.kickoffMessage(
-      if res.armMode.transcript: res.armText
-      else: readModeText(res.armMode, s.state.cwd, s.messages))
-    # The arm's line was sent, so its draft sidecar goes with the send,
-    # exactly like every other prompt this API commits.
-    clearDraft(s.state)
-    saveSession(s.state, s.messages)
-    result = normalizeItem(promptBody(s, ""))
+    # The REPL controller appends the kickoff message and runs the kickoff
+    # turn the moment a mode-verb arm yields; this API is the controller
+    # here, so the arm does the same before it returns. A transcript mode IS
+    # its kickoff message - skipping this would validate the arm and then
+    # drop it on the floor.
+    let cwd = if s.state.cwd.len > 0: s.state.cwd else: safeCwd()
+    let plan = composeModeKickoff(res.armMode, cwd, res.armText,
+                                  s.messages, s.state)
+    if plan.ok:
+      var lead = ""
+      for receipt in plan.receipts:
+        if lead.len > 0: lead.add "\n\n"
+        lead.add normalizeItem(receipt)
+      # The arm's line was sent, so its draft sidecar goes with the send,
+      # exactly like every other prompt this API commits.
+      clearDraft(s.state)
+      commitModeKickoffMessage(s.state, s.messages, plan.msg)
+      let reply = normalizeItem(promptBody(s, ""))
+      result.body =
+        if lead.len > 0 and reply.len > 0: lead & "\n\n" & reply
+        elif reply.len > 0: reply
+        else: lead
   # A `:clear <text>` arm: the clear ran in the handler, the text now
   # runs as the next ordinary prompt on the fresh context and its reply
   # is the command's answer.
   if res.ok and res.followPrompt.len > 0:
-    result = normalizeItem(promptBody(s, res.followPrompt))
+    if implicitPromptHook != nil: implicitPromptHook(res.followPrompt)
+    result.body = normalizeItem(promptBody(s, res.followPrompt))
+  # A bare `:retry` posts an empty submit (Enter on an empty buffer) for the
+  # REPL's drain; this API owns the history and no turn is running here, so
+  # it runs that turn on the conversation as it stands, the drain's own
+  # behaviour, instead of leaving the queued line for a controller that
+  # does not exist.
+  if fatruntime.takeQueuedEmptySubmit():
+    result.body = normalizeItem(promptBody(s, ""))
   # A `:btw` fires on a worker thread (the REPL command never blocks);
   # this API is synchronous by contract, so the answer is joined and
   # folded into the returned body instead of being dropped, under the
@@ -653,21 +681,30 @@ proc command*(s: AgentSession; cmd: string): string =
   if btwJobsLive() > 0:
     if res.btwQuestion != "":
       # The `?` question line above the answers (the REPL's item shape).
-      result = BtwQuestionIcon & " " & res.btwQuestion
+      result.body = BtwQuestionIcon & " " & res.btwQuestion
     var replies: seq[BtwReply]
     waitBtw(replies)
     for r in replies:
       if r.cancelled:
-        result.add "\n\nbtw: " & InterruptedByUserMsg
+        result.body.add "\n\nbtw: " & InterruptedByUserMsg
         continue
       if r.answer.strip.len == 0:
-        result.add "\n\nbtw: no answer (the side-question call failed)"
+        result.body.add "\n\nbtw: no answer (the side-question call failed)"
         continue
       accountSideCallUsage(s.state, s.messages, r.usage,
                            contextWindowFor(s.profile))
       s.state.lastBtwQ = r.question
       s.state.lastBtwA = r.answer
-      result.add "\n\n" & normalizeItem(btwAnswerBytes(r.answer))
+      result.body.add "\n\n" & normalizeItem(btwAnswerBytes(r.answer))
+
+proc command*(s: AgentSession; cmd: string): string =
+  ## Run a colon command (`:tokens`, `:model ...`, `:sandbox show`, ...)
+  ## exactly as the REPL would and return its plain-text body. Modal
+  ## commands that need an interactive terminal (`:provider add/edit`)
+  ## return an error string. `:quit` raises `AgentError` — quitting is
+  ## the embedder's `close`. Raises `AgentError` on a closed session or
+  ## while a turn is running (commands mutate the conversation).
+  s.commandStatus(cmd).body
 
 proc interrupt*(s: AgentSession) =
   ## Cancel the in-flight turn (same mechanism as Ctrl-C in the CLI).

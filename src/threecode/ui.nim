@@ -24,6 +24,34 @@ export sandboxcmd
 type WizardReadLineHook* = proc(prompt: string, hidden,
                                 noHistory: bool): string {.closure.}
 
+type WizardInteractionOption* = object
+  ## One selectable option of a `choice` interaction prompt.
+  id*: string
+  label*: string
+
+type WizardInteractionRequest* = object
+  ## One structured prompt raised by a modal wizard: a free-text field
+  ## (`text`), one of a fixed set (`choice`) or a yes/no decision
+  ## (`confirm`). The RPC host turns it into the interaction descriptor of
+  ## docs/remote-frontend.md §10; the terminal wizard path never uses it.
+  kind*: string
+  prompt*: string
+  default*: string
+  required*: bool
+  hidden*: bool
+  multiline*: bool
+  maxLen*: int
+  validate*: string
+  yesLabel*: string
+  noLabel*: string
+  options*: seq[WizardInteractionOption]
+
+type WizardInteractionHook* = proc(req: WizardInteractionRequest): string {.closure.}
+  ## Non-terminal prompt transport for modal wizards (headless RPC worker
+  ## and remote-triggered modal commands on an interactive session). When
+  ## installed, `readRequired`/`readOptional` and the choice/confirm helpers
+  ## route through it instead of the terminal editor.
+
 type WizardOauthLoginHook* = proc(entry: string): string {.closure.}
 
 type WizardVerifyCancelHook* = proc(jobDone: proc(): bool {.closure.};
@@ -84,6 +112,7 @@ type
       ## row low and strands the blank as scrollback.
 
 var wizardReadLineHook*: WizardReadLineHook
+var wizardInteractionHook*: WizardInteractionHook
 var wizardVerifyCancelHook*: WizardVerifyCancelHook
 var wizardPromptEngaged = false
   ## True once the command being dispatched has run a wizard field
@@ -502,34 +531,108 @@ proc completionFor*(line: string): seq[string] =
     for v in sandbox.DynamicVars: result.add "$" & v
     return
 
-proc readRequired*(editor: var minline.LineEditor, prompt: string,
-                  hidden = false, noHistory = true): string =
-  ## ctrl+c raises `minline.InputCancelled` to the caller; ctrl+d aborts
-  ## the program. Empty input keeps re-prompting.
+proc interactionPromptLabel(prompt: string): string =
+  ## Human-readable prompt for a structured interaction: drop the terminal
+  ## alignment padding and trailing field colon.
+  result = prompt.strip
+  if result.endsWith(":"):
+    result = result[0 ..< ^1].strip
+
+proc readRequiredField*(editor: var minline.LineEditor, prompt: string,
+                        hidden = false, noHistory = true,
+                        default = "", validate = "", maxLen = 0): string =
+  ## Like `readRequired`, with structured-interaction metadata for a remote
+  ## transport (`validate` defaults to `nonempty` for a required field).
   while true:
     wizardPromptEngaged = true
-    let s =
-      if wizardReadLineHook != nil:
-        wizardReadLineHook(prompt, hidden, noHistory).strip
-      else:
-        try: wizardReadLine(editor, prompt, hidechars = hidden,
-                            noHistory = noHistory).strip
-        except EOFError:
-          stdout.write "\n"
-          die "aborted", ExitConfig
+    var s = ""
+    if wizardInteractionHook != nil:
+      var v = validate
+      if v.len == 0: v = "nonempty"
+      s = wizardInteractionHook(WizardInteractionRequest(
+        kind: "text", prompt: interactionPromptLabel(prompt),
+        default: default, required: true, hidden: hidden,
+        maxLen: maxLen, validate: v)).strip
+    elif wizardReadLineHook != nil:
+      s = wizardReadLineHook(prompt, hidden, noHistory).strip
+    else:
+      try: s = wizardReadLine(editor, prompt, hidechars = hidden,
+                              noHistory = noHistory).strip
+      except EOFError:
+        stdout.write "\n"
+        die "aborted", ExitConfig
     if s != "": return s
 
-proc readOptional*(editor: var minline.LineEditor, prompt: string,
-                  hidden = false, noHistory = true): string =
-  ## ctrl+c raises `minline.InputCancelled` to the caller; ctrl+d aborts
-  ## the program. Empty input is returned as "".
+proc readOptionalField*(editor: var minline.LineEditor, prompt: string,
+                        hidden = false, noHistory = true,
+                        default = "", validate = "", maxLen = 0): string =
+  ## Like `readOptional`, with structured-interaction metadata.
   wizardPromptEngaged = true
+  if wizardInteractionHook != nil:
+    return wizardInteractionHook(WizardInteractionRequest(
+      kind: "text", prompt: interactionPromptLabel(prompt),
+      default: default, required: false, hidden: hidden,
+      maxLen: maxLen, validate: validate)).strip
   if wizardReadLineHook != nil:
     return wizardReadLineHook(prompt, hidden, noHistory).strip
   try: wizardReadLine(editor, prompt, hidechars = hidden, noHistory = noHistory).strip
   except EOFError:
     stdout.write "\n"
     die "aborted", ExitConfig
+
+proc readRequired*(editor: var minline.LineEditor, prompt: string,
+                  hidden = false, noHistory = true): string =
+  ## ctrl+c raises `minline.InputCancelled` to the caller; ctrl+d aborts
+  ## the program. Empty input keeps re-prompting.
+  readRequiredField(editor, prompt, hidden, noHistory)
+
+proc readOptional*(editor: var minline.LineEditor, prompt: string,
+                  hidden = false, noHistory = true): string =
+  ## ctrl+c raises `minline.InputCancelled` to the caller; ctrl+d aborts
+  ## the program. Empty input is returned as "".
+  readOptionalField(editor, prompt, hidden, noHistory)
+
+proc askWizardChoice*(prompt: string; options: seq[WizardInteractionOption];
+                      defaultId = ""): string =
+  ## Structured `choice` prompt for a modal wizard (remote transport only;
+  ## callers keep their terminal prompt when `wizardInteractionHook` is nil).
+  wizardPromptEngaged = true
+  wizardInteractionHook(WizardInteractionRequest(
+    kind: "choice", prompt: interactionPromptLabel(prompt),
+    default: defaultId, required: true, options: options))
+
+proc askWizardConfirm*(prompt: string; defaultYes = false;
+                       yesLabel = "Yes"; noLabel = "No"): bool =
+  ## Structured `confirm` prompt for a modal wizard (remote transport only).
+  wizardPromptEngaged = true
+  let ans = wizardInteractionHook(WizardInteractionRequest(
+    kind: "confirm", prompt: interactionPromptLabel(prompt),
+    default: (if defaultYes: "yes" else: "no"), required: true,
+    yesLabel: yesLabel, noLabel: noLabel))
+  ans.strip.toLowerAscii == "yes"
+
+proc regexEscapeLiteral(s: string): string =
+  for c in s:
+    if c in {'.', '^', '$', '*', '+', '?', '(', ')', '[', ']', '{', '}',
+             '|', '\\'}:
+      result.add '\\'
+    result.add c
+
+proc modelsSelectionRegex(models: seq[string]): string =
+  ## Anchored server-side validation for a models field: one or more
+  ## space-separated short or full ids from the offered list.
+  var alts: seq[string]
+  for m in models:
+    if m.len == 0: continue
+    let sm = shortModel(m)
+    if sm.len > 0 and sm notin alts: alts.add sm
+    if m notin alts: alts.add m
+  if alts.len == 0: return "nonempty"
+  var alt = ""
+  for i, a in alts:
+    if i > 0: alt.add "|"
+    alt.add regexEscapeLiteral(a)
+  "regex:^[ \t]*(?:" & alt & ")(?:[ \t]+(?:" & alt & "))*[ \t]*$"
 
 # ---------- Provider wizard ----------
 
@@ -794,7 +897,7 @@ proc readFirstProviderField(editor: var minline.LineEditor): string =
   let label =
     if experimentalEnabled: "  provider, url, or api key: "
     else: "  provider or api key: "
-  result = readRequired(editor, label)
+  result = readRequiredField(editor, label, validate = "nonempty")
   editor.completionCallback = prevCb
   editor.maskWhen = prevMask
 
@@ -811,7 +914,7 @@ proc readProviderForKey(editor: var minline.LineEditor): string =
         if combo.provider notin result: result.add combo.provider
     sort(result, cmpIgnoreCase)
   defer: editor.completionCallback = prevCb
-  readRequired(editor, "  provider for this key: ")
+  readRequiredField(editor, "  provider for this key: ", validate = "nonempty")
 
 const BedrockRegions* = [
   "af-south-1", "ap-east-1", "ap-northeast-1", "ap-northeast-2",
@@ -886,6 +989,9 @@ proc promptNewProvider*(editor: var minline.LineEditor,
 
   if entryLower == "supergrok" or entryLower == "chatgpt" or
      entryLower == "claudecode":
+    if wizardInteractionHook != nil:
+      raise newException(ValueError,
+        "subscription login requires an interactive terminal")
     # Subscription login: browser OAuth against the provider's auth
     # host. Named `supergrok`/`chatgpt`/`claudecode` so an
     # API-key `xai`/`openai`/`google`/`anthropic` can sit beside it.
@@ -932,7 +1038,7 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     let namePrompt =
       if suggested == "": "  name                 : "
       else: &"  name [{suggested}]     : "
-    name = readOptional(editor, namePrompt)
+    name = readOptionalField(editor, namePrompt, default = suggested)
     if name == "": name = suggested
     if name == "":
       errLn "name required"
@@ -940,7 +1046,8 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     ensureUniqueName(name)
     if local: key = LocalKeyDefault
     else:
-      key = readRequired(editor, "  api key              : ", hidden = true)
+      key = readRequiredField(editor, "  api key              : ",
+                              hidden = true, validate = "nonempty")
   elif inferredFromKey != "":
     # API keys are not unique across providers; only the name is.
     if not experimentalEnabled and curatedFor(inferredFromKey).len == 0:
@@ -989,7 +1096,8 @@ proc promptNewProvider*(editor: var minline.LineEditor,
         @BedrockRegions
       var region = ""
       while true:
-        region = readRequired(editor, "  region               : ")
+        region = readRequiredField(editor, "  region               : ",
+          validate = "regex:" & BedrockRegions.join("|"))
           .strip(chars = Whitespace + {'/', '.'}).toLowerAscii
         if region in BedrockRegions: break
         hintLn &"  '{region}' is not an Amazon Bedrock region; tab completes the list",
@@ -1001,15 +1109,15 @@ proc promptNewProvider*(editor: var minline.LineEditor,
       # platte hosts one endpoint per user; the username is the first
       # host label. Experimental users type the full url instead.
       hintLn "  platte: https://<username>.on.platte.ai/api/v1", resetStyle
-      let user = readRequired(editor, "  username             : ")
-        .strip(chars = Whitespace + {'/', '.'})
+      let user = readRequiredField(editor, "  username             : ",
+          validate = "nonempty").strip(chars = Whitespace + {'/', '.'})
       url = "https://" & user.toLowerAscii & ".on.platte.ai/api/v1"
     elif experimentalEnabled and url == "":
-      url = readRequired(editor, "  api base url         : ")
-        .strip(chars = {'/', ' '})
+      url = readRequiredField(editor, "  api base url         : ",
+        validate = "nonempty").strip(chars = {'/', ' '})
     elif experimentalEnabled:
-      let urlEntry = readOptional(editor, &"  url [{url}]     : ")
-        .strip(chars = {'/', ' '})
+      let urlEntry = readOptionalField(editor, &"  url [{url}]     : ",
+        default = url).strip(chars = {'/', ' '})
       if urlEntry != "": url = urlEntry
     if name == "xai":
       hintLn "  for subscription login, enter supergrok", resetStyle
@@ -1018,7 +1126,8 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     elif name == "anthropic":
       hintLn "  for subscription login, enter claudecode", resetStyle
     if key == "":
-      key = readRequired(editor, "  api key              : ", hidden = true)
+      key = readRequiredField(editor, "  api key              : ",
+                              hidden = true, validate = "nonempty")
 
   if not experimentalEnabled and not isLocalUrl(url):
     let curated = curatedFor(name)
@@ -1036,7 +1145,8 @@ proc promptNewProvider*(editor: var minline.LineEditor,
       for m in offered: result.add shortModel(m)
     defer: editor.completionCallback = prevCb
     while true:
-      let entered = readOptional(editor, &"  models [{prev}]  : ")
+      let entered = readOptionalField(editor, &"  models [{prev}]  : ",
+        default = prev, validate = modelsSelectionRegex(curated))
       let raw = if entered == "": prev else: entered
       let rawModels = splitModels(raw)
       var models: seq[string]
@@ -1102,7 +1212,12 @@ proc promptNewProvider*(editor: var minline.LineEditor,
     let prompt =
       if prev == "": "  models (space-sep.)  : "
       else: &"  models [{prev}]  : "
-    let entered = readOptional(editor, prompt)
+    let modelValidate =
+      if sortedAvailable.len > 0: modelsSelectionRegex(sortedAvailable)
+      elif prev.len == 0: "nonempty"
+      else: ""
+    let entered = readOptionalField(editor, prompt, default = prev,
+                                    validate = modelValidate)
     let raw = if entered == "": prev else: entered
     let rawModels = if local: splitModelsExact(raw) else: splitModels(raw)
     # Resolve each entered name (short or full) to its full id using the
@@ -1134,11 +1249,24 @@ proc promptNewProvider*(editor: var minline.LineEditor,
       return ProviderRec(name: name, url: url, key: key, auth: auth,
                          models: res.kept, family: family)
     prev = models.mapIt(shortModel(it)).join(" ")
-    let choice = readOptional(editor,
-      "  [enter]=retry models, k=re-enter key, c=cancel : ").toLowerAscii
+    var choice = ""
+    if wizardInteractionHook != nil:
+      let sel = askWizardChoice(
+        "  [enter]=retry models, k=re-enter key, c=cancel : ",
+        @[WizardInteractionOption(id: "retry", label: "retry models"),
+          WizardInteractionOption(id: "rekey", label: "re-enter key"),
+          WizardInteractionOption(id: "cancel", label: "cancel")],
+        defaultId = "retry")
+      choice = case sel
+        of "rekey": "k"
+        of "cancel": "c"
+        else: ""
+    else:
+      choice = readOptional(editor,
+        "  [enter]=retry models, k=re-enter key, c=cancel : ").toLowerAscii
     if choice == "k":
-      key = readRequired(editor,
-        "  api key              : ", hidden = true)
+      key = readRequiredField(editor,
+        "  api key              : ", hidden = true, validate = "nonempty")
     elif choice == "c":
       raise newException(minline.InputCancelled, "cancelled by user")
 
@@ -1226,7 +1354,8 @@ proc promptModelsSelection(editor: var minline.LineEditor, name, url,
     let prefill =
       if local: chosen.join(" ")
       else: chosen.mapIt(shortModel(it)).join(" ")
-    let entered = readOptional(editor, &"  models [{prefill}]  : ")
+    let entered = readOptionalField(editor, &"  models [{prefill}]  : ",
+      default = prefill, validate = modelsSelectionRegex(sortedAvailable))
     if entered != "":
       chosen = if local: splitModelsExact(entered) else: splitModels(entered)
     var models = chosen.mapIt(lookup.getOrDefault(it, it))
@@ -1263,8 +1392,8 @@ proc promptEditProvider*(editor: var minline.LineEditor,
   hintLn &"  editing '{existing.name}' (enter to keep; Ctrl-C or Esc clears line, empty line aborts)",
     resetStyle
   while true:
-    let newName = readOptional(editor,
-      &"  name [{existing.name}]  : ")
+    let newName = readOptionalField(editor,
+      &"  name [{existing.name}]  : ", default = existing.name)
     let name = if newName == "": existing.name else: newName
     if name != existing.name:
       var clash = false
@@ -1280,8 +1409,9 @@ proc promptEditProvider*(editor: var minline.LineEditor,
       if not experimentalEnabled and not existingLocal:
         existing.url
       else:
-        let newUrl = readOptional(editor,
-          &"  url [{existing.url}]  : ").strip(chars = {'/', ' '})
+        let newUrl = readOptionalField(editor,
+          &"  url [{existing.url}]  : ",
+          default = existing.url).strip(chars = {'/', ' '})
         let candidate = if newUrl == "": existing.url else: newUrl
         if not experimentalEnabled and not isLocalUrl(candidate):
           hintLn "  custom urls need --experimental", resetStyle
@@ -1294,10 +1424,20 @@ proc promptEditProvider*(editor: var minline.LineEditor,
     # a dead grant surfaces "re-login: :provider edit <name>" on use.
     let key =
       if existing.auth == "oauth":
-        let relogin = readOptional(editor,
-          "  re-login [enter = keep, y = browser] : ")
-        if relogin.toLowerAscii.startsWith("y"):
-          discard oauthLoginFor(existing.name)
+        var relogin = ""
+        if wizardInteractionHook != nil:
+          let yesRelogin = askWizardConfirm(
+            "  re-login [enter = keep, y = browser] : ",
+            defaultYes = false, yesLabel = "browser", noLabel = "keep existing")
+          if yesRelogin:
+            raise newException(minline.InputCancelled,
+              "browser login requires a terminal")
+          relogin = ""
+        else:
+          relogin = readOptional(editor,
+            "  re-login [enter = keep, y = browser] : ")
+          if relogin.toLowerAscii.startsWith("y"):
+            discard oauthLoginFor(existing.name)
         existing.key
       elif local:
         # A local/LAN server needs no api key: no key field. Keep an
@@ -1306,7 +1446,7 @@ proc promptEditProvider*(editor: var minline.LineEditor,
         if existingLocal: existing.key else: LocalKeyDefault
       else:
         let keep = if existingLocal: "" else: existing.key
-        let newKey = readOptional(editor,
+        let newKey = readOptionalField(editor,
           "  api key [keep existing] : ", hidden = true)
         if newKey == "": keep else: newKey
     if existing.auth != "oauth" and not local and key == "":
@@ -2796,6 +2936,8 @@ proc installAsideTicks*() =
 
 type
   RemoteInputPollHook* = proc(line: var string; emptySubmit: var bool;
+                              literalPrompt: var bool;
+                              modalCommand: var bool;
                               isDetach: var bool; detachForce: var bool;
                               detachMode: var string): bool {.closure.}
 
@@ -2844,18 +2986,42 @@ proc expandTailBlock*() =
 proc readInput*(editor: var minline.LineEditor, done: var bool,
                  emptySubmit: var bool,
                  attachments: var seq[SubmittedAttachment];
-                 displayText: var string): string
-
-proc readInput*(editor: var minline.LineEditor, done: var bool,
-                 emptySubmit: var bool): string =
-  var attachments: seq[SubmittedAttachment]
-  var displayText = ""
-  readInput(editor, done, emptySubmit, attachments, displayText)
+                 displayText: var string;
+                 literalPrompt: var bool;
+                 modalCommand: var bool): string
 
 proc readInput*(editor: var minline.LineEditor, done: var bool,
                  emptySubmit: var bool,
                  attachments: var seq[SubmittedAttachment];
                  displayText: var string): string =
+  var literalPrompt = false
+  var modalCommand = false
+  readInput(editor, done, emptySubmit, attachments, displayText,
+            literalPrompt, modalCommand)
+
+proc readInput*(editor: var minline.LineEditor, done: var bool,
+                 emptySubmit: var bool; literalPrompt: var bool;
+                 modalCommand: var bool): string =
+  var attachments: seq[SubmittedAttachment]
+  var displayText = ""
+  readInput(editor, done, emptySubmit, attachments, displayText,
+            literalPrompt, modalCommand)
+
+proc readInput*(editor: var minline.LineEditor, done: var bool,
+                 emptySubmit: var bool): string =
+  var attachments: seq[SubmittedAttachment]
+  var displayText = ""
+  var literalPrompt = false
+  var modalCommand = false
+  readInput(editor, done, emptySubmit, attachments, displayText,
+            literalPrompt, modalCommand)
+
+proc readInput*(editor: var minline.LineEditor, done: var bool,
+                 emptySubmit: var bool,
+                 attachments: var seq[SubmittedAttachment];
+                 displayText: var string;
+                 literalPrompt: var bool;
+                 modalCommand: var bool): string =
   ## Read a line submitted by the persistent input thread. The same
   ## ``minline.readLineWith`` path owns idle prompt input and active-turn
   ## buffered input; the controller only consumes completed lines here.
@@ -2863,6 +3029,8 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
   ## controller's continue-the-session gesture. The other ``""`` returns
   ## (an idle Ctrl-C / ESC) leave it false so they stay no-ops.
   ensureInputThreadStarted()
+  literalPrompt = false
+  modalCommand = false
   # Arriving at the prompt ends the "during a turn" window: a SIGINT from
   # that window already cancelled its turn and must not also quit here.
   clearSigintIdleExit()
@@ -2936,10 +3104,13 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
     if remoteInputPollHook != nil:
       var rLine = ""
       var rEmpty = false
+      var rLiteral = false
+      var rModal = false
       var rDetach = false
       var rForce = false
       var rMode = ""
-      if remoteInputPollHook(rLine, rEmpty, rDetach, rForce, rMode):
+      if remoteInputPollHook(rLine, rEmpty, rLiteral, rModal, rDetach, rForce,
+                             rMode):
         navigatedUp = false
         editor.echoRows = 0
         if rDetach:
@@ -2949,8 +3120,18 @@ proc readInput*(editor: var minline.LineEditor, done: var bool,
         if rEmpty:
           emptySubmit = true
           return ""
+        literalPrompt = rLiteral
+        modalCommand = rModal
         return rLine
     sleep 5
+
+proc readInput*(editor: var minline.LineEditor, done: var bool,
+                 emptySubmit: var bool; literalPrompt: var bool): string =
+  var modalCommand = false
+  var attachments: seq[SubmittedAttachment]
+  var displayText = ""
+  readInput(editor, done, emptySubmit, attachments, displayText,
+            literalPrompt, modalCommand)
 
 # ---------- Command dispatcher ----------
 

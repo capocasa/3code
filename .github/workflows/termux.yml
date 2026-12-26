@@ -2,9 +2,11 @@ name: Termux (Android arm64)
 
 on:
   push:
-    # Every pushed branch runs the build + smoke/yrc suites (a branch
-    # merges only once its CI run is green); the deploy job stays
-    # main-only, so no binaries are published from branches.
+    # Every pushed branch is built and runs the smoke/yrc suites. Push
+    # when you want that run; a branch merges only once its CI is green.
+    # The deploy job stays main-only, so other branches are not published.
+    # Norun: [skip ci] or [no ci] in the commit message pushes without
+    # starting this workflow.
     branches: ['**']
     tags: ['[0-9]+.[0-9]+.[0-9]+']
     paths-ignore:

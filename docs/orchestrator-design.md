@@ -97,14 +97,24 @@ Every live `3code` session — both headless (`3code --rpc`) and interactive CLI
 Extends [rpc.nim](../src/threecode/rpc.nim) while staying 100% plain-text/TSV:
 
 - `GET /id` -> one TSV row:
-  `pid \t cwd \t model \t state \t version \t session_id \t mode \t clients \t error`
-  where `state` is `idle | running | waiting_ask | retrying | error`.
+  `pid \t cwd \t model \t busy \t version \t session_id \t error \t state \t mode \t clients`
+  (ten columns, **this is the real order** — an earlier revision of this
+  document listed `state` before `version`; `rpc.nim` is authoritative and
+  `attach.nim`/`rpcclient.parseIdRow` parse this order). `state` is
+  `idle | running | waiting_ask | retrying | error`; `busy` is `true|false`.
+  `?ext=2` appends `incarnation \t contract \t watermark` (columns 10–12).
 - `GET /scrollback` -> TSV rows `role \t text` (allowed even while running via
-  snapshot of committed turns, or `409` only during atomic commit).
+  snapshot of committed turns, or `409` only during atomic commit). Frozen at
+  two columns; headless answers `409 busy` mid-turn (the v2 route for a
+  consistent view during a turn is `GET /snapshot`).
 - `GET /events?after=N` -> long-poll (`<= 25s`) TSV rows `seq \t kind \t text`.
-  Event kinds:
+  v1 event kinds:
   `user`, `delta`, `reasoning`, `tool`, `notice`, `retry`, `error`, `usage`,
-  `end`, `ask`, `ask_resolved`, `handoff`, `promote`.
+  `end`, `ask`, `ask_resolved`, `handoff`, `promote`. `?ext=2` adds
+  `cursor_v2` (validated cursors, `409 expired_cursor`/`409 stale_target`),
+  semantic `row`/`row_delta` publications, `interaction`, `input_accepted`,
+  `input_rejected`, `session_state` and the structured `ask`/`ask_resolved`
+  payloads.
 - `POST /prompt` -> raw prompt text (empty body continues ongoing turn).
 - `POST /cancel` -> interrupts active turn.
 - `POST /reply` -> resolves a pending `ask` (sandbox grant / confirmation /
@@ -114,6 +124,37 @@ Extends [rpc.nim](../src/threecode/rpc.nim) while staying 100% plain-text/TSV:
 - `POST /handoff` -> initiates graceful detach/handoff (query `?force=1` skips
   yield-at-step-boundary).
 - `POST /session/new?dir=DIR` -> existing session swap endpoint.
+
+**Additive v2 surface (opt-in `?ext=2`, implemented and verified end to end).**
+[docs/remote-frontend.md](remote-frontend.md) is the frozen contract for
+everything below; this list only names the routes so this design document is not
+misleading:
+
+- `GET /capabilities` — `contract, min_contract, server, scope, incarnation,
+  caps, limits` (+ `mode, ask_remote` at session scope). Session caps today:
+  `capabilities, id_ext, snapshot, cursor_v2, prompt_ack, semantic_rows,
+  interactions, ask_identity, lifecycle_v2`.
+- `GET /session/summary` — key/value rows the orchestrator aggregates into
+  `/sessions?ext=2` columns 9–16.
+- `GET /snapshot` — one consistent point: state, incarnation, turn, watermark,
+  bounded visible rows, outstanding interaction descriptors, truncation signal.
+- `GET /events?ext=2&after=&inc=[&cid=]` — validated cursors, `?seq=1` watermark,
+  semantic rows, interruptible long poll.
+- `GET /interactions` / `POST /interactions/<iid>?ext=2&inc=[&cancel=1]` —
+  descriptor list and answers for `choice`/`confirm`/`text` interactions.
+- `POST /prompt?ext=2&op=` — verbatim body, command detection through the shared
+  dispatcher, queueing on interactive sessions, structured ack, bounded dedup.
+- `POST /reply?ext=2&inc=` — identity-checked permission answers at the ask
+  gate (`allow` | `allow-dir` | `deny` | `cancel`).
+- `POST /cancel?ext=2&inc=&turn=`, `POST /session/terminate?ext=2&inc=` —
+  exact-incarnation cancellation and deliberate termination, distinct from
+  `POST /handoff`.
+- Headless colon commands execute through the same dispatcher as the terminal
+  (`library.AgentSession.commandStatus`) and publish a `command_output` row; an
+  unknown command is rejected (`400`) and never forwarded to the model.
+
+This section describes the protocol as implemented; the historical v1 route
+list above is kept because every v1 body still answers byte-identically.
 
 ---
 
@@ -223,7 +264,7 @@ with all running `3code` sessions.
 
 ### Subcommands
 
-- `3code o start [--bind HOST:PORT]` — run the orchestrator (foreground by
+- `3code o start [--bind HOST:PORT] [--token TOKEN]` — run the orchestrator (foreground by
   default; suitable for `systemd`/`launchd`).
 - `3code o stop` — cleanly stop the local orchestrator **without** touching any
   running `3code` sessions.
@@ -261,22 +302,138 @@ with all running `3code` sessions.
      for `session_id` — remote clients and mobile apps see uninterrupted
      session identity.
 
+### Client credential (`[orchestrator] client-token`)
+
+Remote frontends (the Android client) need a credential that is **not** the
+local admin token and **not** the fleet device token. It is configured in the
+user's normal config file, read at `3code o start` through the same `-c` / `-C`
+layer stack as everything else:
+
+```ini
+[orchestrator]
+client-token = "<16-512 printable ASCII chars>"   # alias: client_token
+```
+
+- **Distinct, non-admin.** `authOrchestrator` (`orchestrator.nim`) resolves the
+  bearer token to a scope: `localToken` → `local` (everything), configured
+  `client-token` → `client`, `verifyDeviceToken` → `device`. A client token is
+  refused on `/admin/stop`, `/admin/pair`, `/admin/reload-fleet`,
+  `/peers/remove` (`403 forbidden: local admin token required`) and on
+  `/peers/sync` (`403 forbidden: not permitted for client scope`). It reaches
+  discovery, `/health`, `/events` and the session routes — namely everything a
+  device token reaches minus those routes.
+- **Nothing generated changes.** `localToken` is still a fresh 256-bit random
+  per start, `orchestrator/local` still holds only the endpoint, admin token and
+  pid fields, and `fleet.key` still owns the fleet. The client token is never
+  written to any of them, and a configured value that collides with the local
+  admin token or this machine's own device token is dropped at startup.
+- **Schema.** 16-512 characters, printable non-space ASCII only
+  (`0x21`-`0x7E`). Rejected values are reported by `path:line` without echoing
+  the value; `parseConfigFile` also scrubs the value out of parsecfg's own
+  error text. Only the user's own layers may set it — a repository-controlled
+  `.3code/config` is ignored.
+- **Fail closed for the credential.** A config layer that fails validation
+  contributes no credential, and the daemon still starts (the error is printed
+  to stderr, already redacted).
+- **Round-trip.** `writeConfigFile` re-emits the line verbatim from
+  `activeExtraConf`, and `mergeForeignEdits` restores the in-memory credential
+  after its disk re-parse.
+
+**Provisioning (private development only).** The user generates the token
+out-of-band (`head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'`) and supplies
+it at startup with `3code orchestrator start --token <value>`, or in the host
+config as `[orchestrator] client-token` (`--token` wins). The Android client
+enters that same value in Settings next to host and port and sends it as
+`Authorization: Bearer`. It is never built into an APK, a build flag, a repo
+fixture or a log line. Rotating is a new `--token` or a config edit plus an
+orchestrator restart.
+
+**Endpoint binding.** The client uses the same `endpoint` the admin reads from
+`orchestrator/local` and presents its own token. The orchestrator still binds
+`127.0.0.1:7337` by default; `--bind` may widen it, but the operator must put
+TLS (reverse proxy, Tailscale, WireGuard, SSH tunnel) in front of any
+non-loopback bind. No `Host` loopback check exists on the orchestrator (a
+tunnel would fail it); the bearer token plus binding is the boundary.
+
 ### Orchestrator HTTP/TSV API
 
 Authenticated with fleet/device credentials (local CLI uses the `0600` local
-token; remote orchestrators & mobile apps use fleet-signed device tokens):
+token; remote orchestrators use fleet-signed device tokens; remote frontends
+use the client token above):
 
 - `GET /health` -> `machine_id \t name \t version \t uptime \t peers_rev`
 - `GET /sessions` -> TSV rows of local sessions (plus `?all=1` aggregating
   reachable peers).
 - `POST /sessions/new?dir=DIR&model=M&auto_resume=1` -> spawns detached
   headless session, returns `session_id`.
-- `POST /sessions/<sid>/stop` -> stops session and clears `auto_resume`.
+- `POST /sessions/<sid>/stop[?inc=<hex>]` -> deliberate termination: stops the
+  session, clears `auto_resume` and records the sid so the wide feed reports
+  `session_removed reason=terminated`. A stale incarnation answers `409
+  stale_target`.
 - `ANY /sessions/<sid>/<subpath>` -> authenticated reverse-proxy to `<sid>`'s
   local RPC socket (transparently re-resolving `<sid>` across handoff!).
 - `GET /peers` -> current `peers.tsv` rows.
 - `POST /peers/sync` -> merges incoming peer rows by strictly higher `rev`,
-  forwards deltas once to other known peers.
+  forwards deltas once to other known peers. `POST /peers/remove?target=<name>`
+  writes a `status=removed` tombstone instead of deleting the row.
+
+Observed route list as of the task-17 acceptance pass (all verified against a
+running orchestrator; [docs/remote-frontend.md](remote-frontend.md) owns the
+field-level contract):
+
+- `GET /capabilities` -> orchestrator caps `capabilities, sessions_ext,
+  cursor_v2, lifecycle_v2, orch_feed` plus limits, and the 32-hex incarnation.
+- `GET /sessions` -> v1 nine columns; `?ext=2` appends columns 9–16
+  (incarnation, contract, first_prompt, truncated flag, last_activity_seq,
+  last_activity_ts, pending_interactions, pending_count) and forwards them from
+  peers with padding.
+- `GET /events[?after=&ext=2&inc=&wait=<ms>]` -> the wide feed (lifecycle,
+  activity, attention, resolution and turn-finished rows, 200-row ring). Without
+  `wait` it stays non-blocking, as it always was.
+- `GET /attention[?ext=2&inc=]` -> the authoritative outstanding-permission
+  document for every visible local session (`attention`, `incarnation`,
+  `watermark`, `session`, `interaction`, `unreachable`, `end_attention`). The
+  peer hop does not carry it.
+- `ANY /peers/<machine>/sessions/<sid>/<subpath>` -> the peer hop. Only
+  `/sessions/...` crosses it; anything else there is `404 no such endpoint`, so a
+  client-scope credential cannot borrow this machine's device token to reach a
+  peer's admin or sync routes.
+- `POST /admin/stop`, `/admin/pair`, `/admin/reload-fleet`, `/peers/remove` ->
+  local admin only; `POST /pair/exchange` bypasses the bearer check (nonce).
+
+### Build, start and verify (observed in the task-17 acceptance pass)
+
+Build this worktree's binary with the pinned form (the parent `config.nims`
+and the shared `~/p/3code/dev/nimble.paths` can otherwise resolve the main
+checkout's `src` and a local dev `sandwall` that does not compile here; see
+`docs/capability-matrix.md`):
+
+```sh
+cd ~/p/3code/dev/orchestrator
+FLAGS=$(grep -- '--path:' nimble.paths | tr -d '"' | tr '\n' ' ')
+nim c --skipParentCfg --hints:off --warnings:off -d:ssl -d:testPlainHttp \
+  -d:noNotify --path:src --path:tests $FLAGS \
+  --nimcache:nimcache/pin_bin -o:3code src/threecode.nim
+```
+
+Start an orchestrator with the client credential configured (section “Client
+credential”) on a loopback bind; put TLS, a reverse proxy, Tailscale or an SSH
+tunnel in front of any wider bind:
+
+```sh
+3code o start -c /path/to/user/config --bind 127.0.0.1:7337
+3code o status                       # listen address, sessions, peers
+cat "$XDG_DATA_HOME/3code/orchestrator/local"   # endpoint + admin token (0600)
+```
+
+Sessions come from `POST /sessions/new` (no `dir` = the orchestrator's own cwd)
+or from running `3code` / `3code --rpc` in a directory; `3code a` and
+`3code attach <sid-prefix>` watch either from a terminal. `3code o stop`
+(and `POST /admin/stop`) never touches a running session. The end-to-end check
+is `tests/tty/test_acceptance.nim` (docs/remote-frontend.md §22): headless and
+interactive sessions, the proxy path, `3code attach`, commands, queueing,
+attention, permission races, reconnect, cancellation and termination in one
+run.
 
 ---
 

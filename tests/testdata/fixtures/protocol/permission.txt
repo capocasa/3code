@@ -1,0 +1,259 @@
+# protocol-fixture: permission
+# contract: docs/remote-frontend.md (contract 2, ext=2)
+# generator: tests/tools/gen_protocol_fixtures.nim
+# regenerate: docs/remote-frontend.md section 21
+# scenario: Permission delivery at the authoritative gate: ask A answered remotely with allow, ask B answered with allow-dir (widened to the offered directory), a delayed answer for A rejected as stale, and the orchestrator attention document and feed around both.
+# note: the permission ask exists only on an interactive (tty) session.
+# note: descriptor cells: iid kind prompt default required command operation target scope wide_scope wide_offered read_only gen expires_ms ...
+# note: volatile: gen, expires_ms remaining, seq/watermark, turn timing.
+### POST /prompt?ext=2&op=fixture-ask-1
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+write both
+--- status 200
+accepted	op=fixture-ask-1	queue_pos=0	turn=1	seq=1
+--- end
+### GET /snapshot
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+snapshot	2
+incarnation	<INC>
+session_id	<SID>
+cwd	<ROOT>/run
+model	stub-model
+mode	interactive
+state	waiting_ask
+turn	1
+watermark	9
+client_count	0
+rows_truncated	0
+omitted_before	-
+row	r1	user	final	3	write both	1															
+row	r2	tool_call	final	5	write {"path":"vaulta/a.txt","body":"x\\n"}	1	t1	write	{"path":"vaulta/a.txt","body":"x\\n"}												
+row	r3	interaction	open	7	allow ./vaulta/a.txt?								<IID_ASK_A>	permission					sandbox-allow	<ROOT>/run/vaulta/a.txt	<ROOT>/run/vaulta
+interaction	<IID_ASK_A>	permission	allow ./vaulta/a.txt?	deny	0		sandbox-allow	<ROOT>/run/vaulta/a.txt	<ROOT>/run/vaulta	<ROOT>/run/vaulta	1	0	1	29967						
+end_snapshot	9
+--- end
+### GET /interactions?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+interaction	<IID_ASK_A>	permission	allow ./vaulta/a.txt?	deny	0		sandbox-allow	<ROOT>/run/vaulta/a.txt	<ROOT>/run/vaulta	<ROOT>/run/vaulta	1	0	1	29966						
+--- end
+### GET /session/summary
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+incarnation	<INC>
+contract	2
+state	waiting_ask
+mode	interactive
+first_prompt	
+first_prompt_truncated	0
+last_activity_seq	9
+last_activity_ts	<TS>
+turn	1
+last_turn_elapsed_ms	0
+clients	0
+pending_interactions	interaction:<IID_ASK_A>
+pending_count	1
+--- end
+### GET /attention?ext=2
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+attention	2
+incarnation	<ORCH_INC>
+watermark	1
+session	<SID>	<INC>	waiting_ask	interactive
+interaction	<SID>	<INC>	<IID_ASK_A>	permission	allow ./vaulta/a.txt?	sandbox-allow	<ROOT>/run/vaulta/a.txt	<ROOT>/run/vaulta	1	0	29963
+end_attention	1	1
+--- end
+### GET /events?ext=2&after=0
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+1	session_created	sid=<SID>\tinc=<INC>\tmode=interactive\tcwd=<ROOT>/run\tsource=local
+--- end
+### POST /reply?ext=2&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+<IID_ASK_A>	Allow
+--- status 200
+answered	iid=<IID_ASK_A>	answer=allow	outcome=answered
+--- end
+### GET /snapshot
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+snapshot	2
+incarnation	<INC>
+session_id	<SID>
+cwd	<ROOT>/run
+model	stub-model
+mode	interactive
+state	waiting_ask
+turn	1
+watermark	20
+client_count	0
+rows_truncated	0
+omitted_before	-
+row	r1	user	final	3	write both	1															
+row	r2	tool_call	final	5	write {"path":"vaulta/a.txt","body":"x\\n"}	1	t1	write	{"path":"vaulta/a.txt","body":"x\\n"}												
+row	r3	interaction	final	11									<IID_ASK_A>	permission	answered	allow	remote		sandbox-allow	<ROOT>/run/vaulta/a.txt	<ROOT>/run/vaulta
+row	r4	tool_result	final	14	wrote <ROOT>/run/vaulta/a.txt (2 bytes)\n	1	t1			1											
+row	r5	tool_call	final	16	write {"path":"vaultb/b.txt","body":"x\\n"}	1	t2	write	{"path":"vaultb/b.txt","body":"x\\n"}												
+row	r6	interaction	open	18	allow ./vaultb/b.txt?								<IID_ASK_B>	permission					sandbox-allow	<ROOT>/run/vaultb/b.txt	<ROOT>/run/vaultb/b.txt
+interaction	<IID_ASK_B>	permission	allow ./vaultb/b.txt?	deny	0		sandbox-allow	<ROOT>/run/vaultb/b.txt	<ROOT>/run/vaultb/b.txt	<ROOT>/run/vaultb	1	0	2	29999						
+end_snapshot	20
+--- end
+### GET /interactions?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+interaction	<IID_ASK_B>	permission	allow ./vaultb/b.txt?	deny	0		sandbox-allow	<ROOT>/run/vaultb/b.txt	<ROOT>/run/vaultb/b.txt	<ROOT>/run/vaultb	1	0	2	29999						
+--- end
+### POST /reply?ext=2&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+<IID_ASK_A>	allow
+--- status 409
+error	stale_target	message=stale ask	reason=unknown	ask=<IID_ASK_A>	current=<IID_ASK_B>
+--- end
+### POST /reply?ext=2&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+<IID_ASK_B>	Folder
+--- status 200
+answered	iid=<IID_ASK_B>	answer=allow-dir	outcome=answered
+--- end
+### GET /events?ext=2&after=0&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+1	input_accepted	op=fixture-ask-1\tqueue_pos=0\tkind=prompt\tturn=1
+2	user	write both
+3	row	row_id=r1\tfamily=user\tstate=final\ttext=write both\tturn=1
+4	usage	prompt=10 completion=1 window=12000 elapsed=<ELAPSED>
+5	row	row_id=r2\tfamily=tool_call\tstate=final\ttext=write {"path":"vaulta/a.txt","body":"x\\\\n"}\tturn=1\tcall_id=t1\tname=write\targs={"path":"vaulta/a.txt","body":"x\\\\n"}
+6	ask	<IID_ASK_A>\tallow ./vaulta/a.txt?
+7	row	row_id=r3\tfamily=interaction\tstate=open\ttext=allow ./vaulta/a.txt?\tiid=<IID_ASK_A>\tkind=permission\toperation=sandbox-allow\ttarget=<ROOT>/run/vaulta/a.txt\tscope=<ROOT>/run/vaulta
+8	interaction	<IID_ASK_A>\tpermission\tallow ./vaulta/a.txt?\tdeny\t0\t\tsandbox-allow\t<ROOT>/run/vaulta/a.txt\t<ROOT>/run/vaulta\t<ROOT>/run/vaulta\t1\t0\t1\t30000\t\t\t\t\t\t
+9	session_state	state=waiting_ask\tturn=1\tinc=<INC>
+10	ask_resolved	iid=<IID_ASK_A>\toutcome=answered\tanswer=allow\tby=remote\toperation=sandbox-allow\ttarget=<ROOT>/run/vaulta/a.txt\tscope=<ROOT>/run/vaulta\tactual_scope=<ROOT>/run/vaulta\twide_scope=<ROOT>/run/vaulta\tgen=1
+11	row	row_id=r3\tfamily=interaction\tstate=final\ttext=\tiid=<IID_ASK_A>\tkind=permission\toutcome=answered\tanswer=allow\tby=remote\toperation=sandbox-allow\ttarget=<ROOT>/run/vaulta/a.txt\tscope=<ROOT>/run/vaulta
+12	session_state	state=running\tturn=1\tinc=<INC>
+13	tool	▤ -ask ./vaulta\n  +allow ./vaulta
+14	row	row_id=r4\tfamily=tool_result\tstate=final\ttext=wrote <ROOT>/run/vaulta/a.txt (2 bytes)\\n\tturn=1\tcall_id=t1\tok=1
+15	tool	w vaulta/a.txt\n  x
+16	row	row_id=r5\tfamily=tool_call\tstate=final\ttext=write {"path":"vaultb/b.txt","body":"x\\\\n"}\tturn=1\tcall_id=t2\tname=write\targs={"path":"vaultb/b.txt","body":"x\\\\n"}
+17	ask	<IID_ASK_B>\tallow ./vaultb/b.txt?
+18	row	row_id=r6\tfamily=interaction\tstate=open\ttext=allow ./vaultb/b.txt?\tiid=<IID_ASK_B>\tkind=permission\toperation=sandbox-allow\ttarget=<ROOT>/run/vaultb/b.txt\tscope=<ROOT>/run/vaultb/b.txt
+19	interaction	<IID_ASK_B>\tpermission\tallow ./vaultb/b.txt?\tdeny\t0\t\tsandbox-allow\t<ROOT>/run/vaultb/b.txt\t<ROOT>/run/vaultb/b.txt\t<ROOT>/run/vaultb\t1\t0\t2\t30000\t\t\t\t\t\t
+20	session_state	state=waiting_ask\tturn=1\tinc=<INC>
+21	ask_resolved	iid=<IID_ASK_B>\toutcome=answered\tanswer=allow-dir\tby=remote\toperation=sandbox-allow\ttarget=<ROOT>/run/vaultb/b.txt\tscope=<ROOT>/run/vaultb/b.txt\tactual_scope=<ROOT>/run/vaultb\twide_scope=<ROOT>/run/vaultb\tgen=2
+22	row	row_id=r6\tfamily=interaction\tstate=final\ttext=\tiid=<IID_ASK_B>\tkind=permission\toutcome=answered\tanswer=allow-dir\tby=remote\toperation=sandbox-allow\ttarget=<ROOT>/run/vaultb/b.txt\tscope=<ROOT>/run/vaultb
+23	session_state	state=running\tturn=1\tinc=<INC>
+24	tool	▤ +allow ./vaultb
+25	row	row_id=r7\tfamily=tool_result\tstate=final\ttext=wrote <ROOT>/run/vaultb/b.txt (2 bytes)\\n\tturn=1\tcall_id=t2\tok=1
+26	tool	w vaultb/b.txt\n  x\n  ○0%  ↑10  ↓1  0s
+27	delta	d
+28	row	row_id=r8\tfamily=assistant\tstate=open\ttext=d\tturn=1
+29	delta	o
+30	row_delta	row_id=r8\ttext=o
+31	delta	n
+32	row_delta	row_id=r8\ttext=n
+33	delta	e
+34	row_delta	row_id=r8\ttext=e
+35	usage	prompt=2 completion=1 window=12000 elapsed=<ELAPSED>
+36	row	row_id=r8\tfamily=assistant\tstate=final\ttext=done\tturn=1
+37	tool	○0%  ↑2  ↓1  0s
+38	end	end_turn
+39	session_state	state=idle\tturn=1\tinc=<INC>
+--- end
+### GET /snapshot
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+snapshot	2
+incarnation	<INC>
+session_id	<SID>
+cwd	<ROOT>/run
+model	stub-model
+mode	interactive
+state	idle
+turn	1
+watermark	39
+client_count	0
+rows_truncated	0
+omitted_before	-
+row	r1	user	final	3	write both	1															
+row	r2	tool_call	final	5	write {"path":"vaulta/a.txt","body":"x\\n"}	1	t1	write	{"path":"vaulta/a.txt","body":"x\\n"}												
+row	r3	interaction	final	11									<IID_ASK_A>	permission	answered	allow	remote		sandbox-allow	<ROOT>/run/vaulta/a.txt	<ROOT>/run/vaulta
+row	r4	tool_result	final	14	wrote <ROOT>/run/vaulta/a.txt (2 bytes)\n	1	t1			1											
+row	r5	tool_call	final	16	write {"path":"vaultb/b.txt","body":"x\\n"}	1	t2	write	{"path":"vaultb/b.txt","body":"x\\n"}												
+row	r6	interaction	final	22									<IID_ASK_B>	permission	answered	allow-dir	remote		sandbox-allow	<ROOT>/run/vaultb/b.txt	<ROOT>/run/vaultb
+row	r7	tool_result	final	25	wrote <ROOT>/run/vaultb/b.txt (2 bytes)\n	1	t2			1											
+row	r8	assistant	final	36	done	1															
+end_snapshot	39
+--- end
+### GET /interactions?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+--- end
+### GET /session/summary
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+incarnation	<INC>
+contract	2
+state	idle
+mode	interactive
+first_prompt	write both
+first_prompt_truncated	0
+last_activity_seq	39
+last_activity_ts	<TS>
+turn	1
+last_turn_elapsed_ms	521
+clients	0
+pending_interactions	
+pending_count	0
+--- end
+### GET /attention?ext=2
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+attention	2
+incarnation	<ORCH_INC>
+watermark	11
+session	<SID>	<INC>	idle	interactive
+end_attention	1	0
+--- end
+### GET /events?ext=2&after=0
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+1	session_created	sid=<SID>\tinc=<INC>\tmode=interactive\tcwd=<ROOT>/run\tsource=local
+2	session_state	sid=<SID>\tinc=<INC>\tstate=waiting_ask\tturn=1\tclients=0
+3	attention	sid=<SID>\tinc=<INC>\tiid=<IID_ASK_A>\tkind=permission\tprompt=allow ./vaulta/a.txt?
+4	ask_resolved	session=<SID>\tiid=<IID_ASK_A>\toutcome=answered\tanswer=allow\tby=remote\toperation=sandbox-allow\ttarget=<ROOT>/run/vaulta/a.txt\tscope=<ROOT>/run/vaulta\tactual_scope=<ROOT>/run/vaulta\twide_scope=<ROOT>/run/vaulta\tgen=1
+5	attention_resolved	sid=<SID>\tinc=<INC>\tiid=<IID_ASK_A>\toutcome=answered\tby=remote
+6	attention	sid=<SID>\tinc=<INC>\tiid=<IID_ASK_B>\tkind=permission\tprompt=allow ./vaultb/b.txt?
+7	session_activity	sid=<SID>\tinc=<INC>\tseq=20\tsummary=events=20 last=session_state
+8	session_state	sid=<SID>\tinc=<INC>\tstate=running\tturn=1\tclients=0
+9	ask_resolved	session=<SID>\tiid=<IID_ASK_B>\toutcome=answered\tanswer=allow-dir\tby=remote\toperation=sandbox-allow\ttarget=<ROOT>/run/vaultb/b.txt\tscope=<ROOT>/run/vaultb/b.txt\tactual_scope=<ROOT>/run/vaultb\twide_scope=<ROOT>/run/vaultb\tgen=2
+10	attention_resolved	sid=<SID>\tinc=<INC>\tiid=<IID_ASK_B>\toutcome=answered\tby=remote
+11	session_activity	sid=<SID>\tinc=<INC>\tseq=34\tsummary=events=14 last=row_delta
+--- end
+### GET /sessions?ext=2
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+	<SID>	<PID>	<ROOT>/run	stub-model	idle	interactive	0	/sessions/<SID>	<INC>	2	write both	0	39	<TS>		0
+--- end

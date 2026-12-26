@@ -676,19 +676,35 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
     let dirShown = sandbox.askPathDisplay(wideTarget)
     offerWide = dirShown != shown
     wideLabel = "yes, with parent directory"
+  # The descriptor a remote frontend reads instead of the rendered card:
+  # the operation, the exact target, and the grant scopes each answer
+  # writes (`scope` for allow, `wideScope` for allow-dir, offered only
+  # when the card offers it too).
+  let askVerb = if readOnly: "read" else: "allow"
+  let cardPrompt = askVerb & " " & shown & "?"
+  let budgetMs = askTimeoutMs()
+  # What `allow` actually grants: under a directory ask rule the gate widens
+  # the grant to the ask root (`sandbox.allowGrantTarget`), so the descriptor
+  # names that scope instead of a narrower one that would be widened anyway.
+  let allowScope =
+    if askTarget.isHost: target
+    else: sandbox.allowGrantTarget(target)
+  var desc = AskDescriptor(prompt: cardPrompt,
+    operation: (if readOnly: "sandbox-readonly" else: "sandbox-allow"),
+    target: target, scope: allowScope, wideScope: wideTarget,
+    wideOffered: offerWide, readOnly: readOnly, expiresMs: budgetMs)
   # Arm before painting: the decision is a submission now, but the arm
   # must still precede the card - a `:a` typed the moment the question
   # shows must post to THIS ask, never queue behind the turn.
   # Unavailable gate: paint as before, the wait degrades to an immediate
   # timeout, and no rule is written (a headless session never asked a
   # user anything, so it must not rewrite the policy either).
-  let armed = armAskGate()
+  let armed = armAskGate(desc)
   if cmd.len > 0:
     renderLine(BrightWhiteFg & "$ " & cmd & Reset)
     renderLine("")
-  let askVerb = if readOnly: "read" else: "allow"
   renderLine(display.sandboxAskRow(
-    display.SandboxChangeIcon & " " & askVerb & " " & shown & "?"))
+    display.SandboxChangeIcon & " " & cardPrompt))
   proc askLine(remainS: int): string =
     display.sandboxAskRow("  no in " & $remainS & "s")
   # The card leads with the classic keys, each answering exactly the
@@ -708,7 +724,6 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
     choice(dirKey, ":f", wideLabel)
   choice(denyKey, ":d", "no")
   renderLine("")
-  let budgetMs = askTimeoutMs()
   renderLine(askLine(budgetMs div 1000))
   if armed and onAskNotification != nil:
     onAskNotification(shown)
@@ -757,6 +772,11 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
         proc(sub: AskSubmit): bool =
           result = case sub.kind
           of askAnswer:
+            if sub.answer == saAllowDir and not offerWide:
+              # The directory/domain option was never offered for this ask:
+              # never widen a grant the card did not offer.
+              notice("· directory option not offered  (still waiting)")
+              return true
             if sub.answer in {saAllow, saAllowDir}:
               let allowTarget =
                 if sub.answer == saAllow: target
@@ -785,7 +805,9 @@ proc askGateDecide(askTarget: AskTarget; cmd: string;
               false
           of askRule:
             applyRule(sub.cmd)
-          of askNone:
+          of askCancel, askNone:
+            # A cancel is consumed by the wait itself (generation-checked)
+            # and never reaches the decision handler.
             true)
     else:
       # A headless session never asked a user anything: the wait is a
@@ -1419,6 +1441,92 @@ type CyberBoundaryAction = enum
   cbaContinue   ## harness appended next cybernetic prompt; continue turn loop
   cbaInterrupt  ## user interrupted during verifier or snapshot; pause mode
 
+type ModeKickoff* = object
+  ## The mode's kickoff turn prep: the autosent prompt the mode starts on and
+  ## the harness receipts the controller shows above it. One place both the
+  ## interactive controller (`threecode.nim`) and the non-interactive
+  ## embedding (`library.AgentSession.commandStatus`) take it from, so a
+  ## headless goal/cybernetic arm starts exactly the work a terminal arm does.
+  ok*: bool
+  msg*: JsonNode
+  receipts*: seq[string]
+
+proc composeModeKickoff*(m: ModeDesc; cwd, armText: string;
+                         messages: JsonNode; session: var Session): ModeKickoff =
+  ## Compose the kickoff message for an armed or detected mode. For
+  ## cybernetic mode the plan phase decides the prompt (planning / next task
+  ## / updater) and the plan state advances here; goal mode's kickoff IS its
+  ## arm. `receipts` are harness notices the caller surfaces above the
+  ## kickoff item.
+  result.ok = true
+  if m.name == "cybernetic":
+    var st = loadCyberState(cwd)
+    if not st.active:
+      result.ok = false
+      return
+    session.goalNotified = true
+    session.readCache = newReadCache()
+    session.changeCountStart = 0
+    let armOutcome = armSnapshotInteractive(session.readCache, cwd, messages)
+    case armOutcome
+    of soCancelled:
+      result.ok = false
+      return
+    of soTooManyFiles, soTooManyBytes:
+      let why =
+        if armOutcome == soTooManyFiles: "tree has too many files to snapshot"
+        else: "tree is too large to snapshot"
+      result.receipts.add "cybernetic: " & why & ", tracking tool-writes only"
+    of soArmed: discard
+    let other = conflictingMode(m, cwd, messages, session.goalSteps)
+    if not noMode(other):
+      result.receipts.add modeConflictLabel(m, other)
+    let planDisplay = cyberPlanDisplayPath(cwd)
+    case st.phase
+    of cpPlanning:
+      let promptText = if armText.len > 0: armText else: st.prompt
+      result.msg = cyberPlanningPrompt(promptText, planDisplay)
+    of cpTask:
+      let doc = parseCyberPlan(readCyberPlan(cwd))
+      var idx = st.currentTaskIndex
+      if idx < 0 or idx >= doc.tasks.len or doc.tasks[idx].status != ctsPending:
+        idx = nextPendingTaskIndex(doc)
+      if idx < 0:
+        result.ok = false
+        return
+      st.currentTaskIndex = idx
+      saveCyberState(cwd, st)
+      result.msg = cyberTaskKickoffPrompt(doc, idx, planDisplay)
+    of cpUpdating:
+      let doc = parseCyberPlan(readCyberPlan(cwd))
+      let idx = if st.currentTaskIndex >= 0 and st.currentTaskIndex < doc.tasks.len:
+                  st.currentTaskIndex else: 0
+      let taskText = if idx < doc.tasks.len: doc.tasks[idx].text else: ""
+      result.msg = cyberUpdaterPrompt(planDisplay, idx, doc.tasks.len,
+                                      taskText, gvkSatisfied, "")
+    of cpFinalReview, cpInactive:
+      result.ok = false
+      return
+    return
+  let modeText = if m.transcript: armText else: readModeText(m, cwd, messages)
+  session.goalNotified = true
+  session.modeSnapshot = modeText
+  if session.readCache != nil:
+    session.changeCountStart = session.readCache.changes.len
+  let other = conflictingMode(m, cwd, messages, session.goalSteps)
+  if not noMode(other):
+    result.receipts.add modeConflictLabel(m, other)
+  result.msg = m.kickoffMessage(modeText)
+
+proc commitModeKickoffMessage*(session: var Session; messages: var JsonNode;
+                               msg: JsonNode) =
+  ## Commit a kickoff message to the transcript as the `⚑`/`◈` harness item
+  ## (the marker by the mode's own marking, never an echoed command).
+  messages.add msg
+  saveSessionReported(session, messages)
+  commitTranscriptBytes(
+    formatItem(agentPromptItemFor(msg, msg{"content"}.getStr)), true)
+
 proc sendCyberMsg(session: var Session; messages: var JsonNode; msg: JsonNode) =
   session.goalNotified = true
   messages.add msg
@@ -1873,6 +1981,17 @@ var detachYieldHook*: proc(): bool {.closure, gcsafe.}
   ## Interactive RPC handoff probe: true when a graceful handoff is pending,
   ## so the turn yields at the next tool-batch step boundary (after the
   ## batch commits) instead of running to completion.
+
+var mirrorToolCallHook*: proc(callId, name, args: string) {.closure, gcsafe.}
+  ## Structured mirror of a committed tool call (`rpc.nim` publishes semantic
+  ## rows from it): the model's tool_call id, the tool name and the JSON
+  ## arguments as the model sent them. Fires once per call that reaches its
+  ## commit, before the tool runs.
+
+var mirrorToolResultHook*: proc(callId: string; ok: bool; output: string)
+    {.closure, gcsafe.}
+  ## Paired result mirror: `callId` matches the preceding
+  ## `mirrorToolCallHook` fire, `ok` is the tool's own exit verdict.
 
 var turnYieldedToQueue* = false
   ## Set when a turn returns mid-loop because the user queued input (a
@@ -2550,6 +2669,9 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
         let pre = pluginOnToolPre(name, argsStr, id, p.family)
         argsStr = pre.args
         if pre.kind == tpkVeto:
+          if mirrorToolCallHook != nil: mirrorToolCallHook(id, name, argsStr)
+          if mirrorToolResultHook != nil:
+            mirrorToolResultHook(id, false, pre.note)
           session.toolLog.add ToolRecord(
             banner: "! " & name & " (vetoed)",
             output: pre.note, code: -1, kind: akError)
@@ -2602,6 +2724,9 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
         if argsMalformed:
           debugOut "tool done: " & name &
             " code=-1 (malformed args, skipping execution)"
+          if mirrorToolCallHook != nil: mirrorToolCallHook(id, name, argsStr)
+          if mirrorToolResultHook != nil:
+            mirrorToolResultHook(id, false, "malformed arguments: " & argsStr)
           session.toolLog.add ToolRecord(
             banner: "! " & name & " (malformed args)",
             output: "malformed arguments: " & argsStr, code: -1, kind: akBash)
@@ -2625,6 +2750,8 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
               "with no action between them. You already see the current " &
               "screen — act on it (the shot script) or reply; another " &
               "capture changes nothing."
+            if mirrorToolCallHook != nil: mirrorToolCallHook(id, name, argsStr)
+            if mirrorToolResultHook != nil: mirrorToolResultHook(id, false, note)
             session.toolLog.add ToolRecord(
               banner: "! screenshot (cap)", output: note, code: -1,
               kind: akError)
@@ -2638,6 +2765,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
           consecShots = 0
         let silent = isSkillRead(act)
         let toolT0 = epochTime()
+        if mirrorToolCallHook != nil: mirrorToolCallHook(id, name, argsStr)
         if session.readCache == nil: session.readCache = newReadCache()
         var streamedOutputShown = false
         # withBarTick is the RAII scope: the bar-tick thread is stopped on
@@ -2715,6 +2843,7 @@ proc runTurns*(p: Profile, messages: var JsonNode, session: var Session;
         # verdict, so it costs nothing extra at runtime.
         flailDet.noteResult(name, argsStr, madeChange = code == 0, output = r)
 
+        if mirrorToolResultHook != nil: mirrorToolResultHook(id, code == 0, r)
         session.toolLog.add ToolRecord(banner: bannerFor(act), output: r,
           command: if act.kind == akBash: act.body else: "",
           code: code, kind: act.kind, plan: act.plan)

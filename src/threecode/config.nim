@@ -178,6 +178,27 @@ proc stashRuntime(section, key, value: string) =
   runtime.put(if section == "plugins": "plugin_" & key else: key, value)
   activeExtraConf.add (section, key, value)
 
+var orchestratorClientToken* = ""
+  ## `[orchestrator] client-token` from the config layer stack: a distinct,
+  ## non-admin credential a remote frontend presents to the orchestrator
+  ## (`orchestrator.nim` `authOrchestrator`). It is never the generated
+  ## local admin token, never the fleet key, and is never copied into
+  ## `orchestrator/local`. Empty means no client credential is offered —
+  ## the default, and why an unconfigured install behaves as before.
+  ## Only the user's own layers may set it: a repository-controlled
+  ## `.3code/config` is ignored so a checked-out tree cannot mint one.
+  ## The value is a secret: `validateConfig` and the parse-error path
+  ## redact it, and `writeConfigFile` round-trips the line without
+  ## printing it.
+
+proc stashOrchestratorClientToken(v: string) =
+  ## Record the credential and keep the line for the `writeConfigFile`
+  ## round-trip. Deliberately not routed through `runtime.put`: nothing
+  ## outside `authOrchestrator` reads it, so it does not belong in a store
+  ## other code dumps.
+  orchestratorClientToken = v
+  activeExtraConf.add ("orchestrator", "client-token", v)
+
 var bashPathOverride*: string
   ## Windows-only. `[settings]` `bash_path = "..."` overrides bash
   ## detection in `streamexec.resolveBash` for users with bash at a
@@ -763,7 +784,8 @@ else:
 
 const
   PermittedSections = ["settings", "search", "colors", "provider",
-                       "params", "shortcuts", "plugins", "test"]
+                       "params", "shortcuts", "plugins", "test",
+                       "orchestrator"]
   EditingModes = ["readline", "vim", "both"]
   SettingsKeys = @["editing-mode", "editing_mode", "editing",
                   "current", "notify", "streaming", "sandbox",
@@ -798,6 +820,9 @@ const
                         "allow-private", "allow_private", "vision"]
   ParamsScopeKeys = ["provider", "model"]
   PluginKeys = ["disable", "tools", "debug", "lib", "sync_ms", "tool_ms"]
+  OrchestratorKeys = ["client-token", "client_token"]
+  MinOrchClientTokenLen = 16
+  MaxOrchClientTokenLen = 512
   TestKeys = ["frame_fd", "frame_ack_fd", "ticker_fd", "ticker_ack_fd",
               "api_continue_fd", "gui_live", "stub_responses",
               "http_stub_responses", "stub_sandbox", "hold_sandbox_setup",
@@ -822,6 +847,7 @@ proc permittedKey(section, key: string): bool =
   of "params": key in ProviderParamsKeys or key in ParamsScopeKeys
   of "plugins": key in PluginKeys
   of "test": key in TestKeys
+  of "orchestrator": key in OrchestratorKeys
   of "shortcuts": key in minline.ShortcutNames
   else: false
 
@@ -955,6 +981,22 @@ proc validateConfig*(path: string; entries: seq[RawEntry]): string =
           discard minline.parseShortcutSpec(ent.value)
         except ValueError:
           return &"{path}:{ent.line}: invalid shortcut value '{ent.value}' for '{ent.key}'"
+    of "orchestrator":
+      if ent.key in OrchestratorKeys:
+        # Shape only, and never echo the value: a rejected credential is
+        # still a secret, so the message names the key and the rule.
+        let v = ent.value
+        var ok = v.len in MinOrchClientTokenLen .. MaxOrchClientTokenLen
+        if ok:
+          for ch in v:
+            if ch <= ' ' or ch > '~':
+              ok = false
+              break
+        if not ok:
+          return &"{path}:{ent.line}: bad value for '{ent.key}' in [orchestrator] " &
+                 "(expected " & $MinOrchClientTokenLen & "-" &
+                 $MaxOrchClientTokenLen &
+                 " printable non-space ASCII characters)"
     of "provider":
       # Empty is the generic empty-value error above and stays unset
       # (no override). A present name must be one relative filename
@@ -966,6 +1008,32 @@ proc validateConfig*(path: string; entries: seq[RawEntry]): string =
                "component like local-coding)"
     else: discard
   ""
+
+proc scrubOrchestratorSecret(path, msg: string): string =
+  ## Remove any `[orchestrator] client-token` value from a message about to
+  ## be shown or logged. parsecfg's own error text quotes the offending
+  ## token verbatim, so a credential typed into the key can otherwise land
+  ## in stderr even when the line was rejected.
+  if msg.len == 0: return msg
+  let raw =
+    try: readFile(path)
+    except CatchableError: return msg
+  result = msg
+  for line in raw.splitLines():
+    let t = line.strip
+    for k in OrchestratorKeys:
+      if not t.startsWith(k): continue
+      var rest = t[k.len .. ^1].strip
+      if rest.len == 0 or rest[0] notin {'=', ':'}: continue
+      rest = rest[1 .. ^1].strip
+      # A quoted value may be unterminated (that is itself the parse
+      # error), so drop each quote independently rather than as a pair.
+      if rest.len >= 1 and rest[0] in {'"', '\''}:
+        let q = rest[0]
+        rest = rest[1 .. ^1]
+        if rest.len >= 1 and rest[^1] == q: rest = rest[0 ..< rest.len - 1]
+      if rest.len >= 3:
+        result = result.replace(rest, "<redacted>")
 
 proc configWarnings*(path: string; entries: seq[RawEntry]): seq[string] =
   ## Every unknown key in a known section, as `path:line:` lines. These are
@@ -1269,16 +1337,28 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
         # tables, and a bogus command bound to a real key spec would
         # shadow the genuine binding on that key.
         if e.key in minline.ShortcutNames: shortcuts[e.key] = v
+      of "orchestrator":
+        case e.key
+        of "client-token", "client_token":
+          # User-owned layers only: a repository-controlled
+          # `.3code/config` must not be able to mint a credential for the
+          # local orchestrator (same authority rule as `allow_root`).
+          if not isProjectStore:
+            stashOrchestratorClientToken(v)
+        else: discard
       else: discard
     of cfgError:
-      raise newException(ValueError, &"{path}: {e.msg}")
+      # parsecfg quotes the offending token in its message, so a value
+      # typed into a secret key can land in stderr. Scrub it.
+      raise newException(ValueError,
+        scrubOrchestratorSecret(path, &"{path}: {e.msg}"))
   p.close
   # A selected verifier model is an enabled one unless the file says
   # otherwise explicitly (`verifier = off`), whatever the key order.
   if verifierModelSpec != "" and not verifierExplicitSeen:
     verifierEnabled = true
   activeConfigWarnings = configWarnings(path, entries)
-  let verr = validateConfig(path, entries)
+  let verr = scrubOrchestratorSecret(path, validateConfig(path, entries))
   if verr != "": raise newException(ValueError, verr)
   # Migration: older configs only kept one global `current`. Seed the
   # active provider's per-provider selection from it so stickiness works
@@ -1365,6 +1445,7 @@ proc mergeForeignEdits(path: string; current: var string,
      networkQuietTimeoutSetting)
   let savedParams = activeParams
   let savedWarnings = activeConfigWarnings
+  let savedOrchClientToken = orchestratorClientToken
   let (diskCurrent, diskProviders, _, _, _, _) =
     try: parseConfigFile(path)
     except CatchableError as e:
@@ -1394,6 +1475,7 @@ proc mergeForeignEdits(path: string; current: var string,
   providerWhitelist = savedWhitelist
   activeParams = savedParams
   activeConfigWarnings = savedWarnings
+  orchestratorClientToken = savedOrchClientToken
   var diskByName: Table[string, ProviderRec]
   for pr in diskProviders: diskByName[pr.name] = pr
   var baselineByName: Table[string, ProviderRec]
@@ -1769,6 +1851,34 @@ proc configReadPaths*(): seq[string] =
   else:
     result = configLayers
   if projectLayer != "": result.add projectLayer
+
+proc loadOrchestratorSettings*(): tuple[clientToken: string,
+    warnings: seq[string], err: string] =
+  ## The orchestrator daemon's own config read: `[orchestrator] client-token`
+  ## from the layer stack, in the same lowest-first / later-wins order
+  ## `tryLoadStateLayers` uses. `runOrchStart` is early-dispatched and never
+  ## builds a profile, so this is the minimal read: every existing layer
+  ## parses (and validates) for its side effects, but no provider/profile
+  ## resolution happens. `err` is the first malformed layer's message —
+  ## already scrubbed of any credential — and the caller decides whether to
+  ## continue; `warnings` are the unknown-key notices the layers collected.
+  ## A layer that fails validation contributes no credential: a value that
+  ## did not pass the schema never becomes usable.
+  orchestratorClientToken = ""
+  var warnings: seq[string]
+  var token = ""
+  for p in configReadPaths():
+    if not fileExists(p): continue
+    orchestratorClientToken = ""
+    try:
+      discard parseConfigFile(p, p == projectLayer)
+    except CatchableError as e:
+      orchestratorClientToken = token
+      return (token, warnings, e.msg)
+    if orchestratorClientToken.len > 0: token = orchestratorClientToken
+    warnings.add activeConfigWarnings
+  orchestratorClientToken = token
+  (token, warnings, "")
 
 proc configPath*(): string =
   ## The WRITE target: the last explicit `-c`/`-C` layer, else the user

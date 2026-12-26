@@ -1,0 +1,71 @@
+# protocol-fixture: termination
+# contract: docs/remote-frontend.md (contract 2, ext=2)
+# generator: tests/tools/gen_protocol_fixtures.nim
+# regenerate: docs/remote-frontend.md section 21
+# scenario: Deliberate termination with incarnation checks: a stale `inc` is `409 stale_target` for both routes; the matching orchestrator `/stop` answers `stopped` and the feed reports session_removed reason=terminated; `/session/terminate` answers `terminated` and emits reason=gone.
+# note: `session_removed reason=terminated` only follows a stop recorded by POST /sessions/<sid>/stop; a session that just vanishes is `gone`.
+# note: the feed reader below resumes from the previous feed watermark.
+### POST /sessions/new?dir=<ROOT>%2Fproj2
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+<SID_A>
+--- end
+### POST /sessions/<SID_A>/stop?inc=<WRONG_INC>
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 409
+error	stale_target	message=incarnation mismatch	reason=incarnation	current_inc=<INC_A>
+--- end
+### POST /sessions/<SID_A>/stop?inc=<INC_A>
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+stopped
+--- end
+### GET /events?ext=2&after=0
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+1	session_created	sid=<SID_B>\tinc=<INC_B>\tmode=headless\tcwd=<ROOT>/run\tsource=local
+2	session_created	sid=<SID_A>\tinc=<INC_A>\tmode=headless\tcwd=<ROOT>/proj2\tsource=local
+3	session_removed	sid=<SID_A>\tinc=<INC_A>\treason=terminated
+--- end
+### GET /sessions?ext=2
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+	<SID_B>	<PID>	<ROOT>/run	stub-model	idle	headless	0	/sessions/<SID_B>	<INC_B>	2		0	0	0		0
+--- end
+### POST /session/terminate?ext=2&inc=<WRONG_INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 409
+error	stale_target	message=incarnation mismatch	reason=incarnation	current_inc=<INC_B>
+--- end
+### POST /session/terminate?ext=2&inc=<INC_B>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+terminated
+--- end
+### GET /events?ext=2&after=3
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+4	session_removed	sid=<SID_B>\tinc=<INC_B>\treason=gone
+--- end
+### GET /sessions?ext=2
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+--- end
+### GET /attention?ext=2
+--- scope orchestrator
+--- auth <ORCH_TOKEN>
+--- status 200
+attention	2
+incarnation	<ORCH_INC>
+watermark	4
+end_attention	0	0
+--- end

@@ -1,0 +1,180 @@
+# protocol-fixture: interaction_choice
+# contract: docs/remote-frontend.md (contract 2, ext=2)
+# generator: tests/tools/gen_protocol_fixtures.nim
+# regenerate: docs/remote-frontend.md section 21
+# scenario: A choice command interaction (`:provider add <url>` against a failing endpoint): three text fields, then the retry/rekey/cancel choice with option pairs, an out-of-range answer, an unknown identity and explicit cancellation.
+# note: choice descriptors carry opt_id/opt_label pairs after the 20 cells.
+# note: the failing provider endpoint is <PROVIDER_URL> (a local server).
+### POST /prompt?ext=2&op=fixture-choice-1
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:provider add <PROVIDER_URL>/v1
+--- status 200
+accepted	op=fixture-choice-1	queue_pos=0	turn=1	seq=1
+--- end
+### GET /interactions?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+interaction	<IID_NAME>	text	name [ip-127-0-0-1]	ip-127-0-0-1	0	:provider add <PROVIDER_URL>/v1					0	0	0	0	0	0				
+--- end
+### POST /interactions/<IID_NAME>?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+answered	iid=<IID_NAME>	answer=ip-127-0-0-1	outcome=answered
+--- end
+### GET /interactions?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+interaction	<IID_KEY>	text	api key	-	1	:provider add <PROVIDER_URL>/v1					0	0	0	0	0	0			nonempty	
+--- end
+### POST /interactions/<IID_KEY>?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+test-key
+--- status 200
+answered	iid=<IID_KEY>	answer=test-key	outcome=answered
+--- end
+### GET /interactions?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+interaction	<IID_MODELS>	text	models (space-sep.)	-	0	:provider add <PROVIDER_URL>/v1					0	0	0	0	0	0			nonempty	
+--- end
+### POST /interactions/<IID_MODELS>?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+some-model
+--- status 200
+answered	iid=<IID_MODELS>	answer=some-model	outcome=answered
+--- end
+### GET /interactions?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+interaction	<IID_CHOICE>	choice	[enter]=retry models, k=re-enter key, c=cancel	retry	1	:provider add <PROVIDER_URL>/v1					0	0	0	0	0	0					retry	retry models	rekey	re-enter key	cancel	cancel
+--- end
+### GET /snapshot
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+snapshot	2
+incarnation	<INC>
+session_id	<SID>
+cwd	<ROOT>/run
+model	stub-model
+mode	headless
+state	running
+turn	0
+watermark	12
+client_count	0
+rows_truncated	0
+omitted_before	-
+row	r1	interaction	final	4								:provider add <PROVIDER_URL>/v1	<IID_NAME>	text	answered	ip-127-0-0-1	remote				
+row	r2	interaction	final	7								:provider add <PROVIDER_URL>/v1	<IID_KEY>	text	answered	test-key	remote				
+row	r3	interaction	final	10								:provider add <PROVIDER_URL>/v1	<IID_MODELS>	text	answered	some-model	remote				
+row	r4	interaction	open	11	[enter]=retry models, k=re-enter key, c=cancel							:provider add <PROVIDER_URL>/v1	<IID_CHOICE>	choice							
+interaction	<IID_CHOICE>	choice	[enter]=retry models, k=re-enter key, c=cancel	retry	1	:provider add <PROVIDER_URL>/v1					0	0	0	0	0	0					retry	retry models	rekey	re-enter key	cancel	cancel
+end_snapshot	12
+--- end
+### POST /interactions/<IID_CHOICE>?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+bogus
+--- status 400
+error	invalid_input	message=choice out of range	reason=out_of_range	iid=<IID_CHOICE>
+--- end
+### GET /interactions?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+interaction	<IID_CHOICE>	choice	[enter]=retry models, k=re-enter key, c=cancel	retry	1	:provider add <PROVIDER_URL>/v1					0	0	0	0	0	0				out_of_range	retry	retry models	rekey	re-enter key	cancel	cancel
+--- end
+### POST /interactions/<UNKNOWN_IID>?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+retry
+--- status 409
+error	stale_target	message=stale interaction	reason=unknown	iid=<UNKNOWN_IID>	current=<IID_CHOICE>
+--- end
+### POST /interactions/<IID_CHOICE>?ext=2&cancel=1
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+cancelled	iid=<IID_CHOICE>	outcome=cancelled
+--- end
+### GET /events?ext=2&after=0&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+1	input_accepted	op=fixture-choice-1\tqueue_pos=0\tkind=command\tturn=1
+2	row	row_id=r1\tfamily=interaction\tstate=open\ttext=name [ip-127-0-0-1]\tcommand=:provider add <PROVIDER_URL>/v1\tiid=<IID_NAME>\tkind=text
+3	interaction	<IID_NAME>\ttext\tname [ip-127-0-0-1]\tip-127-0-0-1\t0\t:provider add <PROVIDER_URL>/v1\t\t\t\t\t0\t0\t0\t0\t0\t0\t\t\t\t
+4	row	row_id=r1\tfamily=interaction\tstate=final\ttext=\tcommand=:provider add <PROVIDER_URL>/v1\tiid=<IID_NAME>\tkind=text\toutcome=answered\tanswer=ip-127-0-0-1\tby=remote
+5	row	row_id=r2\tfamily=interaction\tstate=open\ttext=api key\tcommand=:provider add <PROVIDER_URL>/v1\tiid=<IID_KEY>\tkind=text
+6	interaction	<IID_KEY>\ttext\tapi key\t-\t1\t:provider add <PROVIDER_URL>/v1\t\t\t\t\t0\t0\t0\t0\t0\t0\t\t\tnonempty\t
+7	row	row_id=r2\tfamily=interaction\tstate=final\ttext=\tcommand=:provider add <PROVIDER_URL>/v1\tiid=<IID_KEY>\tkind=text\toutcome=answered\tanswer=test-key\tby=remote
+8	row	row_id=r3\tfamily=interaction\tstate=open\ttext=models (space-sep.)\tcommand=:provider add <PROVIDER_URL>/v1\tiid=<IID_MODELS>\tkind=text
+9	interaction	<IID_MODELS>\ttext\tmodels (space-sep.)\t-\t0\t:provider add <PROVIDER_URL>/v1\t\t\t\t\t0\t0\t0\t0\t0\t0\t\t\tnonempty\t
+10	row	row_id=r3\tfamily=interaction\tstate=final\ttext=\tcommand=:provider add <PROVIDER_URL>/v1\tiid=<IID_MODELS>\tkind=text\toutcome=answered\tanswer=some-model\tby=remote
+11	row	row_id=r4\tfamily=interaction\tstate=open\ttext=[enter]=retry models, k=re-enter key, c=cancel\tcommand=:provider add <PROVIDER_URL>/v1\tiid=<IID_CHOICE>\tkind=choice
+12	interaction	<IID_CHOICE>\tchoice\t[enter]=retry models, k=re-enter key, c=cancel\tretry\t1\t:provider add <PROVIDER_URL>/v1\t\t\t\t\t0\t0\t0\t0\t0\t0\t\t\t\t\tretry\tretry models\trekey\tre-enter key\tcancel\tcancel
+13	row	row_id=r4\tfamily=interaction\tstate=open\ttext=[enter]=retry models, k=re-enter key, c=cancel\tcommand=:provider add <PROVIDER_URL>/v1\tiid=<IID_CHOICE>\tkind=choice\tlast_error=out_of_range
+14	interaction	<IID_CHOICE>\tchoice\t[enter]=retry models, k=re-enter key, c=cancel\tretry\t1\t:provider add <PROVIDER_URL>/v1\t\t\t\t\t0\t0\t0\t0\t0\t0\t\t\t\tout_of_range\tretry\tretry models\trekey\tre-enter key\tcancel\tcancel
+15	row	row_id=r4\tfamily=interaction\tstate=final\ttext=\tcommand=:provider add <PROVIDER_URL>/v1\tiid=<IID_CHOICE>\tkind=choice\toutcome=cancelled\tanswer=cancel\tby=remote
+16	row	row_id=r5\tfamily=command_output\tstate=final\ttext=\tok=1\tcommand=:provider add <PROVIDER_URL>/v1
+17	session_state	state=idle\tturn=0\tinc=<INC>
+--- end
+### GET /snapshot
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+snapshot	2
+incarnation	<INC>
+session_id	<SID>
+cwd	<ROOT>/run
+model	stub-model
+mode	headless
+state	idle
+turn	0
+watermark	17
+client_count	0
+rows_truncated	0
+omitted_before	-
+row	r1	interaction	final	4								:provider add <PROVIDER_URL>/v1	<IID_NAME>	text	answered	ip-127-0-0-1	remote				
+row	r2	interaction	final	7								:provider add <PROVIDER_URL>/v1	<IID_KEY>	text	answered	test-key	remote				
+row	r3	interaction	final	10								:provider add <PROVIDER_URL>/v1	<IID_MODELS>	text	answered	some-model	remote				
+row	r4	interaction	final	15								:provider add <PROVIDER_URL>/v1	<IID_CHOICE>	choice	cancelled	cancel	remote				
+row	r5	command_output	final	16						1		:provider add <PROVIDER_URL>/v1									
+end_snapshot	17
+--- end
+### GET /interactions?ext=2
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+--- end
+### GET /session/summary
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+incarnation	<INC>
+contract	2
+state	idle
+mode	headless
+first_prompt	
+first_prompt_truncated	0
+last_activity_seq	17
+last_activity_ts	<TS>
+turn	0
+last_turn_elapsed_ms	0
+clients	0
+pending_interactions	
+pending_count	0
+--- end

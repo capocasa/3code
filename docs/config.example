@@ -279,3 +279,24 @@ models = "openai/gpt-oss-120b"
 # lib = "/path/to/extra/lib/dir"        # extra search dir (tests)
 # sync_ms = "2000"                      # sync-hook deadline override (ms)
 # tool_ms = "120000"                    # plugin tool-exec default timeout (ms)
+
+# [orchestrator] — settings for the `3code orchestrator` (`3code o`) daemon.
+#
+# client-token is the credential a remote frontend (the Android client)
+# presents as `Authorization: Bearer <token>`. It is a *client-scope*
+# credential: it reaches discovery, /health, /events and the session
+# routes, and is refused (403) on /admin/*, /peers/remove and /peers/sync,
+# which keep requiring the generated local admin token in
+# ~/.local/share/3code/orchestrator/local. It is never the fleet key and
+# never the admin token. 16-512 printable non-space ASCII characters.
+# Only your own config layers may set it: a repository's .3code/config is
+# ignored. Unset (the default) means no client credential exists.
+#
+# Provision it out-of-band (never in an APK or a repo): generate e.g.
+#   head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'
+# then restart the orchestrator. Development devices receive it debug-only
+# over `adb` stdin into app-private storage. Bind the orchestrator to
+# loopback (the default) or put TLS in front of any wider --bind.
+#
+# [orchestrator]
+# client-token = "<16-512 printable non-space ASCII chars>"

@@ -1600,6 +1600,20 @@ proc expandScopeTarget*(target: string): string =
   else:
     hostDomainComponent(target)
 
+proc allowGrantTarget*(target: string): string =
+  ## The canonical path an `allow` answer actually grants for `target`: the
+  ## covering ask root when that rule names an existing directory (a
+  ## directory ask is enforced as a whole subtree, so `grantAskAccess`
+  ## widens a narrower grant to the root), the target itself otherwise.
+  ## Exposed so a permission descriptor reports the grant scope honestly
+  ## instead of promising a narrower one the gate would widen anyway.
+  let resolved = resolveRawPath(target)
+  let root = if resolved.len > 0: askRuleRoot(resolved) else: ""
+  let exact = resolved.len > 0 and pathRuleKey(root) == pathRuleKey(resolved)
+  if not exact and root.len > 0 and not isFilesystemRoot(root) and dirExists(root):
+    return root
+  target
+
 proc formatHostTarget*(host: string; port: uint16): string =
   ## Canonical policy spelling of a host (with optional `:port`).
   let h =

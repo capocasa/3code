@@ -1,0 +1,78 @@
+# protocol-fixture: gap_recovery
+# contract: docs/remote-frontend.md (contract 2, ext=2)
+# generator: tests/tools/gen_protocol_fixtures.nim
+# regenerate: docs/remote-frontend.md section 21
+# scenario: Event-ring gap recovery: a plain (char-streamed) reply publishes more than event_keep=2000 events, the old cursor answers 409 expired_cursor, the snapshot with its watermark is the resync source, and a cursor past the watermark is 409 stale_target.
+# note: char streaming emits two events per character (delta + row_delta), which is the cheapest way to overflow the 2000-event ring.
+# note: the visible-row ring is not truncated: only two rows exist.
+# note: volatile: oldest_seq/latest_seq/watermark are live values.
+### POST /prompt?ext=2&op=fixture-flood-1
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+flood the ring
+--- status 200
+accepted	op=fixture-flood-1	queue_pos=0	turn=1	seq=1
+--- end
+### GET /events?ext=2&after=0&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 409
+error	expired_cursor	message=cursor expired	oldest_seq=348	latest_seq=2347
+--- end
+### GET /events?seq=1
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+2347
+--- end
+### GET /snapshot
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+snapshot	2
+incarnation	<INC>
+session_id	<SID>
+cwd	<ROOT>/run
+model	stub-model
+mode	headless
+state	idle
+turn	1
+watermark	2347
+client_count	0
+rows_truncated	0
+omitted_before	-
+row	r1	user	final	3	flood the ring	1															
+row	r2	assistant	final	2345	The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog. 	1															
+end_snapshot	2347
+--- end
+### GET /session/summary
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+incarnation	<INC>
+contract	2
+state	idle
+mode	headless
+first_prompt	flood the ring
+first_prompt_truncated	0
+last_activity_seq	2347
+last_activity_ts	<TS>
+turn	1
+last_turn_elapsed_ms	10
+clients	0
+pending_interactions	
+pending_count	0
+--- end
+### GET /events?ext=2&after=2447&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 409
+error	stale_target	message=cursor ahead	reason=cursor_ahead	current_watermark=2347
+--- end
+### GET /events?ext=2&after=now&inc=<INC>&seq=1
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+2347
+--- end

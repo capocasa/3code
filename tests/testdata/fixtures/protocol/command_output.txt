@@ -1,0 +1,214 @@
+# protocol-fixture: command_output
+# contract: docs/remote-frontend.md (contract 2, ext=2)
+# generator: tests/tools/gen_protocol_fixtures.nim
+# regenerate: docs/remote-frontend.md section 21
+# scenario: Headless colon commands through the shared dispatcher: informational, model-list and sandbox families publish command_output rows; a duplicate op replays; unknown/terminal-only/controller/shell/build-gated forms are explicit errors and never reach the model.
+# note: commands never enter the model prompt: the scrollback holds only the sandbox rule note the dispatcher itself writes.
+# note: row family `command_output` carries command and ok.
+### POST /prompt?ext=2&op=fixture-cmd-help
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:help
+--- status 200
+accepted	op=fixture-cmd-help	queue_pos=0	turn=1	seq=1
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-help
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:help
+--- status 200
+duplicate	op=fixture-cmd-help	queue_pos=0	turn=1	seq=1
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-tokens
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:tokens
+--- status 200
+accepted	op=fixture-cmd-tokens	queue_pos=0	turn=1	seq=3
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-version
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:version
+--- status 200
+accepted	op=fixture-cmd-version	queue_pos=0	turn=1	seq=5
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-modellist
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:model list
+--- status 200
+accepted	op=fixture-cmd-modellist	queue_pos=0	turn=1	seq=7
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-sandboxshow
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:sandbox show
+--- status 200
+accepted	op=fixture-cmd-sandboxshow	queue_pos=0	turn=1	seq=9
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-sandboxallow
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:sandbox allow ./vault
+--- status 200
+accepted	op=fixture-cmd-sandboxallow	queue_pos=0	turn=1	seq=11
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-bare-answer
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:a
+--- status 200
+accepted	op=fixture-cmd-bare-answer	queue_pos=0	turn=1	seq=13
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-sandboxbogus
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:sandbox bogus
+--- status 200
+accepted	op=fixture-cmd-sandboxbogus	queue_pos=0	turn=1	seq=15
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-status
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:status
+--- status 400
+error	invalid_input	message=unknown command: :status	reason=unknown_command	command=:status	op=fixture-cmd-status
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-quit
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:quit
+--- status 501
+error	not_supported	message=command exits the terminal: :quit	reason=terminal_only	command=:quit	op=fixture-cmd-quit
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-detach
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:detach
+--- status 501
+error	not_supported	message=command requires the interactive controller: :detach	reason=controller_required	command=:detach	op=fixture-cmd-detach
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-sandboxedit
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:sandbox edit
+--- status 501
+error	not_supported	message=command requires an interactive terminal: :sandbox edit	reason=terminal_only	command=:sandbox	op=fixture-cmd-sandboxedit
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-shell
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:!echo hi
+--- status 501
+error	not_supported	message=shell commands are not available remotely	reason=shell	command=:!echo	op=fixture-cmd-shell
+--- end
+### POST /prompt?ext=2&op=fixture-cmd-computer
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:computer
+--- status 501
+error	not_supported	message=command is not compiled in: :computer	reason=build_gated	command=:computer	op=fixture-cmd-computer
+--- end
+### POST /prompt
+--- scope session
+--- auth <SESSION_TOKEN>
+--- request
+:tokens
+--- status 200
+started
+--- end
+### GET /events?ext=2&after=0&inc=<INC>
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+1	input_accepted	op=fixture-cmd-help\tqueue_pos=0\tkind=command\tturn=1
+2	row	row_id=r1\tfamily=command_output\tstate=final\ttext=3code the economical coding agent\\n\\ncommands:\\n  :help               show this message\\n  :tokens             show token usage for this session\\n  :clear [text]       reset conversation; text runs as the first prompt\\n  :model              list models for current provider (current marked with *)\\n  :model X            switch to model X (bare: current provider;\\n                      provider.model or provider/model: switch both)\\n  :provider           list configured providers (current shows its model)\\n  :provider X         switch to provider X (model defaults to first in its list)\\n  :provider add       add a new provider (interactive, verified)\\n  :provider add X     same, with X as provider name, url, or api key\\n  :provider edit X    edit provider X (url, key, models; oauth re-login)\\n  :provider update X  update the models of provider X (key unchanged)\\n  :provider new [X]   list models X serves that its config lacks (all: no X)\\n  :provider pull [X [M...]]  pull those models into X's list (all: no X)\\n  :provider rm X      remove provider X\\n  :reasoning          list reasoning levels for current model (* marks active)\\n  :reasoning X        switch reasoning level (low / medium / high)\\n  :streaming          show streaming mode (on = live output, off = request/response)\\n  :streaming on|off   toggle SSE streaming (off is the reliable fallback for flaky SSE)\\n  :notify             show notify mode (on = desktop notification when a turn ends)\\n  :notify on|off      toggle turn-end desktop notification\\n  :tab-title          show tab-title mode (on = 3 brand + spinner glyph in the tab)\\n  :tab-title on|off   toggle the terminal tab title\\n  :verifier           show the goal-mode verifier (off = the session model checks)\\n  :verifier list      list verification-class models (decision models like jev)\\n  :verifier X         run goal checks on X (a listed verifier or a provider model)\\n  :verifier on|off    toggle the verifier without losing the selection\\n  :retry              send the current state as a request, exactly like\\n                      Enter on an empty prompt\\n  :retry list         show patient-retry mode (on = ~36h hold for outages/limits)\\n  :retry on|off       toggle patient retry of 429/5xx/network errors\\n  :private            show private mode (off by default; on = allow-private only)\\n  :private on|off     toggle private mode for this session (bar recolors)\\n  :private allow X    trust provider X (optionally one model: allow X M) with\\n                      private data; persists as [params] allow-private\\n  :computer          show computer use (screenshot + shot; off by default)\\n  :computer on|off   let the model see and drive this desktop for the\\n                      session (vision models only; a one-time note enters\\n                      the chat)\\n  :goal               show the active goal\\n  :goal TEXT          arm the goal and start working toward it at once: a\\n                      read-only verifier checks at every turn end and\\n                      sends the agent back until the goal is satisfied.\\n                      The goal lives in this session's conversation - a\\n                      resumed session keeps it, a satisfied check\\n                      retires it (its ✓ row is the record), a new :goal\\n                      arms the next one\\n  :goal new TEXT      same, but bawks when a goal is already active\\n  :goal edit          revise the goal text in $VISUAL/$EDITOR; the editor\\n                      opens at once, even while a turn runs (a changed\\n                      text re-arms and restarts the work at once)\\n  :goal abort         abort the active goal (same as :goal cancel / :goal!)\\n  :goal! TEXT         replace an active goal and restart toward it\\n  :goal!              abort the active goal; interrupt pauses the turn so\\n                      you can add comments and auto-resume\\n  :cyber              show the active cybernetic plan (.3code/cyber)\\n  :cyber TEXT         plan ~10-20 tasks in .3code/cyber, verify the plan,\\n                      then execute each task in a fresh context with\\n                      goal-mode verification and implementation learnings\\n                      updates between tasks\\n  :cyber new TEXT     same, but balks when a plan is already active\\n  :cyber edit         revise .3code/cyber in $VISUAL/$EDITOR\\n  :cyber abort        abort the active cybernetic plan (same as :cyber cancel / :cyber!)\\n  :cyber! TEXT        replace an active plan and restart\\n  (goal and cybernetic modes are mutually exclusive: one mode, one verb)\\n  :prompt             show the active system prompt\\n  :show [N]           dump tool call N's full output into scrollback (default:\\n                      the running call, else the last; a negative N counts back\\n                      from the last, so -1 is the call before it); while N is\\n                      still running, follow it live instead\\n  :s                  same as :show\\n  :unshow             stop the live follow started by :show\\n  :cmd [N]            show the full command of bash tool call N (default: last)\\n  :cmd N edit         open that command in $VISUAL/$EDITOR (view it externally)\\n  :log                list all tool calls this session\\n  :sessions           list recent sessions saved in this directory (max 20)\\n  :session            show this session's id (for --resume=ID / :resume ID)\\n  :rename NAME        name this session (lists in :sessions; bare shows it,\\n                      off clears it; :resume and --resume accept the name)\\n  :resume             list sessions of this directory, pick with :resume <id>\\n  :resume ID          swap this running 3code onto saved session ID\\n                      (ID is an id, a unique id prefix, or a session name)\\n  :summarize          collapse old turns into a synthetic recap (meta model call)\\n  :btw QUESTION       ask the model a side question about this conversation;\\n                      returns at once as a ? item, the ! answer lands async\\n                      and never enters the context (its tokens join the bar)\\n  :version            show the running 3code version\\n  :sandbox (:sb)      show whether the sandbox is on (adds the active\\n                      policy file when it enforces)\\n  :sandbox show       that state line, then the active sandbox rules\\n  :sandbox on|off     toggle sandbox enforcement for this directory\\n                      (stored in the directory's own settings store; off =\\n                      bash unconfined)\\n  :sandbox allow T    add a writable/connectable rule (allow T)\\n  :sandbox readonly P  add a read-only rule (readonly P)\\n  :sandbox deny T     add a deny rule (deny T)\\n  :sandbox ask T      deny T, but a sandboxed command or web_fetch blocked\\n                      on T raises the timed ask card (see input): Ctrl-G\\n                      or :a allows the path/host and retries, Ctrl-O or\\n                      :f allows its parent directory or entire domain,\\n                      Esc or :d (or the countdown) denies it; a grant\\n                      persists as a rule, a denial writes none\\n  :sandbox clear T    remove the rule whose target matches T exactly,\\n                      whatever its verb (the rule is gone, not flipped)\\n  :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on\\n                      quit; typed at a waiting ask, a change to the rules\\n                      ends the question (an added allow retries it)\\n  :a / :allow         answer the waiting ask: allow the asked path or host\\n                      (bare `:sandbox allow` is that same answer)\\n  :a T                write `allow T` - an ordinary rule write, whether\\n                      or not an ask waits\\n  :f / :allow-dir     answer it: allow the asked path's parent directory,\\n                      or the asked subdomain's entire domain (`*.domain`)\\n  :f T                write `allow` for T's parent directory (paths) or\\n                      entire domain (subdomains)\\n  :d / :deny          answer it: decline this once, and write no rule\\n                      (the next attempt asks again)\\n  :d T                write `deny T` without answering anything - the\\n                      rule is persistent\\n  (T is a path or a host; P a path. Project paths write as ./foo,\\n  home paths as ~/foo; a bare word is a host; `%` means all hostnames\\n  (`*` is accepted as a deprecated alias). Policy words: allow,\\n  readonly, deny, ask; see .sandbox. `@^` is the target the ask named -\\n  the card's own target while it waits, else the most recent one; `@d` is\\n  the old spelling of the same token. Any rule command typed while a\\n  card waits applies to the new policy and ends the question.)\\n  :! CMD              run CMD directly through the sandboxed shell\\n                      (output shown, not sent to the model)\\n  :plugins            list plugin libraries, hooks, and registered tools\\n  :plugin             plugin subcommands: debug on|off toggles the\\n                      per-call plugin trace (calls, verdicts, mutation diffs)\\n  :q :quit            exit (also Ctrl-D)\\n  (every command accepts its shortest unambiguous prefix: :g = :goal,\\n  :cy = :cyber, :mo = :model; a trailing ! is the force marker where one\\n  exists)\\n\\ninput:\\n  single-line   just type and press Enter\\n  multi-line    Shift+Enter (or Alt+Enter) inserts a newline; Enter submits\\n  queueing      Enter while a turn runs queues the line (the prompt sits\\n                at the screen bottom with a ⧖ until it sends); prompts and\\n                :commands send in order at the turn's end, and backspace\\n                on an empty prompt pulls the last queued line back into\\n                the editor\\n  ask answer    a sandbox ask shows the sandbox icon card in bright\\n                white with a live countdown: Ctrl-G allows the requested\\n                path and retries it, Ctrl-O allows the folder around it,\\n                Esc denies this request (not the turn); the typed :a / :f\\n                / :d spell the same answers (a grant persists as a\\n                sandbox rule, a denial writes none, and the elapsed\\n                countdown denies too; a key press restarts that\\n                countdown, so it only runs out on real silence; Ctrl-D\\n                there quits, like it does at the prompt). Any\\n                other rule command typed at the card (:d @^,\\n                :sandbox readonly P, :sandbox edit) is applied on the\\n                spot: a change ends the question, a failed or no-op\\n                edit leaves it waiting\\n  quick answer  the card's keys answer it in place, draft and all - no\\n                command is typed or echoed, and the half-written prompt\\n                above stays exactly as it was (rebindable in [shortcuts];\\n                Ctrl-1/2/4 and Ctrl-X then the digit spell the same\\n                answers where the terminal sends them)\\n  arrows        full cursor navigation across lines and visual wraps\\n  ctrl+arrow    word-by-word jumps (also crosses logical lines)\\n  home / end    jump to start / end of the current logical line\\n  ctrl+u        delete to start of line\\n  ctrl+w        delete the word before the cursor\\n  ctrl+k        delete to end of line\\n  alt+d         delete the word after the cursor (also ctrl+delete)\\n  ctrl+t        transpose characters around the cursor\\n  alt+t         transpose the words around the cursor\\n  alt+u/l/c     upcase / downcase / capitalize the next word\\n  ctrl+y        yank the last kill; alt+y cycles older kills\\n  alt+.         insert the last word of the previous entry\\n  ctrl+_        undo (also ctrl+/); a typed run retracts in one step\\n  alt+r         revert to the recalled entry (or the empty draft)\\n  ctrl+q        insert the next key literally (e.g. a real tab) [also ctrl+v]\\n  ctrl+]        jump to the next occurrence of the next typed char\\n  ctrl+@        set the mark; ctrl+x x swaps point and mark (ctrl+space and alt+space too)\\n  up / down     visual-row up/down inside the buffer; on the top/bottom row recalls history\\n  ctrl+r / s    incremental history search (enter submits, esc accepts, ctrl+g aborts)\\n  ctrl+8        expand/collapse the ongoing live shell output to a bit\\n                less than the terminal height (also ctrl+5; on\\n                kitty-protocol terminals and the Windows console -\\n                elsewhere Ctrl-X then 8, and :show remains)\\n  ctrl+6 / o    :show as a key: the latest tool call, full output inline\\n                while it runs. ctrl+o is the plain byte every terminal\\n                delivers (the elision row names it); ctrl+6 needs the\\n                kitty protocol or the Windows console, else Ctrl-X then 6.\\n                While a sandbox ask card waits, ctrl+o answers the card\\n  ctrl+g        retry immediately while a retry countdown shows: cuts the\\n                backoff and resets its timer (:retry still works). With\\n                no countdown on screen it does nothing at all - the\\n                sandbox ask's allow key shares it, and only a visible\\n                wait turns it into a retry\\n  alt+p / n     history search completed at enter\\n  alt+< / >     jump to the oldest entry / back to your draft\\n  tab           complete :commands, provider names, model names (ctrl+i too)\\n  alt+e         edit the whole draft in $VISUAL/$EDITOR, unsent\\n  ctrl+x e      same (emacs edit-and-execute-command; ctrl+x ctrl+e too)\\n  shift+arrows  select text (also shift+home/end, ctrl+shift+arrows,\\n                ctrl+shift+home/end for the whole buffer)\\n  cmd+a         select all (kitty keyboard protocol terminals)\\n  alt+w         copy the selection\\n  ctrl+y        paste the last cut/copied text\\n  ctrl+d        end-of-file on an empty draft, else delete the char under\\n                the cursor (backspace is ctrl+h too)\\n  @path         inline file contents (e.g. @src/foo.nim; trailing\\n                punctuation and :12 line refs stay outside the name)\\n  @.            splice the model's last output in place\\n  @>            splice your previous prompt in place\\n  @!            splice the last run command in place\\n  @$            splice the last command output in place\\n  @?            splice the last :btw question and answer in place\\n                (a splice token ends at whitespace or punctuation:\\n                @.: splices the output and keeps the colon)\\n  @^            splice the sandbox ask's path in place\tok=1\tcommand=:help
+3	input_accepted	op=fixture-cmd-tokens\tqueue_pos=0\tkind=command\tturn=1
+4	row	row_id=r2\tfamily=command_output\tstate=final\ttext=no tokens used yet\tok=1\tcommand=:tokens
+5	input_accepted	op=fixture-cmd-version\tqueue_pos=0\tkind=command\tturn=1
+6	row	row_id=r3\tfamily=command_output\tstate=final\ttext=3code v0.10.0-orchestrator-6d742014-unstaged\tok=1\tcommand=:version
+7	input_accepted	op=fixture-cmd-modellist\tqueue_pos=0\tkind=command\tturn=1
+8	row	row_id=r4\tfamily=command_output\tstate=final\ttext=stub-model*\\nstub-alt\tok=1\tcommand=:model list
+9	input_accepted	op=fixture-cmd-sandboxshow\tqueue_pos=0\tkind=command\tturn=1
+10	row	row_id=r5\tfamily=command_output\tstate=final\ttext=▤ off\tok=1\tcommand=:sandbox show
+11	input_accepted	op=fixture-cmd-sandboxallow\tqueue_pos=0\tkind=command\tturn=1
+12	row	row_id=r6\tfamily=command_output\tstate=final\ttext=▤ +allow ./vault\tok=1\tcommand=:sandbox allow ./vault
+13	input_accepted	op=fixture-cmd-bare-answer\tqueue_pos=0\tkind=command\tturn=1
+14	row	row_id=r7\tfamily=command_output\tstate=final\ttext=no sandbox ask is waiting  (bare :a answers the ask card; give a path to write a rule)\tok=0\tcommand=:a
+15	input_accepted	op=fixture-cmd-sandboxbogus\tqueue_pos=0\tkind=command\tturn=1
+16	row	row_id=r8\tfamily=command_output\tstate=final\ttext=unknown :sandbox verb: bogus  (show, on, off, allow, readonly, deny, ask, clear, edit)\tok=0\tcommand=:sandbox bogus
+17	input_rejected	op=fixture-cmd-status\treason=unknown_command\tdetail=unknown command: :status
+18	input_rejected	op=fixture-cmd-quit\treason=terminal_only\tdetail=command exits the terminal: :quit
+19	input_rejected	op=fixture-cmd-detach\treason=controller_required\tdetail=command requires the interactive controller: :detach
+20	input_rejected	op=fixture-cmd-sandboxedit\treason=terminal_only\tdetail=command requires an interactive terminal: :sandbox edit
+21	input_rejected	op=fixture-cmd-shell\treason=shell\tdetail=shell commands are not available remotely
+22	input_rejected	op=fixture-cmd-computer\treason=build_gated\tdetail=command is not compiled in: :computer
+23	row	row_id=r9\tfamily=command_output\tstate=final\ttext=no tokens used yet\tok=1\tcommand=:tokens
+--- end
+### GET /snapshot
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+snapshot	2
+incarnation	<INC>
+session_id	<SID>
+cwd	<ROOT>/run
+model	stub-model
+mode	headless
+state	idle
+turn	0
+watermark	23
+client_count	0
+rows_truncated	0
+omitted_before	-
+row	r1	command_output	final	2	3code the economical coding agent\n\ncommands:\n  :help               show this message\n  :tokens             show token usage for this session\n  :clear [text]       reset conversation; text runs as the first prompt\n  :model              list models for current provider (current marked with *)\n  :model X            switch to model X (bare: current provider;\n                      provider.model or provider/model: switch both)\n  :provider           list configured providers (current shows its model)\n  :provider X         switch to provider X (model defaults to first in its list)\n  :provider add       add a new provider (interactive, verified)\n  :provider add X     same, with X as provider name, url, or api key\n  :provider edit X    edit provider X (url, key, models; oauth re-login)\n  :provider update X  update the models of provider X (key unchanged)\n  :provider new [X]   list models X serves that its config lacks (all: no X)\n  :provider pull [X [M...]]  pull those models into X's list (all: no X)\n  :provider rm X      remove provider X\n  :reasoning          list reasoning levels for current model (* marks active)\n  :reasoning X        switch reasoning level (low / medium / high)\n  :streaming          show streaming mode (on = live output, off = request/response)\n  :streaming on|off   toggle SSE streaming (off is the reliable fallback for flaky SSE)\n  :notify             show notify mode (on = desktop notification when a turn ends)\n  :notify on|off      toggle turn-end desktop notification\n  :tab-title          show tab-title mode (on = 3 brand + spinner glyph in the tab)\n  :tab-title on|off   toggle the terminal tab title\n  :verifier           show the goal-mode verifier (off = the session model checks)\n  :verifier list      list verification-class models (decision models like jev)\n  :verifier X         run goal checks on X (a listed verifier or a provider model)\n  :verifier on|off    toggle the verifier without losing the selection\n  :retry              send the current state as a request, exactly like\n                      Enter on an empty prompt\n  :retry list         show patient-retry mode (on = ~36h hold for outages/limits)\n  :retry on|off       toggle patient retry of 429/5xx/network errors\n  :private            show private mode (off by default; on = allow-private only)\n  :private on|off     toggle private mode for this session (bar recolors)\n  :private allow X    trust provider X (optionally one model: allow X M) with\n                      private data; persists as [params] allow-private\n  :computer          show computer use (screenshot + shot; off by default)\n  :computer on|off   let the model see and drive this desktop for the\n                      session (vision models only; a one-time note enters\n                      the chat)\n  :goal               show the active goal\n  :goal TEXT          arm the goal and start working toward it at once: a\n                      read-only verifier checks at every turn end and\n                      sends the agent back until the goal is satisfied.\n                      The goal lives in this session's conversation - a\n                      resumed session keeps it, a satisfied check\n                      retires it (its ✓ row is the record), a new :goal\n                      arms the next one\n  :goal new TEXT      same, but bawks when a goal is already active\n  :goal edit          revise the goal text in $VISUAL/$EDITOR; the editor\n                      opens at once, even while a turn runs (a changed\n                      text re-arms and restarts the work at once)\n  :goal abort         abort the active goal (same as :goal cancel / :goal!)\n  :goal! TEXT         replace an active goal and restart toward it\n  :goal!              abort the active goal; interrupt pauses the turn so\n                      you can add comments and auto-resume\n  :cyber              show the active cybernetic plan (.3code/cyber)\n  :cyber TEXT         plan ~10-20 tasks in .3code/cyber, verify the plan,\n                      then execute each task in a fresh context with\n                      goal-mode verification and implementation learnings\n                      updates between tasks\n  :cyber new TEXT     same, but balks when a plan is already active\n  :cyber edit         revise .3code/cyber in $VISUAL/$EDITOR\n  :cyber abort        abort the active cybernetic plan (same as :cyber cancel / :cyber!)\n  :cyber! TEXT        replace an active plan and restart\n  (goal and cybernetic modes are mutually exclusive: one mode, one verb)\n  :prompt             show the active system prompt\n  :show [N]           dump tool call N's full output into scrollback (default:\n                      the running call, else the last; a negative N counts back\n                      from the last, so -1 is the call before it); while N is\n                      still running, follow it live instead\n  :s                  same as :show\n  :unshow             stop the live follow started by :show\n  :cmd [N]            show the full command of bash tool call N (default: last)\n  :cmd N edit         open that command in $VISUAL/$EDITOR (view it externally)\n  :log                list all tool calls this session\n  :sessions           list recent sessions saved in this directory (max 20)\n  :session            show this session's id (for --resume=ID / :resume ID)\n  :rename NAME        name this session (lists in :sessions; bare shows it,\n                      off clears it; :resume and --resume accept the name)\n  :resume             list sessions of this directory, pick with :resume <id>\n  :resume ID          swap this running 3code onto saved session ID\n                      (ID is an id, a unique id prefix, or a session name)\n  :summarize          collapse old turns into a synthetic recap (meta model call)\n  :btw QUESTION       ask the model a side question about this conversation;\n                      returns at once as a ? item, the ! answer lands async\n                      and never enters the context (its tokens join the bar)\n  :version            show the running 3code version\n  :sandbox (:sb)      show whether the sandbox is on (adds the active\n                      policy file when it enforces)\n  :sandbox show       that state line, then the active sandbox rules\n  :sandbox on|off     toggle sandbox enforcement for this directory\n                      (stored in the directory's own settings store; off =\n                      bash unconfined)\n  :sandbox allow T    add a writable/connectable rule (allow T)\n  :sandbox readonly P  add a read-only rule (readonly P)\n  :sandbox deny T     add a deny rule (deny T)\n  :sandbox ask T      deny T, but a sandboxed command or web_fetch blocked\n                      on T raises the timed ask card (see input): Ctrl-G\n                      or :a allows the path/host and retries, Ctrl-O or\n                      :f allows its parent directory or entire domain,\n                      Esc or :d (or the countdown) denies it; a grant\n                      persists as a rule, a denial writes none\n  :sandbox clear T    remove the rule whose target matches T exactly,\n                      whatever its verb (the rule is gone, not flipped)\n  :sandbox edit       open the policy file in $VISUAL/$EDITOR, reload on\n                      quit; typed at a waiting ask, a change to the rules\n                      ends the question (an added allow retries it)\n  :a / :allow         answer the waiting ask: allow the asked path or host\n                      (bare `:sandbox allow` is that same answer)\n  :a T                write `allow T` - an ordinary rule write, whether\n                      or not an ask waits\n  :f / :allow-dir     answer it: allow the asked path's parent directory,\n                      or the asked subdomain's entire domain (`*.domain`)\n  :f T                write `allow` for T's parent directory (paths) or\n                      entire domain (subdomains)\n  :d / :deny          answer it: decline this once, and write no rule\n                      (the next attempt asks again)\n  :d T                write `deny T` without answering anything - the\n                      rule is persistent\n  (T is a path or a host; P a path. Project paths write as ./foo,\n  home paths as ~/foo; a bare word is a host; `%` means all hostnames\n  (`*` is accepted as a deprecated alias). Policy words: allow,\n  readonly, deny, ask; see .sandbox. `@^` is the target the ask named -\n  the card's own target while it waits, else the most recent one; `@d` is\n  the old spelling of the same token. Any rule command typed while a\n  card waits applies to the new policy and ends the question.)\n  :! CMD              run CMD directly through the sandboxed shell\n                      (output shown, not sent to the model)\n  :plugins            list plugin libraries, hooks, and registered tools\n  :plugin             plugin subcommands: debug on|off toggles the\n                      per-call plugin trace (calls, verdicts, mutation diffs)\n  :q :quit            exit (also Ctrl-D)\n  (every command accepts its shortest unambiguous prefix: :g = :goal,\n  :cy = :cyber, :mo = :model; a trailing ! is the force marker where one\n  exists)\n\ninput:\n  single-line   just type and press Enter\n  multi-line    Shift+Enter (or Alt+Enter) inserts a newline; Enter submits\n  queueing      Enter while a turn runs queues the line (the prompt sits\n                at the screen bottom with a ⧖ until it sends); prompts and\n                :commands send in order at the turn's end, and backspace\n                on an empty prompt pulls the last queued line back into\n                the editor\n  ask answer    a sandbox ask shows the sandbox icon card in bright\n                white with a live countdown: Ctrl-G allows the requested\n                path and retries it, Ctrl-O allows the folder around it,\n                Esc denies this request (not the turn); the typed :a / :f\n                / :d spell the same answers (a grant persists as a\n                sandbox rule, a denial writes none, and the elapsed\n                countdown denies too; a key press restarts that\n                countdown, so it only runs out on real silence; Ctrl-D\n                there quits, like it does at the prompt). Any\n                other rule command typed at the card (:d @^,\n                :sandbox readonly P, :sandbox edit) is applied on the\n                spot: a change ends the question, a failed or no-op\n                edit leaves it waiting\n  quick answer  the card's keys answer it in place, draft and all - no\n                command is typed or echoed, and the half-written prompt\n                above stays exactly as it was (rebindable in [shortcuts];\n                Ctrl-1/2/4 and Ctrl-X then the digit spell the same\n                answers where the terminal sends them)\n  arrows        full cursor navigation across lines and visual wraps\n  ctrl+arrow    word-by-word jumps (also crosses logical lines)\n  home / end    jump to start / end of the current logical line\n  ctrl+u        delete to start of line\n  ctrl+w        delete the word before the cursor\n  ctrl+k        delete to end of line\n  alt+d         delete the word after the cursor (also ctrl+delete)\n  ctrl+t        transpose characters around the cursor\n  alt+t         transpose the words around the cursor\n  alt+u/l/c     upcase / downcase / capitalize the next word\n  ctrl+y        yank the last kill; alt+y cycles older kills\n  alt+.         insert the last word of the previous entry\n  ctrl+_        undo (also ctrl+/); a typed run retracts in one step\n  alt+r         revert to the recalled entry (or the empty draft)\n  ctrl+q        insert the next key literally (e.g. a real tab) [also ctrl+v]\n  ctrl+]        jump to the next occurrence of the next typed char\n  ctrl+@        set the mark; ctrl+x x swaps point and mark (ctrl+space and alt+space too)\n  up / down     visual-row up/down inside the buffer; on the top/bottom row recalls history\n  ctrl+r / s    incremental history search (enter submits, esc accepts, ctrl+g aborts)\n  ctrl+8        expand/collapse the ongoing live shell output to a bit\n                less than the terminal height (also ctrl+5; on\n                kitty-protocol terminals and the Windows console -\n                elsewhere Ctrl-X then 8, and :show remains)\n  ctrl+6 / o    :show as a key: the latest tool call, full output inline\n                while it runs. ctrl+o is the plain byte every terminal\n                delivers (the elision row names it); ctrl+6 needs the\n                kitty protocol or the Windows console, else Ctrl-X then 6.\n                While a sandbox ask card waits, ctrl+o answers the card\n  ctrl+g        retry immediately while a retry countdown shows: cuts the\n                backoff and resets its timer (:retry still works). With\n                no countdown on screen it does nothing at all - the\n                sandbox ask's allow key shares it, and only a visible\n                wait turns it into a retry\n  alt+p / n     history search completed at enter\n  alt+< / >     jump to the oldest entry / back to your draft\n  tab           complete :commands, provider names, model names (ctrl+i too)\n  alt+e         edit the whole draft in $VISUAL/$EDITOR, unsent\n  ctrl+x e      same (emacs edit-and-execute-command; ctrl+x ctrl+e too)\n  shift+arrows  select text (also shift+home/end, ctrl+shift+arrows,\n                ctrl+shift+home/end for the whole buffer)\n  cmd+a         select all (kitty keyboard protocol terminals)\n  alt+w         copy the selection\n  ctrl+y        paste the last cut/copied text\n  ctrl+d        end-of-file on an empty draft, else delete the char under\n                the cursor (backspace is ctrl+h too)\n  @path         inline file contents (e.g. @src/foo.nim; trailing\n                punctuation and :12 line refs stay outside the name)\n  @.            splice the model's last output in place\n  @>            splice your previous prompt in place\n  @!            splice the last run command in place\n  @$            splice the last command output in place\n  @?            splice the last :btw question and answer in place\n                (a splice token ends at whitespace or punctuation:\n                @.: splices the output and keeps the colon)\n  @^            splice the sandbox ask's path in place					1		:help									
+row	r2	command_output	final	4	no tokens used yet					1		:tokens									
+row	r3	command_output	final	6	3code v0.10.0-orchestrator-6d742014-unstaged					1		:version									
+row	r4	command_output	final	8	stub-model*\nstub-alt					1		:model list									
+row	r5	command_output	final	10	▤ off					1		:sandbox show									
+row	r6	command_output	final	12	▤ +allow ./vault					1		:sandbox allow ./vault									
+row	r7	command_output	final	14	no sandbox ask is waiting  (bare :a answers the ask card; give a path to write a rule)					0		:a									
+row	r8	command_output	final	16	unknown :sandbox verb: bogus  (show, on, off, allow, readonly, deny, ask, clear, edit)					0		:sandbox bogus									
+row	r9	command_output	final	23	no tokens used yet					1		:tokens									
+end_snapshot	23
+--- end
+### GET /session/summary
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+incarnation	<INC>
+contract	2
+state	idle
+mode	headless
+first_prompt	sandbox allow ./vault
+first_prompt_truncated	0
+last_activity_seq	23
+last_activity_ts	<TS>
+turn	0
+last_turn_elapsed_ms	0
+clients	0
+pending_interactions	
+pending_count	0
+--- end
+### GET /scrollback
+--- scope session
+--- auth <SESSION_TOKEN>
+--- status 200
+user	sandbox allow ./vault
+--- end
