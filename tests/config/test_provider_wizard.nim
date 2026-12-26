@@ -834,7 +834,7 @@ suite "provider wizard configuration":
                                          "openai/gpt-oss-20b"]
     check rdv.bothIn.load(moAcquire)
 
-  test "add wizard lists models sorted alphabetically":
+  test "add wizard lists models sorted by family":
     activeProviders = @[
       ProviderRec(name: "groq", url: "https://api.groq.com/openai/v1",
                   key: "gsk-existing", models: @["openai/gpt-oss-20b"])
@@ -899,8 +899,8 @@ suite "provider wizard configuration":
            stripped[4..^1] != "added nvidia" and
            stripped[4..^1] != "detected: nvidia -> https://integrate.api.nvidia.com/v1":
           listedModels.add stripped[4..^1].shortModel()
-      check listedModels == @["minimax-m2.5", "minimax-m2.7", "gpt-oss-120b",
-                             "gpt-oss-20b", "glm-5.2", "glm-5.3-flash"]
+      check listedModels == @["glm-5.3-flash", "glm-5.2", "gpt-oss-20b",
+                             "gpt-oss-120b", "minimax-m2.7", "minimax-m2.5"]
 
   test "wizard inputs are not added to history":
     # Bug 2: wizard inputs must not pollute history. readRequired/readOptional
@@ -1003,8 +1003,8 @@ suite "provider wizard configuration":
       let capturedOutput = readFile(capturePath)
       try: removeFile(capturePath) except OSError: discard
 
-      # Regular mode lists the curated known-good models (KnownGoodCombos
-      # order), not the endpoint's /models payload.
+      # Regular mode lists the curated known-good models (family order, see
+      # sortModelsForDisplay), not the endpoint's /models payload.
       var listedModels: seq[string]
       for line in capturedOutput.splitLines:
         let stripped = stripAnsiCsi(line.strip)
@@ -1017,7 +1017,8 @@ suite "provider wizard configuration":
            stripped[4..^1] != "updated nvidia" and
            stripped[4..^1] != "editing 'nvidia' (enter to keep, ctrl+c to abort)":
           listedModels.add stripped[4..^1].shortModel()
-      check listedModels == curatedFor("nvidia").mapIt(shortModel(it))
+      check listedModels == sortModelsForDisplay("nvidia",
+                                                curatedFor("nvidia")).mapIt(shortModel(it))
       check fetchCount == 0
 
     test "edit wizard experimental: full /models endpoint output is offered":
@@ -1071,7 +1072,7 @@ suite "provider wizard configuration":
       # gpt-oss ids and the two minimax ids. Experimental mode offers the
       # full endpoint output, so minimax-m2.5/m2.7 (not in the nvidia
       # KnownGoodCombos registry) must be listed.
-      let expected = nvidiaModels().sorted
+      let expected = sortModelsForDisplay("nvidia", nvidiaModels())
       check listedModels == expected.mapIt(shortModel(it))
       check "minimax-m2.5" in listedModels
       check "minimax-m2.7" in listedModels
