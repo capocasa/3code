@@ -1,4 +1,4 @@
-version       = "0.9.3"
+version       = "0.9.4"
 author        = "Carlo Capocasa"
 description   = "The economical coding agent. It's so lean you can use it for free!"
 license       = "MIT"
