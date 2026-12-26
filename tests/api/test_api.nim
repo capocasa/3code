@@ -193,6 +193,52 @@ suite "api request shaping":
     applyReasoning(noneP, noneBody)
     check "reasoning_effort" notin noneBody
 
+  test "sailresearch tier rides service_tier, default sends nothing":
+    var body = %*{"stream": true}
+    let p = Profile(name: "sailresearch.zai-org/GLM-5.3", family: "glm",
+                    model: "zai-org/GLM-5.3", tier: "balanced")
+    applyTier(p, body)
+    check body{"service_tier"}.getStr == "balanced"
+    var asapBody = %*{"stream": true}
+    var asap = p
+    asap.tier = "asap"
+    applyTier(asap, asapBody)
+    check "service_tier" notin asapBody
+    var plainBody = %*{"stream": true}
+    var plain = p
+    plain.tier = ""
+    applyTier(plain, plainBody)
+    check "service_tier" notin plainBody
+
+  test "fireworks tier: priority and spot ride service_tier, fast swaps the model":
+    var body = %*{"stream": true}
+    let p = Profile(name: "fireworks.accounts/fireworks/models/kimi-k3",
+                    family: "kimi", model: "accounts/fireworks/models/kimi-k3",
+                    tier: "priority")
+    applyTier(p, body)
+    check body{"service_tier"}.getStr == "priority"
+    check tierWireModel(p) == "accounts/fireworks/models/kimi-k3"
+    var spot = p
+    spot.tier = "spot"
+    var spotBody = %*{"stream": true}
+    applyTier(spot, spotBody)
+    check spotBody{"service_tier"}.getStr == "spot"
+    var fast = p
+    fast.tier = "fast"
+    var fastBody = %*{"stream": true}
+    applyTier(fast, fastBody)
+    check "service_tier" notin fastBody
+    check tierWireModel(fast) == "accounts/fireworks/routers/kimi-k3-fast"
+
+  test "endpoint-id tier swaps the model only for the tiered value":
+    var p = Profile(name: "kimi.kimi-k3.1-pro", family: "kimi",
+                    model: "kimi-k3.1-pro", tier: "highspeed")
+    check tierWireModel(p) == "kimi-k3.1-pro-highspeed"
+    p.tier = "standard"
+    check tierWireModel(p) == "kimi-k3.1-pro"
+    p.tier = ""
+    check tierWireModel(p) == "kimi-k3.1-pro"
+
   test "kimicode k3 omits temperature (server rejects != 1.0)":
     var body = %*{"stream": true}
     let p = Profile(name: "kimicode.k3", family: "kimi", model: "k3")
@@ -246,13 +292,14 @@ suite "api request shaping":
       check "temperature" notin body
       check body{"max_tokens"}.getInt == 8192
 
-  test "mimo ultraspeed rides the v2.6-pro generation defaults":
+  test "mimo ultraspeed is the ultraspeed tier of mimo-v2.6-pro":
     var body = %*{"stream": true}
-    let p = Profile(name: "xiaomi.mimo-v2.6-pro-ultraspeed", family: "mimo",
-                    model: "mimo-v2.6-pro-ultraspeed")
+    let p = Profile(name: "xiaomi.mimo-v2.6-pro", family: "mimo",
+                    model: "mimo-v2.6-pro", tier: "ultraspeed")
     applyGenerationDefaults(p, body)
     check body{"temperature"}.getFloat == 0.2
     check body{"max_tokens"}.getInt == 8192
+    check tierWireModel(p) == "mimo-v2.6-pro-ultraspeed"
 
   test "kimi effort levels send top-level reasoning_effort":
     block aggregator:

@@ -15,7 +15,7 @@
 # tests run.
 
 # Session state, cross-process locks, drafts, snapshots. test_session first: see above.
-session: test_session test_session_diff test_session_name test_terminal_lock test_ticker_cleanup test_snapthread
+session: test_session test_session_diff test_session_name test_terminal_lock test_ticker_cleanup test_snapthread test_snap test_snaplanner test_snap_lock
 
 # Sandbox policy, wall/cascade, per-language walls. Heavy fs + cwd + netns.
 # test_hostroots first: its startup probe looks for ./3code in the cwd, so it
@@ -23,16 +23,16 @@ session: test_session test_session_diff test_session_name test_terminal_lock tes
 sandbox: test_hostroots test_sandbox_ask test_sandbox_cascade test_sandbox_devices test_sandbox_dotnet test_sandbox_java test_sandbox_traversal test_sandbox_userns test_wall_bash test_sweep_stale_bash_dirs
 
 # Argument parsing, command verbs, completion, headless mode.
-cli: test_cli_args test_command_prefixes test_command_prefix test_completion test_headless_cli test_modes test_mode_verb test_windows_keys
+cli: test_cli_args test_cliargs test_command_prefixes test_command_prefix test_completion test_headless_cli test_modes test_mode_verb test_subcommands test_windows_keys
 
 # Display, screen, input line, vim keys, history, search, minline parser.
-ui: test_display test_screen test_vim test_search test_history test_minline test_parser test_compact_extra test_btw test_spinner_join test_sync_frames test_rebreak_window
+ui: test_display test_screen test_vim test_search test_history test_minline test_inline_attachments test_pastedpaths test_parser test_compact_extra test_btw test_spinner_join test_sync_frames test_rebreak_window
 
 # Goal, attach, plugins, rpc, update, web/dmail, oauth, prompt persistence.
-agent: test_goal test_attach test_acp test_plugins test_plugin_cli test_update test_rpc test_web test_webfetch_gate test_example_webserve test_oauth_loopback test_dmail test_ignore test_oneshot_prompt_persist test_draft_debounce test_runner
+agent: test_goal test_cyber test_attach test_attachment_contracts test_attachment_lifecycle test_attachment_storage test_attach_detach test_handoff_state test_orchestrator test_acp test_plugins test_plugin_cli test_update test_rpc test_web test_webfetch_gate test_example_webserve test_oauth_loopback test_dmail test_ignore test_oneshot_prompt_persist test_draft_debounce test_runner
 
 # Pure helpers and the local stores: auth, images, prompt cache, flail.
-util: test_util test_util_extra test_auth_store test_images test_images_persist test_prompt_cache test_flail test_repro_read_banner
+util: test_util test_util_extra test_auth_store test_clipboard test_macos_clipboard test_windows_clipboard test_images test_images_persist test_prompt_cache test_flail test_repro_read_banner test_orchservice test_peers test_rpcclient
 
 # Kept per-file in the pool: it drives build_binary.sh with out-of-tree
 # probes and asserts provenance behavior. Nothing in it needs folding, and
@@ -49,3 +49,8 @@ solo: test_ctrlx_digits
 # holds `inputThreadRunning` true for the duration of a wait, process-wide
 # state a folded binary would hand to every suite imported after it.
 solo: test_ask_timeout_reset
+# Kept per-file: its suites call the Linux-only clipboard helper directly and
+# carry `disabled: osx/win` headers, which testament honors per file but a
+# fold ignores (the module still compiles on macOS and fails on the missing
+# linux-only symbol).
+solo: test_linux_clipboard

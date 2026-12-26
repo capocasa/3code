@@ -27,9 +27,10 @@ usage: 3code [options] [prompt...]
 | `-c`, `--config FILE` | add FILE to the config layer stack for this run, replacing the user config; repeatable, later files win per key (see [Config file](#config-file)) |
 | `-C`, `--config-clear [FILE]` | clear the config stack — user config and project `.3code/config` are not read — then read FILE if given; later `-c` layers stack on top of it |
 | `-r`, `--resume[=TARGET]` | resume the latest session from this directory, or a specific one by ID, unique ID prefix, `:rename` name, or 0-based `--list` index (`-r1` is the previous session; `-r ID`, `-rID`, `-r=ID`, `-r:ID`, `--resume=ID` — every value option takes these forms) |
-| `-s`, `--session PATH` | write/use the `.3log` session transcript at PATH |
+| `-s`, `--snap NAME` | work in snapshot NAME (`.3code/snaps/NAME`), same as `3code snap NAME`. The directory lock is taken for that snapshot, not the directory you started in, so other snapshots can share it. `3code snap -l` (also `-s -l`, `-l -s`) lists the snapshots this tree has, shaped like the `-l` session list; with a NAME it lists that snapshot's sessions |
+| `--session PATH` | write/use the `.3log` session transcript at PATH |
 | `-i`, `--interactive` | drop into the REPL after running an initial prompt; without it, a prompt argument runs once and exits |
-| `-l`, `--list` | list recent sessions for this directory (max 20) and exit |
+| `-l`, `--list` | list recent sessions for this directory (max 20) and exit; with `snap` (`3code snap -l`) the snapshots of this tree instead |
 | `-a`, `--all` | with `-l` / `-f`: every directory, not just this one |
 | `-f`, `--find TERMS...` | search session transcripts for TERMS and exit (case-insensitive; a quoted arg is a phrase) |
 | `--page N` | later screenful of `--list` / `--find` results |
@@ -38,12 +39,21 @@ usage: 3code [options] [prompt...]
 | `-p`, `--private` | private mode: only allow-private providers/models run and transcripts save under `sessions-private/` (see [Private mode](index.html#private-mode)) |
 | `--no-sandbox` | disable sandbox enforcement for this run (bash runs unconfined) |
 | `-D`, `--debug` | colored debug trace to stderr |
+| `--no-rpc` | disable the interactive session's embedded loopback RPC listener (same as `[settings] rpc = off`) |
+| `--promoted` | internal: started by a promoted attach viewer, skips the startup banner and scrollback replay |
+| `--continue` | with `--resume`, run a continuation turn immediately (used across detach handoffs) |
 | `--acp` | speak [ACP v1](index.html#agent-client-protocol) on stdio as the agent, for editors and custom clients (must be first arg; takes no prompt) |
 | `--rpc[=PORT]` | serve the plain-text [HTTP RPC](index.html#headless-http-rpc) surface on loopback (`127.0.0.1`, ephemeral port if omitted; must be first arg; one session per process) |
 | `--headless` | run with zero stdout/stderr output; exit code is the whole report (`0` ok, `1` failed/interrupted, `2` usage, `3` config; must be first arg; see [Headless and native GUI frontends](index.html#headless-and-native-gui-frontends)) |
 | `--gui` | run headless and hand ownership to a plugin exporting `tc_frontend` (must be first arg) |
 | `-v`, `--version` | print version (non-tag builds carry branch/commit provenance) |
 | `-h`, `--help` | the usage message, including the resolved config read/write stack and any plugin-registered CLI commands/options |
+
+Short options stack into one word and the value belongs to the last
+option in the stack: `-rs foo` is `-r -s foo`, `-la` is `-l -a`. An
+attached value still works where the trailing letters cannot be a stack
+(`-mzai.glm-5.3` is `-m zai.glm-5.3`); when the value itself spells a
+stack, use the separator form (`-m=la`, `-s=foo`).
 
 Subcommands: `good` (same as `--good`), `provider` (`list`, `add`, `models`,
 `rm` — non-interactive provider management; `add` accepts a catalog name,
@@ -55,6 +65,10 @@ enforces `FILE` literally with no implicit OS baseline), `setup` (including
 `setup --status` for Windows 32-slot status) and `unsetup` (Windows
 sandbox/network-wall install and removal, see
 [Windows sandbox isolation](index.html#windows-sandbox-isolation)).
+`attach` / `a`, `detach` / `d` and `orchestrator` / `o` manage live sessions
+and the optional fleet daemon; see [Local RPC, attach, detach, orchestrator](#local-rpc-attach-detach-orchestrator).
+Subcommands, `provider` verbs and `orchestrator` verbs accept their shortest
+unambiguous prefix (`3code o sta` is ambiguous, `3code o stat` is `status`).
 
 A prompt given as an argument runs one turn and exits (oneshot); `-r`
 continues the directory's latest session the same way. Exit codes: 0 for
@@ -105,6 +119,8 @@ on the spot), or the turn's own conduct (`:streaming`, `:retry`,
 | `:provider rm X` | remove provider X (`remove` alias) |
 | `:reasoning` | list reasoning levels for the current model, `*` marks active |
 | `:reasoning X` | switch reasoning level |
+| `:tier` | list service tiers for the current model, `*` marks active |
+| `:tier X` | switch service tier (a scheduling/price lane of the same model) |
 | `:streaming` | show streaming mode |
 | `:streaming on/off` | toggle SSE streaming; off is the reliable fallback for flaky SSE |
 | `:verifier` | show the goal-mode verifier (off = the session model checks) |
@@ -154,6 +170,7 @@ on the spot), or the turn's own conduct (`:streaming`, `:retry`,
 | `:plugins` / `:plugin [list]` | list loaded plugin libraries, hooks, call counts, registered tools |
 | `:plugin debug [on/off]` | show or toggle plugin call tracing to `[settings] debug_log` (or stderr) |
 | `:! CMD` | run a shell command yourself through the sandbox, output streamed live to scrollback only |
+| `:detach [headless]` | hand the session off and exit: a connected `local-tty` viewer is promoted in place on POSIX, otherwise a detached `3code --rpc --resume` keeps the session alive; `:detach!` skips the step-boundary wait |
 | `:quit` / `:q` / `:exit` | leave |
 
 Bare answers and rule writes are the same commands with and without an
@@ -167,6 +184,14 @@ access, while bare `:d` is a one-time decline (`@d` is the old spelling of
 those rules: a real change ends the question (and, if it added an allow,
 retries the denied operation), while a failed or no-op edit leaves the card
 waiting.
+
+A rule target may also be a dynamic directory token with an optional
+subpath, e.g. `:sandbox allow $cache/pip`: the token is written to the
+policy file the way you typed it and resolved when the policy is parsed.
+An unknown token (`$bogus`) or a `$repo` with no git repository above the
+working directory is refused with an error, never written as a dead rule;
+the tab completer offers the eight names. [The manual](index.html#dynamic-directory-tokens)
+documents each token and its per-OS resolution.
 
 ### Key bindings
 
@@ -192,7 +217,8 @@ Default keys at the prompt. `:help` prints the ones in effect;
 | Alt+R | revert to the recalled entry as recorded (empty draft at the prompt) |
 | Alt+T | transpose the words around the cursor |
 | Alt+U / Alt+L / Alt+C | upcase / downcase / capitalize the next word |
-| Ctrl+Q or Ctrl+V | insert the next key literally (a real tab, an escape byte) |
+| Ctrl+Q | insert the next key literally (a real tab, an escape byte) |
+| Ctrl+V or Alt+V | paste the system clipboard through 3code itself: an image or a copied image file attaches as `[Image #N]`, anything else pastes as text (`paste`; on macOS a raw Option+V `√` is the same command) |
 | Ctrl+] | jump to the next occurrence of the next typed character |
 | Ctrl+@ or Ctrl+Space or Alt+Space | set the mark |
 | Ctrl+X x | exchange point and mark (a second press swaps back) |
@@ -313,8 +339,10 @@ Keys under `[settings]`:
 | `notify` | `on`/`off` (default on) | desktop notification when a turn ends or a sandbox ask waits; off on Termux |
 | `tab-title` | `on`/`off` (default on) | `3code` brand + spinner glyph and project directory in the terminal tab title |
 | `streaming` | `on`/`off` (default on) | SSE streaming; `off` uses plain request/response, the reliable fallback for providers with flaky SSE |
+| `show_reasoning` | `on`/`off` (default off) | show model reasoning as scrollback items (see [the thinking ticker](index.html#the-thinking-ticker)): `off` scrubs it through the one-line ticker row; `on` takes the ticker off and streams reasoning as a plain muted `✻` item — no markdown, wrapped to the terminal width — live like a reply and replayed from the session log on resume. Affects tokens going forward only: earlier reasoning appears after exiting and resuming. No `:command`; the value is read at startup. `show-reasoning` spelling accepted |
 | `sandbox` | `on`/`off` (default on) | filesystem sandbox enforcement; `off` also silences the Windows host-rules warning. `:sandbox on/off` writes this switch into the current directory's own store instead of the user config, and the nearest store in the cascade wins |
 | `sandbox_enabled` | `on`/`off` | alias for `sandbox`; in a store, `sandbox` wins when both are set |
+| `rpc` | `on`/`off` (default on) | embedded loopback RPC for `3code attach`, orchestrator and mobile clients; `off` disables it for this run (`--no-rpc` overrides) |
 | `dirconfig` | `project`/`user` (default `project`) | where per-directory settings stores live: `<dir>/.3code/` inside each project, or `~/.config/3code/dirs/<mangled-dir>/` under your config root. User-config only: a project store never relocates the stores |
 | `patient_retry` | `on`/`off` (default on) | long backoff for 429/5xx/network errors (see [patient retry](index.html#patient-retry)); `patient-retry` spelling accepted |
 | `network-quiet-timeout` | seconds, or `0` (default unset) | generation-silence allowance for both streaming and non-streaming requests. Unset keeps the built-in streaming default of 300 seconds and the 30-minute (1800s) non-streaming ceiling; a positive integer applies to both paths without the 30-minute cap; `0` disables silence expiry on both (a stalled stream is never retried or aborted on silence, though Ctrl-C still interrupts and post-interrupt cleanup stays on its short budget). Negative, non-integer, empty, and millisecond-overflow values are rejected; `network_quiet_timeout` spelling accepted. Connection establishment keeps its 30-second timeout |
@@ -357,6 +385,7 @@ a config error.
 | `models` | space-separated model IDs offered by `:model`; local/LAN ids are stored verbatim |
 | `current_model` | the model `:model` last picked here; switching back to the provider returns to it (`current-model` alias accepted; written automatically) |
 | `reasoning` / `reasonings` | remembered reasoning level (default or per-model map written by `:reasoning`) |
+| `tier` / `tiers` | remembered service tier (default or per-model map written by `:tier`) |
 | `auth` | `oauth` for browser-OAuth subscription logins (`supergrok`, `chatgpt`, `claudecode`) |
 | `family` | family name for the provider's profiles (one relative filename component such as `local-coding` or `glm`, stored lowercase). Resolution order, with or without `--experimental`: a non-empty `family` wins (for curated and uncurated models alike), then the curated known-good family, then the built-in Google/Gemma, Meta, and Muse-host inferences, else `other`. A built-in name keeps its prompt, tool, and wire behavior; a custom name is the identity for the [prompt-file override](index.html#system-prompt-override) while tools and wire fields use the generic `other` path. A missing prompt file falls back to the generic prompt. Path separators, `.`, `..`, and absolute paths are rejected. Decision (`jev`) verification profiles ignore the override. `--experimental` is still required to run a turn on an uncurated remote provider/model pair; local/LAN providers are ungated |
 | `model_prefix` | legacy: prepended to bare `models` names; expanded on load, never written back |
@@ -491,3 +520,38 @@ absolute paths. They exist so tests and isolated setups can redirect all of
 3code's state; the platform defaults apply when they are unset. Everything
 else (PATH, HOME, TERM, DISPLAY, proxy variables for sandboxed child
 processes) is OS plumbing, not 3code configuration.
+
+## Local RPC, attach, detach, orchestrator
+
+Every interactive session serves a hardened loopback RPC listener on
+`127.0.0.1:<ephemeral>` by default. The registry row lives under
+`$XDG_DATA_HOME/3code/rpc/<pid>` (`0700` directory, `0600` file) with a
+256-bit bearer token. Requests with an `Origin` header, a non-loopback
+`Host`, or a missing/wrong bearer token are rejected (`403`/`401`).
+
+```
+3code a [-l] [--no-replay] [target]     # attach viewer (a)
+3code d [target] [--force] [--headless] # detach a running session (d)
+3code o start|stop|status|sessions|new|install|uninstall|pair|join|peers
+```
+
+- `3code attach` discovers live local sessions from the RPC registry without
+  any orchestrator and lists remote fleet sessions when a local orchestrator
+  runs. `3code a <prefix>` attaches directly, `3code a -l` lists, and a bare
+  `3code a` opens a numbered picker when several sessions match. The viewer
+  replays scrollback at its own terminal width, streams events, sends
+  `POST /cancel` on Ctrl-C, and leaves with Ctrl-D, `:q` or `:detach`.
+- `:detach` in the direct session yields at the next step boundary (or
+  `:detach!` interrupts now), saves a handoff sidecar with pending grants and
+  rate-limit deadline, promotes the most recent local viewer in place on
+  POSIX when one is attached, and otherwise spawns a detached headless
+  `3code --rpc --resume`. `3code detach` does the same from the CLI.
+- `3code orchestrator` is an opt-in disposable daemon (`o start` in the
+  foreground or `o install` for a `systemd --user` / `launchd` service).
+  Stopping or upgrading it never kills running sessions; on restart it
+  reconciles `sessions.tsv` and respawns `auto_resume` sessions.
+  `o pair` prints a `3code://pair?...` URI plus a compact ASCII QR (`--no-qr`
+  suppresses it), and `o join URI` imports the fleet key and peers,
+  hot-reloading a running local daemon. Peer changes propagate on change only
+  (`/peers/sync`, strict rev merge) and emit `peers_changed` on `GET /events`;
+  foreign-fleet sync attempts are rejected.

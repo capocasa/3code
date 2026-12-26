@@ -251,7 +251,6 @@ proc translateEvent*(st: var CodeAssistStreamState,
   let resp = if j{"response"} != nil and j{"response"}.kind == JObject: j["response"]
              else: j
   let cands = resp{"candidates"}
-  var chunks = newJArray()
   if cands != nil and cands.kind == JArray and cands.len > 0:
     let cand = cands[0]
     let delta = newJObject()

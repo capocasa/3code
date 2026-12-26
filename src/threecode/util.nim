@@ -77,11 +77,23 @@ const
   BoldOn* = "\x1b[1m"
   BlueFg* = "\x1b[34m"
   Reset* = "\x1b[0m"
+  # Verdict mark for a satisfied check: plain green, the mark alone
+  # carrying the verdict while the prose stays in the assistant's white.
+  VerdictOkFg* = "\x1b[32m"
+  # Verdict mark for an unmet, blocked or unreadable check: plain red,
+  # the failed twin of the green above.
+  VerdictFailFg* = "\x1b[31m"
 
 const SandboxChangeIcon* = "▤"
   ## Leads every sandbox state line and policy-change item. A filled
   ## square reads as the wall the sandbox is (the sandwall), and sits
   ## 1 cell wide (verified against unicodewidth: ambiguous -> narrow).
+
+const VerdictBar* = "│"
+  ## The verdict quote's indent line: the light vertical (U+2502), the
+  ## thin twin of the heavy `┃` (U+2503) 3code draws its code blocks
+  ## with. Same Box Drawing block and the same universal font coverage
+  ## as the heavy bar, 1 cell wide (ambiguous -> narrow).
 
 var
   BrightWhiteFg* = "\x1b[97m"      # assistant text + `:command` help tokens
@@ -718,7 +730,15 @@ proc resolvePath*(path: string): string =
   if p.startsWith("~"): p = expandTilde(p)
   when defined(windows):
     p = msysDrivePath(p)
-  try: absolutePath(p) except CatchableError: p
+  try:
+    result = absolutePath(p)
+    when defined(windows):
+      # Normalize separator spelling for drive/UNC absolute paths so tool
+      # paths (`C:/x`) and action paths (`C:\x`) key the read cache alike.
+      if (result.len >= 2 and result[1] == ':') or result.startsWith("\\"):
+        result = normalizedPath(result)
+  except CatchableError:
+    result = p
 
 proc isCommandPrefix*(c: char): bool =
   ## True when `c` is one of the configured command prefix characters

@@ -5,6 +5,7 @@
 ## providers' prompt caches see stable re-sends on resume.
 
 import std/[base64, json, os, osproc, sequtils, strformat, strutils]
+import std/tempfiles
 
 const
   ImageB64Budget = 190 * 1024   ## max base64 chars of a delivered image
@@ -42,70 +43,130 @@ func be32(d: string, i: int): int {.inline.} =
 func le32(d: string, i: int): int {.inline.} =
   u8(d, i) or (u8(d, i + 1) shl 8) or (u8(d, i + 2) shl 16) or (u8(d, i + 3) shl 24)
 
+func imageFormatFromData*(d: string): string {.raises: [].} =
+  ## Canonical provider subtype identified by magic bytes, never a suffix.
+  ## A signature alone does not imply a complete or valid image; callers
+  ## accepting image data must also validate its dimensions.
+  if d.len >= 8 and d[0 ..< 8] == "\x89PNG\r\n\x1A\n": "png"
+  elif d.len >= 3 and u8(d, 0) == 0xFF and u8(d, 1) == 0xD8 and
+      u8(d, 2) == 0xFF: "jpeg"
+  elif d.len >= 6 and (d.startsWith("GIF87a") or d.startsWith("GIF89a")): "gif"
+  elif d.len >= 12 and d.startsWith("RIFF") and d[8 ..< 12] == "WEBP": "webp"
+  elif d.len >= 2 and d.startsWith("BM"): "bmp"
+  else: ""
+
+proc imageFormat*(path: string): string {.raises: [].} =
+  ## Identify an on-disk image by its contents, independently of its name.
+  try:
+    var f: File
+    if not open(f, path, fmRead): return ""
+    defer: close(f)
+    var header = newString(32)
+    let n = readBuffer(f, addr header[0], header.len)
+    imageFormatFromData(header[0 ..< n])
+  except CatchableError:
+    ""
+
+func validDims(w, h: int): (int, int) {.inline.} =
+  if w > 0 and h > 0: (w, h) else: (0, 0)
+
 func pngDims(d: string): (int, int) =
-  if d.len >= 24 and d[0] == '\x89' and d[1] == 'P' and d[2] == 'N' and
-      d[3] == 'G' and d[12] == 'I' and d[13] == 'H' and d[14] == 'D' and d[15] == 'R':
-    (be32(d, 16), be32(d, 20))
+  if d.len >= 24 and imageFormatFromData(d) == "png" and
+      be32(d, 8) == 13 and d[12 ..< 16] == "IHDR":
+    validDims(be32(d, 16), be32(d, 20))
   else:
     (0, 0)
 
 func jpegDims(d: string): (int, int) =
-  if d.len < 4 or u8(d, 0) != 0xFF or u8(d, 1) != 0xD8: return (0, 0)
+  if imageFormatFromData(d) != "jpeg": return (0, 0)
   var i = 2
-  while i + 9 < d.len:
+  while i + 1 < d.len:
+    # Fill bytes may precede a marker; standalone markers have no length.
     if u8(d, i) != 0xFF: return (0, 0)
-    let m = u8(d, i + 1)
-    if m == 0xD8 or m == 0x01 or (m >= 0xD0 and m <= 0xD7):
-      inc i, 2
-      continue
-    if i + 4 > d.len: break
-    let seglen = be16(d, i + 2)
+    while i < d.len and u8(d, i) == 0xFF: inc i
+    if i >= d.len: break
+    let m = u8(d, i)
+    inc i
+    if m == 0x00: return (0, 0)
+    if m == 0xD9 or m == 0xDA: break
+    if m == 0x01 or (m >= 0xD0 and m <= 0xD8): continue
+    if i + 2 > d.len: break
+    let seglen = be16(d, i)
+    if seglen < 2 or i + seglen > d.len: return (0, 0)
     if m in {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
              0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}:
-      return (be16(d, i + 7), be16(d, i + 5)) # width, height
-    if seglen < 2: return (0, 0)
-    i += 2 + seglen
+      if seglen < 7: return (0, 0)
+      return validDims(be16(d, i + 5), be16(d, i + 3)) # width, height
+    i += seglen
   (0, 0)
 
 func gifDims(d: string): (int, int) =
-  if d.len >= 10 and d.startsWith("GIF8"):
-    (le16(d, 6), le16(d, 8))
+  if d.len >= 10 and imageFormatFromData(d) == "gif":
+    validDims(le16(d, 6), le16(d, 8))
   else:
     (0, 0)
 
 func webpDims(d: string): (int, int) =
-  if d.len < 30 or not d.startsWith("RIFF") or d[8] != 'W' or d[9] != 'E' or
-      d[10] != 'B' or d[11] != 'P': return (0, 0)
-  # The fourcc chunk type differs in its last byte: "VP8 ", "VP8L", "VP8X".
+  if d.len < 20 or imageFormatFromData(d) != "webp": return (0, 0)
+  # The first chunk is normally the image header. Validate declared sizes
+  # against each other, not against d.len: data-URI sniffing supplies only a
+  # decoded prefix and need not include the rest of the pixel chunk.
+  let riffLen = le32(d, 4)
+  if riffLen < 12 or d[12 ..< 16] notin ["VP8 ", "VP8L", "VP8X"]:
+    return (0, 0)
+  let chunkLen = le32(d, 16)
+  if chunkLen > riffLen - 12 or chunkLen > int(high(int32)) - 20:
+    return (0, 0)
   case d[15]
   of ' ':
     # "VP8 ": frame tag (3) + sync code 9D 01 2A, then 14-bit LE w/h.
-    if u8(d, 23) == 0x9D and u8(d, 24) == 0x01 and u8(d, 25) == 0x2A:
-      (le16(d, 26) and 0x3FFF, le16(d, 28) and 0x3FFF)
-    else:
-      (0, 0)
+    if chunkLen < 10 or d.len < 30 or u8(d, 23) != 0x9D or
+        u8(d, 24) != 0x01 or u8(d, 25) != 0x2A: return (0, 0)
+    validDims(le16(d, 26) and 0x3FFF, le16(d, 28) and 0x3FFF)
   of 'L':
     # "VP8L": 0x2F signature, then LSB-first bitstream: 14 bits w-1, 14 bits h-1.
-    if u8(d, 20) == 0x2F:
-      let bits = le32(d, 21)
-      ((bits and 0x3FFF) + 1, ((bits shr 14) and 0x3FFF) + 1)
-    else:
-      (0, 0)
+    if chunkLen < 5 or d.len < 25 or u8(d, 20) != 0x2F: return (0, 0)
+    let bits = le32(d, 21)
+    validDims((bits and 0x3FFF) + 1, ((bits shr 14) and 0x3FFF) + 1)
   of 'X':
     # "VP8X": flags (4), then 24-bit LE canvas w-1 / h-1.
-    ((u8(d, 24) or (u8(d, 25) shl 8) or (u8(d, 26) shl 16)) + 1,
-     (u8(d, 27) or (u8(d, 28) shl 8) or (u8(d, 29) shl 16)) + 1)
+    if chunkLen < 10 or d.len < 30: return (0, 0)
+    validDims((u8(d, 24) or (u8(d, 25) shl 8) or (u8(d, 26) shl 16)) + 1,
+      (u8(d, 27) or (u8(d, 28) shl 8) or (u8(d, 29) shl 16)) + 1)
+  else:
+    (0, 0)
+
+func bmpDims(d: string): (int, int) =
+  if d.len < 22 or imageFormatFromData(d) != "bmp": return (0, 0)
+  let headerSize = le32(d, 14)
+  case headerSize
+  of 12: # BITMAPCOREHEADER: unsigned 16-bit width and height.
+    if d.len < 22: return (0, 0)
+    validDims(le16(d, 18), le16(d, 20))
+  of 16, 40, 52, 56, 64, 108, 124:
+    if d.len < 26: return (0, 0)
+    # Windows headers use signed 32-bit dimensions. A negative height denotes
+    # a top-down bitmap and has the same pixel magnitude; width must be positive.
+    let w = int64(le32(d, 18))
+    let encodedH = int64(le32(d, 22))
+    let h = if encodedH >= int64(0x80000000):
+              int64(0x100000000) - encodedH
+            else:
+              encodedH
+    if w <= 0 or w > int64(high(int32)) or h <= 0 or
+        h > int64(high(int32)): return (0, 0)
+    validDims(int(w), int(h))
   else:
     (0, 0)
 
 func imageDimensionsFromData*(d: string): (int, int) {.raises: [].} =
-  let r = pngDims(d)
-  if r[0] > 0: return r
-  let j = jpegDims(d)
-  if j[0] > 0: return j
-  let g = gifDims(d)
-  if g[0] > 0: return g
-  webpDims(d)
+  case imageFormatFromData(d)
+  of "png": pngDims(d)
+  of "jpeg": jpegDims(d)
+  of "gif": gifDims(d)
+  of "webp": webpDims(d)
+  of "bmp": bmpDims(d)
+  else: (0, 0)
 
 proc imageDimensions*(path: string): (int, int) {.raises: [].} =
   try:
@@ -123,8 +184,22 @@ type Resizer = enum
   rkMagick
   rkSips
 
+proc legacyConvertIsMagick(): bool =
+  ## Windows ships `convert.exe` (the FAT-to-NTFS tool) in the system
+  ## directory, and it rejects ImageMagick's arguments with `Invalid
+  ## Parameter - -auto-orient`. That name only means ImageMagick when it
+  ## resolves outside the Windows system directory.
+  when defined(windows):
+    let legacy = findExe("convert")
+    if legacy.len == 0: return false
+    let systemRoot = getEnv("SystemRoot", "C:\\Windows").toLowerAscii
+    systemRoot.len == 0 or
+      not legacy.toLowerAscii.startsWith(systemRoot & "\\")
+  else:
+    findExe("convert").len > 0
+
 proc findResizer(): Resizer =
-  if findExe("magick").len > 0 or findExe("convert").len > 0: rkMagick
+  if findExe("magick").len > 0 or legacyConvertIsMagick(): rkMagick
   elif findExe("sips").len > 0: rkSips
   else: rkNone
 
@@ -178,10 +253,14 @@ proc encodeForVision*(src, destDir: string, idx: int,
   ## base64 fits. Same inputs give the same delivered bytes.
   if not fileExists(src):
     return (ImageInfo(), &"error: {src} does not exist")
-  let (w, h) = imageDimensions(src)
-  if w <= 0 or h <= 0:
+  let data = try: readFile(src)
+             except CatchableError as e:
+               return (ImageInfo(), &"error: read {src}: {e.msg}")
+  let format = imageFormatFromData(data)
+  let (w, h) = imageDimensionsFromData(data)
+  if format.len == 0 or w <= 0 or h <= 0:
     return (ImageInfo(),
-      &"error: not a recognized image (png/jpeg/gif/webp): {src}")
+      &"error: not a recognized image (png/jpeg/gif/webp/bmp): {src}")
   createDir(destDir)
   let jpeg = not fidelity
   let ext = if jpeg: "jpeg" else: "png"
@@ -192,9 +271,6 @@ proc encodeForVision*(src, destDir: string, idx: int,
   if rk == rkNone:
     # Last resort: deliver the original bytes when they already fit; the
     # format follows the source file so the data URI stays honest.
-    let data = try: readFile(src)
-               except CatchableError as e:
-                 return (ImageInfo(), &"error: read {src}: {e.msg}")
     if ((data.len + 2) div 3) * 4 > ImageB64Budget:
       return (ImageInfo(),
         "error: image over the vision budget and no image tool installed " &
@@ -202,14 +278,7 @@ proc encodeForVision*(src, destDir: string, idx: int,
     try: writeFile(dst, data)
     except CatchableError as e:
       return (ImageInfo(), &"error: write {dst}: {e.msg}")
-    result[0].format =
-      case src.splitFile.ext.toLowerAscii
-      of ".jpg": "jpeg"
-      of ".png": "png"
-      of ".webp": "webp"
-      of ".gif": "gif"
-      of ".bmp": "bmp"
-      else: "jpeg"
+    result[0].format = format
     result[0].deliveredWidth = w
     result[0].deliveredHeight = h
     return result
@@ -248,12 +317,37 @@ proc encodeForVision*(src, destDir: string, idx: int,
     result[0].deliveredWidth = if dw > 0: dw else: cw
     result[0].deliveredHeight = if dh > 0: dh else: ch
 
+proc encodeBytesForVision*(data: string, destDir: string, idx: int,
+    name: string, fidelity = false): tuple[info: ImageInfo, err: string] =
+  ## Encode an immutable captured value through the same path/budget ladder as
+  ## encodeForVision. The securely-created source exists only during the call;
+  ## neither its path nor a caller's diagnostic source name becomes ownership.
+  try: createDir(destDir)
+  except CatchableError:
+    return (ImageInfo(), "error: captured image staging failed")
+  let (file, source) = try: createTempFile("3code-draft-", ".img", destDir)
+    except CatchableError:
+      return (ImageInfo(), "error: captured image staging failed")
+  try:
+    file.write(data)
+    file.close()
+    result = encodeForVision(source, destDir, idx, fidelity)
+  except CatchableError:
+    try: file.close() except CatchableError: discard
+    result = (ImageInfo(), "error: captured image staging failed")
+  finally:
+    try: removeFile(source) except CatchableError: discard
+  if result.err.len > 0:
+    result.err = result.err.replace(source, "captured image")
+  if result.info.path.len > 0:
+    result.info.name = if name.len > 0: name else: "pasted image"
+
 proc imageContentBlocks*(text: string, imgs: seq[ImageInfo]): JsonNode =
   ## Content array for a user message: text block first, then one image_url
   ## block per image (first MaxAttachPerMessage; the rest noted by name).
   var body = text
   if imgs.len > MaxAttachPerMessage:
-    let rest = imgs[MaxAttachPerMessage..^1].mapIt(it.path.extractFilename)
+    let rest = imgs[MaxAttachPerMessage..^1].mapIt(it.name)
     body.add &"\n[{rest.len} more image(s) not attached: {rest.join(\", \")}]"
   result = newJArray()
   result.add %*{"type": "text", "text": body}

@@ -18,6 +18,8 @@ when defined(posix):
 import std/[os, strutils]
 import runtime
 import sandwall, sandwall/wall
+when defined(posix):
+  import wallproxy
 when defined(windows):
   import sandwall/wall/stdio
 import sandbox as sb
@@ -323,8 +325,9 @@ when defined(posix):
       policy = sb.defaultPolicyFilePath(getCurrentDir())
     if projectDir.len == 0:
       projectDir = getCurrentDir()
-    let p = startWallProxy(policy, projectDir, unixSockPath = unixSock,
-                           port = port, verbose = verbose)
+    let p = wallproxy.startWallProxy(policy, projectDir, unixSockPath = unixSock,
+                                     port = port, verbose = verbose,
+                                     logDenies = true)
     echo "port: ", p.port
     # Park forever; SIGTERM/SIGINT default-kill, listeners die with us.
     while true: discard posix.pause()

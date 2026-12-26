@@ -1,0 +1,62 @@
+/* Native test fixture writer. Values arrive through environment/argv, never
+ * interpolated into JavaScript. The runner restores the prior pasteboard. */
+ObjC.import('AppKit');
+ObjC.import('Foundation');
+function run(argv) {
+  const mode = argv[0];
+  const env = $.NSProcessInfo.processInfo.environment;
+  const pb = $.NSPasteboard.generalPasteboard;
+  pb.clearContents;
+  if (mode === 'empty') return;
+  if (mode === 'text') {
+    const value = env.objectForKey('CLIP_TEXT');
+    if (value.isNil()) throw new Error('CLIP_TEXT is missing');
+    if (!pb.setStringForType($(value.js), 'public.utf8-plain-text')) {
+      throw new Error('could not set text');
+    }
+    return;
+  }
+  if (mode === 'image' || mode === 'tiff') {
+    const path = env.objectForKey('CLIP_IMAGE');
+    if (path.isNil()) throw new Error('CLIP_IMAGE is missing');
+    const data = $.NSData.dataWithContentsOfFile($(path.js));
+    if (data.isNil()) throw new Error('could not read fixture');
+    const type = mode === 'tiff' ? 'public.tiff' : 'public.png';
+    if (!pb.setDataForType(data, $(type))) throw new Error('could not set image');
+    return;
+  }
+  if (mode === 'file' || mode === 'file-url') {
+    const path = env.objectForKey('CLIP_FILE');
+    if (path.isNil()) throw new Error('CLIP_FILE is missing');
+    if (mode === 'file') {
+      if (!pb.setPropertyListForType($([$(path.js)]), 'NSFilenamesPboardType')) {
+        throw new Error('could not set Finder filenames');
+      }
+      const url = $.NSURL.fileURLWithPath($(path.js));
+      pb.setStringForType(url.absoluteString, 'public.file-url');
+    } else {
+      const url = $.NSURL.fileURLWithPath($(path.js));
+      if (!pb.writeObjects($([url]))) throw new Error('could not set file URL');
+    }
+    return;
+  }
+  if (mode === 'restore') {
+    const dir = env.objectForKey('CLIP_BACKUP_DIR');
+    if (dir.isNil()) throw new Error('CLIP_BACKUP_DIR is missing');
+    const base = $(dir.js);
+    const typesData = $.NSData.dataWithContentsOfFile(
+      base.stringByAppendingPathComponent('types.json'));
+    if (!typesData.isNil()) {
+      const types = $.NSJSONSerialization.JSONObjectWithDataOptionsError(
+        typesData, 0, null);
+      for (let i = 0; i < types.count; i++) {
+        const type = types.objectAtIndex(i).js;
+        const data = $.NSData.dataWithContentsOfFile(
+          base.stringByAppendingPathComponent('type-' + i));
+        if (!data.isNil()) pb.setDataForType(data, $(type));
+      }
+    }
+    return;
+  }
+  throw new Error('unknown fixture mode');
+}

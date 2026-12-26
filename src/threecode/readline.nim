@@ -74,11 +74,11 @@ const ReadlineShortcuts* = {
     # ring (Ctrl-K/Ctrl-U/Ctrl-Y) is untouched.
     "cut": "",
     "copy": "AltW",
-    # Clipboard paste lives on the terminal's own paste (bracketed paste);
-    # the platform clipboard read is available as the `paste` command for
-    # a user who wants a key for it. Ctrl-V is quoted-insert instead, the
-    # readline meaning every terminal delivers.
-    "paste": "",
+    # Read the platform clipboard directly. Terminal-generated bracketed
+    # paste remains an independent input path. Ctrl-Q retains readline's
+    # quoted-insert meaning; macOS Option-V is handled as an Alt-V alias
+    # only when its composed square-root rune arrives as raw input.
+    "paste": "CtrlV AltV",
     "yank": "CtrlY",
     "yank-pop": "AltY",
     "yank-last-arg": "Alt.",
@@ -88,6 +88,7 @@ const ReadlineShortcuts* = {
     "delete-to-bol": "CtrlU",
     "transpose-chars": "CtrlT",
     "undo": "Ctrl_ Ctrl/",
+    "redo": "CtrlShiftR",
     "revert-line": "AltR",
     "isearch-backward": "CtrlR",
     "isearch-forward": "CtrlS",
@@ -105,7 +106,7 @@ const ReadlineShortcuts* = {
     # emacs meaning.
     "set-mark": "Ctrl@ CtrlSpace AltSpace",
     "exchange-point-and-mark": "CtrlX>x",
-    "quoted-insert": "CtrlQ CtrlV",
+    "quoted-insert": "CtrlQ",
     "char-search": "Ctrl]",
     "char-search-backward": "",
     "delete-horizontal-space": "",

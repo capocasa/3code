@@ -6,9 +6,10 @@
 ## `[settings] dirconfig = "user"` says so. The store holds the
 ## directory's own `config` (an ini whose `[settings]` section overrides
 ## the user config: `current`, `sandbox = off`, ...), its `sandbox`
-## policy file, and the file-based harness mode files
-## (`cybernetic`, ...). Goal mode keeps its state in the conversation,
-## not here.
+## policy file, the file-based harness mode files (`cybernetic`, ...)
+## and the goal store (`goal/prompt` plus `goal/baseline/`). Goal mode's
+## live state is the conversation; the goal store only carries the
+## legacy prompt file and the arm mirror.
 ##
 ## Resolution cascades: for a setting, the directory's own store wins,
 ## then each ancestor's store, nearest first; the user config is the
@@ -117,6 +118,168 @@ proc cascadeStoreFile*(cwd, name: string): string =
     let p = storeFileFor(d, name)
     if fileExists(p): return p
   ""
+
+# ---------------------------------------------------------------------------
+# The goal store: `<store>/goal/prompt` + `<store>/goal/baseline/`
+# ---------------------------------------------------------------------------
+#
+# The goal store is a directory, not a file: the mode's prompt lives at
+# `<store>/goal/prompt` and the goal-mode arm mirror at
+# `<store>/goal/baseline/`. The legacy layout put a `goal` FILE where
+# that directory now goes and the mirror in `<root>/.3code/snapshot/`;
+# both stay readable and are upgraded in place below.
+
+const
+  GoalStoreDirName* = "goal"
+  GoalPromptName* = "prompt"
+  GoalBaselineDirName* = "baseline"
+  LegacySnapshotDirName* = "snapshot"
+
+proc goalStoreDirFor*(dir: string): string =
+  ## The goal store directory inside `dir`'s settings store.
+  storeDirFor(dir) / GoalStoreDirName
+
+proc goalPromptFor*(dir: string): string =
+  ## The goal prompt path: `<store>/goal/prompt`. Freshly computed it is
+  ## a path without the file: an empty `<store>/goal/` directory arms
+  ## nothing.
+  goalStoreDirFor(dir) / GoalPromptName
+
+proc goalBaselineDirFor*(dir: string): string =
+  ## The goal-mode arm mirror: `<store>/goal/baseline/`.
+  goalStoreDirFor(dir) / GoalBaselineDirName
+
+proc legacyGoalPromptTmpFor*(dir: string): string =
+  ## Recovery staging path for the legacy `<store>/goal` prompt file. It
+  ## sits in the store directory, not inside `<store>/goal/`, because
+  ## the legacy file blocks creating that directory until it is gone.
+  storeDirFor(dir) / (GoalStoreDirName & "." & GoalPromptName & ".tmp")
+
+proc legacyGoalPromptFileFor*(dir: string): string =
+  ## The legacy goal prompt source when one exists, "" otherwise: the
+  ## store's old `goal` FILE first, then the project store's
+  ## `<dir>/.3code/goal` (the layout a `dirconfig = "user"` upgrade
+  ## leaves behind). A directory at either path is the goal store
+  ## itself, never a legacy file.
+  let storeLegacy = storeFileFor(dir, GoalStoreDirName)
+  if fileExists(storeLegacy): return storeLegacy
+  let projectLegacy = dir / StoreDirName / GoalStoreDirName
+  if projectLegacy != storeLegacy and fileExists(projectLegacy):
+    return projectLegacy
+  ""
+
+proc legacyGoalSnapshotDirFor*(dir: string): string =
+  ## The pre-goal-store arm mirror `<root>/.3code/snapshot/`. The old
+  ## code hardcoded the project store whatever `dirconfig` says, so the
+  ## legacy path does too.
+  dir / StoreDirName / LegacySnapshotDirName
+
+proc legacyGoalSnapshotTmpFor*(dir: string): string =
+  ## Recovery staging directory for the legacy mirror migration.
+  goalStoreDirFor(dir) / (GoalBaselineDirName & ".tmp")
+
+proc insideSnapWorkspace*(dir: string): bool =
+  ## True when `dir` is (or is inside) a snap workspace, the layout the
+  ## snapshot feature nests under `<root>/.3code/snaps/<name>/`. Inside
+  ## one, `.3code/snapshot/` is the snap's own merge base, not a legacy
+  ## goal mirror: goal machinery must never migrate or delete it.
+  var cur = absolutePath(dir)
+  while true:
+    let (head, tail) = splitPath(cur)
+    if tail == "snaps" and head.len > 0 and head.lastPathPart == StoreDirName:
+      return true
+    if tail.len == 0 or head == cur: break
+    cur = head
+  false
+
+proc migrateGoalPrompt*(dir: string): bool =
+  ## Arm-upgrade the legacy `<store>/goal` prompt file into the goal
+  ## store's `<store>/goal/prompt`. Recoverable: the bytes are staged in
+  ## `<store>/goal.prompt.tmp` before the legacy file is removed, so an
+  ## interruption at any step leaves the text readable at one of the two
+  ## paths (readers accept both, so an armed goal stays armed) and the
+  ## next run finishes the move. Returns true when the disk changed.
+  let legacy = legacyGoalPromptFileFor(dir)
+  let prompt = goalPromptFor(dir)
+  let tmp = legacyGoalPromptTmpFor(dir)
+  if legacy.len > 0:
+    try:
+      createDir(tmp.parentDir)
+      if fileExists(tmp): discard tryRemoveFile(tmp)
+      copyFile(legacy, tmp)
+      removeFile(legacy)
+    except CatchableError:
+      return false
+  if fileExists(prompt):
+    if fileExists(tmp):
+      try: discard tryRemoveFile(tmp)
+      except CatchableError: discard
+    return false
+  if not fileExists(tmp):
+    return false
+  try:
+    createDir(prompt.parentDir)
+    moveFile(tmp, prompt)
+    result = true
+  except CatchableError:
+    result = false
+
+proc copyTreePlain(src, dst: string) =
+  ## Recursive plain copy of the legacy mirror: cross-volume safe, no
+  ## hardlinks, symlinks and specials skipped like the store walk never
+  ## recorded them.
+  createDir(dst)
+  for kind, p in walkDir(src, checkDir = false, skipSpecial = true):
+    let target = dst / p.lastPathPart
+    case kind
+    of pcDir: copyTreePlain(p, target)
+    of pcFile: copyFile(p, target)
+    else: discard
+
+proc migrateGoalBaseline*(dir: string): bool =
+  ## Arm-upgrade the legacy `<dir>/.3code/snapshot/` mirror into
+  ## `<store>/goal/baseline/`. Recoverable: the copy lands in
+  ## `<store>/goal/baseline.tmp/` and is renamed into place only when
+  ## complete, and the legacy directory is removed last, so an
+  ## interruption leaves either the legacy tree, the published baseline
+  ## or both. Never runs inside a snap workspace: there the legacy path
+  ## is the snap's own merge base.
+  if insideSnapWorkspace(dir): return false
+  let legacy = legacyGoalSnapshotDirFor(dir)
+  if not dirExists(legacy): return false
+  let dst = goalBaselineDirFor(dir)
+  let tmp = legacyGoalSnapshotTmpFor(dir)
+  if not dirExists(dst):
+    try:
+      if dirExists(tmp): removeDir(tmp)
+      createDir(dst.parentDir)
+      copyTreePlain(legacy, tmp)
+      moveDir(tmp, dst)
+    except CatchableError:
+      try:
+        if dirExists(tmp): removeDir(tmp)
+      except CatchableError: discard
+      return false
+  try:
+    removeDir(legacy)
+    result = true
+  except CatchableError:
+    result = false
+
+proc retireLegacyGoalMirror*(dir: string): bool =
+  ## Drop the legacy `<dir>/.3code/snapshot/` mirror once a fresh goal
+  ## baseline is in place. Only called after the new baseline exists, so
+  ## a crash before this point leaves the legacy tree as the recovery
+  ## copy. Never inside a snap workspace (see `migrateGoalBaseline`).
+  if insideSnapWorkspace(dir): return false
+  let legacy = legacyGoalSnapshotDirFor(dir)
+  if not dirExists(legacy): return false
+  if not dirExists(goalBaselineDirFor(dir)): return false
+  try:
+    removeDir(legacy)
+    result = true
+  except CatchableError:
+    result = false
 
 # ---------------------------------------------------------------------------
 # The store's config override
@@ -248,10 +411,10 @@ proc writeStoreLine(path, key, value: string) =
       inSettings = t[1 ..< t.len - 1].strip.toLowerAscii == "settings"
       if inSettings: sawSettings = true
     if inSettings and not replaced:
-      let (k, v) = block:
+      let k = block:
         let eq = t.find('=')
-        if eq < 0: ("", "")
-        else: (t[0 ..< eq].strip, t[eq + 1 ..^ 1].strip)
+        if eq < 0: ""
+        else: t[0 ..< eq].strip
       if k.toLowerAscii == key:
         outLines.add key & " = \"" & value & "\""
         replaced = true

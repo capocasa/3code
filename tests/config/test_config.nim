@@ -682,6 +682,81 @@ suite "config: sticky model across provider switches":
     check providers[1].currentModel == "glm-5.2"
     check rememberedModel(providers[1]) == "glm-5.2"
 
+suite "config: :tier command":
+  var
+    savedXdg = ""
+    hadXdg = false
+    tempRoot = ""
+    savedCurrent = ""
+    savedProviders: seq[ProviderRec]
+
+  setup:
+    savedCurrent = activeCurrent
+    savedProviders = activeProviders
+    hadXdg = existsEnv("XDG_CONFIG_HOME")
+    savedXdg = getEnv("XDG_CONFIG_HOME")
+    tempRoot = getTempDir() / ("3code-test-tier-" & $getCurrentProcessId())
+    putEnv("XDG_CONFIG_HOME", tempRoot)
+    activeParams = @[]
+    experimentalEnabled = false
+    activeProviders = @[
+      ProviderRec(name: "kimi", url: "https://api.kimi.example/v1", key: "k",
+                  models: @["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"])]
+    activeCurrent = "kimi.kimi-k3.1-pro"
+
+  teardown:
+    activeCurrent = savedCurrent
+    activeProviders = savedProviders
+    activeParams = @[]
+    if hadXdg:
+      putEnv("XDG_CONFIG_HOME", savedXdg)
+    else:
+      delEnv("XDG_CONFIG_HOME")
+    try: removeDir(tempRoot)
+    except OSError: discard
+
+  var messages = %*[]
+  var session = Session()
+  var prof = Profile()
+  var editor: LineEditor
+
+  proc run(cmd: string): CommandResult =
+    handleCommandResult(cmd, messages, session, prof, editor)
+
+  test ":tier lists the lanes the model offers":
+    prof = buildProfile(activeCurrent, activeProviders, "")
+    check prof.tier == "standard"
+    let r = run(":tier")
+    check r.recognized and r.ok
+    check r.body.contains("highspeed")
+    check r.body.contains("* standard")
+
+  test ":tier switches, persists and rebuilds the profile":
+    prof = buildProfile(activeCurrent, activeProviders, "")
+    let r = run(":tier highspeed")
+    check r.recognized and r.ok
+    check prof.tier == "highspeed"
+    check activeProviders[0].tier == "highspeed"
+    check readFile(configPath()).contains("tier = \"highspeed\"")
+    let (_, disk, _, _, _, _) = parseConfigFile(configPath())
+    check disk[0].tier == "highspeed"
+    let rebuilt = buildProfile(activeCurrent, activeProviders, "")
+    check rebuilt.tier == "highspeed"
+    # the wire model follows the lane while the profile keeps the base row
+    check tierWireModel(rebuilt) == "kimi-k3.1-pro-highspeed"
+
+  test ":tier rejects a lane the model does not offer":
+    prof = buildProfile(activeCurrent, activeProviders, "")
+    let r = run(":tier turbo")
+    check r.recognized
+    check r.body.contains("unknown tier")
+    check prof.tier == "standard"
+
+  test ":tier completion offers the model's lanes":
+    prof = buildProfile(activeCurrent, activeProviders, "")
+    # completionFor returns the whole value list; minline filters by prefix
+    check completionFor(":tier ") == @["standard", "highspeed"]
+
 suite "config: provider-prefixed :model selection":
   # `3code --good` prints `provider.model` ids; `:model` used to know
   # only bare names on the current provider. Selection now takes the

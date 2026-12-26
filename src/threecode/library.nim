@@ -180,7 +180,7 @@ proc requireIdle(s: AgentSession) =
 # a multi-byte UTF-8 sequence never contains a 0x1b byte, so a byte scan
 # can't split a codepoint.
 
-proc stripAnsi(s: string): string =
+proc stripAnsi*(s: string): string =
   result = newStringOfCap(s.len)
   var i = 0
   while i < s.len:
@@ -212,9 +212,6 @@ proc normalizeItem(bytes: string): string =
 proc emitPtr(s: ptr AgentSessionObj; ev: AgentEvent) =
   if s[].onEvent != nil:
     s[].onEvent(ev)
-
-proc emit(s: AgentSession; ev: AgentEvent) =
-  emitPtr(addr s[], ev)
 
 # ---------- init / close ----------
 

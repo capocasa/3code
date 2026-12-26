@@ -1,7 +1,6 @@
-import std/[os, osproc, posix, sequtils, streams, strtabs, strutils, times,
-               unittest]
-import std/net except send
-import threecode/[defaults, session]
+import std/[net, os, osproc, posix, sequtils, streams, strtabs, strutils,
+               times, unittest]
+import threecode/[defaults, session, workspace]
 
 proc send(client: Socket; data: string) =
   net.send(client, data, flags = {})
@@ -12,10 +11,13 @@ proc binPath(): string = getCurrentDir() / binName
 
 proc spawnEnv(pairs: openArray[(string, string)]): StringTableRef =
   ## `execCmdEx`/`startProcess` handed an explicit env REPLACES the child's
-  ## environment, and the app's dir lock lives under `getTempDir()`: TMPDIR
-  ## must ride along, or a host whose /tmp is unwritable (a sandboxed run)
-  ## fails to lock before it ever reads the config under test.
-  result = newStringTable(pairs)
+  ## environment: start from the inherited environment (Windows needs
+  ## SystemRoot/PATH for Winsock and the shell), apply the test overrides,
+  ## and keep TMPDIR so the app's dir lock lands where the test looks.
+  result = newStringTable(when defined(windows): modeCaseInsensitive
+                          else: modeCaseSensitive)
+  for k, v in envPairs(): result[k] = v
+  for (k, v) in pairs: result[k] = v
   let t = getEnv("TMPDIR")
   if t.len > 0: result["TMPDIR"] = t
 
@@ -363,9 +365,8 @@ suite "cli resume value forms":
     # the child's lock to /tmp while this side watches $TMPDIR - the
     # lock never appears where the test looks (#62 never ran on mac
     # before the static-ssl CI run).
-    var env = newStringTable({"XDG_DATA_HOME": tmp / "d",
-                              "XDG_CONFIG_HOME": tmp / "c"})
-    if getEnv("TMPDIR").len > 0: env["TMPDIR"] = getEnv("TMPDIR")
+    let env = spawnEnv({"XDG_DATA_HOME": tmp / "d",
+                        "XDG_CONFIG_HOME": tmp / "c"})
     let p = startProcess(binPath(), args = flags.splitWhitespace(),
                          workingDir = tmp, env = env,
                          options = {poStdErrToStdOut, poUsePath})
@@ -388,13 +389,8 @@ suite "cli resume value forms":
     close(p)
 
   proc runIn(flags: string): tuple[o: string, code: int] =
-    let env = newStringTable({"XDG_DATA_HOME": tmp / "d",
-                              "XDG_CONFIG_HOME": tmp / "c"})
-    # execCmdEx(env=...) REPLACES the environment; the dir lock the child
-    # probes lives under getTempDir(), so TMPDIR must ride along or the
-    # child watches /tmp while this side wrote the fixture into $TMPDIR
-    # (same reason the heldSessionId helper above passes it).
-    if getEnv("TMPDIR").len > 0: env["TMPDIR"] = getEnv("TMPDIR")
+    let env = spawnEnv({"XDG_DATA_HOME": tmp / "d",
+                        "XDG_CONFIG_HOME": tmp / "c"})
     let (outp, code) = execCmdEx(binPath().quoteShell & " " & flags,
                                  {poStdErrToStdOut, poUsePath, poDaemon},
                                  env, tmp)
@@ -457,6 +453,9 @@ suite "cli resume value forms":
     # The same mechanism serves every value-taking option; -c has a
     # deterministic offline observable (config file actually read).
     writeFile(tmp / "cfg", "[settings]\ncurrent = \"x\"\n")
+    # Consume the one-time per-version Windows first-run notice on a
+    # throwaway invocation so the exact outputs below are comparable.
+    discard runIn("-c " & (tmp / "cfg").quoteShell)
     let expect = runIn("-c " & (tmp / "cfg").quoteShell).o
     for form in ["-c", "-c=", "-c:"]:
       let r = runIn(form & (tmp / "cfg").quoteShell)
@@ -483,6 +482,335 @@ suite "cli resume value forms":
       let r = runIn("-mzai.glm-5.3")
       check r.code == 3
       check head(r.o) == head(expect)
+
+suite "cli snap workspace entry":
+  var tmp, proj, dataDir, cfgDir: string
+
+  setup:
+    tmp = getTempDir() / ("3code-cli-snap-" & $getCurrentProcessId() & "deny" &
+                          $epochTime().int64)
+    createDir(tmp)
+    let savedCwd = getCurrentDir()
+    setCurrentDir(tmp)
+    tmp = getCurrentDir()
+    setCurrentDir(savedCwd)
+    proj = tmp / "proj"
+    dataDir = tmp / "data"
+    cfgDir = tmp / "cfg"
+    createDir(proj)
+    createDir(dataDir)
+    createDir(cfgDir)
+    writeFile(proj / "notes.md", "hello snap\n")
+
+  teardown:
+    if dirExists(tmp): removeDir(tmp)
+
+  proc envTable(): StringTableRef =
+    spawnEnv({"XDG_DATA_HOME": dataDir, "XDG_CONFIG_HOME": cfgDir})
+
+  proc runIn(envCwd: string; args: openArray[string]): tuple[o: string, code: int] =
+    let cmd = binPath().quoteShell & " " & args.mapIt(it.quoteShell).join(" ")
+    let (outp, code) = execCmdEx(cmd, {poStdErrToStdOut, poUsePath, poDaemon},
+                                 envTable(), envCwd)
+    result = (outp.strip(), code)
+
+  proc waitLockContent(lockPath: string): string =
+    for i in 0 ..< 600:
+      if fileExists(lockPath):
+        let content = try: readFile(lockPath).strip except CatchableError: ""
+        if content.len > 0: return content
+      sleep 50
+    ""
+
+  proc startParked(envCwd: string; args: openArray[string]): Process =
+    startProcess(binPath(), args = @args, workingDir = envCwd,
+                 env = envTable(), options = {poStdErrToStdOut, poUsePath})
+
+  proc seedSession(stamp, cwd: string) =
+    let dir = dataDir / "3code" / "sessions"
+    createDir(dir)
+    writeFile(dir / (stamp & ".3log"),
+      "session " & stamp & " profile=stub cwd=" & cwd & "\n\n" &
+      "system\n  sys\n\nuser\n  hello " & stamp & "\n\n")
+    appendIndexAt(dataDir / "3code" / "session-paths", cwd, stamp)
+
+  proc heldLockSession(envCwd: string; args: openArray[string];
+                       lockTarget: string): string =
+    let lockPath = dirLockPathFor(lockTarget)
+    try: removeFile(lockPath) except OSError: discard
+    let p = startParked(envCwd, args)
+    let content = waitLockContent(lockPath)
+    if content.len > 0: result = content.splitLines[^1]
+    p.inputStream().close()
+    discard p.waitForExit()
+    close(p)
+
+  test "fresh named entry creates the workspace and locks only the snap":
+    let snapPath = proj / ".3code" / "snaps" / "alpha"
+    let p = startParked(proj, @["snap", "alpha"])
+    let content = waitLockContent(dirLockPathFor(snapPath))
+    check content.len > 0
+    check dirExists(snapPath)
+    let m = validateSnapWorkspace(snapPath)
+    check m.name == "alpha"
+    check m.parent == proj
+    check readFile(snapPath / "notes.md") == "hello snap\n"
+    check readFile(snapPath / ".3code" / "snapshot" / "notes.md") ==
+      "hello snap\n"
+    check fileExists(proj / ".3code" / "snaps" / ".gitignore")
+    check fileExists(proj / ".3code" / "snaps" / "CACHEDIR.TAG")
+    check not probeOsLockHeld(dirLockPathFor(proj))
+    p.inputStream().close()
+    discard p.waitForExit()
+    close(p)
+    check not probeOsLockHeld(dirLockPathFor(snapPath))
+
+  test "-s NAME reports the new workspace it created":
+    # `:snap NAME` prints the created notice; the shell entry says the
+    # same when it builds a new workspace, and reopening reports reuse.
+    let fresh = runIn(proj, ["-s", "announced", "-l"])
+    check fresh.code == 3
+    check "snap 'announced' created; working in " in fresh.o
+    let again = runIn(proj, ["-s", "announced", "-l"])
+    check "created; working in" notin again.o
+    check "Continuing existing snap 'announced' (created " in again.o
+
+  test "-s NAME locks the snapshot, not the parent, so snapshots share the directory":
+    # `3code -s foo` is named snapshot entry. The process cwd becomes
+    # `.3code/snaps/foo` and the directory lock is that workspace's:
+    # the invocation directory stays free, a second name can run beside
+    # the first, and a held parent lock does not block entry.
+    # A usable provider keeps the process parked at the prompt. Without
+    # one an ancestor store that sets `current` exits after the lock, and
+    # a second snapshot cannot be observed beside a live holder.
+    createDir(cfgDir / "3code")
+    writeFile(cfgDir / "3code" / "config",
+      "[settings]\ncurrent = \"stub.stub-model\"\nsandbox = off\n\n" &
+      "[provider]\nname = \"stub\"\nurl = \"http://127.0.0.1:9/v1\"\n" &
+      "key = \"test\"\nmodels = \"stub-model\"\n")
+    # Names distinct from the suite's other `alpha` workspace, and lock
+    # files cleared first: a same-second temp path can reuse a previous
+    # test's lock file, which would look held before this process creates
+    # anything.
+    let alpha = proj / ".3code" / "snaps" / "side"
+    let beta = proj / ".3code" / "snaps" / "other"
+    let gamma = proj / ".3code" / "snaps" / "third"
+    for target in [alpha, beta, gamma, proj]:
+      try: removeFile(dirLockPathFor(target)) except OSError: discard
+    var heldParent = false
+    defer:
+      if heldParent: releaseDirLock(proj)
+    proc stop(p: Process) =
+      if p == nil: return
+      try: p.inputStream().close() except CatchableError: discard
+      discard p.waitForExit()
+      close(p)
+    let p = startParked(proj, @["-s", "side"])
+    defer: stop(p)
+    check waitLockContent(dirLockPathFor(alpha)).len > 0
+    check dirExists(alpha)
+    check validateSnapWorkspace(alpha).name == "side"
+    check not probeOsLockHeld(dirLockPathFor(proj))
+    let q = startParked(proj, @["--snap", "other"])
+    defer: stop(q)
+    check waitLockContent(dirLockPathFor(beta)).len > 0
+    check probeOsLockHeld(dirLockPathFor(alpha))
+    check probeOsLockHeld(dirLockPathFor(beta))
+    check not probeOsLockHeld(dirLockPathFor(proj))
+    acquireDirLock(proj, "")
+    heldParent = true
+    let g = startParked(proj, @["-sthird"])
+    defer: stop(g)
+    check waitLockContent(dirLockPathFor(gamma)).len > 0
+    check probeOsLockHeld(dirLockPathFor(alpha))
+    check probeOsLockHeld(dirLockPathFor(beta))
+
+  test "named reuse preserves edits and timestamp and prints the age":
+    let snapPath = proj / ".3code" / "snaps" / "alpha"
+    let first = runIn(proj, ["snap", "alpha", "-l"])
+    check first.code == 3
+    check ("no saved sessions for " & snapPath) in first.o
+    let before = readFile(snapPath / ".3code" / "manifest.json")
+    writeFile(snapPath / "notes.md", "edited in snap\n")
+    let again = runIn(proj, ["snap", "alpha", "-l"])
+    check again.code == 3
+    check "Continuing existing snap 'alpha' (created " in again.o
+    check " ago)" in again.o
+    check ("no saved sessions for " & snapPath) in again.o
+    check readFile(snapPath / ".3code" / "manifest.json") == before
+    check readFile(snapPath / "notes.md") == "edited in snap\n"
+    check readFile(snapPath / ".3code" / "snapshot" / "notes.md") ==
+      "hello snap\n"
+    check readFile(proj / "notes.md") == "hello snap\n"
+    let upper = runIn(proj, ["snap", "ALPHA", "-l"])
+    check "Continuing existing snap 'alpha' (created " in upper.o
+
+  test "direct and named entry share one workspace and its history":
+    let snapPath = proj / ".3code" / "snaps" / "alpha"
+    let betaPath = proj / ".3code" / "snaps" / "beta"
+    check runIn(proj, ["snap", "alpha", "-l"]).code == 3
+    check runIn(proj, ["snap", "beta", "-l"]).code == 3
+    seedSession("20260101T110000", proj)
+    let namedNo = runIn(proj, ["snap", "alpha", "-r"])
+    check namedNo.code == 3
+    check ("no saved sessions for " & snapPath) in namedNo.o
+    let directNo = runIn(betaPath, ["-r"])
+    check directNo.code == 3
+    check ("no saved sessions for " & betaPath) in directNo.o
+    seedSession("20260102T120000", snapPath)
+    seedSession("20260103T130000", betaPath)
+    let directList = runIn(snapPath, ["-l"])
+    check directList.code == 0
+    check "Continuing existing snap 'alpha' (created " in directList.o
+    check "20260102T120000" in directList.o
+    check "20260103T130000" notin directList.o
+    check "20260101T110000" notin directList.o
+    let namedList = runIn(proj, ["snap", "alpha", "-l"])
+    check namedList.code == 0
+    check "Continuing existing snap 'alpha' (created " in namedList.o
+    check "20260102T120000" in namedList.o
+    check "20260101T110000" notin namedList.o
+    check heldLockSession(proj, @["snap", "alpha", "-r"], snapPath) ==
+      "20260102T120000"
+    check heldLockSession(snapPath, @["-r"], snapPath) == "20260102T120000"
+    let fresh = heldLockSession(snapPath, @[], snapPath)
+    check fresh.len > 0
+    check fresh != "20260102T120000"
+    check fresh != "20260101T110000"
+
+  test "snap -l lists the snapshots of this tree, not the parent's sessions":
+    seedSession("20260101T110000", proj)
+    let none = runIn(proj, ["snap", "-l"])
+    check none.code == 3
+    check ("no snapshots for " & proj) in none.o
+    check "20260101T110000" notin none.o
+    discard runIn(proj, ["snap", "alpha", "-l"])
+    discard runIn(proj, ["snap", "beta", "-l"])
+    let listed = runIn(proj, ["snap", "-l"])
+    check listed.code == 0
+    check "alpha" in listed.o
+    check "beta" in listed.o
+    check "(created " in listed.o
+    check " ago)" in listed.o
+    check "20260101T110000" notin listed.o
+    # Every spelling of the same request answers the same listing.
+    for args in [@["-s", "-l"], @["-l", "-s"], @["-ls"],
+                 @["--snap", "--list"]]:
+      let r = runIn(proj, args)
+      check r.code == 0
+      check "alpha" in r.o
+      check "beta" in r.o
+    # The plain listing still shows this directory's sessions only.
+    let plain = runIn(proj, ["-l"])
+    check plain.code == 0
+    check "20260101T110000" in plain.o
+    check "alpha" notin plain.o
+    # Inside a snapshot the parent's store is listed, marked at the
+    # process's own workspace.
+    let inside = runIn(proj / ".3code" / "snaps" / "alpha",
+                       ["snap", "-l"])
+    check inside.code == 0
+    check "* alpha" in inside.o
+    check "* beta" notin inside.o
+
+  test "-rs NAME stacks like -r -s NAME":
+    let snapPath = proj / ".3code" / "snaps" / "alpha"
+    discard runIn(proj, ["snap", "alpha", "-l"])
+    seedSession("20260101T110000", snapPath)
+    seedSession("20260102T120000", snapPath)
+    check heldLockSession(proj, @["-rs", "alpha"], snapPath) ==
+      "20260102T120000"
+    check heldLockSession(proj, @["-r", "-s", "alpha"], snapPath) ==
+      "20260102T120000"
+    # A value option still takes its value attached when the trailing
+    # letters cannot be a stack, and with a separator when they can.
+    check heldLockSession(proj, @["-rs", "alpha", "-r1"], snapPath) ==
+      "20260101T110000"
+
+  test "a held snap refuses a second entry in either style":
+    let snapPath = proj / ".3code" / "snaps" / "alpha"
+    let holder = startParked(proj, @["snap", "alpha"])
+    let held = waitLockContent(dirLockPathFor(snapPath))
+    check held.len > 0
+    let named = runIn(proj, ["snap", "alpha"])
+    check named.code == 3
+    check "already open" in named.o
+    let resumed = runIn(proj, ["snap", "alpha", "-r"])
+    check resumed.code == 3
+    check "already open" in resumed.o
+    let direct = runIn(snapPath, [])
+    check direct.code == 3
+    check "already open" in direct.o
+    check readFile(snapPath / "notes.md") == "hello snap\n"
+    holder.inputStream().close()
+    discard holder.waitForExit()
+    close(holder)
+    check not probeOsLockHeld(dirLockPathFor(snapPath))
+
+  test "ignore flags select the captured files":
+    writeFile(proj / ".gitignore", "ignored.txt\n")
+    writeFile(proj / "ignored.txt", "ignored\n")
+    writeFile(proj / "custom.txt", "custom\n")
+    writeFile(proj / "keep.md", "keep\n")
+    let alt = tmp / "altignore"
+    writeFile(alt, "custom.txt\n")
+    let r = runIn(proj, ["snap", "flags", "--ignore-file", alt,
+                         "--no-gitignore", "-l"])
+    check r.code == 3
+    let ws = proj / ".3code" / "snaps" / "flags"
+    check fileExists(ws / "keep.md")
+    check fileExists(ws / "ignored.txt")
+    check not fileExists(ws / "custom.txt")
+    let m = validateSnapWorkspace(ws)
+    check "gitignore\t0" in m.policy
+    let d = runIn(proj, ["snap", "default", "-l"])
+    check d.code == 3
+    let dw = proj / ".3code" / "snaps" / "default"
+    check fileExists(dw / "keep.md")
+    check fileExists(dw / "custom.txt")
+    check not fileExists(dw / "ignored.txt")
+
+  test "a bare run outside a snap creates nothing and holds no lock":
+    let bare = tmp / "bare"
+    createDir(bare)
+    let r = runIn(bare, ["-l"])
+    check r.code == 3
+    check ("no saved sessions for " & bare) in r.o
+    check not dirExists(bare / ".3code")
+    let lockPath = dirLockPathFor(bare)
+    check not probeOsLockHeld(lockPath)
+    let bareRun = runIn(bare, [])
+    check bareRun.code != 0
+    check not dirExists(bare / ".3code")
+    check not probeOsLockHeld(lockPath)
+    check (not fileExists(lockPath)) or readFile(lockPath).strip.len == 0
+
+  test "bare snap: -r never resolves the parent's history":
+    # Bare `3code snap` has no workspace yet: its history is the selected
+    # snap's, which is empty. The parent's saved sessions must never be
+    # offered, listed or resumed.
+    let bareProj = tmp / "pending"
+    createDir(bareProj)
+    writeFile(bareProj / "notes.md", "pending snap\n")
+    seedSession("20260105T090000", bareProj)
+    let res = runIn(bareProj, ["snap", "-r"])
+    check res.code == 3
+    check "no saved sessions for a new snap" in res.o
+    check "20260105T090000" notin res.o
+    check ("no saved sessions for " & bareProj) notin res.o
+    let listed = runIn(bareProj, ["snap", "-l"])
+    check listed.code == 3
+    check ("no snapshots for " & bareProj) in listed.o
+    check "20260105T090000" notin listed.o
+    let found = runIn(bareProj, ["snap", "-f"])
+    check found.code == 3
+    check "no sessions for a new snap" in found.o
+    check "20260105T090000" notin found.o
+    # Nothing was created and no directory lock is held for the parent.
+    check not dirExists(bareProj / ".3code")
+    let lockPath = dirLockPathFor(bareProj)
+    check not probeOsLockHeld(lockPath)
+    check (not fileExists(lockPath)) or readFile(lockPath).strip.len == 0
 
 suite "cli --config switch":
   # -c/--config redirects the config file. The observable used here: a
@@ -889,6 +1217,49 @@ suite "sandbox subcommand (built-in sandwall)":
     else:
       skip()
 
+  test "sandbox --policy enforces dynamic directory tokens":
+    # A `$var` target is resolved inside the box process too: run from a
+    # subdirectory of a git fixture and check `$tmp` and `$repo` land
+    # where the parent process resolves them, while anything outside
+    # stays denied.
+    if backendWorks and not defined(windows):
+      let repo = boxTmp / "dynrepo"
+      let sub = repo / "a" / "b"
+      createDir(sub)
+      createDir(repo / ".git")
+      let pol = repo / ".3code" / "sandbox"
+      createDir(pol.parentDir)
+      writeFile(pol, "ask /\n" & baselinePolicyText &
+        "allow $usertmp\nallow $repo\nreadonly $bin\n")
+      let tmpDir = boxTmp / "tmp"
+      createDir(tmpDir)
+      let env = newStringTable()
+      for k, v in envPairs(): env[k] = v
+      env["TMPDIR"] = tmpDir
+      proc runInSub(args: seq[string]): tuple[o: string, code: int] =
+        let cmd = binPath().quoteShell & " " &
+          args.mapIt(it.quoteShell).join(" ")
+        let (outp, code) = execCmdEx(cmd, {poStdErrToStdOut, poUsePath}, env, sub)
+        (outp.strip(), code)
+      let inTmp = tmpDir / "ok.txt"
+      let rTmp = runInSub(@["sandbox", "--policy", pol, "restrict", "--",
+                           "touch", inTmp])
+      check rTmp.code == 0
+      check fileExists(inTmp)
+      let inRepo = repo / "root.txt"
+      let rRepo = runInSub(@["sandbox", "--policy", pol, "restrict", "--",
+                            "touch", inRepo])
+      check rRepo.code == 0
+      check fileExists(inRepo)
+      let outside = boxTmp / "outside.txt"
+      removeFile(outside)
+      let rOut = runInSub(@["sandbox", "--policy", pol, "restrict", "--",
+                           "touch", outside])
+      check rOut.code != 0
+      check not fileExists(outside)
+    else:
+      skip()
+
   test "sandbox --policy enforces rules literally without hidden baseline":
     # Removing an OS baseline line from the policy must actually deny it
     # in the kernel sandbox rather than keeping a hidden grant in sandwall.
@@ -922,6 +1293,29 @@ suite "sandbox subcommand (built-in sandwall)":
     else:
       skip()
 
+  test "sandbox exec failure omits internal wrapper arguments and explains policy denial":
+    when defined(posix):
+      let shExe = findExe("sh")
+      if backendWorks and shExe.len > 0:
+        let proj = boxTmp / "proj_exec_err"
+        createDir(proj)
+        let pol = proj / ".sandbox"
+        # Deny everything except the project dir so exec of the shell fails
+        # with EACCES/EPERM (as happens with a legacy policy missing baseline
+        # system paths).
+        writeFile(pol, "deny /\nallow ./\n")
+        let r = run(["sandbox", "--policy", pol, "restrict", "--", shExe, "-c",
+                     "exec \"/bin/bash\" \"/tmp/3code_bash_secret/cmd.sh\" <\"/tmp/3code_bash_secret/stdin\" 2>&1"])
+        check r.code == 127
+        check ("cannot execute " & shExe) in r.o
+        check "cmd.sh" notin r.o
+        check "3code_bash_secret" notin r.o
+        check "policy may be missing system paths" in r.o
+      else:
+        skip()
+    else:
+      skip()
+
   test "sandbox --policy reloads edits between launches":
     # Two launches, policy tightened in between: the second launch must
     # enforce the new file contents without any parent-side reload.
@@ -936,6 +1330,53 @@ suite "sandbox subcommand (built-in sandwall)":
       writeFile(pol, "deny /\n" & baselinePolicyText)
       check run(["sandbox", "--policy", pol, "restrict", "--", "touch", target]).code != 0
       check not fileExists(target)
+    else:
+      skip()
+
+  test "sandbox drops inherited LD_PRELOAD entries the policy denies":
+    # LD_PRELOAD is inherited into the box process; an entry the domain
+    # denies cannot be mapped by the confined child, where ld.so would
+    # print "cannot be preloaded" on the command's own stderr on every
+    # exec. Drop it instead of handing it down.
+    when defined(linux) and not defined(android):
+      var libPath = ""
+      for line in lines("/proc/self/maps"):
+        let p = line.split(' ')[^1].strip
+        if p.endsWith(".so") or ".so." in p:
+          let base = p.extractFilename
+          if base.startsWith("libc.so") or base.startsWith("libm.so") or
+             base.startsWith("libpthread") or base.startsWith("libdl.so") or
+             base.startsWith("librt.so") or base.startsWith("ld-linux"):
+            continue
+          libPath = p
+          break
+      if not backendWorks or libPath.len == 0:
+        skip()
+      else:
+        let proj = boxTmp / "projpreload"
+        createDir(proj)
+        let pol = proj / ".sandbox"
+        writeFile(pol, "readonly /usr\nreadonly /lib\nreadonly /lib64\n" &
+                       "readonly /bin\nallow ./\n")
+        # A copy outside every granted root: the box process itself is still
+        # unconfined and maps it fine, the confined child may not.
+        let hidden = getTempDir() / ("3code-box-hidden-" &
+                                     $getCurrentProcessId() & ".so")
+        copyFile(libPath, hidden)
+        defer: removeFile(hidden)
+        let cmd = "LD_PRELOAD=" & quoteShell(hidden) & " " &
+                  quoteShell(binPath()) & " sandbox --policy " &
+                  quoteShell(pol) & " restrict -- sh -c " &
+                  quoteShell("printf '[%s]' \"$LD_PRELOAD\"")
+        let (outp, code) = execCmdEx(cmd)
+        check code == 0
+        # Box degradation notices (no userns on this host) ride the merged
+        # stderr; they are not the child's output, so strip only the box's
+        # own `3code sandbox:` lines before checking the child printed nothing.
+        let childOut = outp.splitLines()
+          .filterIt(not it.startsWith("3code sandbox:")).join("\n")
+        check childOut.strip == "[]"
+        check "cannot be preloaded" notin outp
     else:
       skip()
 
@@ -1089,14 +1530,21 @@ suite "wall subcommand (built-in sandwall wall)":
           result.add buf[0 ..< n]
       proc posixSend(fd: SocketHandle; data: string) =
         check posix.send(fd, data.cstring, data.len, 0'i32) == data.len
-      let c = newSocket(buffered = false)
+      var c = newSocket(buffered = false)
       defer: c.close()
-      try:
-        c.connect("127.0.0.1", proxyPort, timeout = 5000)
-      except OSError:
-        # listener may need another beat on a loaded host
-        sleep(1000)
-        c.connect("127.0.0.1", proxyPort, timeout = 5000)
+      var connected = false
+      for attempt in 0..<5:
+        try:
+          c.connect("127.0.0.1", proxyPort, timeout = 5000)
+          connected = true
+          break
+        except OSError:
+          # Listener may need another beat on a loaded host; a failed
+          # connect leaves the socket unusable, so retry on a fresh one.
+          c.close()
+          sleep(300)
+          c = newSocket(buffered = false)
+      check connected
       posixSend(c.getFd(), "CONNECT 127.0.0.1:" & $int(echoPort) &
         " HTTP/1.1\r\n\r\n")
       check "200" in posixRecvAll(c.getFd(), 0, "\r\n\r\n")
@@ -1323,9 +1771,7 @@ suite "deleted working directory":
     # starts with a cwd the filesystem no longer names. Deterministic —
     # no spawn/delete race. env REPLACES the environment, so PATH and
     # TMPDIR ride along (same reason as the dir-lock tests above).
-    var env = newStringTable({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp,
-                              "PATH": getEnv("PATH")})
-    if getEnv("TMPDIR").len > 0: env["TMPDIR"] = getEnv("TMPDIR")
+    let env = spawnEnv({"XDG_DATA_HOME": tmp, "XDG_CONFIG_HOME": tmp})
     let (outp, code) = execCmdEx(
       "cd " & tmp.quoteShell & " && rmdir " & tmp.quoteShell &
         " && exec " & binPath().quoteShell & " " & extra,

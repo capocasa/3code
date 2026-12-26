@@ -12,14 +12,15 @@ when defined(posix):
   import std/termios
 else:
   import std/streams
-import types, util, shell, sandbox
+import types, util, shell, sandbox, sessionprocs
 import runtime
 when defined(windows):
   import registry
   import sandwall
   import sandwall/wall as sandwallWall
 
-var wallWarnShown = false  ## one Windows wall warning per run
+when defined(windows):
+  var wallWarnShown = false  ## one Windows wall warning per run
 
 var toolWaitTickHook: proc() {.closure.}
   ## The controller's in-turn beat while a tool runs: called once per
@@ -29,6 +30,20 @@ var toolWaitTickHook: proc() {.closure.}
   ## api.nim's `setNetPollTickHook`). POSIX only: the Windows reader has
   ## no poll window, so an aside typed there fires at the tool boundary.
   ## Nil until a frontend installs one.
+
+type
+  ToolStartGate* = proc (): tuple[ok: bool; error: string] {.closure.}
+    ## Consulted immediately before `runStreamingBash` creates its temp
+    ## dir or spawns the shell. The turn loop installs one so a first-turn
+    ## tool call can never start before the pending snapshot exists, is
+    ## locked and entered. A false result aborts the run with the error.
+
+var toolStartGate: ToolStartGate = nil
+
+proc getToolStartGate*(): ToolStartGate = toolStartGate
+
+proc setToolStartGate*(gate: ToolStartGate) =
+  toolStartGate = gate
 
 proc setToolWaitTickHook*(hook: proc() {.closure.}) =
   toolWaitTickHook = hook
@@ -824,9 +839,14 @@ else:
     if toolJobHandle != 0:
       # A cancel that raced the watcher arming (or a cancel-in-flight)
       # must not leave a live child for waitForExit to block on: kill
-      # before releasing the job handle.
-      if result: discard terminateJobObject(toolJobHandle, 1'i32)
-      discard closeHandle(toolJobHandle)
+      # before releasing the job handle. A normal finish hands a still
+      # populated job to the session child registry so retirement can
+      # stop background descendants before removing a workspace.
+      if result:
+        discard terminateJobObject(toolJobHandle, 1'i32)
+        discard closeHandle(toolJobHandle)
+      else:
+        handOffSessionJob(toolJobHandle)
       toolJobHandle = 0
 
   proc toolTimeoutLoop() {.thread, nimcall.} =
@@ -835,7 +855,10 @@ else:
       if epochTime() >= deadline:
         if toolJobHandle != 0 or toolSandwallRun:
           toolTimedOut.store(true, moRelaxed)
-          cancelActiveTool()
+          if toolSandwallRun:
+            interruptActiveRun()
+          if toolJobHandle != 0:
+            discard terminateJobObject(toolJobHandle, 1'i32)
         return
       sleep(200)
 
@@ -1133,12 +1156,16 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
                        onLine: proc(line: string) = nil,
                        denyEvents: ptr seq[sandbox.DenyEvent] = nil,
                        unclippedOut: ptr string = nil,
-                       onSetup: proc(active: bool) = nil):
+                       onSetup: proc(active: bool) = nil,
+                       allowedConnects: ptr int = nil):
     tuple[rawOut: string, code: int, cap: int] =
   # When the OS sandbox backend is unavailable, bash runs unconfined
   # here; that is announced once at startup (see main), not refused.
+  if toolStartGate != nil:
+    let gate = toolStartGate()
+    if not gate.ok:
+      return ("error: " & gate.error, 1, bashTimeoutSecs(0))
   let cmd = act.body.strip
-  let mutPath = bashMutationPath(cmd)
   let (readPath, fullRead) = bashReadPath(cmd)
 
   if cache != nil and readPath != "" and fullRead:
@@ -1146,7 +1173,10 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     if fileExists(p) and cache.state.hasKey(p) and localFileSig(p) == cache.state[p]:
       return (&"[unchanged since prior read of {p} — wasted call; refer to the earlier read instead. Do not re-read to verify; patch/write would have failed if the change had not applied.]", 0, bashTimeoutSecs(0))
 
-  let tmp = tempDir() / ("3code_bash_" & $getCurrentProcessId() & "_" & $epochTime().int64)
+  var bashRunSeq {.global.}: int
+  inc bashRunSeq
+  let tmp = tempDir() / ("3code_bash_" & $getCurrentProcessId() & "_" &
+    $epochTime().int64 & "_" & $bashRunSeq)
   createDir(tmp)
   let scriptPath = tmp / "cmd.sh"
   let stdinPath = tmp / "stdin"
@@ -1158,6 +1188,9 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     createDir(denyDir)
     writeFile(denyDir / "deny.log", "")
   var collectedEvents: seq[sandbox.DenyEvent]
+  var wallCapturing = false
+  var allowedConnCount = 0
+  if allowedConnects != nil: allowedConnects[] = 0
   when defined(macosx):
     var macCapturing = false
 
@@ -1174,6 +1207,7 @@ export DEBIAN_FRONTEND=noninteractive
   defer: shellDiagPrefix.setLen(0)
 
   let cap = bashTimeoutSecs(act.timeoutSecs)
+  var childOwnGroup = false
   var p =
     when defined(posix):
       let shell = shPath()
@@ -1235,6 +1269,8 @@ export DEBIAN_FRONTEND=noninteractive
           when sandbox.DenyShimOnLinux:
             denyDirForConf = denyDir
           if proxied:
+            sandbox.beginHostDenyCapture()
+            wallCapturing = true
             # box args: swap the --ro tmp for a writable tmp so the
             # bridge can connect() the unix socket inside the netns.
             # The wall coordinates reach the box child and the ssh
@@ -1279,27 +1315,30 @@ export DEBIAN_FRONTEND=noninteractive
           if shimDir.len > 0:
             env["PATH"] = shimDir & ":" & env.getOrDefault("PATH")
         when defined(macosx):
-          # Children inherit TMPDIR=$DARWIN_USER_TEMP_DIR (/var/folders),
-          # which the policy leaves unwritable; every compiler temp
-          # write then dies with EPERM. The default policy keeps /tmp
-          # writable, so point TMPDIR there (Linux children already
-          # default to /tmp).
-          if env == nil:
-            env = newStringTable()
-            for k, v in envPairs(): env[k] = v
-          env["TMPDIR"] = "/tmp"
+          # Children keep the inherited TMPDIR ($DARWIN_USER_TEMP_DIR,
+          # /var/folders/...): the default policy grants `allow $usertmp`,
+          # which resolves to that same directory, and the box child
+          # resolves `$usertmp` from the same inherited TMPDIR, so parent
+          # and child agree. Overwriting TMPDIR here would make `$usertmp`
+          # resolve differently on the two sides of the fence.
           macCapturing = seatbeltBeginCapture()
+        childOwnGroup = true
         startProcess(sandbox.procboxExe, args = args, env = env,
                      options = {poStdErrToStdOut, poUsePath})
       else:
         # Unconfined path: sandbox off or no working backend.
         let setsidExe = findExe("setsid")
         if setsidExe.len > 0:
+          childOwnGroup = true
           startProcess(setsidExe, args = [shell, "-c", wrapped],
                        options = {poStdErrToStdOut, poUsePath})
         else:
+          # macOS has no setsid binary; Nim's poDaemon maps to
+          # POSIX_SPAWN_SETPGROUP with pgroup 0, giving the shell its
+          # own process group so grandchildren remain killable.
+          childOwnGroup = true
           startProcess(shell, args = ["-c", wrapped],
-                       options = {poStdErrToStdOut, poUsePath})
+                       options = {poStdErrToStdOut, poUsePath, poDaemon})
     else:
       let b = resolveBash()
       if b == "":
@@ -1412,6 +1451,8 @@ export DEBIAN_FRONTEND=noninteractive
                 "present but the WFP fence is not installed. The child " &
                 "will have OPEN network access. Run '3code setup' once.")
           if fenced:
+            sandbox.beginHostDenyCapture()
+            wallCapturing = true
             # box runs in-process here: hand it the wall coordinates
             # through the runtime store directly (the POSIX child gets
             # them via a [wall] config file). The proxy vars below are
@@ -1430,8 +1471,8 @@ export DEBIAN_FRONTEND=noninteractive
             # which the profile-loaded logon makes writable.
             childCmd = sandwallWall.wallProxyRegPreamble(
               sandbox.wallProxyPort()) & bashCmd
-          let resolved = sandbox.canonicalRules(sandbox.current).resolve(
-            includeBaseline = false)
+          let resolved = sandbox.resolve(
+            sandbox.canonicalRules(sandbox.current), includeBaseline = false)
           var writable = resolved.writable
           var readonly: seq[string] = @[]
           var readonlySelf: seq[string] = @[]
@@ -1499,6 +1540,9 @@ export DEBIAN_FRONTEND=noninteractive
                          deniedSelf = resolved.deniedSelf,
                          includeBaseline = false)
               else:
+                if wallCapturing:
+                  sandbox.cancelHostDenyCapture()
+                  wallCapturing = false
                 discard sandwallWall.endCapture()
                 return (InterruptedByUserMsg, 130, cap)
             finally:
@@ -1510,6 +1554,9 @@ export DEBIAN_FRONTEND=noninteractive
               childCmd = "exit 130"
             inProcCode = int(spawnSandboxedAndWait([b, "-c", childCmd]))
           except CatchableError as e:
+            if wallCapturing:
+              sandbox.cancelHostDenyCapture()
+              wallCapturing = false
             discard sandwallWall.endCapture()
             return ("3code sandbox: " & e.msg, 127, cap)
           finally:
@@ -1517,6 +1564,17 @@ export DEBIAN_FRONTEND=noninteractive
             timedOutIn = stopToolTimeoutWatcher()
             toolSandwallRun = false
             clearInterrupt()
+            if wallCapturing:
+              if not cancelledIn and not timedOutIn:
+                let hostCap = sandbox.endHostDenyCapture()
+                allowedConnCount = hostCap.allowedCount
+                for he in hostCap.events:
+                  collectedEvents.add sandbox.DenyEvent(
+                    op: sandbox.doConnect, call: he.proto,
+                    host: he.host, port: he.port, err: "403 Forbidden")
+              else:
+                sandbox.cancelHostDenyCapture()
+              wallCapturing = false
           let captured = sandwallWall.endCapture()
           var rawIn = ""
           var accIn = LineAcc()
@@ -1535,6 +1593,7 @@ export DEBIAN_FRONTEND=noninteractive
           emitFinalPartial(rawIn, accIn, onLine, partialShownIn,
                            partialTextIn, suppressIn)
           if denyEvents != nil: denyEvents[] = collectedEvents
+          if allowedConnects != nil: allowedConnects[] = allowedConnCount
           if unclippedOut != nil: unclippedOut[] = rawIn
           try: removeDir(tmp) except CatchableError: discard
           if cancelledIn:
@@ -1566,6 +1625,10 @@ export DEBIAN_FRONTEND=noninteractive
       else:
         startProcess(b, args = ["-c", bashCmd],
                      options = {poStdErrToStdOut, poUsePath})
+  when defined(posix):
+    trackSessionChild(p.processID, childOwnGroup)
+  else:
+    trackSessionChild(p.processID)
   startToolCancelWatcher(p.processID)
   startToolTimeoutWatcher(cap)
   var cancelled = false
@@ -1582,8 +1645,10 @@ export DEBIAN_FRONTEND=noninteractive
       var partialShown = false
       var partialText = ""
       var suppress = false
-      while not outStream.atEnd:
-        feedOutputChunk(rawOut, acc, $outStream.readChar(), onLine,
+      while true:
+        var ch: char
+        if outStream.readData(addr ch, 1) != 1: break
+        feedOutputChunk(rawOut, acc, $ch, onLine,
                         partialShown, partialText, suppress)
       emitFinalPartial(rawOut, acc, onLine, partialShown, partialText, suppress)
   finally:
@@ -1591,6 +1656,9 @@ export DEBIAN_FRONTEND=noninteractive
     timedOut = stopToolTimeoutWatcher()
     code = p.waitForExit()
     p.close()
+    when defined(posix):
+      if not childOwnGroup:
+        untrackSessionChild(p.processID)
     if sandboxEnabled and sandbox.active and not cancelled and not timedOut:
       when sandbox.DenyShimOnLinux:
         collectedEvents = collectDenyLog(denyDir)
@@ -1600,11 +1668,23 @@ export DEBIAN_FRONTEND=noninteractive
             ('|' in cmd or ';' in cmd or "2>" in cmd or "||" in cmd))
           collectedEvents = seatbeltEndCapture(expectEvents)
           macCapturing = false
+    if wallCapturing:
+      if not cancelled and not timedOut:
+        let hostCap = sandbox.endHostDenyCapture()
+        allowedConnCount = hostCap.allowedCount
+        for he in hostCap.events:
+          collectedEvents.add sandbox.DenyEvent(
+            op: sandbox.doConnect, call: he.proto,
+            host: he.host, port: he.port, err: "403 Forbidden")
+      else:
+        sandbox.cancelHostDenyCapture()
+      wallCapturing = false
     when defined(macosx):
       if macCapturing:
         seatbeltCancelCapture()
         macCapturing = false
     if denyEvents != nil: denyEvents[] = collectedEvents
+    if allowedConnects != nil: allowedConnects[] = allowedConnCount
     if unclippedOut != nil: unclippedOut[] = rawOut
     try: removeDir(tmp) except CatchableError: discard
 

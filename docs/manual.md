@@ -481,7 +481,7 @@ login that rides on `anthropic`.
 | perplexity | US | |
 | neuralwatt | US and EU (multi-region) | energy-metered vLLM fleet: per-request Wh and CO2 on every response, pay-per-kWh or token pricing; one graded reasoning knob across families |
 | relace | US | Relace hosts their open-weight coding line (GLM, DeepSeek, Kimi, all 1M context) behind one `rlc-` key at aggressive prices; **quantized** (fp4 weights, per their /models catalog); their purpose-built apply/search models live on separate endpoints 3code does not use |
-| sailresearch | US (multi-region upstreams) | Sail Research serves reference-weight open models by default (quantized builds use their own ids): GLM-5.3 / 5.3-flash, DeepSeek V4 / V4.1 flash, Kimi K3 / K3.1 Pro, Gemma 4 31B, and Amazon Ergo; zero data retention by default with no training on inference data; `service_tier` defaults to asap; keys are plain `sk_...` with no identifying prefix, so add it by name (`3code provider add sailresearch --key ...`); its Qwen3.6-35B-A3B is Flex-only (background Responses/Batch), so it is not curated |
+| sailresearch | US (multi-region upstreams) | Sail Research serves reference-weight open models by default (quantized builds use their own ids): GLM-5.3 / 5.3-flash, DeepSeek V4 / V4.1 flash, Kimi K3 / K3.1 Pro, Gemma 4 31B, and Amazon Ergo; zero data retention by default with no training on inference data; `service_tier` defaults to asap, and `:tier` picks asap / balanced / flex (balanced and flex trade latency for much lower token prices); keys are plain `sk_...` with no identifying prefix, so add it by name (`3code provider add sailresearch --key ...`); its Qwen3.6-35B-A3B is Flex-only (background Responses/Batch), so it is not curated |
 | darkbloom | varies (provider Macs worldwide) | Eigen Labs' network of people-owned Apple-silicon Macs serving **quantized** MLX builds with per-request hardware attestation; one `sk-db-` key, `/v1/models` is the authoritative catalog and it moves (rows pin what passed a live turn); glm-5.3-flash serves a 262k window there (1M elsewhere); gemma/ternary-bonsai builds stay experimental |
 
 ### EU providers
@@ -610,7 +610,8 @@ The daily keys:
 | Esc | answer a sandbox ask with a denial; otherwise clear the input, or cancel when it is empty |
 | Ctrl+D | exit on an empty prompt; with text, delete the character under the cursor |
 | Ctrl+H / Ctrl+I | backspace / completion, the classic bytes for Backspace and Tab |
-| Ctrl+Q or Ctrl+V | insert the next key literally |
+| Ctrl+Q | insert the next key literally (`quoted-insert`) |
+| Ctrl+V or Alt+V | paste the clipboard through the attachment pipeline: an image, a copied image file, else text (`paste`) |
 | Ctrl+Space | set the mark; Ctrl+X x exchanges point and mark (press twice to swap back) |
 
 If you forget one, `:help` prints the keys in effect. The full table,
@@ -737,12 +738,13 @@ plain cursor motion drops it, the way every desktop text field behaves.
 Copy publishes to the system clipboard through OSC 52, which most modern
 terminals honor (xterm needs `allowWindowOps`), and the kill ring keeps
 every kill, so Ctrl+Y (and Alt+Y for older kills) bring text back inside
-3code. Cut, and the platform clipboard read (`paste`), ship unbound: Ctrl+X
-is the emacs chord prefix, and Ctrl+V is quoted-insert. Bind `cut = <key>`
-or `paste = <key>` in `[shortcuts]` if you want them on a key of their own;
-pasting from the clipboard otherwise arrives through the terminal's own
-paste (bracketed paste), which is what a mouse or Cmd+V/Ctrl+Shift+V
-sends.
+3code. Copy is Alt+W and paste is Ctrl+V (Alt+V is bound to the same
+command): the `paste` command reads the system clipboard through 3code
+itself, so it can carry an image or a copied file, not just text. Cut ships
+unbound because Ctrl+X is the emacs chord prefix; bind `cut = <key>` in
+`[shortcuts]` if you want it on a key. Whatever the terminal keeps for
+itself arrives as bracketed paste instead (a mouse paste, or Cmd+V /
+Ctrl+Shift+V), which is also what a multi-line paste uses to stay one draft.
 
 ### Rebinding keys
 
@@ -913,6 +915,7 @@ Each conversation event gets a one-character marker or banner icon:
 | --- | --- |
 | `❯` | your prompt, echoed as submitted (with a trailing `⧖` while queued behind a running turn) |
 | `●` | assistant message, rendered as markdown (headings, code fences, tables fitted to the terminal width, `[text](url)` links as clickable OSC 8 hyperlinks with the target kept visible) |
+| `✻` | model reasoning, muted plain text (only with `show_reasoning = on`, see [the thinking ticker](#the-thinking-ticker)) |
 | `»` | a harness-autosend: a note 3code itself sent to the model (empty-reply steer, loop nudges), with the exact text shown |
 | `⚑` | goal-mode kickoff or continuation; `✓` (green), `✗` (red), and `⊘` (dim) mark satisfied, unmet/blocked, and cancelled goal verdicts |
 | `?` / `!` | `:btw` side question and its dim async answer |
@@ -1014,15 +1017,25 @@ visible from across the room. Its color is configurable
 
 ### The thinking ticker
 
-The row above the token bar is a one-line ticker. While a reasoning model
-thinks, its planning text scrolls through it like a stock ticker, then the
-row goes quiet when the answer starts. It is an activity indicator and a
-quick-glance channel: enough to see the model is reasoning about the right
-files, not a panel to read. Nothing on it enters the transcript or the
-session; reasoning text is replayed to the provider only when the model's
-family needs it (the `think-back` parameter, see
+The row above the token bar is a one-line ticker. By default, while a
+reasoning model thinks, its planning text scrolls through it like a stock
+ticker, then the row goes quiet when the answer starts. It is an activity
+indicator and a quick-glance channel: enough to see the model is reasoning
+about the right files, not a panel to read. In this mode nothing on it
+enters the transcript. Reasoning text is replayed to the provider only
+when the model's family needs it (the `think-back` parameter, see
 [params in the reference](reference.html#params)). The same row doubles
 as the notice row for retry countdowns and live warnings.
+
+`show_reasoning = on` in `[settings]` (default off, no `:command`) trades
+the ticker for the transcript: reasoning streams into the scrollback as a
+`✻` item of plain muted text — no markdown, wrapped to the terminal width,
+with a two-space continuation indent — committed line by line the same way
+a reply streams, and replayed from the session log on resume. The ticker
+row goes off so no reasoning is scrubbed through it; it keeps serving
+retry countdowns and live notices. The setting only affects tokens going
+forward: reasoning from earlier turns appears after you exit and resume
+the session (`3code -r`).
 
 ### Receipts and conversation cost
 
@@ -1361,8 +1374,38 @@ field for it. A level missing from the list is a level the model does
 not have.
 
 When a provider streams reasoning text, 3code keeps it moving through a
-one-line ticker above the interactive prompt. It is not added to the
-transcript.
+one-line ticker above the interactive prompt; it is not added to the
+transcript. `show_reasoning = on` in `[settings]` streams it into the
+scrollback as a `✻` item instead (see
+[the thinking ticker](#the-thinking-ticker)).
+
+## Service tiers
+
+A tier is how the endpoint serves and prices the same model: a faster
+lane, a cheaper queue, or a free quota. It never changes what the model
+can do, so it is a separate knob from the model list:
+
+```
+:tier
+:tier balanced
+:tier highspeed
+```
+
+`:tier` lists the lanes the current provider and model actually offer,
+with `*` on the active one. The value is persisted per provider like
+`:reasoning`, and the intro block shows a `tier` row when one is set.
+
+Two wire shapes hide behind the one command. Field providers take a
+`service_tier` body value on the same model id (Sail Research:
+`asap`, `balanced`, `flex`). Endpoint providers sell the lane under a
+sibling model id, so 3code keeps one row per model and swaps the id on
+the wire (Fireworks `fast` for Kimi K3, `priority`/`spot` on
+`service_tier`; `highspeed` on the Kimi hosts, MiniMax, Tencent, Venice,
+Novita, NanoGPT and CheaperInference; `ultraspeed` on the MiMo hosts;
+`fast` on Baseten GLM and Venice DeepSeek; `free` on OpenCode's
+DeepSeek). The old suffixed ids still resolve: picking
+`kimi-k3.1-pro-highspeed` lands on `kimi-k3.1-pro` with tier
+`highspeed`.
 
 ## Web research
 
@@ -1570,9 +1613,12 @@ prompt until restart or profile change.
 
 ## Images
 
-Vision-capable models can see images. Two ways to get one in front of the
+Vision-capable models can see images. Three ways to get one in front of the
 model:
 
+- **Paste**: Ctrl+V (or Alt+V) a screenshot or a copied image file, or drop an
+  image file on the terminal window. See [Pasting an
+  image](#pasting-an-image) for the details, limits and platform notes.
 - **Attach**: put `@mockup.png` in your prompt. The image rides the message
   as an image block (not 64 KB of inlined binary), the echo shows
   `@mockup.png 🖼`, and the model answers about what it sees.
@@ -1629,6 +1675,74 @@ Resizing for the budget ladder uses ImageMagick (`magick` or `convert` on
 `PATH`, on any OS including Windows) or, on macOS, `sips`. Without a resizer
 installed, small originals under the 190 KB budget pass through unchanged
 and larger ones fail with an install hint.
+
+### Pasting an image
+
+Three ways to get an image into the prompt without typing a path:
+
+- **Ctrl+V / Alt+V** reads the clipboard through 3code itself, in priority
+  order: an image on the clipboard, then a file reference a file manager put
+  there (a Finder copy, an X11 or Wayland `text/uri-list`), then ordinary
+  text.
+- **Drag and drop** a file onto the terminal window, or paste a quoted path.
+  The terminal delivers it as a bracketed paste, and 3code recognizes it when
+  the whole payload is one local image path (a path with spaces needs its
+  quotes, in the form your shell would accept).
+- **Copy the file** in your file manager and press Ctrl+V: the copied file
+  reference attaches as the same token.
+
+An attached image shows as `[Image #N]` at the caret, numbered in the order
+you attached it. The label is metadata, not text: Backspace or Delete
+removes the whole token, word motion and selection treat it as one unit,
+cut, undo and redo keep its identity, and what reaches the model is the
+image blocks plus your words (`@file` images first, then pasted ones in
+editor order). Typing or pasting the literal characters `[Image #1]` is plain
+text and attaches nothing.
+
+Format is decided from the bytes, never the file name: PNG, JPEG, GIF, WebP
+and BMP are recognized whatever the extension says, and anything else stays
+text. Limits: 16 MiB per image, 32 attachments in one draft, and three
+images per message combined with `@file` mentions; the model must also be
+able to see images. A prompt that cannot be delivered is refused without
+losing the draft: the text and the `[Image #N]` tokens stay in the editor, no
+request goes out, and a line above the prompt says why (`this model cannot
+see images`, `one message carries at most 3 images`, `image #1 could not be
+encoded: ...`). Notices such as `clipboard is unavailable`, `clipboard is
+empty`, `clipboard read timed out` or `image not attached: <reason>` mean
+something was not captured; the draft and the clipboard are left as they
+were.
+
+The delivered bytes are stored with the session (`<session>.img/`, content
+addressed) and resume re-sends the same bytes. An *unsent* image belongs to
+the running process only: prompt history and the resume draft record your
+words without the token, so a recalled prompt never claims an image that is
+gone.
+
+#### Platform notes
+
+- **Helpers**: 3code reads the clipboard by running the platform helper.
+  Linux: `wl-paste` (wl-clipboard) on Wayland first, then `xclip`, then
+  `xsel` for text only. macOS: the native pasteboard through `osascript`
+  (JXA), using `pngpaste` when it is installed. Windows: PowerShell in STA
+  mode (`powershell.exe`), and `powershell.exe` from WSL2 for the Windows
+  clipboard. Writing to the clipboard uses OSC 52, which needs no helper.
+- **Windows Terminal**: it binds Ctrl+V to its own paste, so that key never
+  reaches 3code as a chord; its paste is text and arrives as a bracketed
+  paste, which is also how a path dropped on the window arrives. Use
+  **Alt+V** there to make 3code read an image or a copied file from the
+  clipboard itself.
+- **macOS Option**: Option+V either sends Alt+V (with Option as Meta) or
+  composes `√`. Both paste: a raw `√` keystroke is treated as Alt+V. Inside a
+  bracketed paste, or after Ctrl+Q, it stays a literal `√`.
+- **SSH**: the clipboard 3code reads is the clipboard of the machine it runs
+  on. Over SSH that machine has no display and no helper, so Ctrl+V reports
+  `clipboard is unavailable (no helper or display)`. Your terminal's own
+  paste still reaches the remote 3code as text, and a pasted local path can
+  only attach when that path exists on the remote host. An image on your own
+  machine's clipboard cannot cross SSH, because the terminal only sends text.
+- **Alacritty**: dragging a file onto the window inserts nothing, because
+  Alacritty has no drop-to-path insertion. Copy the image itself and press
+  Ctrl+V, or paste its quoted path as text.
 
 ## Sessions
 
@@ -1739,6 +1853,480 @@ still refused by a new one via the pid line it wrote, and the reverse —
 but two releases cannot be made fully mutually exclusive through
 advisory locking alone. Don't run mixed old/new 3code versions against
 the same session or directory.
+
+## Snapshots
+
+A snapshot is an isolated working copy of the tree you are in, kept under
+`.3code/snaps/<name>/`. Ordinary tools run in the copy — shell commands,
+`write`, `patch`, `:!` — while the parent tree stays untouched. `:snap
+apply` later merges the snapshot's edits back into the parent three-way
+and returns the same conversation to the parent; `:snap drop` discards
+the copy.
+The session itself moves: the same process, the same `.3log`, the same
+prompt state, one conversation continuing in the copy.
+
+Nothing needs configuring to start. `.3code/` stays committable, and the
+snapshot store is fenced from version control by its own
+`.3code/snaps/.gitignore` (containing `*`) and `CACHEDIR.TAG`, so working
+in it never adds noise to `git status`.
+
+### Entering a snapshot
+
+Three ways in, all rooted at `.3code/snaps/<name>/` under the directory
+you start from:
+
+- **In the session: `:snap [name]`.** `:snap NAME` creates or reopens
+  that snapshot and moves the running conversation into it; bare `:snap`
+  takes the next free auto name (`a`, `b`, ... `z`, `aa`, ...). The
+  parent directory lock is released and the snapshot's lock taken in the
+  same transition, so a second 3code process may work in the parent while
+  this one works in the copy.
+- **From the shell, named: `3code snap NAME` or `3code -s NAME`.**
+  Creates the workspace on first use and starts the session in it,
+  printing `snap 'NAME' created; working in <path>` — the notice `:snap
+  NAME` prints. Reusing the name prints `Continuing existing snap
+  'NAME' (created <age> ago)` and keeps its edits and creation time;
+  `cd .3code/snaps/NAME && 3code` identifies the same workspace and
+  prints the same notice. The process locks `.3code/snaps/NAME` — the
+  directory it will run in — and not the directory you started in, so
+  several 3code processes can share one tree as long as each uses a
+  different snapshot. `--snap NAME` is the long form of `-s`.
+- **Lazily: bare `3code snap`.** Nothing is created up front. Turn 1's
+  instruction asks the model to open its reply with
+  `<snap name="NAME" title="WHAT" />`; 3code strips the tag from the
+  display and the `.3log`, creates the workspace under that name (or the
+  lowest free auto name if the tag is missing, malformed, unsafe or
+  already taken) and enters it before any tool call of that turn runs.
+  A one-shot prompt with a lazy snap needs the `--` separator, because
+  the first bare word after `snap` is the snapshot's name:
+
+  ```
+  3code snap -- "add the feature"
+  ```
+
+  Until the workspace exists, bare `3code snap` holds no parent
+  directory lock, and `-r` / `-l` / `-f` refuse rather than showing the
+  parent's history (`3code: no saved sessions for a new snap`).
+
+### Listing snapshots
+
+`3code snap -l` (also `-s -l` and `-l -s`) lists the snapshots this tree
+has, newest first, one row per workspace, shaped like `-l`'s session
+list:
+
+```
+$ 3code snap -l
+    beta  "wire the cli list"   (created 2m ago)
+  * alpha                        (created 3d ago)
+```
+
+The name is what `3code snap NAME` reopens, the quoted title comes from
+the `<snap name= title= >` tag, and the mark `*` is the snapshot this
+process sits in (from inside a snapshot the parent's store is listed).
+`-l` with a name (`3code snap NAME -l`) still lists that snapshot's
+sessions, and bare `-l` lists this directory's sessions.
+
+Names are 1-20 characters of `a-z`, `0-9` and `-` (matched
+case-insensitively and stored lowercase; leading/trailing `-`, the `:snap`
+verbs `apply` and `drop`, and Windows device names such as `con` or `nul`
+are refused). Only an explicit name
+reopens an existing snapshot — an auto name always allocates a fresh one.
+`:snap` refuses inside a snapshot (`snap: already in snap '<name>'`),
+during an active turn, while a goal or cybernetic mode is armed, and
+while an unnamed pending snap waits to be named. `:sn` is the shortest
+unambiguous prefix for `:snap`.
+
+<!-- verified: lazy-entry -->
+```
+❯ create lazy.txt
+● I'll write lazy.txt in the new snapshot.
+...
+● Wrote lazy.txt inside the snapshot.
+❯ :snap drop
+snap 'lazy' discarded; working in /home/you/proj
+```
+
+The `<snap ... />` tag never reaches the screen or the `.3log`. From the
+shell, the same lazy entry is one command:
+
+<!-- verified: lazy-cli -->
+```
+$ 3code snap -- "create cli.txt"
+● I'll write cli.txt.
+...
+● Wrote cli.txt inside the snapshot.
+```
+
+### What gets copied: selection policy and ignore flags
+
+The copy is a complete, byte-exact capture of the files selected from the
+parent: every selected file's before-bytes land in
+`<snap>/.3code/snapshot/` (the merge base) and are copied again as the
+working tree of `<snap>/` — real copies, never hardlinks to the parent,
+with executable bits preserved. Symlinks and special files are skipped,
+`.3code/` is never selected, and there is no per-file or total size
+budget; only a tree past 20,000 entries is refused (`snap: tree has too
+many files to snapshot`). The workspace carries its own `.3code/` state:
+`manifest.json` (name, title, created time, parent, selection policy,
+base reference), the base, and its own goal and sub stores.
+
+Selection is a single ordered policy, last match wins across tiers and
+deeper directories win inside a tier:
+
+1. global defaults (`~/p/nimignore` when present, else the built-in
+   list: `.git/`, `.hg/`, `node_modules/`, `__pycache__/`, `target/`,
+   `nimcache/`, `.nimcache/`, `.3code/`);
+2. nested `.ignore` files;
+3. nested `.gitignore` files (skipped entirely with `--no-gitignore`);
+4. the alternate ignore file named by `--ignore-file PATH`
+   (root-scoped, read after `.gitignore`);
+5. the legacy `.3code/ignore`, then the committable `.3code/snap`
+   overrides.
+
+`.3code/` is excluded at every depth by the evaluator itself: no rule,
+reinclusion included, selects it. The `.3code/snap` override file is a
+conf file whose `[ignore]` section takes `exclude = PAT`, `include =
+PAT` (the same as `!PAT`) and bare gitignore-style lines; lines before
+any header also count as `[ignore]`, so other settings need their own
+`[section]`. Entries are kept in file order:
+
+```
+[ignore]
+exclude = *.tmp
+!keep.log
+```
+
+The two ignore flags belong to snapshot entry on the command line
+(`3code snap NAME --no-gitignore`, `3code snap NAME --ignore-file
+EXTRA`):
+
+<!-- verified: ignore-flags -->
+```
+$ 3code snap default -- "check selection"
+$ ls -A .3code/snaps/default | grep -v '^.3code$'
+.gitignore
+app.txt
+notes.txt
+$ 3code snap nogit --no-gitignore -- "check selection"
+$ ls -A .3code/snaps/nogit | grep -v '^.3code$'
+.gitignore
+app.txt
+debug.log
+notes.txt
+$ 3code snap alt --ignore-file .3code/alt-ignore -- "check selection"
+$ ls -A .3code/snaps/alt | grep -v '^.3code$'
+.gitignore
+app.txt
+$ 3code snap includelog -- "check selection"
+$ ls -A .3code/snaps/includelog | grep -v '^.3code$'
+.gitignore
+app.txt
+debug.log
+notes.txt
+```
+
+(`draft.tmp` is excluded by `.3code/snap`; `debug.log` is excluded by
+`.gitignore` unless `--no-gitignore` is passed; `.3code/alt-ignore`
+excludes `notes.txt`; adding `!debug.log` to `.3code/snap` re-includes
+it because the override tier is evaluated last, while `!.3code` cannot
+select the store.) The resolved policy is persisted in the manifest, so
+later edits to `.gitignore` or `.3code/snap` do not change what `:snap apply`
+selects for an existing snapshot; create a new snapshot to pick up the
+edit.
+
+### Sessions inside a snapshot
+
+Every snapshot is its own directory with its own session history. `-r`,
+`-l` and `-f` inside a snapshot see only that snapshot's sessions; the
+parent's sessions are never offered or resumed from inside the copy, and
+snapshot sessions never show up in the parent's listings. `3code snap
+NAME -r` resumes the snapshot's latest session, `3code snap NAME -r --
+"prompt"` resumes and runs the prompt, and `cd .3code/snaps/NAME &&
+3code -r` does the same after direct entry. A bare `3code snap -r` has no
+workspace to resolve against and refuses:
+
+<!-- verified: resume -->
+```
+$ 3code snap alpha -l
+Continuing existing snap 'alpha' (created <age> ago)
+    <id>   (2 msgs)  start alpha work
+$ 3code -l
+3code: no saved sessions for /home/you/proj
+$ 3code snap -r
+3code: no saved sessions for a new snap: name it to resume history (3code snap <name> -r)
+$ cd .3code/snaps/alpha && 3code -l
+Continuing existing snap 'alpha' (created <age> ago)
+    <id>   (2 msgs)  start alpha work
+$ 3code snap alpha -r -- "follow up in alpha"
+Continuing existing snap 'alpha' (created <age> ago)
+...
+● resumed <id>
+❯ start alpha work
+● Noted alpha work.
+❯ follow up in alpha
+● Follow-up reply inside alpha.
+```
+
+`-r` without a snap prefix in the parent lists and resumes the parent's
+own sessions; the snapshot's stay out of sight.
+
+### Applying a snapshot
+
+`:snap apply` plans a deterministic three-way merge over base (the captured
+before-bytes), snapshot (the copy as it is now) and parent (the tree as
+it is now):
+
+- parent-only edits, additions, deletions and type changes are
+  preserved untouched;
+- changes that already agree converge with nothing to do;
+- identical and disjoint text hunks merge automatically;
+- conflicting text hunks go to the provider for one toolless side call
+  that answers only `RESOLVE <hunk-id> snap|parent` decisions — never
+  file bytes. 3code reconstructs the candidate locally and prints a
+  proposal; nothing is written and no parent lock is taken until you
+  approve with `:snap apply yes`;
+- binary, type, add/add, edit/delete, delete/edit and mode conflicts are
+  refused before any call (`snap apply: unsupported conflict(s): ...`), never
+  guessed.
+
+The commit runs under the parent directory lock, keeps that lock across
+the return, and then retires the snapshot directory through the same
+path as `:snap drop`. The conversation, `.3log`, prompt state and pending
+draft all stay with you. A busy parent refuses with nothing applied:
+
+```
+snap apply: directory "/home/you/proj" is already open (pid ..., session ...)
+in another running 3code process. ... (nothing applied; retry :snap apply
+when the parent is free)
+```
+
+Parent drift between plan and commit replans and revalidates; only when
+the conflict set itself changed does it ask for approval again.
+
+Here is the whole loop on a Git fixture (commit a project, start a
+session, enter a snapshot, edit in the copy, edit the parent in
+parallel, apply, and keep prompting in the same session):
+
+<!-- verified: worked-example -->
+```
+❯ :snap feature
+snap 'feature' created; working in /home/you/proj/.3code/snaps/feature
+❯ change line two and add feature.txt
+● I'll change line two and add feature.txt in the snapshot.
+...
+● Updated app.txt inside the snapshot.
+# in the parent tree, from another terminal:
+$ printf 'line one\nline two-parent\nline three\n' > app.txt
+$ printf 'parent only\n' > parent_only.txt
+...
+❯ :snap apply
+proposed resolutions:
+  app.txt
+    hunk app.txt#1 (base line 2) -> snap
+  base:
+    |line two
+  snap:
+    |line two-feature
+  parent:
+    |line two-parent
+    candidate: 37 bytes, sha1 fb0a14027dd896bdc04b621e1fc5c421b571b97e
+apply these resolutions? run :snap apply yes to approve (nothing changed yet)
+❯ :snap apply yes
+snap 'feature' applied (2 files); working in /home/you/proj
+❯ anything else?
+● Post-apply follow-up in the parent.
+$ git status --porcelain
+ M app.txt
+?? feature.txt
+?? parent_only.txt
+$ git diff
+diff --git a/app.txt b/app.txt
+index 0c2aa38..c18a436 100644
+--- a/app.txt
++++ b/app.txt
+@@ -1,3 +1,3 @@
+ line one
+-line two
++line two-feature
+ line three
+```
+
+The diff carries only the intended parent edits: the snapshot's `app.txt`
+hunk merged and its `feature.txt` addition landed, the parent's own
+`parent_only.txt` addition survived, and nothing from the snapshot store
+appears in `git status` (`.3code/snaps/.gitignore` keeps it out). The
+same session is still usable afterwards — the follow-up reply landed in
+the original `.3log` and the session lists under the parent's history.
+
+#### Busy retry
+
+Another 3code process working in the parent holds the parent directory
+lock; `:snap apply` refuses without touching anything, and the same command
+succeeds once that process exits:
+
+<!-- verified: busy-retry -->
+```
+❯ :snap retry
+snap 'retry' created; working in /home/you/proj/.3code/snaps/retry
+❯ edit busy.txt
+● Editing busy.txt in the snapshot.
+...
+● Edited busy.txt inside the snapshot.
+❯ :snap apply
+snap apply: directory "/home/you/proj" is already open (pid <pid>, session <id>) in another running 3code process. Lock file: /tmp/3code/dirlock/<lock> (last modified <time>). If no 3code is running, the lock is stale and the pid check failed — delete it: /tmp/3code/dirlock/<lock> (nothing applied; retry :snap apply when the parent is free)
+# the other 3code exits, then:
+❯ :snap apply
+snap 'retry' applied (1 file); working in /home/you/proj
+$ git status --porcelain
+?? busy.txt
+```
+
+#### Failed cleanup and recovery
+
+A committed apply is marked inside the workspace before cleanup starts
+(`<snap>/.3code/applied`), so a retry can only finish cleanup and can
+never replay the merge. When removal fails, the session is already back
+in the parent and the message names the retained directory:
+
+<!-- verified: cleanup-recovery -->
+```
+❯ :snap recover
+snap 'recover' created; working in /home/you/proj/.3code/snaps/recover
+❯ write recover.txt
+● Writing recover.txt in the snapshot.
+...
+● Wrote recover.txt inside the snapshot.
+$ chmod 500 .3code/snaps/recover
+❯ :snap apply
+snap apply: snap 'recover' committed, but cleanup remains at /home/you/proj/.3code/snaps/recover: Permission denied
+Additional info: /home/you/proj/.3code/snaps/recover/recover.txt (reopen with :snap recover and run :snap drop to finish cleanup)
+$ chmod 700 .3code/snaps/recover
+❯ :snap recover
+continuing existing snap 'recover' (created <age> ago)
+❯ :snap apply
+snap 'recover' already committed; cleanup complete; working in /home/you/proj
+$ git status --porcelain
+?? recover.txt
+```
+
+After the permission is fixed, `:snap recover` reopens the retained
+workspace and `:snap apply` reports `already committed; cleanup complete`
+without merging anything again; `:snap drop` finishes the same cleanup when
+you would rather discard it. If the retained directory was damaged so
+that it no longer validates, `:snap recover` refuses (`could not reopen
+snap 'recover'`) and the reported path can be removed manually.
+
+#### Discarding a snapshot
+
+`:snap drop` stops and reaps session-owned child processes, releases the
+snapshot lock, moves the session back to the parent (taking and keeping
+the parent lock), and removes only this snapshot's directory. The parent
+tree is byte-identical afterwards:
+
+<!-- verified: discard -->
+```
+❯ :snap scratch
+snap 'scratch' created; working in /home/you/proj/.3code/snaps/scratch
+❯ write scratch.txt
+● Writing scratch.txt in the snapshot.
+...
+● Wrote scratch.txt inside the snapshot.
+❯ :snap drop
+snap 'scratch' discarded; working in /home/you/proj
+$ git status --porcelain
+```
+
+A busy parent leaves the session safely in the snapshot (`snap drop: ...
+(still in snap '<name>')`); retry `:snap drop` once the parent is free. A
+removal failure after the session moved back reports the retained path:
+`snap drop: snap 'NAME' discarded, but cleanup remains at <path>: <error>`.
+
+### Goal store upgrade
+
+Goal mode's verifier baseline and prompt live in the goal store:
+`<store>/goal/prompt` and `<store>/goal/baseline/`. (With `dirconfig =
+user` the store is the per-user directory store, so both follow it; a
+snapshot's own goal store is always in-tree at
+`<snap>/.3code/goal/`.) Goal mode itself is transcript state — arming a
+fresh goal writes nothing, and a root `goal.md` left on disk arms
+nothing. The old layout is still read, and the first goal arm upgrades
+it in place, crash-safely (the text is staged in `goal.prompt.tmp`, the
+baseline copy in `goal/baseline.tmp`, and legacy files are removed only
+after the new copies are complete; an interrupted upgrade stays readable
+and finishes on the next arm):
+
+- the legacy `.3code/goal` prompt file becomes `.3code/goal/prompt`;
+- the legacy `.3code/snapshot/` mirror becomes `.3code/goal/baseline/`.
+
+A goal armed *inside* a snapshot keeps its baseline at
+`<snap>/.3code/goal/baseline/`; `<snap>/.3code/snapshot/` is the
+snapshot's merge base and is never treated as a legacy goal mirror.
+Disarming or re-arming cleans up only `goal/baseline/`.
+
+<!-- verified: goal-upgrade -->
+```
+$ find .3code -maxdepth 3
+.3code/goal
+.3code/snapshot/app.txt
+❯ :goal finish the snapshot work
+⚑ finish the snapshot work
+...
+● goal work started
+❯ :goal abort
+...
+goal cancelled
+$ find .3code -maxdepth 3
+.3code/goal/baseline/app.txt
+.3code/goal/prompt
+$ cat .3code/goal/prompt
+finish the snapshot work
+```
+
+### Platform notes
+
+Snapshots work on Linux, macOS and Windows; deep Windows paths use
+extended-length paths for snapshot I/O. The interactive REPL contract for
+`:snap`, `:snap apply` and `:snap drop` is exercised by the Linux PTY suite; that
+tty test is unavailable on macOS and Windows (see
+`docs/windows-testing.md`), where the core suites
+cover the same commands and entries instead.
+
+## Attach, detach, and the orchestrator
+
+A running interactive session can be observed and driven from another
+terminal without tmux or mpx:
+
+```
+3code attach -l          # list live sessions
+3code a <prefix>         # attach to one (a bare `3code a` picks among several)
+```
+
+The viewer mirrors scrollback and live output, sends prompts back to the
+session, and leaves with `:q` or Ctrl-D without affecting the session.
+Ctrl-C cancels the remote turn instead of killing the viewer. `:detach` hands
+the session off and exits the direct process: on POSIX a connected local
+viewer is promoted in place into the new direct session (same terminal and
+PID), while any other viewers reconnect to it; with no local viewer a
+detached headless `3code --rpc --resume` keeps the work alive. `3code detach`
+does the same from a script.
+
+The optional orchestrator adds a fleet layer and survives reboots:
+
+```
+3code o install          # systemd --user / launchd unit
+3code o status
+3code o new ~/proj       # spawn a managed durable session
+3code o pair             # URI + ASCII QR to pair another machine
+3code o join '3code://pair?...'
+3code o peers
+```
+
+Stopping or crashing the orchestrator never affects running sessions. Each
+interactive session also exposes the hardened loopback RPC by default; opt
+out with `--no-rpc` or `[settings] rpc = off`. Tokens are written `0600`
+under a `0700` directory, and requests with browser `Origin` headers or
+non-loopback `Host` headers are refused. See the reference manual for the
+full endpoint list and security model.
 
 ## Notifications and auto-update
 
@@ -1905,15 +2493,17 @@ row the check just painted is the whole record — and the session idles
 until a new `:goal` arms the next one. The check has no
 tools and no rounds: orientation is the harness's job, so the check is one
 model call. And it shows its work: the verifier's reply lands in scrollback
-as a dim quote block of its own — a solid vertical rule down the left,
-the verdict spoken by the leading icon alone — with the verdict line
+as a quote block of its own, the verdict spoken by the leading icon alone,
+a dark green `✓` for a satisfied check and a dark red `✗` for any other,
+cut by an indent line in that same dark green or dark red, with the prose
+rendered as markdown in the assistant's bright white and the verdict line
 stripped:
 
-    ✓ │ this is the
+    ✓ │ **this is** the
       │ verdict text
 
-A green `✓` when the goal is satisfied, a red `✗` when it is not (or when
-the goal is blocked). Nothing the harness runs is ever silent. If the
+A dark green `✓` when the goal is satisfied, a dark red `✗` when it is not
+(or when the goal is blocked). Nothing the harness runs is ever silent. If the
 verifier determines the task cannot proceed without missing user input or an
 external prerequisite (`VERDICT: BLOCKED`), it prints `Goal blocked: ...`
 and retires the goal cleanly instead of looping forever. The verdict rows
@@ -1929,8 +2519,10 @@ it, like any other detail of the collapsed turns.)
 File edits from `write`, `patch`, and `apply_patch` are easy to track, but
 real work also runs shell commands that generate, rename, or delete files.
 While a goal is armed, 3code maintains a cross-platform workspace snapshot in
-`.3code/snapshot/` so the verifier sees the true net per-path diff of the
-session, shell mutations included:
+the goal store, `.3code/goal/baseline/` (an older layout under
+`.3code/snapshot/` is read and upgraded on the next goal arm; see
+[Snapshots](#snapshots)), so the verifier sees the true net per-path diff of
+the session, shell mutations included:
 
 - **Gitignore and worktree aware:** the tree walk applies `.gitignore`
   cascades, `.3code/ignore`, and built-in skips (`.git/`, `.hg/`,
@@ -1945,7 +2537,8 @@ session, shell mutations included:
   by file identity, and folds net diffs with `nimdiff`.
 - **Bounded:** workspaces past 20,000 files or 512 MB refuse snapshotting
   with a notice and fall back to tool-write tracking instead of stalling.
-  When the goal retires, `.3code/snapshot/` is cleaned up automatically.
+  When the goal retires, `.3code/goal/baseline/` is cleaned up automatically
+  (the goal prompt and a snapshot's merge base are never touched).
 
 ### Verifier models
 
@@ -1994,9 +2587,11 @@ lands the kickoff again and runs its turn, so a goal you left unfinished is
 picked up the moment you come back. It does not start on its own after you
 cancel a turn (your stop stands until you prompt again) or after a satisfied
 check (the goal is retired). Each turn end runs the check; the
-verifier's reply is the whole display, a dim quote block led by a green
-`✓` or a red `✗` (the verdict line itself is stripped; a failed or
-unreadable check shows the same red `✗` row). A satisfied verdict
+verifier's reply is the whole display, a markdown quote block cut by a
+indent line in the same green or red and led by a dark green `✓` or
+dark red `✗` over bright-white prose (the verdict line itself is
+stripped; a failed or unreadable check shows the same dark red `✗`
+row). A satisfied verdict
 retires the goal; an unmet one sends the agent back in: the feedback
 lands as a `⚑` row and the next turn starts on its own, no key pressed.
 `:goal cancel` (or `:goal!`) cancels the active goal — a dim `⊘` row is
@@ -2175,8 +2770,8 @@ Word            Meaning
 ``readonly``    read and execute, for paths only
 ``allow``       read and write a path, or connect to a host
 ``ask``         deny, plus a one-key approval offer when a call
-                lands on it (paths only)
-``read``     read and execute, and a write offers the same
+                lands on it (paths and hosts)
+``read``        read and execute, and a write offers the same
                 one-key approval instead of a hard denial (paths
                 only)
 ==============  ==============================================
@@ -2192,6 +2787,7 @@ Start           Target
 ``\\``          Windows UNC share (e.g. ``\\server\share``)
 ``~``           path under the home directory (``~/`` or ``~\``)
 ``.``           path relative to the project directory (``./`` or ``.\``)
+``$``           dynamic directory token (``$tmp``, ``$cache``, ``$repo``, ...)
 letter/digit    hostname or IP address, with an optional port
 ==============  ==============================================
 
@@ -2251,6 +2847,49 @@ Blank lines and lines beginning with `#` are ignored. An access word only has
 special meaning when followed by whitespace or the end of the line, so a host
 such as `deny.example.com` remains a hostname.
 
+### Dynamic directory tokens
+
+A path target may start with `$` and one of eight token names, bare or with
+a subpath (`$cache/pip`, `$repo/build`, `$config/git`). The token is resolved
+to a real directory every time the policy is parsed, so one policy works on
+Linux, macOS, and Windows and follows the environment (`$TMPDIR`, the
+`$XDG_*` overrides):
+
+- `$tmp` — the temp directory the platform hands out (`getTempDir`):
+  `$TMPDIR` when set (or `$TEMP`, `$TMP`, `$TEMPDIR`), else `/tmp` on
+  POSIX; `%TEMP%`, normally `~\AppData\Local\Temp`, on Windows.
+- `$usertmp` — the user's own temp directory (`getUserTempDir`): `$TMPDIR`,
+  else `/tmp/user/<uid>` when that is a real directory owned by you, else
+  `/tmp` on Linux; `/var/folders/...` on macOS; `%LOCALAPPDATA%\Temp` on
+  Windows (falling back to `$tmp` when that directory is missing).
+- `$config` — user config directory: `$XDG_CONFIG_HOME` or `~/.config` on
+  Linux, `$XDG_CONFIG_HOME` or `~/Library/Application Support` on macOS,
+  `$XDG_CONFIG_HOME` or `%APPDATA%` on Windows.
+- `$data` — user data directory: `$XDG_DATA_HOME` or `~/.local/share` on
+  Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on
+  Windows.
+- `$cache` — user cache directory: `$XDG_CACHE_HOME` or `~/.cache` on Linux,
+  `~/Library/Caches` on macOS, `%LOCALAPPDATA%\Cache` on Windows.
+- `$state` — user state directory: `$XDG_STATE_HOME` or `~/.local/state` on
+  Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on
+  Windows.
+- `$bin` — user executables: `~/.local/bin` on every platform.
+- `$repo` — the nearest ancestor of the working directory holding a `.git`
+  entry (a directory, or a file for a worktree or submodule).
+
+A token that cannot resolve — an unknown name, or `$repo` outside a git
+repository — is skipped by the parser, so the rule is dropped rather than
+widened, and `:sandbox allow $bogus` reports an error instead of writing a
+dead line. `:sandbox` keeps the token the way you spelled it
+(`allow $cache/pip` stays portable), while deduplication still compares the
+resolved path, so `:sandbox deny ~/.cache/pip` flips that same line.
+
+On macOS `$tmp` and `$usertmp` are both the per-user `/var/folders/...`
+directory that `$TMPDIR` names (falling back to `/tmp` when it is unset); the
+built-in policy grants both, so compilers write to their native `$TMPDIR`,
+while `/tmp` (which canonicalizes to `/private/tmp`) and `/var/tmp` stay
+writable for tools that hardcode a temp path.
+
 ### Built-in default
 
 The default is a plain text table in the source, one literal block per
@@ -2286,18 +2925,19 @@ readonly /dev/dri
 readonly /dev/shm
 allow /dev/null
 allow /dev/ptmx
-allow /tmp
+allow $usertmp
+allow $tmp
 allow /var/tmp
 allow ./
-allow ~/.cache
-readonly ~/.local/bin
+allow $cache
+readonly $bin
 readonly ~/.gitconfig
 readonly ~/.config/git
 readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 ```
 
 On macOS, the built-in policy is:
@@ -2322,24 +2962,27 @@ readonly /dev/random
 readonly /dev/urandom
 allow /dev/null
 allow /dev/ptmx
+allow $usertmp
+allow $tmp
 allow /tmp
 allow /var/tmp
 allow ./
 allow ~/.cache
-allow ~/Library/Caches
-readonly ~/.local/bin
+allow $cache
+readonly $bin
 readonly ~/.gitconfig
 readonly ~/.config/git
 readonly ~/.hgrc
 readonly ~/.config/hg
 readonly ~/.ssh/config
 readonly ~/.ssh/known_hosts
-allow *
+ask %
 ```
 
-This lets the model write in the project, temporary directories, and
-`~/.cache` (`~/Library/Caches` on macOS — non-essential cache data per XDG),
-not wander through other user files. The floor is `ask /`: a path the table
+This lets the model write in the project, the temp directories (`$tmp`,
+`$usertmp`), and the cache dir (`$cache`: `~/.cache` on Linux,
+`~/Library/Caches` on macOS — non-essential cache data per XDG), not wander
+through other user files. The floor is `ask /`: a path the table
 does not name stays closed, but a call that lands on one offers the one-key
 grant instead of failing silently (headless sessions treat `ask` exactly
 like `deny`). Toolchain homes are deliberately not pre-granted: the first
@@ -2349,7 +2992,12 @@ policy file) settles it for good. Under `~/.ssh` only `config` and
 `known_hosts` are readable, so `ssh` keeps resolving hosts and identities;
 private keys stay under `ask /`. The version-control config lines exist
 because git and mercurial abort when their user config exists but is
-unreadable. `allow *` leaves the network open.
+unreadable. `ask %` floors every network host at interactive ask (`%` means
+all hostnames, following SQL/MySQL host-ACL precedent so it never reads like
+a file glob; bare `*` stays accepted as a deprecated alias): on the first
+connection to a host, 3code asks whether to allow that host (or, for a
+subdomain like `foo.example.org`, the entire domain `*.example.org`) and
+retries on approval.
 
 On Windows, the built-in policy is:
 
@@ -2358,18 +3006,18 @@ ask *:\
 readonly C:\Windows
 readonly C:\Program Files
 readonly C:\Program Files (x86)
-allow ~\AppData\Local\Temp
+allow $usertmp
 readonly ~\.ssh\config
 readonly ~\.ssh\known_hosts
 allow .\
-allow *
+ask %
 ```
 
 Windows rides the same wall proxy, and its kernel fence blocks every
-non-loopback connect for the sandbox user, so the trailing `allow *` is not
-decoration: without a host rule the proxy never runs and the fenced child
-has no network at all. The same all-drives floor (``ask *:\``) and
-``~\.ssh`` rules apply; Windows OpenSSH keeps its keys in ``~\.ssh`` too.
+non-loopback connect for the sandbox user, so the trailing `ask %` arms the
+wall proxy and prompts on first connection just like POSIX. The same
+all-drives floor (``ask *:\``) and ``~\.ssh`` rules apply; Windows OpenSSH
+keeps its keys in ``~\.ssh`` too.
 
 When no policy file exists, the built-in default is materialized into a
 per-run temporary file for the Bash sandbox; nothing is written into the
@@ -2379,8 +3027,8 @@ itself (`allow ./`), so a fresh project is writable out of the box.
 ### Sandbox settings collection
 
 Recipes for stacks you want pre-granted so they never trip the `ask /`
-gate. The default policy already covers git, mercurial, `~/.cache`
-(`~/Library/Caches` on macOS), and system binaries; toolchain caches under
+gate. The default policy already covers git, mercurial, the cache dir (`$cache`),
+and system binaries; toolchain caches under
 `$HOME` (`~/.cargo`, `~/go/pkg/mod`, `~/.npm`, user JDK homes) ride `ask /`
 on first touch unless you grant them up front. On macOS the JVM's own
 system-level lookups ride the sandbox profile (`kern.grade_cputype`,
@@ -2541,11 +3189,17 @@ one, allow it for that project, for that session, and revoke it.
 
 ### Network rules
 
-With no host rules, every host is allowed. `allow *` says the same thing
-explicitly. To close the network completely, use:
+`%` matches all hostnames (following SQL/MySQL host-ACL precedent; bare `*`
+is still accepted as a deprecated alias). The built-in default ends with
+`ask %`, which prompts on first connection to any host and lets you approve
+either that host (`Ctrl-G` / `:a`) or, for a subdomain such as
+`foo.example.org`, the entire domain `*.example.org` (`Ctrl-O` / `:f`).
+
+With no host rules, every host is allowed. `allow %` says the same thing
+explicitly. To close the network completely without prompting, use:
 
 ```
-deny *
+deny %
 ```
 
 Host targets may be domains or IP addresses. A single `allow` rule turns the

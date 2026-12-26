@@ -8,7 +8,7 @@
       "downloadMethod": "git",
       "dependencies": [],
       "checksums": {
-        "sha1": ""
+        "sha1": "e4e638a20c4650cc6b463f8b19f5009db3a916b5"
       }
     },
     "sandwall": {
@@ -57,18 +57,6 @@
       ],
       "checksums": {
         "sha1": "fd980bfdb5ad74cc9c092c3f86d6ec0b70ea1d16"
-      }
-    },
-    "ws": {
-      "version": "0.6.0",
-      "vcsRevision": "c9c0c7b51e2e83cc9305a895a0b144a297b4bea8",
-      "url": "https://github.com/treeform/ws",
-      "downloadMethod": "git",
-      "dependencies": [
-        "nim"
-      ],
-      "checksums": {
-        "sha1": "b854365c3c985dc6be7cf36337aa0d4dce7e1f33"
       }
     },
     "zippy": {

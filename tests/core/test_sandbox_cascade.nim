@@ -80,17 +80,23 @@ suite "single active policy file":
       check s.checkPath(getHomeDir() / "AppData" / "Local" / "Temp") == akWritable
       # The WFP fence blocks every non-loopback connect for the
       # sandbox user, so the wall proxy is the only egress and it
-      # only runs when the policy names a host: the wildcard rule is
-      # what makes the built-in Windows policy mean "open network".
+      # only runs when the policy names a host: `ask %` arms the proxy
+      # and prompts interactively on first connect.
       check s.resolve().hosts.len == 1
+      check s.resolve().hosts[0].access == akAsk
+      check s.resolve().hosts[0].host == AllHostsTarget
+      check toHostList(s.resolve().hosts).checkHost("google.com", 443) == akAsk
     else:
       # bash needs /tmp for heredocs (and the model drops scratch files
       # there by the system prompt) are writable out of the box.
       check s.checkPath(resolveRawPath("/tmp")) == akWritable
       check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
-      # Open network: the wildcard host rule passes all traffic
-      # through the wall proxy.
+      # Default host floor: `ask %` routes through the wall proxy and
+      # prompts interactively on first connect.
       check s.resolve().hosts.len == 1
+      check s.resolve().hosts[0].access == akAsk
+      check s.resolve().hosts[0].host == AllHostsTarget
+      check toHostList(s.resolve().hosts).checkHost("google.com", 443) == akAsk
 
   test "default text keeps development working":
     # The dev-home rules exist because the tools are fatal without
@@ -107,6 +113,8 @@ suite "single active policy file":
       # HOME is the per-run tmp for the bash child, so VCS user config
       # is seeded as a file copy instead of granted by rule.
       check s.checkPath(h / "AppData" / "Local" / "Temp") == akWritable
+      # `allow $tmp` is the environment's temp dir (getTempDir)
+      check s.checkPath(resolveRawPath(getTempDir()) / "sub" / "x") == akWritable
       check s.checkPath(h / "AppData" / "Local" / "npm-cache") == akAsk
       # Windows OS baseline trees are explicit readonly rules so reads
       # under them do not trigger ask prompts while drive root stays ask.
@@ -123,6 +131,11 @@ suite "single active policy file":
       check s.checkPath(h / ".cache" / "go-build") == akWritable
       check s.checkPath(resolveRawPath("/tmp")) == akWritable
       check s.checkPath(resolveRawPath("/var/tmp")) == akWritable
+      # The default spells these with dynamic tokens: `$tmp` is /tmp,
+      # `$usertmp` the environment's temp dir (a custom TMPDIR, macOS
+      # /var/folders/..., not just /tmp).
+      check s.checkPath(resolveRawPath("/tmp") / "x") == akWritable
+      check s.checkPath(resolveRawPath(getTempDir()) / "sub" / "x") == akWritable
       when defined(macosx):
         check s.checkPath(h / "Library" / "Caches") == akWritable
         check s.checkPath("/System/Library") == akReadOnly
@@ -841,6 +854,24 @@ suite "single active policy file":
     check p.checkPath(dirsettings.storeFileFor(sub,
       dirsettings.StoreConfigFile)) == akReadOnly
 
+  test "out-of-tree .3code store gets full sandbox access except policy/config":
+    let (home, projDir) = newFixture("userstoreallow")
+    dirsettings.dirConfigLocation = "user"
+    defer:
+      dirsettings.dirConfigLocation = "project"
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    sandbox.hiddenRules = sandbox.guardRules(projDir)
+    defer: sandbox.hiddenRules = @[]
+    let p = parsePolicy(defaultPolicyText(), projDir) & sandbox.hiddenRules
+    let c = canonicalRules(p)
+    let storeDir = resolveRawPath(dirsettings.storeDirFor(projDir))
+    check c.checkPath(storeDir / "cyber") == akWritable
+    check c.checkPath(storeDir / "notes.txt") == akWritable
+    check c.checkPath(storeDir / "sandbox") == akReadOnly
+    check c.checkPath(storeDir / "config") == akReadOnly
+    check policySlotShaped(storeDir / "sandbox")
+
   test "box policy resolution keeps the policy file read-only":
     # The bash subprocess re-loads the policy itself; the hidden guards
     # must land in the backend's read-only set there too.
@@ -1061,3 +1092,156 @@ suite "policy reload (reloadIfChanged)":
       check s2.resolve().denied == @[opt]
     else:
       check s2.resolve().denied.len == 0
+
+suite "dynamic directory tokens ($var)":
+  # The tokens themselves are parsed per OS in sandwall (tested there);
+  # these cover the 3code-facing surface: policy targets that use them,
+  # the fail-closed skip when one cannot resolve, and the rule-edit
+  # paths (`appendRule` keeps the token, dedup matches the resolved
+  # path, unknown tokens are refused with an error).
+
+  test "policy targets resolve per OS and enforce":
+    let (home, projDir) = newFixture("dynvar")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    let pol = canonicalRules(parsePolicy(
+      "ask /\nallow $usertmp/\nallow $tmp/\nallow $cache/pip/\n" &
+      "readonly $bin/\nallow $config/app/\nallow $data/\nallow $state/\n",
+      projDir))
+    let tmp = resolveRawPath(getTempDir())
+    check pol.checkPath(tmp / "scratch" / "deep.txt") == akWritable
+    # `$tmp/` resolves per OS (`getTempDir()`: /tmp on Linux, the
+    # inherited /var/folders/... on macOS, %TEMP% on Windows), so assert
+    # the rule through the token instead of the Linux spelling
+    let (okTmp, tmpDir) = expandDynamicPath("$tmp", projDir)
+    check okTmp
+    check pol.checkPath(resolveRawPath(tmpDir) / "x") == akWritable
+    let (okCache, cacheDir) = expandDynamicPath("$cache/pip", projDir)
+    check okCache
+    check pol.checkPath(resolveRawPath(cacheDir) / "http" / "x") == akWritable
+    let (okBin, binDir) = expandDynamicPath("$bin", projDir)
+    check okBin
+    check pol.checkPath(resolveRawPath(binDir) / "tool") == akReadOnly
+    for t in ["$config/app", "$data", "$state"]:
+      let (ok, d) = expandDynamicPath(t, projDir)
+      check ok
+      check pol.checkPath(resolveRawPath(d) / "file") == akWritable
+
+  test "$repo resolves to the git root from a subdirectory":
+    let (home, projDir) = newFixture("dynrepo")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    createDir(projDir / ".git")
+    let sub = projDir / "a" / "b"
+    createDir(sub)
+    let pol = canonicalRules(parsePolicy(
+      "ask /\nallow $repo/\nreadonly $repo/docs/\n", sub))
+    let root = resolveRawPath(projDir)
+    check pol.checkPath(root / "file.txt") == akWritable
+    check pol.checkPath(root / "docs" / "page.md") == akReadOnly
+    # the subdirectory itself is inside the granted root
+    check pol.checkPath(resolveRawPath(sub) / "x") == akWritable
+
+  test "$repo outside a git repository is skipped, never widened":
+    let (home, projDir) = newFixture("dynnogit")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    let (okRepo, _) = expandDynamicPath("$repo", projDir)
+    if okRepo:
+      # A machine ancestor has a .git: the fixture cannot control that.
+      skip()
+    else:
+      let pol = canonicalRules(parsePolicy(
+        "ask /\nallow $repo\nallow ./\n", projDir))
+      check pol.len == 2
+      check pol.checkPath("/") == akAsk
+      # canonical paths: macOS TMPDIR lives under /var, /private/var to the
+      # kernel, and `canonicalRules` resolves every rule root
+      check pol.checkPath(resolveRawPath(projDir) / "x.txt") == akWritable
+      check pol.checkPath(resolveRawPath("/etc/hosts")) == akAsk
+
+  test "unknown and malformed tokens are skipped by the parser":
+    let (home, projDir) = newFixture("dynbogus")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    let pol = canonicalRules(parsePolicy(
+      "ask /\nallow $bogus\nallow $\nallow $TMP\nallow $tmpdir\n" &
+      "allow $cache2\nallow $tmp/\n", projDir))
+    # only `ask /` and the one valid token survive
+    check pol.len == 2
+    check pol.checkPath(resolveRawPath("/etc/hosts")) == akAsk
+    # the surviving token rule is a subtree grant: assert its root and a
+    # child under it, not a path recomputed from getTempDir() - on macOS
+    # $usertmp (and $tmp) live in /var/folders/..., which the kernel sees
+    # as /private/var/folders/..., so a recomputed spelling need not match
+    # the root the rule actually stored
+    check pol.checkPath(pol[1].path / "x") == akWritable
+
+  test "appendRule keeps the token, dedup matches the resolved path":
+    let (home, projDir) = newFixture("dynwrite")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    let repoFile = repoPolicyPath(projDir)
+    writeFile(repoFile, "ask /\nallow ./\n")
+    let (_, cacheDir) = expandDynamicPath("$cache/foo", projDir)
+    let oldCwd = getCurrentDir()
+    setCurrentDir(projDir)
+    try:
+      check appendRule(repoFile, "$cache/foo", akWritable)
+      check readFile(repoFile) == "ask /\nallow ./\nallow $cache/foo\n"
+      # the literal spelling names the same rule and flips it in place
+      check appendRule(repoFile, cacheDir, akDeny)
+      check readFile(repoFile) ==
+        "ask /\nallow ./\ndeny " & contractPolicyPath(cacheDir) & "\n"
+      # clearing by token drops that same line
+      check removeRule(repoFile, "$cache/foo")
+      check readFile(repoFile) == "ask /\nallow ./\n"
+      # two different unresolved tokens never strip each other
+      check appendRule(repoFile, "$unknown1", akWritable)
+      check appendRule(repoFile, "$unknown2", akWritable)
+      check readFile(repoFile) ==
+        "ask /\nallow ./\nallow $unknown1\nallow $unknown2\n"
+      # `:f` / `:allow-dir` widens a token target to its parent dir
+      let (_, pipFile) = expandDynamicPath("$cache/pip/thing.txt", projDir)
+      check expandScopeTarget("$cache/pip/thing.txt") ==
+        contractPolicyPath(parentDir(pipFile))
+    finally:
+      setCurrentDir(oldCwd)
+
+  test ":sandbox refuses an unknown token with an error":
+    let (home, projDir) = newFixture("dyncmd")
+    defer:
+      putEnv("XDG_CONFIG_HOME", "")
+      removeDir(home.parentDir)
+    let repoFile = repoPolicyPath(projDir)
+    writeFile(repoFile, "ask /\nallow ./\n")
+    let oldCwd = getCurrentDir()
+    setCurrentDir(projDir)
+    try:
+      let bad = applySandboxCmd(parseSandboxCmd(":sandbox allow $bogus"))
+      check not bad.ok
+      check "unknown dynamic directory: $bogus" in bad.error
+      check "$cache" in bad.error
+      check readFile(repoFile) == "ask /\nallow ./\n"
+      let good = applySandboxCmd(parseSandboxCmd(":sandbox allow $cache/pip"))
+      check good.ok
+      check readFile(repoFile) ==
+        "ask /\nallow ./\nallow $cache/pip\n"
+      let cleared = applySandboxCmd(parseSandboxCmd(":sandbox clear $cache/pip"))
+      check cleared.ok
+      check readFile(repoFile) == "ask /\nallow ./\n"
+    finally:
+      setCurrentDir(oldCwd)
+
+  test "dynamicTargetError names the usable tokens":
+    check dynamicTargetError("$nope") ==
+      "unknown dynamic directory: $nope (known: $tmp, $usertmp, $config, " &
+      "$data, $cache, $state, $bin, $repo)"
+    check dynamicTargetError("$cache/pip") == ""
+    check dynamicTargetError("./x") == ""
+    check dynamicTargetError("api.example.org") == ""

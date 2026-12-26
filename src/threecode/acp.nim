@@ -21,7 +21,7 @@
 ## Stdout carries protocol records only; diagnostics go to stderr.
 
 import std/[json, options, os, parseopt, strutils, atomics, locks]
-import types, util, prompts, session, display, config, library
+import types, util, prompts, session, display, config, library, cliargs
 
 const
   AcpProtocolVersion = 1
@@ -408,7 +408,7 @@ proc acpMain*(args: seq[string]): int =
     var configs: seq[string]
     var configClear = false
     var pending = ""
-    var p = initOptParser(args,
+    var p = initOptParser(expandShortClusters(args, {'m', 'c', 'C'}, {'x'}),
       shortNoVal = {'x'}, longNoVal = @["debug", "experimental"])
     for kind, key, val in p.getopt():
       case kind

@@ -5,10 +5,11 @@ discard """
 ## identically when the session is resumed.
 ##
 ## Phase 1 drives one turn per scrollback item type through the stub provider
-## (plain prose, markdown, bash/read/write/plan tools, receipts) and captures
-## the settled scrollback after the final turn. Phase 2 resumes and captures
-## the replayed scrollback. The conversation region must match row-for-row
-## including SGR styling, after masking volatile fields (elapsed seconds).
+## (plain prose, markdown, bash/read/write/plan tools, receipts, reasoning) and
+## captures the settled scrollback after the final turn. Phase 2 resumes and
+## captures the replayed scrollback. The conversation region must match
+## row-for-row including SGR styling, after masking volatile fields (elapsed
+## seconds).
 ##
 ## Verification surface: ttty grid model of a real PTY session.
 import std/[json, os, re, strformat, strutils, unittest]
@@ -28,9 +29,13 @@ proc newFixture(name: string): string =
   createDir(result / "xdg" / "3code")
 
 proc writeStubProvider(root: string) =
+  # `show_reasoning` is on for BOTH phases: the live session streams the
+  # reasoning items (the log's `reasoning` records are written either way), the
+  # resumed session replays them. Same config file, so both see it on.
   writeFile(root / "xdg" / "3code" / "config", """
 [settings]
 current = "stub.stub-model"
+show_reasoning = "on"
 
 [provider]
 name = "stub"
@@ -64,7 +69,7 @@ proc stubEnv(root: string): seq[EnvVar] =
   ]
 
 proc startApp(root: string; args: openArray[string];
-              cols = 100, rows = 60): TtySession =
+              cols = 100, rows = 80): TtySession =
   newTtySession(ensureStubBinary(), args = args, cwd = root / "run",
                 env = stubEnv(root), cols = cols, rows = rows)
 
@@ -101,6 +106,14 @@ proc region(rows: seq[string]; firstMark, lastMark: string): seq[string] =
 
 proc stripSgr(row: string): string =
   row.replace(re"\x1b\[[0-9;]*m", "")
+
+proc hasRow(rows: seq[string]; needle: string): bool =
+  for row in rows:
+    if needle in row: return true
+
+proc startsWithAndEnds(rows: seq[string]; head, tail: string): bool =
+  for row in rows:
+    if row.startsWith(head) and row.strip.endsWith(tail): return true
 
 proc diffRows(live, replay: seq[string]; label: string): string =
   ## Compare plain-text rows pairwise; report styled bytes on mismatch.
@@ -141,7 +154,12 @@ suite "resume replay matches live scrollback byte-for-byte":
        "tool_calls": [
          toolCall("t2", "read", %*{"path": "file.txt"})],
        "usage": usage(220, 10)},
-      {"role": "assistant", "content": "file read",
+      # reasoning with an interior blank source line (paragraph break) and
+      # a chunk boundary inside a line
+      {"role": "assistant",
+       "reasoning_content": "Two lines to compare,\n\nside by side.",
+       "reasoningChunks": ["Two lines to ", "compare,\n\n", "side by side."],
+       "content": "file read",
        "contentChunks": ["file read"],
        "usage": usage(225, 5)},
       {"role": "assistant", "content": "",
@@ -162,18 +180,38 @@ suite "resume replay matches live scrollback byte-for-byte":
       {"role": "assistant", "content": "plan set",
        "contentChunks": ["plan set"],
        "usage": usage(265, 5)},
-      # turn 7: paragraph break inside one reply
+      # turn 7: paragraph break inside one reply; the reasoning is a single
+      # source line longer than the 98-column wrap budget, so it commits and
+      # replays as two wrapped rows
       {"role": "assistant",
+       "reasoning_content": "A long deliberation that keeps going well past " &
+         "the wrap budget of the reasoning item so the wrapped rows have " &
+         "to replay exactly as they streamed.",
+       "reasoningChunks": [
+         "A long deliberation that keeps going ",
+         "well past the wrap budget of the reasoning item so ",
+         "the wrapped rows have to replay exactly as they streamed."],
        "content": "para one\n\npara two",
        "contentChunks": ["para one\n\npara two"],
        "usage": usage(280, 15)},
-      # turn 8: code block + prose
+      # turn 8: code block + prose; the reasoning carries an unbalanced-looking
+      # fence of its own, which must stay plain text (no markdown walk)
       {"role": "assistant",
+       "reasoning_content": "Maybe a fence:\n```\nnot a code block\n```\n" &
+         "still reasoning.",
+       "reasoningChunks": [
+         "Maybe a fence:\n", "```\nnot a code block\n", "```\nstill ",
+         "reasoning."],
        "content": "before fence\n```nim\necho 42\n```\nafter fence",
        "contentChunks": ["before fence\n```nim\necho 42\n```\nafter fence"],
        "usage": usage(290, 25)},
-      # turn 9: skill read (suppressed tool marker live + replay)
-      {"role": "assistant", "content": "",
+      # turn 9: skill read (suppressed tool marker live + replay). The
+      # reasoning belongs to a tool-only turn with no reply content, and it
+      # ends in a newline that must be dropped on both sides.
+      {"role": "assistant",
+       "reasoning_content": "Loading the skill first.\n",
+       "reasoningChunks": ["Loading the ", "skill first.\n"],
+       "content": "",
        "tool_calls": [
          toolCall("t6", "read",
                   %*{"path": root / "xdg" / "3code" / "skills" /
@@ -234,12 +272,26 @@ suite "resume replay matches live scrollback byte-for-byte":
 
     # The replayed conversation starts below the "● resumed <id>" row;
     # the live one below the welcome banner. Align on the first user echo
-    # still on screen at 60 rows (early turns scroll off both).
+    # still on screen at 80 rows (early turns scroll off both).
     let liveConv = region(liveRows, "read the file", "loaded skill: demo-skill")
     let replayConv = region(replayRows, "read the file",
                             "loaded skill: demo-skill")
     check liveConv.len > 0
     check replayConv.len > 0
+
+    # The reasoning items are inside the compared region: pin their rows so a
+    # diff over two reasoning-free screens cannot pass vacuously.
+    check hasRow(liveConv, "✻ Two lines to compare,")
+    check hasRow(liveConv, "  side by side.")
+    check hasRow(liveConv, "✻ A long deliberation")
+    check startsWithAndEnds(liveConv, "  ", "as they streamed.")
+    check hasRow(liveConv, "✻ Maybe a fence:")
+    check hasRow(liveConv, "  not a code block")
+    check hasRow(liveConv, "✻ Loading the skill first.")
+    for needle in ["✻ Two lines to compare,", "  side by side.",
+                   "✻ A long deliberation", "  not a code block",
+                   "✻ Loading the skill first."]:
+      check hasRow(replayConv, needle)
 
     # Mask volatile fields: elapsed-clock suffixes on receipts
     # (clockDuration: "  0s", "  2:08", "  1:12:21", "  2d 3:04:05")

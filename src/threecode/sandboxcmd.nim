@@ -23,12 +23,12 @@ when cyberneticBuild:
 else:
   const CyberCommandNames: seq[string] = @[]
 const CommandNames* = @[":help", ":tokens", ":clear", ":goal"] & CyberCommandNames &
-                      @[":model",
-                      ":provider", ":reasoning", ":streaming", ":notify", ":tab-title", ":prompt",
+                      @[":snap", ":model",
+                      ":provider", ":reasoning", ":tier", ":streaming", ":notify", ":tab-title", ":prompt",
                       ":verifier",
                       ":show", ":s", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
                       ":version", ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir",
-                      ":deny", ":retry", ":private",
+                      ":deny", ":detach", ":retry", ":private",
                       ":quit", ":exit"] & ComputerCommandNames
 
 proc canonicalCommandName*(name: string): tuple[canon, ambig: string] =

@@ -25,7 +25,7 @@
 ## mode on top; ctrl keys keep their readline meaning in both modes,
 ## exactly as in bash's vi mode.
 
-import strutils, tables, unicode, deques
+import std/[strutils, tables, unicode, deques]
 
 import threecode/minline
 
@@ -95,12 +95,12 @@ proc viBell(ed: var LineEditor) =
   ed.write "\a"
 
 proc viMove(ed: var LineEditor; target: int) =
-  ## Set the cursor to a rune boundary with the cheap movement repaint.
+  ## Set the cursor to an attachment-safe boundary with cheap repaint.
   if target == ed.line.position: return
   ed.selAnchor = -1
   let oldPos = ed.line.position
   let hadSel = ed.hasSelection()
-  ed.line.position = target
+  ed.line.position = ed.nearestAttachmentBoundary(target)
   if not moveOnlyRedraw(ed, oldPos, hadSel):
     fullRedraw(ed)
 
@@ -113,11 +113,14 @@ proc viRedraw(ed: var LineEditor) =
 proc motionLeft(ed: var LineEditor): int =
   let (start, _) = ed.lineBounds()
   if ed.line.position <= start: return -1
-  prevRuneStart(ed.line.text, ed.line.position)
+  let target = if ed.attachments.len > 0: ed.leftPosition(ed.line.position)
+               else: prevRuneStart(ed.line.text, ed.line.position)
+  if target < start: -1 else: target
 
 proc motionRight(ed: var LineEditor): int =
   let (_, stop) = ed.lineBounds()
-  let nxt = nextRuneEnd(ed.line.text, ed.line.position)
+  let nxt = if ed.attachments.len > 0: ed.rightPosition(ed.line.position)
+            else: nextRuneEnd(ed.line.text, ed.line.position)
   if nxt >= stop: return -1
   nxt
 
@@ -137,6 +140,9 @@ proc motionWordFwd(ed: var LineEditor; big: bool): int =
   ## `w` / `W`: start of the next word. Newlines separate words. `W`
   ## treats any run of non-blanks (words and punctuation alike) as one
   ## big word.
+  if ed.attachments.len > 0:
+    let target = ed.wordRightPosition(ed.line.position)
+    return if target == ed.line.position: -1 else: target
   let (_, stop) = ed.lineBounds()
   var p = ed.line.position
   if p >= stop: return -1
@@ -154,6 +160,9 @@ proc motionWordFwd(ed: var LineEditor; big: bool): int =
 
 proc motionWordBack(ed: var LineEditor; big: bool): int =
   ## `b` / `W` backward: first char of the previous word.
+  if ed.attachments.len > 0:
+    let target = ed.wordLeftPosition(ed.line.position)
+    return if target == ed.line.position: -1 else: target
   let (start, _) = ed.lineBounds()
   var p = prevRuneStart(ed.line.text, ed.line.position)
   if p < start: return -1
@@ -170,6 +179,9 @@ proc motionWordBack(ed: var LineEditor; big: bool): int =
 
 proc motionWordEnd(ed: var LineEditor; big: bool): int =
   ## `e` / `E`: last char of the current or next word.
+  if ed.attachments.len > 0:
+    let target = ed.wordRightPosition(ed.line.position)
+    return if target <= ed.line.position: -1 else: target - 1
   let (_, stop) = ed.lineBounds()
   var q = ed.line.position
   if q < stop: q = nextRuneEnd(ed.line.text, q)
@@ -275,9 +287,10 @@ proc viDeleteRange(ed: var LineEditor; a, b: int) =
   pushUndo(ed, typing = false)
   let wasAt = ed.line.position
   let text = ed.line.text
-  killSave(ed, text[a ..< b], false, wasAt, a)
-  ed.line.text = text[0 ..< a] & text[b .. ^1]
-  var pos = a
+  let expanded = ed.expandedAttachmentRange(a, b)
+  killSave(ed, text[expanded.a ..< expanded.b], false, wasAt, expanded.a)
+  discard ed.removeRange(expanded.a, expanded.b)
+  var pos = expanded.a
   if a == start and b == stop and a > 0:
     # deleted the entire logical line: step back over its newline
     pos = prevRuneStart(ed.line.text, a)
@@ -291,14 +304,15 @@ proc viDeleteRange(ed: var LineEditor; a, b: int) =
 
 proc viYankRange(ed: var LineEditor; a, b: int) =
   if a >= b: return
-  killSave(ed, ed.line.text[a ..< b], false, -1, -1)
-  viMove(ed, a)
+  let expanded = ed.expandedAttachmentRange(a, b)
+  killSave(ed, ed.line.text[expanded.a ..< expanded.b], false, -1, -1)
+  viMove(ed, expanded.a)
 
 proc rangeForMotion(ed: var LineEditor; kind: char, arg: Rune): tuple[a, b: int] =
   ## Byte range an operator covers when applied to motion `kind`.
   ## Line motions (0 ^ $ and cc/dd/yy) cover the whole logical line;
   ## 'e'/'E' extend one rune so the word's last char is included.
-  let (start, stop) = ed.lineBounds()
+  let (_, stop) = ed.lineBounds()
   block:
     let target = runMotion(ed, kind, arg)
     if target < 0: return (-1, -1)
@@ -334,7 +348,7 @@ proc enterNormal(ed: var LineEditor) =
     let (_, stop) = ed.lineBounds()
     if ed.line.position >= stop or ed.line.position == ed.line.text.len or
         ed.line.text[ed.line.position] == '\n':
-      ed.line.position = prevRuneStart(ed.line.text, ed.line.position)
+      ed.line.position = ed.leftPosition(ed.line.position)
   fullRedraw(ed)
 
 # ---------- command-mode key dispatch ----------
@@ -345,7 +359,7 @@ proc viInsertMode(ed: var LineEditor; where: char) =
   of 'a':
     let (_, stop) = ed.lineBounds()
     if ed.line.position < stop:
-      ed.line.position = nextRuneEnd(ed.line.text, ed.line.position)
+      ed.line.position = ed.rightPosition(ed.line.position)
   of 'I': ed.line.position = motionLineStart(ed)
   of 'A': ed.line.position = motionLineEnd(ed)
   else: discard
@@ -355,35 +369,35 @@ proc viDeleteChar(ed: var LineEditor; back: bool) =
   ## x / X.
   let (start, stop) = ed.lineBounds()
   if back:
-    let a = prevRuneStart(ed.line.text, ed.line.position)
+    let a = ed.leftPosition(ed.line.position)
     if a < start: return
     viDeleteRange(ed, a, ed.line.position)
   else:
-    let b = nextRuneEnd(ed.line.text, ed.line.position)
+    let b = ed.rightPosition(ed.line.position)
     if b > stop: return
     viDeleteRange(ed, ed.line.position, b)
 
 proc viReplaceChar(ed: var LineEditor; r: Rune; count: int) =
-  ## r : overwrite `count` chars with `r`, cursor left on the last one.
+  ## r : overwrite whole runes/attachments, cursor left on the last one.
   let (_, stop) = ed.lineBounds()
   var p = ed.line.position
-  var text = ed.line.text
-  pushUndo(ed, typing = false)
+  var stopAt = p
   var n = count
-  while n > 0 and p < stop:
-    let nxt = nextRuneEnd(text, p)
-    text = text[0 ..< p] & $r & text[nxt .. ^1]
+  while n > 0 and stopAt < stop:
+    stopAt = ed.rightPosition(stopAt)
     dec n
-    p += runeLen($r)
-  ed.line.text = text
-  ed.line.position = p
-  if p > ed.line.position:
-    ed.line.position = prevRuneStart(ed.line.text, p)
+  if stopAt == p: return
+  let replacement = repeat($r, count)
+  pushUndo(ed, typing = false)
+  let candidate = ed.replaceCandidate(p, stopAt, replacement)
+  ed.commitCandidate(candidate)
+  ed.line.position = ed.leftPosition(candidate.position)
   callHook(ed.onMutate, ed)
   fullRedraw(ed)
 
 proc viTilde(ed: var LineEditor; count: int) =
-  ## ~ : toggle case under the cursor, advancing.
+  ## ~ : toggle plain-text case; attachment labels are not case-edited.
+  if ed.attachments.len > 0: return
   let (_, stop) = ed.lineBounds()
   var p = ed.line.position
   var text = ed.line.text
@@ -411,18 +425,14 @@ proc viPaste(ed: var LineEditor; after: bool) =
   if viYankWasLine:
     viYankWasLine = false
     let text = ed.killRing[0]
-    if ed.line.text.len == 0:
-      pushUndo(ed, typing = false)
-      ed.line.text = text
-      ed.line.position = 0
-    else:
-      var p = ed.line.position
-      while p < ed.line.text.len and ed.line.text[p] != '\n': inc p
-      if not after and p > 0: dec p  # P pastes above the current line
-      pushUndo(ed, typing = false)
-      let ins = "\n" & text
-      ed.line.text = ed.line.text[0 ..< p] & ins & ed.line.text[p .. ^1]
-      ed.line.position = p + 1
+    var p = ed.line.position
+    while p < ed.line.text.len and ed.line.text[p] != '\n': inc p
+    if ed.line.text.len > 0 and not after and p > 0: dec p
+    let ins = if ed.line.text.len == 0: text else: "\n" & text
+    pushUndo(ed, typing = false)
+    let candidate = ed.replaceCandidate(p, p, ins)
+    ed.commitCandidate(candidate)
+    ed.line.position = if ed.line.text.len == ins.len: 0 else: p + 1
     callHook(ed.onMutate, ed)
     viRedraw(ed)
     return
@@ -433,16 +443,18 @@ proc viPaste(ed: var LineEditor; after: bool) =
   ed.yank()
   # vi leaves the cursor on the last pasted char
   if ed.line.position > 0:
-    ed.line.position = prevRuneStart(ed.line.text, ed.line.position)
+    ed.line.position = ed.leftPosition(ed.line.position)
   viRedraw(ed)
 
 proc viChangeLine(ed: var LineEditor) =
   ## cc / S: empty the logical line and insert.
   let (start, stop) = ed.lineBounds()
   if stop > start:
+    let expanded = ed.expandedAttachmentRange(start, stop)
     pushUndo(ed, typing = false)
-    killSave(ed, ed.line.text[start ..< stop], false, ed.line.position, start)
-    ed.line.text = ed.line.text[0 ..< start] & ed.line.text[stop .. ^1]
+    killSave(ed, ed.line.text[expanded.a ..< expanded.b], false,
+      ed.line.position, expanded.a)
+    discard ed.removeRange(expanded.a, expanded.b)
     callHook(ed.onMutate, ed)
   ed.line.position = start
   enterInsert(ed)
@@ -456,7 +468,8 @@ proc viJoin(ed: var LineEditor) =
   pushUndo(ed, typing = false)
   var glue = " "
   if p > 0 and ed.line.text[p - 1] == ' ': glue = ""
-  ed.line.text = ed.line.text[0 ..< p] & glue & ed.line.text[p + 1 .. ^1]
+  let candidate = ed.replaceCandidate(p, p + 1, glue)
+  ed.commitCandidate(candidate)
   ed.line.position = p
   if glue == " " and ed.line.position > 0:
     dec ed.line.position

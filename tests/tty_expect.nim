@@ -769,7 +769,10 @@ proc newTtySession*(bin: string; args: openArray[string] = [];
       "_" & $gIpcSessionSeq & ".log")
     envVars.add ("THREECODE_DEBUG_LOG", debugLogPath)
   var childArgs: seq[string] = @args
-  if debugLogPath.len > 0:
+  if debugLogPath.len > 0 and
+      (childArgs.len == 0 or childArgs[0] notin ["a", "attach", "d", "detach",
+        "o", "orchestrator", "p", "provider", "sb", "box", "sandbox", "wall",
+        "setup", "unsetup"]):
     childArgs.add "--debug"  # the trace itself is gated on this flag
   var cfgPath = sessionConfigFile(childArgs, envVars)
   if cfgPath == "":

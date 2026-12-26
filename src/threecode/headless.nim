@@ -21,7 +21,7 @@
 
 import std/[json, os, parseopt, strutils]
 import types, util, config, api, library, plugins, pluginagent, minline, session
-import dirsettings
+import dirsettings, workspace, cliargs
 
 type HeadlessOpts = object
   gui: bool
@@ -29,6 +29,7 @@ type HeadlessOpts = object
   resumeId: string
   resume: bool
   sessionOut: string
+  snapName: string
   experimental: bool
   debug: bool
   privateRun: bool
@@ -46,7 +47,11 @@ proc parseHeadless(args: seq[string]): HeadlessOpts =
   # (initOptParser's documented fallback), so the loop only runs when
   # there is something after the --headless/--gui token.
   if rest.len > 0:
-    var p = initOptParser(rest, shortNoVal = {'x', 'p', 'D'},
+    # Short clusters stack with the value on the last option (`-rs foo`
+    # is `-r -s foo`), expanded the way the interactive entry does it.
+    let shortRest = expandShortClusters(rest, {'m', 's', 'c', 'C', 'r'},
+                                        {'x', 'p', 'D'})
+    var p = initOptParser(shortRest, shortNoVal = {'x', 'p', 'D'},
                           longNoVal = @["experimental", "private", "debug",
                                         "no-sandbox"])
     for kind, k, v in p.getopt():
@@ -66,7 +71,13 @@ proc parseHeadless(args: seq[string]): HeadlessOpts =
           o.resume = true
           if v != "": o.resumeId = v
           else: pending = "resume"
-        of "s", "session":
+        of "s", "snap":
+          # Same named entry as the interactive CLI: cwd moves into
+          # `.3code/snaps/<name>` before the session locks, so headless
+          # claims the snapshot directory, not the invocation directory.
+          if v != "": o.snapName = v
+          else: pending = "snap"
+        of "session":
           if v != "": o.sessionOut = v
           else: pending = "session"
         of "x", "experimental": o.experimental = true
@@ -79,6 +90,7 @@ proc parseHeadless(args: seq[string]): HeadlessOpts =
         of "model": o.model = k; pending = ""
         of "config", "config-clear": pending = ""
         of "session": o.sessionOut = k; pending = ""
+        of "snap": o.snapName = k; pending = ""
         of "resume": o.resumeId = k; pending = ""
         else: words.add k
       of cmdEnd: discard
@@ -105,6 +117,18 @@ proc headlessMain*(args: seq[string]): int =
   # instead of running the agent against "/" (die is silent in headless
   # mode — the exit code is the report).
   requireLiveCwd()
+  if o.snapName.len > 0:
+    # Enter before the library takes its directory lock, so the claim
+    # is the snapshot workspace the process will run in.
+    try:
+      let res = enterNamedSnap(absoluteRoot(safeCwd()), o.snapName)
+      if not res.ok:
+        die("could not create snap '" & o.snapName & "'", ExitConfig)
+      setCurrentDir(res.path)
+    except ValueError as e:
+      die(e.msg, ExitUsage)
+    except OSError as e:
+      die(e.msg, ExitConfig)
   installInterruptHook()
 
   if o.gui:

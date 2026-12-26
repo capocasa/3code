@@ -52,14 +52,16 @@ suite "vision: known-good curation":
     # image-probed DeepSeek 4.1 Flash snapshot).
     # 413 with Gemini Helium, which read a solid-color probe.
     # 420 with the seven Sail rows that read red on a live 128px probe.
-    # 430 after the 2026-12-22 openrouter refresh: eleven multimodal rows
+    # 408 after the twelve endpoint-tier rows folded into `:tier` lanes
+    # of their base rows (the tier shares the base row's vision flag).
+    # 418 after the 2026-12-22 openrouter refresh: eleven multimodal rows
     # in (four Gemini 4, gpt-5.4-pro, the two gpt-6.2-sol rows, muse-ember
     # 1.1, mistral-large-2512, nemotron-3.5-super-vl:free, qwen4-35b-a3b)
     # and the retired openrouter o3 row out.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 430
+    check visionRows == 418
 
   test "sailresearch curates vision from live probes":
     check knownGoodVision("sailresearch", "moonshotai/Kimi-K3")
@@ -122,7 +124,7 @@ suite "vision: known-good curation":
     # hosts that took a key (novita, venice, cheaperinference).
     check knownGoodVision("novita", "moonshotai/kimi-k3.1-pro")
     check knownGoodVision("venice", "kimi-k3-1-pro")
-    check knownGoodVision("cheaperinference", "kimi-k3.1-pro-highspeed")
+    check knownGoodVision("cheaperinference", "kimi-k3.1-pro")
     check knownGoodVision("kimicode", "k3.1-pro")
     # K3.1 Pro hostings added after the vision rollout inherit the mark;
     # nebius stays the exception (its proxy rejects image parts).
@@ -137,8 +139,8 @@ suite "vision: known-good curation":
     check knownGoodVision("novita", "xiaomimimo/mimo-v2.6-pro")
     check knownGoodVision("tencent", "mimo-v2.6-flash")
     check knownGoodVision("venice", "xiaomi-mimo-v2-6-flash")
-    check knownGoodVision("cheaperinference", "mimo-v2.6-pro-ultraspeed")
-    check knownGoodVision("xiaomi", "mimo-v2.6-pro-ultraspeed")
+    check knownGoodVision("cheaperinference", "mimo-v2.6-pro")
+    check knownGoodVision("xiaomi", "mimo-v2.6-pro")
     # gpt 6.1 rides the multimodal chat line.
     check knownGoodVision("openai", "gpt-6.1-terra")
     check knownGoodVision("cheaperinference", "gpt-6.1-sol")

@@ -19,7 +19,7 @@ when defined(posix):
 when defined(windows):
   import std/winlean
 import types, prompts, util, auth_openai, modelname, minline, threecode/vim
-import dirsettings
+import dirsettings, cliargs
 import runtime
 
 type
@@ -46,6 +46,15 @@ type
     reasonings*: seq[string]  ## available reasoning levels for `:reasoning`
                               ## listing. Empty means "fall back to the
                               ## model default" (`defaultReasoningsFor`).
+    tier*: string  ## persisted current service tier for this provider
+                   ## (`asap`/`balanced`/`flex` on sailresearch, `standard`/
+                   ## `priority`/`spot`/`fast` on fireworks, `highspeed` on
+                   ## kimi hosts), empty if the user hasn't picked one;
+                   ## `buildProfile` then falls back to the known-good
+                   ## default.
+    tiers*: seq[string]  ## available tiers for `:tier` listing. Empty means
+                         ## "fall back to the model default"
+                         ## (`knownGoodTiers`).
     currentModel*: string  ## persisted last-used model for this provider
                            ## (`current_model` in the [provider] section).
                            ## `:provider <name>` switches back to it instead
@@ -551,6 +560,7 @@ func canonicalSettingsKey*(key: string): string =
   of "system_command_prefixes": "system-command-prefixes"
   of "user-agent": "user_agent"
   of "limit-providers", "limit_providers": "limitproviders"
+  of "show-reasoning": "show_reasoning"
   of "mode": "tone"
   else: key
 
@@ -608,6 +618,15 @@ proc applySettingsValue*(key, raw: string) =
     case v.toLowerAscii
     of "on", "true", "yes", "1": streamingEnabled = true
     of "off", "false", "no", "0": streamingEnabled = false
+    else: discard
+  of "show_reasoning", "show-reasoning":
+    # Same boolean dialect. Default off (types.nim): an explicit `on`
+    # streams model reasoning into scrollback as a reasoning item instead
+    # of scrubbing it across the ticker row. Read at process start — no
+    # in-session toggle, so it takes effect on the next session.
+    case v.toLowerAscii
+    of "on", "true", "yes", "1": showReasoningEnabled = true
+    of "off", "false", "no", "0": showReasoningEnabled = false
     else: discard
   of "verifier":
     # Explicit enable/disable of the selected verifier model. Absent
@@ -723,7 +742,7 @@ proc applySettingsValue*(key, raw: string) =
       let n = part.strip
       if n.len > 0: providerWhitelist.add n
   of "allow_root", "trace_file", "debug_log", "force_sync_output",
-     "termdbg", "ask_timeout_ms":
+     "termdbg", "ask_timeout_ms", "rpc":
     # Runtime knobs served by the runtime.nim store. Applied here, never
     # recorded: only `parseConfigFile` captures the file's own line for
     # the `writeConfigFile` round-trip, so a store overlay's value can
@@ -754,6 +773,7 @@ const
                   "network-quiet-timeout", "network_quiet_timeout",
                   "banner_lines", "banner-lines",
                   "browserfetch",
+                  "show_reasoning", "show-reasoning",
                   "tone", "mode", "bash_path", "bash-path",
                   "bash", "auto-update", "tab-title",
                   "allow-empty-prompt", "allow_empty_prompt",
@@ -764,14 +784,14 @@ const
                   "limitproviders", "limit-providers",
                   "limit_providers",
                   "allow_root", "trace_file", "debug_log",
-                  "force_sync_output", "termdbg", "ask_timeout_ms"] &
+                  "force_sync_output", "termdbg", "ask_timeout_ms", "rpc"] &
     ComputerSettingKeys
   SearchKeys = ["exa-key", "brave-key", "key", "engine"]
   ColorKeys = ["bright-white", "off-white", "dim-white", "token-bar",
                "private-bar"]
   ProviderKeys = ["name", "url", "key", "model_prefix", "family",
-                  "models", "reasoning", "reasonings", "auth",
-                  "current_model", "current-model"]
+                  "models", "reasoning", "reasonings", "tier", "tiers",
+                  "auth", "current_model", "current-model"]
   ProviderParamsKeys = ["temperature", "max-tokens", "max_tokens",
                         "think-back", "think_back",
                         "context-window", "context_window",
@@ -854,7 +874,8 @@ proc validateConfig*(path: string; entries: seq[RawEntry]): string =
         return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
                "(expected on/off/true/false/yes/no/1/0)"
     of "settings":
-      if ent.key in ["notify", "streaming", "sandbox", "sandbox_enabled",
+      if ent.key in ["notify", "streaming", "show_reasoning",
+          "show-reasoning", "sandbox", "sandbox_enabled",
                       "patient_retry", "patient-retry",
           "sandbox_wall_warn", "auto-update", "tab-title", "verifier",
           "allow-empty-prompt", "allow_empty_prompt"] and
@@ -1167,7 +1188,7 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
         of "allow_root":
           if not isProjectStore: stashRuntime("settings", e.key, v)
         of "trace_file", "debug_log", "force_sync_output",
-           "termdbg", "ask_timeout_ms":
+           "termdbg", "ask_timeout_ms", "rpc":
           stashRuntime("settings", e.key, v)
         # The project layer's security switches belong to
         # dirsettings.applyDirConfig, the store overlay: applying them
@@ -1207,6 +1228,8 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
         of "models": prov.models = splitModelsExact(v)
         of "reasoning": prov.reasoning = v.strip.toLowerAscii
         of "reasonings": prov.reasonings = splitModels(v).mapIt(it.toLowerAscii)
+        of "tier": prov.tier = v.strip.toLowerAscii
+        of "tiers": prov.tiers = splitModels(v).mapIt(it.toLowerAscii)
         of "current_model", "current-model":
           prov.currentModel = v.strip
         of "auth": prov.auth = v.strip.toLowerAscii
@@ -1289,6 +1312,7 @@ func sameProvider(a, b: ProviderRec): bool =
   a.name == b.name and a.url == b.url and a.key == b.key and
   a.family == b.family and a.auth == b.auth and a.models == b.models and
   a.reasoning == b.reasoning and a.reasonings == b.reasonings and
+  a.tier == b.tier and a.tiers == b.tiers and
   a.currentModel == b.currentModel
 
 proc buildProfile*(current: string, providers: seq[ProviderRec],
@@ -1325,13 +1349,15 @@ proc mergeForeignEdits(path: string; current: var string,
   # restore them — otherwise a toggle this instance changed in memory
   # (e.g. `:streaming off`) would be reverted by the stale disk value
   # right before the buffer serializes it.
-  let (savedNotify, savedStreaming, savedSandbox, savedPatient,
+  let (savedNotify, savedStreaming, savedShowReasoning, savedSandbox,
+       savedPatient,
        savedWallWarn, savedMaxTimeout, savedForceTimeout, savedColorMode,
        savedBash, savedBashSrc, savedTabTitle, savedVerifierOn,
        savedVerifierSpec, savedUserAgent, savedBannerLines,
        savedDirConfig, savedCommandPrefixes, savedWhitelist,
        savedQuietTimeout) =
-    (notifyEnabled, streamingEnabled, sandboxEnabled, patientRetryEnabled,
+    (notifyEnabled, streamingEnabled, showReasoningEnabled, sandboxEnabled,
+     patientRetryEnabled,
      sandboxWallWarn, maxTimeoutSetting, forceTimeoutSetting, colorModePref,
      bashPathOverride, bashSourcePref, tabTitleEnabled, verifierEnabled,
      verifierModelSpec, userAgentTemplate, bannerLinesSetting,
@@ -1348,6 +1374,7 @@ proc mergeForeignEdits(path: string; current: var string,
       return false
   notifyEnabled = savedNotify
   streamingEnabled = savedStreaming
+  showReasoningEnabled = savedShowReasoning
   sandboxEnabled = savedSandbox
   patientRetryEnabled = savedPatient
   sandboxWallWarn = savedWallWarn
@@ -1582,6 +1609,8 @@ proc writeConfigFile*(path: string, current: string,
   when browserFetchBuild:
     if userSettingBool("browserfetch", browserFetchEnabled, false):
       buf.add "browserfetch = \"on\"\n"
+  if userSettingBool("show_reasoning", showReasoningEnabled, false):
+    buf.add "show_reasoning = \"on\"\n"
   if not effWallWarn:
     buf.add "sandbox_wall_warn = \"off\"\n"
   # The store location is a user-config decision; persist it whenever it
@@ -1672,6 +1701,10 @@ proc writeConfigFile*(path: string, current: string,
       buf.add "reasoning = " & quoteVal(pr.reasoning) & "\n"
     if pr.reasonings.len > 0:
       buf.add "reasonings = " & quoteVal(formatModels(pr.reasonings)) & "\n"
+    if pr.tier != "":
+      buf.add "tier = " & quoteVal(pr.tier) & "\n"
+    if pr.tiers.len > 0:
+      buf.add "tiers = " & quoteVal(formatModels(pr.tiers)) & "\n"
   for pm in activeParams:
     buf.add "\n[params]\n"
     buf.add "provider = " & quoteVal(pm.provider) & "\n"
@@ -1793,66 +1826,45 @@ proc discoverProjectConfig*(startDir: string): string =
     if tail.len == 0 or head == d: return ""
     d = head
 
-proc scanConfigFlags*(args: seq[string]): tuple[layers: seq[string],
+proc scanConfigFlags*(argv: seq[string]): tuple[layers: seq[string],
     cleared: bool] =
   ## Pure argv scan for the config flags, mirroring the option table's
   ## value shapes: `-c FILE`, `--config FILE`, `--config=FILE`, attached
   ## `-cFILE` / `-c=FILE` / `-c:FILE`, and the same forms for
   ## `-C`/`--config-clear` where the operand is optional (a following
   ## token is the operand unless it starts with `-`). Stops at `--`:
-  ## everything after it is prompt text, not flags. Short clusters walk
-  ## the same letters `expandAttachedValues` + parseopt do: the first
-  ## value-taking letter owns the rest of the token, so `-mc v` sets a
-  ## model (not a config layer) exactly like the real parser.
-  let valueOpts = {'m', 's', 'r', 'C'} + plugins.pluginCliValueShorts()
+  ## everything after it is prompt text, not flags. Short clusters expand
+  ## first, by the rule the parsers use (`expandShortClusters`): the
+  ## value belongs to the last option in the stack, so `-cC v` is
+  ## `-c -C v`, while an attached value that spells a stack keeps its
+  ## separator form (`-c=la`).
+  let args = expandShortClusters(argv,
+    cliargs.BuiltinValueShortOpts + plugins.pluginCliValueShorts(),
+    cliargs.BuiltinFlagShortOpts + plugins.pluginCliFlagShorts())
   var i = 0
   while i < args.len:
     let a = args[i]
     if a == "--": break
-    if a.len >= 2 and a[0] == '-' and a[1] != '-':
-      # Short cluster: walk to the first value-taking letter. Booleans
-      # before it pass through; the letter found owns the rest.
-      var j = 1
-      var hit = false
-      while j < a.len:
-        if a[j] in valueOpts or a[j] == 'c':
-          hit = true
-          break
-        inc j
-      if hit and (a[j] == 'c' or a[j] == 'C'):
-        var rest = if j + 1 <= a.len - 1: a[j + 1 .. ^1] else: ""
-        if rest.len > 0 and rest[0] in {'=', ':'}: rest = rest[1 .. ^1]
-        if a[j] == 'c':
-          if rest != "":
-            result.layers.add rest
-          elif i + 1 < args.len:
-            result.layers.add args[i + 1]
-            inc i
-        else:
-          # The clear resets everything accumulated so far, implicit
-          # layers included; its operand (if any) starts a fresh stack.
-          result.cleared = true
-          result.layers = @[]
-          if rest != "":
-            result.layers.add rest
-          elif i + 1 < args.len and args[i + 1].len > 0 and
-              args[i + 1][0] != '-':
-            result.layers.add args[i + 1]
-            inc i
-        inc i
-        continue
-    elif a == "--config":
+    if a == "-c" or a == "--config":
       if i + 1 < args.len:
         result.layers.add args[i + 1]
         inc i
+    elif a.startsWith("-c="):
+      if a[3 .. ^1] != "": result.layers.add a[3 .. ^1]
     elif a.startsWith("--config="):
       result.layers.add a[9 .. ^1]
-    elif a == "--config-clear":
+    elif a == "-C" or a == "--config-clear":
+      # The clear resets everything accumulated so far, implicit layers
+      # included; its operand (if any) starts a fresh stack.
       result.cleared = true
       result.layers = @[]
       if i + 1 < args.len and args[i + 1].len > 0 and args[i + 1][0] != '-':
         result.layers.add args[i + 1]
         inc i
+    elif a.startsWith("-C="):
+      result.cleared = true
+      result.layers = @[]
+      if a[3 .. ^1] != "": result.layers.add a[3 .. ^1]
     elif a.startsWith("--config-clear="):
       result.cleared = true
       result.layers = @[]
@@ -1982,6 +1994,97 @@ proc applyDirSettingsOverlay*(cwd: string) =
   # config or store) said otherwise.
   if verifierModelSpec != "" and not verifierExplicitSeen:
     verifierEnabled = true
+
+type SettingsSnapshot* = object
+  ## Every process global a `[settings]` value or the directory store
+  ## cascade can move, captured so a reversible operation (a working-
+  ## directory transition that fails to initialize) can put the previous
+  ## settings back exactly — including keys only the directory being left
+  ## carried, which re-applying the source overlay alone would leave at
+  ## the failed destination's value. Same list `writeConfigFile`
+  ## snapshots around its disk-state re-parse, plus the keys the store
+  ## overlay applies.
+  editingMode: vim.EditingMode
+  notifyEnabled, tabTitleEnabled, streamingEnabled, showReasoningEnabled: bool
+  verifierEnabled, verifierExplicitSeen: bool
+  verifierModelSpec: string
+  sandboxEnabled, sandboxWallWarn: bool
+  computerUseEnabled, allowEmptyPromptEnabled: bool
+  patientRetryEnabled, browserFetchEnabled: bool
+  maxTimeoutSetting, forceTimeoutSetting, bannerLinesSetting: int
+  colorModePref: ColorMode
+  bashPathOverride, bashSourcePref, userAgentTemplate: string
+  commandPrefixes: string
+  providerWhitelist: seq[string]
+  dirSandboxOverridden, dirWallWarnOverridden: bool
+  globalSandboxEnabled, globalWallWarn: bool
+  projectLayer: string
+  storeOverlayKeys: HashSet[string]
+
+proc snapshotSettings*(): SettingsSnapshot =
+  ## Capture the settings globals as they stand.
+  SettingsSnapshot(
+    editingMode: vim.editingMode,
+    notifyEnabled: notifyEnabled,
+    tabTitleEnabled: tabTitleEnabled,
+    streamingEnabled: streamingEnabled,
+    showReasoningEnabled: showReasoningEnabled,
+    verifierEnabled: verifierEnabled,
+    verifierExplicitSeen: verifierExplicitSeen,
+    verifierModelSpec: verifierModelSpec,
+    sandboxEnabled: sandboxEnabled,
+    sandboxWallWarn: sandboxWallWarn,
+    computerUseEnabled: computerUseEnabled,
+    allowEmptyPromptEnabled: allowEmptyPromptEnabled,
+    patientRetryEnabled: patientRetryEnabled,
+    browserFetchEnabled: browserFetchEnabled,
+    maxTimeoutSetting: maxTimeoutSetting,
+    forceTimeoutSetting: forceTimeoutSetting,
+    bannerLinesSetting: bannerLinesSetting,
+    colorModePref: colorModePref,
+    bashPathOverride: bashPathOverride,
+    bashSourcePref: bashSourcePref,
+    userAgentTemplate: userAgentTemplate,
+    commandPrefixes: commandPrefixes,
+    providerWhitelist: providerWhitelist,
+    dirSandboxOverridden: dirsettings.dirSandboxOverridden,
+    dirWallWarnOverridden: dirsettings.dirWallWarnOverridden,
+    globalSandboxEnabled: dirsettings.globalSandboxEnabled,
+    globalWallWarn: dirsettings.globalWallWarn,
+    projectLayer: projectLayer,
+    storeOverlayKeys: storeOverlayKeys)
+
+proc restoreSettings*(s: SettingsSnapshot) =
+  ## Put a `snapshotSettings` capture back, exactly.
+  vim.editingMode = s.editingMode
+  notifyEnabled = s.notifyEnabled
+  tabTitleEnabled = s.tabTitleEnabled
+  streamingEnabled = s.streamingEnabled
+  showReasoningEnabled = s.showReasoningEnabled
+  verifierEnabled = s.verifierEnabled
+  verifierExplicitSeen = s.verifierExplicitSeen
+  verifierModelSpec = s.verifierModelSpec
+  sandboxEnabled = s.sandboxEnabled
+  sandboxWallWarn = s.sandboxWallWarn
+  computerUseEnabled = s.computerUseEnabled
+  allowEmptyPromptEnabled = s.allowEmptyPromptEnabled
+  patientRetryEnabled = s.patientRetryEnabled
+  browserFetchEnabled = s.browserFetchEnabled
+  maxTimeoutSetting = s.maxTimeoutSetting
+  forceTimeoutSetting = s.forceTimeoutSetting
+  bannerLinesSetting = s.bannerLinesSetting
+  colorModePref = s.colorModePref
+  bashPathOverride = s.bashPathOverride
+  bashSourcePref = s.bashSourcePref
+  userAgentTemplate = s.userAgentTemplate
+  commandPrefixes = s.commandPrefixes
+  providerWhitelist = s.providerWhitelist
+  dirsettings.dirSandboxOverridden = s.dirSandboxOverridden
+  dirsettings.dirWallWarnOverridden = s.dirWallWarnOverridden
+  dirsettings.globalSandboxEnabled = s.globalSandboxEnabled
+  dirsettings.globalWallWarn = s.globalWallWarn
+  projectLayer = s.projectLayer
+  storeOverlayKeys = s.storeOverlayKeys
 
 proc tryLoadStateOrEmpty*(path: string): tuple[current: string,
     providers: seq[ProviderRec], colors: Table[string, string], err: string] =
@@ -2322,6 +2425,42 @@ proc availableReasonings*(prov: ProviderRec, family, model: string): seq[string]
   if prov.reasonings.len > 0: prov.reasonings
   else: defaultReasoningsFor(prov.name, model, family)
 
+proc tierIdResolve(provider: string, fullModel: var string): string =
+  ## A provider catalog id that spells a tier (`kimi-k3.1-pro-highspeed`)
+  ## is the base model plus that tier: rewrite `fullModel` to the base
+  ## wire id and return the tier. "" when the id maps to no tier. Keeps ids
+  ## the curated table used to carry as their own rows selectable.
+  let (base, tier) = knownGoodTierFromWireId(provider, fullModel)
+  if base == "": return ""
+  fullModel = base
+  tier
+
+proc resolveTier*(prov: ProviderRec, prof: Profile, implied = ""): string =
+  ## Tier resolution at profile-build time, mirroring `resolveReasoning`:
+  ## 1. provider config `tier = ...` (user picked / persisted)
+  ## 2. the tier the selected model id spelled (`kimi-k3.1-pro-highspeed`)
+  ## 3. known-good default for this (provider, model)
+  ## 4. "" - caller treats as "no tier knob"
+  ##
+  ## Experimental mode skips the known-good default like reasoning does,
+  ## but keeps an implied tier: the id itself carried it.
+  if prov.tier != "": return prov.tier
+  if implied != "": return implied
+  if not experimentalEnabled:
+    let dot = prof.name.find('.')
+    if dot >= 0:
+      let kg = knownGoodTierDefault(prof.name[0 ..< dot], prof.model)
+      if kg != "": return kg
+  ""
+
+proc availableTiers*(prov: ProviderRec, model: string): seq[string] =
+  ## Value set offered by `:tier` for the active provider+model. The
+  ## per-provider config override wins; otherwise the known-good table's
+  ## per-model lanes. Empty in experimental mode (free-form value).
+  if experimentalEnabled: return @[]
+  if prov.tiers.len > 0: prov.tiers
+  else: knownGoodTiers(prov.name, model)
+
 proc buildProfile*(current: string, providers: seq[ProviderRec],
                   wanted: string): Profile =
   ## Resolve a Profile from in-memory state; empty Profile on failure.
@@ -2347,6 +2486,7 @@ proc buildProfile*(current: string, providers: seq[ProviderRec],
       # the known-good table when the pair is curated.
       let wire = knownGoodWireModel(pr.name, fullModel)
       if wire != "": fullModel = wire
+      let impliedTier = tierIdResolve(pr.name, fullModel)
       # An in-memory local provider (never parsed from config) still
       # needs the placeholder bearer on the wire; oauth profiles keep the
       # empty key and vend their token through `subscriptionBearer`.
@@ -2360,6 +2500,7 @@ proc buildProfile*(current: string, providers: seq[ProviderRec],
       prof.version = ver
       prof.variant = vrt
       prof.reasoning = resolveReasoning(pr, prof)
+      prof.tier = resolveTier(pr, prof, impliedTier)
       prof.params = resolveParams(activeParams, pr.name, fullModel)
       prof.vision = visionCapable(prof)
       return prof
@@ -2525,7 +2666,7 @@ proc buildVerifierProfile*(spec: string,
     if keyRequired(pr):
       return (Profile(), &"provider '{name}': key not set")
     let wire = verifierWireModel(pr.name, model)
-    let fullModel =
+    var fullModel =
       if wire != "": wire
       else:
         let i = pr.findModel(model)
@@ -2533,6 +2674,7 @@ proc buildVerifierProfile*(spec: string,
           return (Profile(), &"provider '{name}': '{model}' is neither a " &
             "verifier model nor in its model list")
         pr.models[i]
+    let impliedTier = tierIdResolve(pr.name, fullModel)
     var prof = Profile(name: pr.name & "." & fullModel, url: pr.url,
                        key: pr.key, model: fullModel)
     # Decision models have no family branch to resolve into: they never
@@ -2543,6 +2685,7 @@ proc buildVerifierProfile*(spec: string,
     prof.version = ver
     prof.variant = vrt
     prof.reasoning = resolveReasoning(pr, prof)
+    prof.tier = resolveTier(pr, prof, impliedTier)
     prof.params = resolveParams(activeParams, pr.name, fullModel)
     prof.vision = visionCapable(prof)
     return (prof, "")
@@ -2629,6 +2772,7 @@ proc loadProfile*(wanted: string): Profile =
     die &"provider '{name}': models list is empty", ExitConfig
   let wire = knownGoodWireModel(prov.name, fullModel)
   if wire != "": fullModel = wire
+  let impliedTier = tierIdResolve(prov.name, fullModel)
   var prof = Profile(name: prov.name & "." & fullModel, url: prov.url,
                      key: prov.key, model: fullModel)
   prof.family = resolveFamily(prov, prof)
@@ -2636,6 +2780,7 @@ proc loadProfile*(wanted: string): Profile =
   prof.version = ver
   prof.variant = vrt
   prof.reasoning = resolveReasoning(prov, prof)
+  prof.tier = resolveTier(prov, prof, impliedTier)
   prof.params = resolveParams(activeParams, prov.name, fullModel)
   prof.vision = visionCapable(prof)
   prof
