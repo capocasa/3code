@@ -3734,9 +3734,10 @@ nim c -d:release -o:3code src/threecode.nim
 ```
 
 Requires [Nim](https://nim-lang.org) >= 2.0. Optional experimental features
-(headless-Chrome `web_fetch` via `-d:browserFetch` and file-backed
-`-d:cybernetic` mode) are compile-time gated out of release builds. For fast
-local debug builds, `--ic:on` enables Nim incremental compilation.
+(headless-Chrome `web_fetch` via `-d:browserFetch`) are compile-time gated
+out of release builds. Cybernetic mode is on by default; `-d:noCybernetic`
+compiles it out. For fast local debug builds, `--ic:on` enables Nim
+incremental compilation.
 
 ## Contributing
 

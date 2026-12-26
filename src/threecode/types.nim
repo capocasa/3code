@@ -83,11 +83,12 @@ const computerUseBuild* = defined(computerUse)
   ## Temporary release kill-switch: computer use only compiles in with
   ## `-d:computerUse`. Without it the config line and `:computer on` are
   ## inert (the var stays false), so packaged builds ship without it.
-const cyberneticBuild* = defined(cybernetic)
-  ## Temporary release kill-switch: cybernetic mode only compiles in with
-  ## `-d:cybernetic`. Without it the mode stays out of the command list,
-  ## the mode registry and the help text, and a plan file in the store
-  ## arms nothing, so packaged builds ship without it.
+const cyberneticBuild* = not defined(noCybernetic)
+  ## On by default. Nim cannot default a `defined()` to true, so the switch
+  ## is inverted: cybernetic mode compiles in unless a build opts out with
+  ## `-d:noCybernetic`. A build with that define keeps the mode out of the
+  ## command list, the mode registry and the help text, and a plan file in
+  ## the store arms nothing.
 var computerUseEnabled*: bool = false
   ## Session-scoped: `:computer on` or `[settings] computer = on`
   ## (tests/CLI). Never written back to the config by the toggle —

@@ -13,9 +13,9 @@ discard """
 ##   with summary in cyber-blocked.
 ## - Task verifier ABORT -> ends entire cybernetic run immediately.
 ## - Resuming a session with in-session clears replays the clear divider.
-## The mode sits behind the `cyberneticBuild` switch: a default build compiles
-## this suite to a passing no-op, and the switch-on build drives a stub binary
-## compiled with `-d:cybernetic` (like test_computer_shot's `-d:computerUse`).
+## Cybernetic mode is on by default, so this suite runs against the
+## default stub binary. A build that opts out (`-d:noCybernetic`) compiles
+## the suite to a passing no-op, mirroring the `cyberneticBuild` guard.
 
 from threecode/types import cyberneticBuild
 
@@ -159,7 +159,7 @@ alpha.txt was created with greeting text.
         reply("All three files (alpha, beta, gamma) were created and verified.\nVERDICT: SATISFIED")
       ]))
 
-      let stub = ensureStubBinary("-d:cybernetic")
+      let stub = ensureStubBinary()
       let tty = newTtySession(stub,
                               args = ["-x", "-i"],
                               cwd = root / "run",
@@ -225,7 +225,7 @@ alpha.txt was created with greeting text.
         reply("Plan written."),
         reply("Prompt is too small for cybernetic mode.\nVERDICT: BLOCKED: trivial one-file edit")
       ]))
-      let stub = ensureStubBinary("-d:cybernetic")
+      let stub = ensureStubBinary()
       let tty = newTtySession(stub,
                               args = ["-x", "-i"],
                               cwd = root / "run",
@@ -265,7 +265,7 @@ alpha.txt was created with greeting text.
         # Phase 4 final plan verifier: blocked summary (no follow-up tasks)
         reply("Task 2 succeeded; Task 1 was blocked by missing API key.\nVERDICT: BLOCKED: Task 1 needs API key")
       ]))
-      let stub = ensureStubBinary("-d:cybernetic")
+      let stub = ensureStubBinary()
       let tty = newTtySession(stub,
                               args = ["-x", "-i"],
                               cwd = root / "run",
@@ -300,7 +300,7 @@ alpha.txt was created with greeting text.
         reply("Target repository is completely empty and missing compiler."),
         reply("Environment broken.\nVERDICT: ABORT: compiler missing, remaining tasks impossible")
       ]))
-      let stub = ensureStubBinary("-d:cybernetic")
+      let stub = ensureStubBinary()
       let tty = newTtySession(stub,
                               args = ["-x", "-i"],
                               cwd = root / "run",

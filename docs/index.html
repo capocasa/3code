@@ -1137,7 +1137,7 @@ curl -s 'http://127.0.0.1:8501/events?after=0'</pre></p>
 cd 3code
 nimble setup
 nim c -d:release -o:3code src/threecode.nim</pre></p>
-<p>Requires <a class="reference external" href="https://nim-lang.org">Nim</a> &gt;= 2.0. Optional experimental features (headless-Chrome <tt class="docutils literal"><span class="pre">web_fetch</span></tt> via <tt class="docutils literal"><span class="pre">-d:browserFetch</span></tt> and file-backed <tt class="docutils literal"><span class="pre">-d:cybernetic</span></tt> mode) are compile-time gated out of release builds. For fast local debug builds, <tt class="docutils literal"><span class="pre">--ic:on</span></tt> enables Nim incremental compilation.</p>
+<p>Requires <a class="reference external" href="https://nim-lang.org">Nim</a> &gt;= 2.0. Optional experimental features (headless-Chrome <tt class="docutils literal"><span class="pre">web_fetch</span></tt> via <tt class="docutils literal"><span class="pre">-d:browserFetch</span></tt>) are compile-time gated out of release builds. Cybernetic mode is on by default; <tt class="docutils literal"><span class="pre">-d:noCybernetic</span></tt> compiles it out. For fast local debug builds, <tt class="docutils literal"><span class="pre">--ic:on</span></tt> enables Nim incremental compilation.</p>
 
 <h2 id="contributing">Contributing</h2><p>Patches welcome at <a class="reference external" href="https://github.com/capocasa/3code">github.com/capocasa/3code</a>.</p>
 <ul class="simple"><li><strong>Known-good provider/model pairs</strong> with test results</li>

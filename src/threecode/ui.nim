@@ -3733,10 +3733,11 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
       elif r.line.len > 0:
         resp r.line
     of ":cyber":
-      # `:cyber` is absent from `CommandNames` without `-d:cybernetic`, so
-      # the name never resolves to the mode there; the arming arm stays
-      # behind the same switch so it cannot name a mode the registry does
-      # not carry, and a typed `:cyber` answers like any unknown command.
+      # `:cyber` is absent from `CommandNames` only in a build that opts
+      # out with `-d:noCybernetic`; the name then never resolves to the
+      # mode, the arming arm stays behind the same switch so it cannot
+      # name a mode the registry does not carry, and a typed `:cyber`
+      # answers like any unknown command.
       when cyberneticBuild:
         let r = cyberVerbResult(parts, arg, forced, session, messages)
         if not r.ok:
