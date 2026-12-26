@@ -943,6 +943,17 @@ suite "session: resume wire parity":
     check $lm[2]{"tool_calls"}[0] == $verbatim
     check wireOf(lm) == wireOf(msgs)
 
+  test "project notes alone round-trip when the context block is empty":
+    let sess = Session(created: "t", profileName: "p", cwd: "/tmp")
+    let content = "<project_notes>\n# Notes\n</project_notes>\n\nuser text here"
+    let msgs = %*[
+      {"role": "system", "content": "sys"},
+      {"role": "user", "content": content}
+    ]
+    let lm = roundTrip(sess, msgs)
+    check lm[1]{"content"}.getStr == content
+    check wireOf(lm) == wireOf(msgs)
+
   test "preamble bytes round-trip without reflow":
     let sess = Session(created: "t", profileName: "p", cwd: "/tmp")
     let content = "<session_context>\ncwd: /tmp\ngit: main\n" &

@@ -151,7 +151,7 @@ proc removeBlock(text, openTag, closeTag: string): string =
 
 proc replayUserText(content: string): string =
   ## Stored first-user messages carry harness-injected scaffolding: a
-  ## `<session_context>` block (cwd, git, ls) and `<project_notes>` blocks
+  ## `<session_context>` block (git state) and `<project_notes>` blocks
   ## (discovered AGENTS.md). When notes were found the context block wraps
   ## them without its own closing tag, so a dangling opener is stripped
   ## through the last notes block. Replay shows what the user typed.

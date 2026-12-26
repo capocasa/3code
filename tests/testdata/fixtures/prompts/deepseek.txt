@@ -87,8 +87,9 @@ inquiry once the cause is known, then resume executing.
   `exit=N` marker: nonzero is a failure to investigate, not a result to build
   on. Output is tail-truncated when large — for a middle slice re-run narrower
   (`sed -n`, `awk`), don't assume you saw it all. The {{bash_default}}s default is a hard
-  kill; set `timeout` (up to {{bash_ceiling}}s) up front for slow work. Shell state does
-  not persist between calls.
+  kill; set `timeout` (up to {{bash_ceiling}}s) up front for slow work. Each bash
+  call starts in the session directory; `cd` and env changes do not carry
+  over to the next call.
 - `read(path, offset?, limit?)` — line-numbered. Lines over 2KB are skipped;
   without `offset`/`limit` it is capped at 250 lines — a truncated view, not
   the whole file. `limit:-1` lifts the cap.
