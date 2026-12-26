@@ -710,18 +710,22 @@ suite "config: known-good lookup with normalized pretty names":
       "moonshotai/kimi-k3.1-pro"
     check knownGoodFamily("openrouter", "moonshotai/kimi-k3.1-pro") == "kimi"
 
-  test "kimi k3.2 flash is curated on kimicode only":
+  test "kimi k3.2 flash is curated on kimicode and openrouter":
     check knownGoodFamily("kimicode", "k3.2-flash") == "kimi"
     check knownGoodWireModel("kimicode", "k3.2-flash") == "k3.2-flash"
     check knownGoodWireModel("kimicode", "kimi-k3.2-flash") == "k3.2-flash"
     check knownGoodContextWindow("kimicode", "k3.2-flash") == 1_000_000
     let g = knownGoodGeneration("kimicode", "k3.2-flash")
     check (g.temperature, g.maxTokens) == (-1.0, 8192)
-    # Neither the API platform nor OpenRouter serves a Kimi Flash model
-    # yet (live /models, Dec 2026): openrouter's kimi line stops at
-    # k3.1-pro and api.moonshot.ai carries K3.1 Pro / K3 / K2.x only.
+    # OpenRouter added moonshotai/kimi-k3.2-flash in late Dec 2026, so the
+    # row is curated there too; the bare kimi id stays uncurated (no host
+    # serves it) and api.moonshot.ai carries K3.1 Pro / K3 / K2.x only.
     check knownGoodFamily("kimi", "kimi-k3.2-flash") == ""
-    check knownGoodFamily("openrouter", "moonshotai/kimi-k3.2-flash") == ""
+    check knownGoodFamily("openrouter", "moonshotai/kimi-k3.2-flash") == "kimi"
+    check knownGoodWireModel("openrouter", "moonshotai/kimi-k3.2-flash") ==
+      "moonshotai/kimi-k3.2-flash"
+    check knownGoodContextWindow("openrouter", "moonshotai/kimi-k3.2-flash") ==
+      1_000_000
 
   test "orderedModels keeps entered order regardless of known-good rank":
     let prov = ProviderRec(name: "zai", url: "https://api.z.ai",

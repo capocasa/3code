@@ -2,16 +2,6 @@ Changelog
 
 Unreleased
 
-- **Kimi K3.2 Flash known-good on Kimi Code.** Moonshot's first Flash
-  model (1M window, always thinking, `reasoning_effort` low/high/max with
-  a high default) is live on the Kimi Code gateway as `k3.2-flash`, so the
-  `kimicode` provider gets the row: `-m k3.2-flash`, `kimi-k3.2-flash` and
-  the normalized pretty name all resolve. Temperature is omitted like the
-  k3 rows (models.dev reports the model takes none), `off` is never
-  offered (thinking-off is a 400), and the vision mark stays off until a
-  row is probed with a real image. OpenRouter and the Kimi API platform
-  serve no Flash model yet (live `/models`, Dec 2026), so neither gets a
-  row.
 - **`3code snap -l` lists the snapshots of this tree.** `-l` / `--list`
   combined with a nameless `snap` (`3code snap -l`, `-s -l`, `-l -s`)
   lists the snapshot store instead of the parent's sessions, newest
@@ -32,13 +22,6 @@ Unreleased
   `drop` are refused as workspace names. `3code -s NAME` now prints
   `snap 'NAME' created; working in <path>` when it builds a new
   workspace, the notice `:snap NAME` prints, instead of entering quietly.
-- **Splice tokens answer across `:clear` and resume.** `@.` `@!` `@$`
-  read values a `:clear` had just wiped and `@>` came back empty after a
-  resume, so the tokens looked unreplaced. The session now remembers the
-  newest reply and bash result at the clear boundary and persists the raw
-  previous prompt. A token with no value splices nothing instead of a
-  `[no ... yet]` note, and a token may start after punctuation, so
-  `(@.)` and `"@>"` splice.
 
 - **`3code -s NAME` enters that snapshot.** `-s` / `--snap` is the flag
   form of `3code snap NAME`: the process roots in `.3code/snaps/NAME`
@@ -81,6 +64,29 @@ Unreleased
   inside a hunk and the rows after it resumed mid-hunk with no `@@`
   header, making the next hunk look like a fresh diff (#78). The fold
   now hides whole middle hunks and the tail starts at a hunk header.
+
+0.9.4  Kimi K3.2 Flash, curated model rows, wizard sorting,
+       sandwall 0.5.41
+
+- **Kimi K3.2 Flash known-good on Kimi Code:** `k3.2-flash`, always
+  thinking, `off` never offered, vision mark off until probed.
+- **Kimi K3.2 Flash on OpenRouter:** `moonshotai/kimi-k3.2-flash` is
+  curated there too, same always-thinking `low`/`high`/`max` effort,
+  temperature omitted.
+- **Sailresearch and OpenRouter rows curated:** retired rows dropped,
+  sailresearch kimi rows lose the `off` rung, current OpenRouter line in
+  including `deepseek-v4.1-flash-1214`.
+- **Wizard model lists sort by family**, reversed within a family.
+- **Splice tokens** (`@.` `@!` `@$` `@>`) answer across `:clear` and
+  resume, a valueless token splices nothing, tokens may follow
+  punctuation.
+- **Long diffs fold between whole hunks (#78).**
+- **Prompts stop the DeepSeek harness spelunking** and drop retired
+  skill references.
+- **Leaner session context:** the preamble carries git state only (no
+  `cwd:` line, no top-level file listing), and bash drops a redundant
+  leading `cd <session dir> &&` from model commands.
+- **sandwall pinned to 0.5.41** (landlock self roots for `nim devel`).
 
 0.9.3  read grants, finished-block Ctrl-O, Nix host roots,
        Mistral 5, Gemini Helium, sandwall 0.5.40
