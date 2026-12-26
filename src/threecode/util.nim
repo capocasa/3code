@@ -1538,10 +1538,14 @@ func stripPreamble*(s: string): string =
   ## `<project_notes>...</project_notes>` blocks from a stored user
   ## message so the replay UI shows the prompt the user typed, not the
   ## auto-injected context the model needs. Only acts on a leading
-  ## block (`s.strip` starts with `<session_context>`); leaves the
-  ## string alone if either tag appears mid-message — that would be the
-  ## user's own text, not our preamble.
-  if not s.strip.startsWith("<session_context>"): return s
+  ## block (`s.strip` starts with `<session_context>` or, for a session
+  ## with no git state, with `<project_notes>`); leaves the string alone
+  ## if either tag appears mid-message — that would be the user's own
+  ## text, not our preamble.
+  let lead = s.strip(leading = true, trailing = false)
+  if not (lead.startsWith("<session_context>") or
+          lead.startsWith("<project_notes>")):
+    return s
   result = s
   for tag in ["session_context", "project_notes"]:
     let openTag = "<" & tag & ">"

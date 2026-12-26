@@ -16,7 +16,7 @@
 ## The read cache tracks the last-seen mtime and size of every `read` so
 ## `patch` can reject stale edits when the file changed since last read.
 
-import std/[json, os, strformat, strutils, tables, times, uri]
+import std/[json, os, osproc, strformat, strutils, tables, times, uri]
 import types, util, shell, web, config, streamexec, sandbox, plugins,
   images, screen, snap
 from prompts import behaviorFamily
@@ -57,6 +57,22 @@ proc unknownTool(family, name: string): Action =
                "This harness exposes shell-style commands and file " &
                "edits; re-emit using the tools you were offered.")
 
+proc normalizedBashCmd(line: string): string =
+  ## Model-emitted command with a leading `cd <session dir>` dropped. The
+  ## shell already starts in the session directory, so the prefix only pads
+  ## the banner and the transcript; targets that point anywhere else are
+  ## kept. `git rev-parse --show-toplevel` targets are resolved lazily and
+  ## only when the line contains one.
+  let cwd = safeCwd()
+  var toplevel = ""
+  if "rev-parse" in line:
+    try:
+      let (res, code) = execCmdEx("git rev-parse --show-toplevel")
+      if code == 0: toplevel = res.strip
+    except CatchableError:
+      discard
+  stripSelfCd(line, cwd, toplevel)
+
 proc bashAction*(args: JsonNode): Action =
   ## Accepts both shapes that show up in practice:
   ## - glm/qwen `bash`: `{command: "...", stdin?: "..."}`
@@ -67,12 +83,12 @@ proc bashAction*(args: JsonNode): Action =
   ## and `getElems` return defaults for missing keys or wrong types.
   let cmdStr = args{"command"}.getStr
   if cmdStr.len > 0:
-    return Action(kind: akBash, body: cmdStr,
+    return Action(kind: akBash, body: normalizedBashCmd(cmdStr),
                   stdin: args{"stdin"}.getStr,
                   timeoutSecs: args{"timeout"}.getInt)
   let argv = args{"cmd"}.getElems
   let line = if argv.len > 0: argv[^1].getStr else: ""
-  Action(kind: akBash, body: line,
+  Action(kind: akBash, body: normalizedBashCmd(line),
          stdin: args{"stdin"}.getStr,
          timeoutSecs: args{"timeout"}.getInt)
 

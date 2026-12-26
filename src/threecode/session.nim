@@ -1029,22 +1029,31 @@ const
 
 proc splitPreamble(content: string): tuple[ctx, notes, body: string] =
   ## Peel the preamble off a user message's content byte-exactly. Only the
-  ## exact grammar `sessionPreamble` emits is peeled: `<session_context>\n`
-  ## at position 0, a closing tag on its own line, the optional
-  ## `\n\n<project_notes>\n...\n</project_notes>` block, and a `\n\n`
-  ## before the user's own text. Anything else (user-typed tags, odd
-  ## spacing) is not a 3code preamble and stays in `body` so the wire
-  ## bytes round-trip untouched.
-  if not content.startsWith(CtxOpen & "\n"): return ("", "", content)
-  let j = content.find("\n" & CtxClose)
-  if j < 0: return ("", "", content)
-  result.ctx = content[CtxOpen.len + 1 ..< j]
-  var rest = content[j + CtxClose.len + 1 .. ^1]
-  if rest.startsWith("\n\n" & NotesOpen & "\n"):
+  ## exact grammar `sessionPreamble` emits is peeled: a `<session_context>\n`
+  ## block at position 0, a closing tag on its own line, the optional
+  ## `<project_notes>\n...\n</project_notes>` block (alone when the session
+  ## context is empty), and a `\n\n` before the user's own text. Anything
+  ## else (user-typed tags, odd spacing) is not a 3code preamble and stays
+  ## in `body` so the wire bytes round-trip untouched.
+  var rest = content
+  if rest.startsWith(CtxOpen & "\n"):
+    let j = rest.find("\n" & CtxClose)
+    if j < 0: return ("", "", content)
+    result.ctx = rest[CtxOpen.len + 1 ..< j]
+    rest = rest[j + CtxClose.len + 1 .. ^1]
+  elif not rest.startsWith(NotesOpen & "\n"):
+    return ("", "", content)
+  let notesPrefix =
+    (if result.ctx.len > 0: "\n\n" else: "") & NotesOpen & "\n"
+  if rest.startsWith(notesPrefix):
     let k = rest.find("\n" & NotesClose)
     if k >= 0:
-      result.notes = rest[NotesOpen.len + 3 ..< k]
+      result.notes = rest[notesPrefix.len ..< k]
       rest = rest[k + NotesClose.len + 1 .. ^1]
+  if result.ctx.len == 0 and result.notes.len == 0:
+    # Not the exact grammar: keep the whole content as body so nothing
+    # is silently rewritten.
+    return ("", "", content)
   if rest.startsWith("\n\n"):
     result.body = rest[2 .. ^1]
   elif result.notes.len == 0:
@@ -1057,10 +1066,12 @@ proc splitPreamble(content: string): tuple[ctx, notes, body: string] =
 proc joinPreamble(ctx, notes, body: string): string =
   ## Exact inverse of `splitPreamble`, reproducing `sessionPreamble`'s
   ## grammar: no `strip`, no reflow.
-  if ctx.len == 0: return body
-  result = CtxOpen & "\n" & ctx & "\n" & CtxClose
+  if ctx.len == 0 and notes.len == 0: return body
+  if ctx.len > 0:
+    result = CtxOpen & "\n" & ctx & "\n" & CtxClose
   if notes.len > 0:
-    result.add "\n\n" & NotesOpen & "\n" & notes & "\n" & NotesClose
+    if result.len > 0: result.add "\n\n"
+    result.add NotesOpen & "\n" & notes & "\n" & NotesClose
   # `sessionPreamble` always joins with "\n\n", even under an empty user
   # body, so an empty submission keeps its trailing separator byte-exactly.
   result.add "\n\n" & body
