@@ -5,7 +5,7 @@
 ## stale entries when a file is written via shell (sed -i, tee, cp, mv, etc.)
 ## rather than the `write`/`patch` tools.
 
-import std/strutils
+import std/[os, strutils]
 
 proc shellTokens*(s: string; cmdExe = false): seq[string] =
   ## Tokenize a shell snippet by whitespace, honoring single + double quotes.
@@ -231,6 +231,73 @@ proc bashReadPath*(cmd: string): tuple[path: string, fullFile: bool] =
     if paths.len == 1: return (paths[0], false)
   else: discard
   ("", false)
+
+proc stripSelfCd*(cmd, cwd: string; toplevel = ""): string =
+  ## Drop a leading `cd <dir> &&` / `cd <dir>;` whose target resolves to the
+  ## session directory itself. The shell already starts there, so the prefix
+  ## is pure waste: it spends output tokens, pads the banner, and hands the
+  ## read-cache path extraction a directory that never changed. A target that
+  ## resolves anywhere else is left alone — that `cd` is real work.
+  ##
+  ## `toplevel` is the work tree root, for resolving a
+  ## `$(git rev-parse --show-toplevel)` target; "" leaves those untouched.
+  const IdentArgs = [".", "./", "$PWD", "${PWD}", "$(pwd)", "`pwd`",
+                     "$(pwd -P)", "$(/bin/pwd)"]
+  var cwds = @[cwd]
+  let home = getHomeDir().replace('\\', '/')
+  let norm = cwd.replace('\\', '/')
+  if home.len > 0 and norm.startsWith(home):
+    var rel = norm[home.len .. ^1]
+    while rel.startsWith("/"): rel = rel[1 .. ^1]
+    cwds.add(if rel.len == 0: "~" else: "~/" & rel)
+  result = cmd
+  for _ in 0 ..< 4:
+    let s = result.strip(leading = true, trailing = false)
+    if not s.startsWith("cd "): break
+    var i = 2
+    while i < s.len and s[i] in {' ', '\t'}: inc i
+    var target = ""
+    var quote = '\0'
+    var depth = 0
+    while i < s.len:
+      let c = s[i]
+      if quote != '\0':
+        if c == quote: quote = '\0'
+        else: target.add c
+        inc i
+      elif c in {'\'', '"'}:
+        quote = c
+        inc i
+      elif depth > 0 and c == ')':
+        dec depth
+        target.add c
+        inc i
+      elif s.continuesWith("$(", i):
+        inc depth
+        target.add "$("
+        i += 2
+      elif depth == 0 and (c in {' ', '\t', ';', '\n'} or
+                         s.continuesWith("&&", i)):
+        break
+      else:
+        target.add c
+        inc i
+    while i < s.len and s[i] in {' ', '\t'}: inc i
+    var sepLen = 0
+    if s.continuesWith("&&", i): sepLen = 2
+    elif i < s.len and s[i] in {';', '\n'}: sepLen = 1
+    if sepLen == 0: break
+    let rest = s[i + sepLen .. ^1].strip(leading = true, trailing = false)
+    if rest.len == 0: break
+    let t = target.strip
+    let gitTargets = ["$(git rev-parse --show-toplevel)",
+                      "$(git rev-parse --show-toplevel 2>/dev/null || pwd)",
+                      "$(git rev-parse --show-toplevel || pwd)",
+                      "$(git rev-parse --show-toplevel 2>/dev/null || echo .)"]
+    let isSelf = t in IdentArgs or t in cwds or
+      (toplevel.len > 0 and toplevel == cwd and t in gitTargets)
+    if not isSelf: break
+    result = rest
 
 proc semanticExitNote*(cmd: string, code: int, body: string): string =
   ## Non-error interpretation of exit codes that weak models read as

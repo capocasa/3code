@@ -86,10 +86,14 @@ suite "buildUserMessage: @image attach":
     withTempCwd:
       let imgDir = getTempDir() / "attach-img-3"
       removeDir(imgDir)
+      # A bare temp dir is neither a git work tree nor noted, so the session
+      # preamble there is empty; the notes file is what puts a preamble in
+      # front of the prompt in this test.
+      writeFile("AGENTS.md", "# notes\n")
       let m = buildUserMessage(%*[], "@tiny.png go", vision = true,
                                imgDir = imgDir)
       require m.kind == JArray
-      check m[0]{"text"}.getStr.startsWith("<session_context>")
+      check m[0]{"text"}.getStr.startsWith("<project_notes>")
       check m[1]{"type"}.getStr == "image_url"
       removeDir(imgDir)
 

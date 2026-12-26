@@ -615,6 +615,10 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("novita", "moonshotai/kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, true, false),
     ("openrouter", "moonshotai/kimi-k2.5", "kimi", "2", "5", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("openrouter", "moonshotai/kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
+    # K3.2 Flash (Dec 2026): 1M window, always thinks with reasoning_effort
+    # low/high/max, and the endpoint fixes temperature, so omit it. Listed
+    # live on OpenRouter (slug moonshotai/kimi-k3.2-flash) since late Dec.
+    ("openrouter", "moonshotai/kimi-k3.2-flash", "kimi", "3.2", "flash", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     # k3.1-pro is in their live /v1/models catalog though the docs table
     # omits it; same multimodal K3.1 weights the other hosts serve.
@@ -754,8 +758,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # accepted (models.dev: false) — omit it. Kimi Code's two hosts
     # (api.kimi.com/coding and api.kimi.ai/coding) are the only ones
     # serving it: models.dev lists them as kimi-code-plan-cn and
-    # kimi-code-plan-global. OpenRouter and the Kimi API platform have
-    # no Flash model (checked live, Dec 2026).
+    # kimi-code-plan-global. OpenRouter added the slug
+    # `moonshotai/kimi-k3.2-flash` in late Dec 2026 (see the kimi
+    # section); the Kimi API platform still has no Flash model.
     ("kimicode", "k3.2-flash", "kimi", "3.2", "flash", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("kimicode", "kimi-for-coding", "kimi", "2", "7-code", "on", 0.6, 8192, tbCurrentTurn, false, 262_144, false, false),
     # litellm counting proxy (3code-swe): kimicode gateway behind the
@@ -2717,8 +2722,9 @@ inquiry once the cause is known, then resume executing.
   `exit=N` marker: nonzero is a failure to investigate, not a result to build
   on. Output is tail-truncated when large — for a middle slice re-run narrower
   (`sed -n`, `awk`), don't assume you saw it all. The {{bash_default}}s default is a hard
-  kill; set `timeout` (up to {{bash_ceiling}}s) up front for slow work. Shell state does
-  not persist between calls.
+  kill; set `timeout` (up to {{bash_ceiling}}s) up front for slow work. Each bash
+  call starts in the session directory; `cd` and env changes do not carry
+  over to the next call.
 - `read(path, offset?, limit?)` — line-numbered. Lines over 2KB are skipped;
   without `offset`/`limit` it is capped at 250 lines — a truncated view, not
   the whole file. `limit:-1` lifts the cap.

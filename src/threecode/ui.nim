@@ -2434,10 +2434,14 @@ proc shellCapture(cmd: string, timeoutS = 3): string =
 
 proc sessionPreamble*(cwd: string): string =
   ## Build a one-shot context block to prepend to the first user message of
-  ## a fresh session: cwd, git state, top-level listing, AGENTS.md content.
+  ## a fresh session: git state, AGENTS.md content.
+  ##
+  ## Deliberately names no directory and lists no files. Printing `cwd: <dir>`
+  ## made every model family prefix its shell commands with `cd <dir> && ...`
+  ## (measured: 60% of bash calls with the line, 0% without it) even though the
+  ## shell already starts there, and the top-level listing invited exploration
+  ## ahead of the task. `ls` is one call away when the model actually wants it.
   var lines: seq[string]
-  let displayCwd = collapseHome(cwd)
-  lines.add "cwd: " & displayCwd
   let inGit = shellCapture("git rev-parse --is-inside-work-tree") == "true"
   if inGit:
     let branch = shellCapture("git rev-parse --abbrev-ref HEAD")
@@ -2454,24 +2458,12 @@ proc sessionPreamble*(cwd: string): string =
         if s.len == 0: continue
         let trimmed = if s.len > 80: utf8ByteCut(s, 77) & "..." else: s
         lines.add "  " & trimmed
-  # Native listing: do not shell out. On Windows `bash -lc ls` used to
-  # list $HOME (the user profile) while cwd said ~/foo.
-  var names: seq[string]
-  try:
-    for _, path in walkDir(cwd):
-      let name = extractFilename(path)
-      if name.len == 0: continue
-      names.add name
-  except OSError:
-    discard
-  if names.len > 0:
-    names.sort()
-    if names.len > 30: names.setLen(30)
-    lines.add "files in cwd: " & names.join(" ")
   let notes = loadAgentsMd(cwd)
-  result = "<session_context>\n" & lines.join("\n") & "\n</session_context>"
+  if lines.len > 0:
+    result = "<session_context>\n" & lines.join("\n") & "\n</session_context>"
   if notes.len > 0:
-    result.add "\n\n<project_notes>\n" & notes & "\n</project_notes>"
+    if result.len > 0: result.add "\n\n"
+    result.add "<project_notes>\n" & notes & "\n</project_notes>"
 
 const
   SpliceTokenEnds = {' ', '\t', '\r', '\n', ',', ';', ':', '.', '!', '?',
@@ -2666,11 +2658,8 @@ proc buildUserMessage*(messages: JsonNode, raw: string; cwd = safeCwd();
       notes.add "\n\n[image not attached: Image #" & $attachment.id &
         " — this model cannot see images; a vision model (glm-5.4 on zai) can inspect it]"
   for im in imgs: lastImageAttachments.add im.name
-  let text =
-    if isFirstUserMessage(messages):
-      sessionPreamble(cwd) & "\n\n" & body
-    else:
-      body
+  let pre = if isFirstUserMessage(messages): sessionPreamble(cwd) else: ""
+  let text = if pre.len > 0: pre & "\n\n" & body else: body
   let deliveredText = text & notes.join("")
   if imgs.len == 0: %deliveredText else: imageContentBlocks(deliveredText, imgs)
 
