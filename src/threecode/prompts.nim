@@ -615,6 +615,10 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("novita", "moonshotai/kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, true, false),
     ("openrouter", "moonshotai/kimi-k2.5", "kimi", "2", "5", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("openrouter", "moonshotai/kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
+    # K3.2 Flash (Dec 2026): 1M window, always thinks with reasoning_effort
+    # low/high/max, and the endpoint fixes temperature, so omit it. Listed
+    # live on OpenRouter (slug moonshotai/kimi-k3.2-flash) since late Dec.
+    ("openrouter", "moonshotai/kimi-k3.2-flash", "kimi", "3.2", "flash", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     # k3.1-pro is in their live /v1/models catalog though the docs table
     # omits it; same multimodal K3.1 weights the other hosts serve.
@@ -757,8 +761,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # accepted (models.dev: false) — omit it. Kimi Code's two hosts
     # (api.kimi.com/coding and api.kimi.ai/coding) are the only ones
     # serving it: models.dev lists them as kimi-code-plan-cn and
-    # kimi-code-plan-global. OpenRouter and the Kimi API platform have
-    # no Flash model (checked live, Dec 2026).
+    # kimi-code-plan-global. OpenRouter added the slug
+    # `moonshotai/kimi-k3.2-flash` in late Dec 2026 (see the kimi
+    # section); the Kimi API platform still has no Flash model.
     ("kimicode", "k3.2-flash", "kimi", "3.2", "flash", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("kimicode", "kimi-for-coding", "kimi", "2", "7-code", "on", 0.6, 8192, tbCurrentTurn, false, 262_144, false, false),
     ("kimicode", "kimi-for-coding-highspeed", "kimi", "2", "7-code-hs", "on", 0.6, 4096, tbCurrentTurn, false, 262_144, false, false),

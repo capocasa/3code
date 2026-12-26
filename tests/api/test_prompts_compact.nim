@@ -233,8 +233,11 @@ suite "prompts: defaultReasoningsFor":
                               model: "k3.2-flash"))
     check not isKnownGood(Profile(name: "kimi.kimi-k3.2-flash",
                                  model: "kimi-k3.2-flash"))
-    check not isKnownGood(Profile(name: "openrouter.moonshotai/kimi-k3.2-flash",
-                                 model: "moonshotai/kimi-k3.2-flash"))
+    # OpenRouter added the slug in late Dec 2026, so it is curated there.
+    check isKnownGood(Profile(name: "openrouter.moonshotai/kimi-k3.2-flash",
+                              model: "moonshotai/kimi-k3.2-flash"))
+    check defaultReasoningsFor("openrouter", "moonshotai/kimi-k3.2-flash",
+                               "kimi") == @["low", "high", "max"]
 
   test "gpt 6.1 terra keeps a true off, the pro tiers do not":
     check defaultReasoningsFor("openai", "gpt-6.1-terra", "gpt") ==
