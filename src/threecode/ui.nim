@@ -135,12 +135,12 @@ proc classifyCommand*(cmd: string): CommandKind =
     else:
       ckUnknown
   of ":snap":
-    # One command for the whole snapshot lifecycle: bare `:snap` enters a
-    # snapshot under the next free name and is dispatched at once (the
-    # handler itself refuses the unsafe cases: an active turn, an armed
-    # mode, an unnamed pending snap); `:snap NAME` names the workspace
-    # and `:snap apply` / `:snap drop` merge or discard it, so they queue
-    # behind a running turn like other work.
+    # One command for the whole snapshot lifecycle: bare `:snap` reports
+    # the snapshot this session is in (or what this tree has) and is
+    # dispatched at once; `:snap NAME` names the workspace, `:snap!`
+    # takes the next free name, and `:snap apply` / `:snap drop` merge or
+    # discard the workspace, so those queue behind a running turn like
+    # other work.
     if parts.len == 0 and not forced: ckSafeImmediate else: ckMutating
   of ":plugins":
     ckSafeImmediate
@@ -3374,7 +3374,7 @@ proc clearPendingApply() =
   pendingApplySnap = ""
   pendingApply = ConflictResolution()
 
-proc buildApplyReconfirm(res: ConflictResolution): ApplyReconfirmProc =
+proc buildApplyReconfirm*(res: ConflictResolution): ApplyReconfirmProc =
   ## Reuse the user's approved decisions when a parent drift leaves the
   ## conflicts byte-for-byte the same; any changed conflict asks for a
   ## fresh `:snap apply` review instead of auto-applying.
@@ -3420,20 +3420,20 @@ proc buildApplyReconfirm(res: ConflictResolution): ApplyReconfirmProc =
     ApplyReconfirmResult(ok: true, ops: ops, error: "")
 
 type
-  ApplyRunResult = object
-    ok: bool
-    committed: bool
-    alreadyCommitted: bool
-    noChanges: bool
-    movedOut: bool
-    removed: bool
-    name: string
-    parent: string
-    snapPath: string
-    retained: string
-    error: string
-    appliedCount: int
-    markerFailed: bool
+  ApplyRunResult* = object
+    ok*: bool
+    committed*: bool
+    alreadyCommitted*: bool
+    noChanges*: bool
+    movedOut*: bool
+    removed*: bool
+    name*: string
+    parent*: string
+    snapPath*: string
+    retained*: string
+    error*: string
+    appliedCount*: int
+    markerFailed*: bool
 
 proc finishApplyRetire(session: var Session; ws, name, parent: string;
     parentLockHeld: bool; committed: bool; changed: int): ApplyRunResult =
@@ -3453,7 +3453,7 @@ proc finishApplyRetire(session: var Session; ws, name, parent: string;
   if not r.movedOut and parentLockHeld:
     releaseDirLock(parent)
 
-proc runApplyCommit(session: var Session; ws, name, parent: string;
+proc runApplyCommit*(session: var Session; ws, name, parent: string;
     plan: SnapPlan; ops: seq[PlanOp]; reconfirm: ApplyReconfirmProc):
     tuple[commit: ApplyCommitResult; run: ApplyRunResult] =
   let c = commitSnapApply(ws, plan, ops, ApplyCommitOptions(
@@ -3474,7 +3474,7 @@ proc runApplyCommit(session: var Session; ws, name, parent: string;
   run.markerFailed = not markerOk
   result.run = run
 
-proc cleanupCommittedApply(session: var Session; ws, name, parent: string):
+proc cleanupCommittedApply*(session: var Session; ws, name, parent: string):
     ApplyRunResult =
   ## Finish a committed apply whose earlier cleanup failed: retire the
   ## workspace only, never replan or replay the merge.
@@ -3487,7 +3487,7 @@ proc cleanupCommittedApply(session: var Session; ws, name, parent: string):
   result.error = r.error
   result.ok = r.ok
 
-proc formatApplyRun(run: ApplyRunResult):
+proc formatApplyRun*(run: ApplyRunResult):
     tuple[ok: bool; text: string; isErr: bool] =
   let name = "'" & run.name & "'"
   if run.ok:
@@ -3533,7 +3533,7 @@ proc formatApplyRun(run: ApplyRunResult):
   line.add " (still in snap " & name & ")"
   (false, line, true)
 
-proc formatApplyCommitFailure(c: ApplyCommitResult):
+proc formatApplyCommitFailure*(c: ApplyCommitResult):
     tuple[text: string; keepPending: bool] =
   case c.outcome
   of aoBusy:
@@ -3752,10 +3752,12 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
       else:
         respUnknown()
     of ":snap":
-      # `:snap` owns the snapshot lifecycle of this tree: `:snap [NAME]`
-      # enters or reopens a workspace, `:snap apply [yes]` merges it back
-      # into the parent and `:snap drop` discards it. The verb is the
-      # first word, so a workspace may not be named `apply` or `drop`.
+      # `:snap` owns the snapshot lifecycle of this tree: bare `:snap`
+      # reports the current snapshot, `:snap NAME` (or `:snap!` for the
+      # next free name) enters or reopens a workspace, `:snap apply
+      # [yes]` merges it back into the parent and `:snap drop` discards
+      # it. The verb is the first word, so a workspace may not be named
+      # `apply` or `drop`.
       let verb = if parts.len > 0: parts[0].toLowerAscii else: ""
       if verb == "apply":
         # `:snap apply` merges the snapshot's edits back into the parent
@@ -3850,7 +3852,9 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
                   respErr "snap apply: resolution call failed: " &
                     res.error & " (nothing applied)"
                 else: respErr "snap apply: " & res.error
-              elif res.outcome == roProposed:
+              elif res.outcome == roProposed and resolutionHasChoice(res):
+                # A real choice exists: show the proposed resolutions and
+                # wait for `:snap apply yes`.
                 pendingApply = res
                 pendingApplyActive = true
                 pendingApplySnap = ws
@@ -3859,8 +3863,14 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
                 resp "apply these resolutions? run :snap apply yes to " &
                   "approve (nothing changed yet)"
               else:
+                # Clean, or a proposed resolution with only one possible
+                # outcome (a hunk whose two sides spell the same text):
+                # there is nothing to choose, so nothing is shown and
+                # nothing is confirmed — the batch commits straight away.
                 let rc = runApplyCommit(session, ws, name, parent,
-                  res.plan, res.ops, nil)
+                  res.plan, res.ops,
+                  (if res.outcome == roProposed: buildApplyReconfirm(res)
+                   else: nil))
                 if not rc.commit.ok:
                   ok = false
                   let f = formatApplyCommitFailure(rc.commit)
@@ -3922,15 +3932,47 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
           except CatchableError as e:
             ok = false
             respErr "snap drop: " & e.msg
+      elif parts.len == 0 and not forced:
+        # Bare `:snap` answers instead of creating: the snapshot this
+        # session sits in (name, title, path, parent, age, whether an
+        # apply is only waiting for cleanup), or — outside a snapshot —
+        # what this tree has to reopen. A snapshot is only ever created
+        # with an explicit name (`:snap NAME`) or with the force marker
+        # (`:snap!`, the next free auto name).
+        let insideSnap = discoverSnapWorkspace(safeCwd())
+        if insideSnap.found:
+          try:
+            let m = validateSnapWorkspace(insideSnap.root)
+            var lines = "snap '" & m.name & "' (created " &
+              formatSnapAge(m.createdAt) & " ago)\n"
+            if m.title.len > 0: lines.add "  title:  " & m.title & "\n"
+            lines.add "  path:   " & insideSnap.root & "\n"
+            lines.add "  parent: " & m.parent & "\n"
+            if applyCommitted(insideSnap.root):
+              lines.add "  state:  already committed; cleanup pending\n"
+            lines.add "  :snap apply merges it back, :snap drop discards it"
+            resp lines
+          except ValueError as e:
+            ok = false
+            respErr "snap: " & e.msg
+        else:
+          let snaps = listSnapWorkspaces(safeCwd())
+          if snaps.len == 0:
+            resp "not in a snapshot; run :snap NAME to create one"
+          else:
+            var lines = "not in a snapshot; this tree has " & $snaps.len &
+              " snapshot" & (if snaps.len == 1: "" else: "s") & ":\n"
+            lines.add printSnapListS(snaps, "").replace("\r\n", "\n")
+            lines.add "run :snap NAME to enter or create one"
+            resp lines
       else:
-        # `:snap [NAME]` enters a snapshot workspace of this tree under
-        # the next free name; `:snap NAME` creates that name or reopens
-        # it. The transition moves this live session (same process, same
-        # chat file) through the reversible cwd-transition routine, so
-        # the same conversation continues in the copy. Unsafe transitions
-        # are refused: an active turn, an armed mode (its state is
-        # anchored to the tree being left), an unnamed pending snap, or a
-        # session already inside a snapshot.
+        # `:snap NAME` creates that name or reopens it, and `:snap!` takes
+        # the next free auto name. The transition moves this live session
+        # (same process, same chat file) through the reversible
+        # cwd-transition routine, so the same conversation continues in
+        # the copy. Unsafe transitions are refused: an active turn, an
+        # armed mode (its state is anchored to the tree being left), an
+        # unnamed pending snap, or a session already inside a snapshot.
         let insideSnap = discoverSnapWorkspace(safeCwd())
         if parts.len > 1:
           ok = false

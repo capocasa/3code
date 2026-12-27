@@ -1875,12 +1875,26 @@ in it never adds noise to `git status`.
 Three ways in, all rooted at `.3code/snaps/<name>/` under the directory
 you start from:
 
-- **In the session: `:snap [name]`.** `:snap NAME` creates or reopens
-  that snapshot and moves the running conversation into it; bare `:snap`
-  takes the next free auto name (`a`, `b`, ... `z`, `aa`, ...). The
-  parent directory lock is released and the snapshot's lock taken in the
-  same transition, so a second 3code process may work in the parent while
-  this one works in the copy.
+- **In the session: `:snap NAME` (or `:snap!`).** `:snap NAME` creates
+  or reopens that snapshot and moves the running conversation into it;
+  `:snap!` takes the next free auto name (`a`, `b`, ... `z`, `aa`, ...).
+  The parent directory lock is released and the snapshot's lock taken in
+  the same transition, so a second 3code process may work in the parent
+  while this one works in the copy. Bare `:snap` creates nothing: it
+  reports the snapshot the session is in —
+
+  ```
+  ❯ :snap
+  snap 'alpha' (created 5m ago)
+    title:  wire the cli list
+    path:   /home/you/proj/.3code/snaps/alpha
+    parent: /home/you/proj
+    :snap apply merges it back, :snap drop discards it
+  ```
+
+  and outside a snapshot it lists what this tree has to reopen
+  (`not in a snapshot; this tree has 2 snapshots:` followed by the
+  `3code snap -l` rows).
 - **From the shell, named: `3code snap NAME` or `3code -s NAME`.**
   Creates the workspace on first use and starts the session in it,
   printing `snap 'NAME' created; working in <path>` — the notice `:snap
@@ -1931,10 +1945,11 @@ case-insensitively and stored lowercase; leading/trailing `-`, the `:snap`
 verbs `apply` and `drop`, and Windows device names such as `con` or `nul`
 are refused). Only an explicit name
 reopens an existing snapshot — an auto name always allocates a fresh one.
-`:snap` refuses inside a snapshot (`snap: already in snap '<name>'`),
-during an active turn, while a goal or cybernetic mode is armed, and
-while an unnamed pending snap waits to be named. `:sn` is the shortest
-unambiguous prefix for `:snap`.
+`:snap NAME` and `:snap!` refuse inside a snapshot (`snap: already in
+snap '<name>'`), during an active turn, while a goal or cybernetic mode is
+armed, and while an unnamed pending snap waits to be named; the bare
+`:snap` query answers in all of those. `:sn` is the shortest unambiguous
+prefix for `:snap`.
 
 <!-- verified: lazy-entry -->
 ```
@@ -2084,7 +2099,10 @@ it is now):
   that answers only `RESOLVE <hunk-id> snap|parent` decisions — never
   file bytes. 3code reconstructs the candidate locally and prints a
   proposal; nothing is written and no parent lock is taken until you
-  approve with `:snap apply yes`;
+  approve with `:snap apply yes`. An overlapping cluster whose two sides
+  spell out the same text is not a conflict at all: with only one possible
+  resolution, the span merges and `:snap apply` returns to the parent with
+  no proposal and no confirmation;
 - binary, type, add/add, edit/delete, delete/edit and mode conflicts are
   refused before any call (`snap apply: unsupported conflict(s): ...`), never
   guessed.
@@ -2240,6 +2258,26 @@ A busy parent leaves the session safely in the snapshot (`snap drop: ...
 (still in snap '<name>')`); retry `:snap drop` once the parent is free. A
 removal failure after the session moved back reports the retained path:
 `snap drop: snap 'NAME' discarded, but cleanup remains at <path>: <error>`.
+
+### Applying and dropping from the shell
+
+Both verbs work without a session, using the `3code` command. The
+snapshot is the one the current directory is inside, or the one named:
+
+```
+$ 3code snap apply [yes] [NAME]     # merge back into the parent, retire it
+$ 3code snap drop [NAME]            # discard it
+```
+
+`NAME` defaults to the snapshot the invocation directory sits in, so
+`cd .3code/snaps/alpha && 3code snap apply` and
+`3code snap apply alpha` from the parent tree both work. `3code snap
+apply` is the approval: a hunk resolution that had a choice is printed as
+the proposed resolutions it applied, and nothing else is asked (`yes` is
+accepted for symmetry with `:snap apply yes`). Exit code 0 means the
+snapshot was merged (or discarded) and retired; a refusal (busy parent, a
+conflict with no provider configured, an unsupported conflict kind) exits
+nonzero and leaves the parent untouched, the snapshot intact.
 
 ### Goal store upgrade
 

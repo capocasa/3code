@@ -223,7 +223,7 @@ proc parseCyberPlan*(body: string): CyberPlanDoc =
   elif not result.hasTasksSection or result.tasks.len == 0:
     result.err = "plan needs a ## Tasks section with `- [ ] <task>` items"
   elif not result.hasLearnings:
-    result.err = "plan needs an ## Implementation Learnings section (initially empty)"
+    result.err = "plan needs an ## Implementation Learnings section (intentionally empty placeholder for implementors)"
   else:
     result.valid = true
 
@@ -534,11 +534,11 @@ proc cyberPlanningPrompt*(prompt, planPath: string): JsonNode =
     "`## Background`, `## Implementation Learnings`, and the task list, " &
     "so make `## Background` and every task self-contained with concrete " &
     "paths, symbols, and checks.\n" &
-    "- Leave `## Implementation Learnings` empty for now; it is updated " &
-    "after each task completes.\n\n" &
+    "- Leave `## Implementation Learnings` intentionally empty for now; it " &
+    "is a placeholder that implementors fill in as each task completes.\n\n" &
     "When this turn ends, a plan verifier checks `" & planPath & "` for: " &
-    "request suitability, exact format with empty " &
-    "`## Implementation Learnings`, no project source edits, and grounded, " &
+    "request suitability, exact format with an intentionally empty " &
+    "`## Implementation Learnings` placeholder, no project source edits, and grounded, " &
     "well-ordered, independently verifiable tasks."
   cyberPromptMsg(content)
 
@@ -546,7 +546,8 @@ proc cyberPlanFeedbackPrompt*(planPath, feedback: string): JsonNode =
   let content = CyberPlanFbLead & "\n\n" & feedback.strip &
     "\n\nRevise `" & planPath & "` to address the feedback. Keep the exact " &
     "three sections (`## Background`, `## Tasks` with single-line `- [ ]` " &
-    "items, and empty `## Implementation Learnings`). Do not search for " &
+    "items, and an intentionally empty `## Implementation Learnings` " &
+    "placeholder). Do not search for " &
     "harness/verifier internals and do not modify project source files yet."
   cyberPromptMsg(content)
 
@@ -633,13 +634,13 @@ proc cyberDisplayText*(content: string): string =
 const PlanVerifierPreamble* = """You are verifying a cybernetic implementation plan before a lengthy autonomous coding session begins.
 You receive:
 - The user's original prompt
-- The proposed plan file (must contain ## Background, ## Tasks with concrete `- [ ]` items, and an empty ## Implementation Learnings section)
+- The proposed plan file (must contain ## Background, ## Tasks with concrete `- [ ]` items, and an intentionally empty ## Implementation Learnings section reserved for implementors to fill in during execution)
 - Tool evidence and any file diff from the planning turn
 
 You have no tools and exactly one reply. Judge concisely (at most 60 words):
 1. Suitability: if the prompt is too small/trivial for a multi-task autonomous session, too vague/unspecific to break into verifiable tasks without user input, or otherwise unsuitable, end with:
    VERDICT: BLOCKED: <clear reason why it is unsuitable>
-2. Plan quality: check that the plan is grounded in the codebase, did not prematurely modify project source files, has a solid ## Background, has a well-ordered ~10-20 task list (or an appropriate count for the scope) of concrete, independently verifiable tasks, and keeps ## Implementation Learnings empty.
+2. Plan quality: check that the plan is grounded in the codebase, did not prematurely modify project source files, has a solid ## Background, has a well-ordered ~10-20 task list (or an appropriate count for the scope) of concrete, independently verifiable tasks, and includes the ## Implementation Learnings heading. That section is intentionally empty at planning time — it is a placeholder to be filled in by implementors as each task completes, so an empty section is expected and must NOT be flagged as missing content or grounds for FEEDBACK.
    - If improvements are needed, end with: VERDICT: FEEDBACK: <specific improvements needed>
    - If the plan is ready to execute, end with: VERDICT: SATISFIED"""
 

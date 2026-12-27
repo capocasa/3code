@@ -4368,11 +4368,15 @@ when cyberneticBuild:
 else:
   const CyberHelp* = ""
 
-const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/snaps/<name>):
+const SnapHelp* = """  :snap               show the snapshot this session is in (name, title,
+                      path, parent, age) and what it is waiting for; outside
+                      a snapshot, list this tree's snapshots. It never
+                      creates one.
+  :snap [name]        enter a snapshot workspace (.3code/snaps/<name>):
                       a complete, isolated copy of this tree that ordinary
                       tools edit while the parent tree stays untouched.
-                      Bare :snap takes the next free name; an existing
-                      name reopens that snap with its edits preserved.
+                      An existing name reopens that snap with its edits
+                      preserved; `:snap!` takes the next free auto name.
                       The same conversation continues in the copy: the
                       process cwd moves (the parent lock is released and
                       the snap's lock taken), and shell commands and :!
@@ -4392,6 +4396,9 @@ const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/sn
                       and identical changes merge automatically, and
                       conflicting text hunks go to the provider for a
                       proposed resolution shown before anything changes.
+                      A resolution with only one possible outcome (both
+                      sides spell out the same text) is applied without a
+                      proposal or a confirmation.
                       Binary, type, add/add, edit/delete and mode
                       conflicts are refused, never guessed. A busy
                       parent refuses with nothing applied: wait for the
@@ -4405,6 +4412,10 @@ const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/sn
                       reopen it with :snap NAME and finish with
                       :snap apply (cleanup only, the merge is never
                       replayed) or :snap drop.
+                      From the shell, `3code snap apply [yes] [NAME]` runs the
+                      same merge without a session (the command is the
+                      approval; NAME defaults to the snapshot the current
+                      directory is inside).
   :snap drop          discard the current snapshot without applying it
                       and return to the parent: session-owned children
                       are stopped and reaped, the snapshot lock released,
@@ -4412,6 +4423,7 @@ const SnapHelp* = """  :snap [name]        enter a snapshot workspace (.3code/sn
                       directory is removed. A busy parent leaves you in
                       the snapshot; a removal failure reports the
                       retained cleanup path to remove manually.
+                      From the shell: `3code snap drop [NAME]`.
 """
 when cyberneticBuild:
   const CyberAbbrev* = ":cy = :cyber, "

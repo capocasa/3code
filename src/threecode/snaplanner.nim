@@ -17,6 +17,10 @@
 ## * overlapping text hunks, binary divergence, add/add, edit/delete,
 ##   type and mode disagreements come back as structured unresolved
 ##   cases with stable hunk ids — nothing is applied for those paths.
+##   An overlapping cluster whose two sides spell out the same text is no
+##   conflict: the span merges as a plain step, so a resolution with only
+##   one possible outcome never reaches the resolver or the confirmation
+##   gate.
 ##
 ## Every target records the parent's content hash, absence or type next
 ## to its own base and snap observations, so a commit phase can
@@ -514,6 +518,13 @@ proc mergeTextCore(path, baseText, snapText, parentText: string;
       hunk.baseLines.add base[i]
     hunk.snapLines = sideVersion(base, lo, hi, sHunks)
     hunk.parentLines = sideVersion(base, lo, hi, pHunks)
+    if hunk.snapLines == hunk.parentLines:
+      # Both sides produce the same text for the span: there is nothing to
+      # choose, so this is a plain merge step and never a conflict (no
+      # provider call, no proposed resolution, no confirmation).
+      events.add MergeEvent(baseStart: lo, baseCount: hi - lo,
+        lines: hunk.snapLines)
+      continue
     let ctxLo = max(0, lo - 3)
     let ctxHi = min(base.len, hi + 3)
     for i in ctxLo ..< lo:

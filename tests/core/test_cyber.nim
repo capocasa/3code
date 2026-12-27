@@ -260,9 +260,16 @@ VERDICT: ADD_TASKS:
       check "single `- [ ] <description>` line" in planBody
       check "```markdown" in planBody
       check "update_plan" in planBody
+      check "intentionally empty" in planBody
+      check "placeholder" in planBody
+
+      check "intentionally empty" in PlanVerifierPreamble
+      check "placeholder to be filled in by implementors" in PlanVerifierPreamble
+      check "must NOT be flagged" in PlanVerifierPreamble
 
       let fbMsg = cyberPlanFeedbackPrompt(".3code/cyber", "Add more detail")
       check "harness/verifier internals" in fbMsg{"content"}.getStr
+      check "intentionally empty" in fbMsg{"content"}.getStr
       check cyberDisplayText(fbMsg{"content"}.getStr) == "Add more detail"
 
       let doc = parseCyberPlan(SamplePlan)

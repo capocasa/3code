@@ -268,10 +268,18 @@ suite "snapshot command (:snap)":
     check canonicalCommandName(":drop") == (":drop", "")
     check canonicalCommandName(":dr") == (":dr", "")
 
-  test "bare :snap creates the next free name and enters the copy":
+  test "bare :snap reports instead of creating; :snap! takes the next free name":
     var (messages, session, prof, editor) = fresh()
     acquireDirLock(root, session.savePath)
-    let r = handleCommandResult(":snap", messages, session, prof, editor)
+    # Bare :snap is a query: nothing is created, nothing moves.
+    let info = handleCommandResult(":snap", messages, session, prof, editor)
+    check info.recognized and info.ok
+    check "not in a snapshot" in info.body
+    check not dirExists(root / ".3code")
+    check session.cwd == root
+    check canonicalPath(getCurrentDir()) == absoluteRoot(root)
+    # The force marker is the auto-name entry.
+    let r = handleCommandResult(":snap!", messages, session, prof, editor)
     check r.recognized and r.ok
     let snapPath = absoluteRoot(root) / ".3code" / "snaps" / "a"
     check "snap 'a' created" in r.body
@@ -285,11 +293,35 @@ suite "snapshot command (:snap)":
     # The parent lock is free, the snapshot's lock is held.
     check probeOsLockHeld(dirLockPathFor(snapPath))
     check not probeOsLockHeld(dirLockPathFor(root))
-    # A second :snap inside the copy is refused.
-    let again = handleCommandResult(":snap", messages, session, prof, editor)
+    # Inside the copy bare :snap names it and its parent instead of erroring.
+    let inside = handleCommandResult(":snap", messages, session, prof, editor)
+    check inside.recognized and inside.ok
+    check "snap 'a' (created " in inside.body
+    check "path:   " & snapPath in inside.body
+    check "parent: " & absoluteRoot(root) in inside.body
+    check session.cwd == snapPath
+    # A second :snap! inside the copy is refused.
+    let again = handleCommandResult(":snap!", messages, session, prof, editor)
     check again.recognized and not again.ok
     check "already in snap 'a'" in again.body
     check session.cwd == snapPath
+
+  test "bare :snap outside a snapshot lists what the tree has":
+    var (messages, session, prof, editor) = fresh()
+    acquireDirLock(root, session.savePath)
+    check handleCommandResult(":snap alpha", messages, session, prof,
+                              editor).ok
+    let back = handleCommandResult(":snap drop", messages, session, prof,
+                                   editor)
+    check back.recognized and back.ok
+    let created = enterNamedSnap(absoluteRoot(root), "beta")
+    check created.ok
+    let listed = handleCommandResult(":snap", messages, session, prof, editor)
+    check listed.recognized and listed.ok
+    check "not in a snapshot" in listed.body
+    check "beta" in listed.body
+    check "(created " in listed.body
+    check not dirExists(root / ".3code" / "snaps" / "a")
 
   test "named :snap reopens an existing workspace with its edits preserved":
     var (messages, session, prof, editor) = fresh()
@@ -370,18 +402,29 @@ suite "snapshot command (:snap)":
     check bad.recognized and not bad.ok
     check "snap: " in bad.body
     check not dirExists(root / ".3code")
-    # An armed goal anchors its baseline to the tree being left.
+    # An armed goal anchors its baseline to the tree being left: entering a
+    # snapshot is refused, while the bare query still answers.
     var goalMsgs = %*[{"role": "system", "content": "s"},
                       goalKickoffMessage("live goal")]
-    let armed = handleCommandResult(":snap", goalMsgs, session, prof, editor)
+    let armed = handleCommandResult(":snap beta", goalMsgs, session, prof,
+                                    editor)
     check armed.recognized and not armed.ok
     check "goal mode is active" in armed.body
+    let armedInfo = handleCommandResult(":snap", goalMsgs, session, prof,
+                                        editor)
+    check armedInfo.recognized and armedInfo.ok
+    check "not in a snapshot" in armedInfo.body
     check not dirExists(root / ".3code")
-    # An unnamed pending snap owns the first turn.
+    # An unnamed pending snap owns the first turn: naming one is refused,
+    # the bare query still only reports.
     beginPendingSnap(root)
-    let pending = handleCommandResult(":snap", messages, session, prof, editor)
+    let pending = handleCommandResult(":snap beta", messages, session, prof,
+                                      editor)
     check pending.recognized and not pending.ok
     check "pending snap" in pending.body
+    let pendingInfo = handleCommandResult(":snap", messages, session, prof,
+                                          editor)
+    check pendingInfo.recognized and pendingInfo.ok
     abortPendingSnap()
     check not dirExists(root / ".3code")
     check canonicalPath(getCurrentDir()) == absoluteRoot(root)

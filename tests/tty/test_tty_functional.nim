@@ -5030,12 +5030,14 @@ max-tokens = "8192"
     check dirExists(busySnap / ".3code" / "snapshot")
     check readFile(busySnap / ".3code" / "manifest.json") == busyManifest
 
-    # --- A second :snap inside the copy is refused, and the parent's
-    # directory lock is free: a second session starts in the parent while
-    # this one stays in the snapshot. ---
+    # --- Bare :snap inside the copy reports the snapshot instead of
+    # creating another one, and the parent's directory lock is free: a
+    # second session starts in the parent while this one stays in the
+    # snapshot. ---
     tty.send ":snap"
     tty.send "\n"
-    tty.expectInHistory "already in snap 'busy'"
+    tty.expectInHistory "snap 'busy' (created "
+    check not dirExists(busySnap / ".3code" / "snaps")
     let secondResponses = root / "second_responses.json"
     writeFile(secondResponses, $(%*[
       {"role": "assistant", "content": "second session reply",

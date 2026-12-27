@@ -308,6 +308,19 @@ proc renderResolutionProposal*(res: ConflictResolution): string =
       opLine.add " (executable)"
     result.add opLine & "\n"
 
+proc resolutionHasChoice*(res: ConflictResolution): bool =
+  ## True when the proposed resolution actually offers something to choose:
+  ## at least one conflicting hunk whose two sides differ in content. When
+  ## every hunk spells the same text on both sides the resolution has only
+  ## one possible outcome, so it is never shown as a proposal and never
+  ## gated on confirmation — the caller commits it straight away.
+  if res.outcome != roProposed or not res.ok: return false
+  for c in res.plan.conflicts:
+    if c.kind != ckTextHunks: continue
+    for h in c.hunks:
+      if h.snapLines != h.parentLines: return true
+  false
+
 proc approveResolution*(res: ConflictResolution;
     ask: proc (proposal: string): bool {.closure.}): bool =
   ## The explicit approval gate. Only a `roProposed` resolution with

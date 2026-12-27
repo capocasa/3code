@@ -130,6 +130,10 @@ proc usage() {.noreturn.} =
                                   # on Turn 1; `:snap apply` merges it back
                                   # and `:snap drop` discards it (see :help)
        3code snap -l                # list this tree's snapshots
+       3code snap apply [yes] [NAME] # merge that snapshot back into its
+                                  # parent and retire it (NAME defaults to
+                                  # the snapshot this directory is inside)
+       3code snap drop [NAME]       # discard that snapshot
        3code --headless [opts] [prompt...]
                                   # run the agent with ZERO output (exit code only)
        3code --gui [opts]          # headless + an in-process plugin GUI frontend
@@ -445,6 +449,23 @@ when defined(tcNativeGui):
     else:
       stderr.writeLine "3code: " & msg
 
+proc installProviderHooks() =
+  ## Subscription auth: oauth-marked providers resolve their bearer through
+  ## the token store (auto-refresh) instead of a static key; ChatGPT
+  ## additionally needs its Codex-backend headers on every call. Every
+  ## entry point that can make a model call installs this chain: the REPL
+  ## session, and the `3code snap apply` resolution side call.
+  subscriptionTokenForImpl = proc(provider: string): string {.closure.} =
+    result = auth_xai.subscriptionTokenFor(provider)
+    if result == "":
+      result = auth_openai.subscriptionTokenFor(provider)
+    if result == "":
+      result = auth_anthropic.subscriptionTokenFor(provider)
+  extraHeadersImpl = chatgptExtraHeaders
+  api.codexModelsHook = auth_openai.fetchCodexModels
+  api.bearerHook = subscriptionBearer
+  api.extraHeadersHook = extraHeadersFor
+
 proc main() =
   startupTrace("main-enter")
   turns.onAskNotification = proc(shown: string) {.gcsafe.} =
@@ -629,6 +650,8 @@ proc main() =
   var snapRequested = false
   var snapName = ""
   var snapAwaitingName = false
+  var snapVerb = ""          # `3code snap drop` / `snap apply`
+  var snapVerbArgs: seq[string]
   var ignoreFile = ""
   var noGitignore = false
   var snapPending = false   # bare `3code snap`: workspace named at Turn 1
@@ -753,8 +776,15 @@ proc main() =
         pluginOptVals.add (pending[7 ..^ 1], k)
         pending = ""
       elif snapAwaitingName:
-        snapName = k
+        # The word after a bare `snap` is a name, except the two
+        # lifecycle verbs, which are never valid workspace names.
+        if k.toLowerAscii in ["apply", "drop"]:
+          snapVerb = k.toLowerAscii
+        else:
+          snapName = k
         snapAwaitingName = false
+      elif snapVerb.len > 0:
+        snapVerbArgs.add k
       else:
         # A LEADING bare word that names a plugin subcommand dispatches
         # verbatim: everything after it is the plugin's to parse (its
@@ -798,6 +828,20 @@ proc main() =
   # pin a palette, then `[colors]` overrides are layered on top.
   applyPalette(cmDark)
   minline.CaretCellFg = OffWhiteFg
+
+  # `3code snap drop [NAME]` / `3code snap apply [yes] [NAME]`: the
+  # snapshot lifecycle verbs without a session. They act on the snapshot
+  # the invocation directory is inside, or on the one named; nothing is
+  # created and no session is opened, so they answer here with the other
+  # fast-exit dispatches. `apply` may need the provider (conflicting text
+  # hunks go to it for one side call), so the config stack is read first.
+  if snapVerb.len > 0:
+    requireLiveCwd()
+    if snapVerb == "apply":
+      var colorKeys: Table[string, string]
+      installProviderHooks()
+      (activeCurrent, activeProviders, colorKeys) = loadStackOrEmpty()
+    quit(snapMain(snapVerb, snapVerbArgs))
 
   # `3code snap -l` (also `-s -l`, `-l -s`, `snap --list`): this tree's
   # snapshot store instead of a workspace entry. Listing creates and
@@ -1145,19 +1189,7 @@ proc main() =
   # session lock itself, so it must not race the one acquired above.
   discard adoptPrivateTranscriptDir(session)
 
-  # Subscription auth: oauth-marked providers resolve their bearer
-  # through the token store (auto-refresh) instead of a static key.
-  # ChatGPT additionally needs its Codex-backend headers on every call.
-  subscriptionTokenForImpl = proc(provider: string): string {.closure.} =
-    result = auth_xai.subscriptionTokenFor(provider)
-    if result == "":
-      result = auth_openai.subscriptionTokenFor(provider)
-    if result == "":
-      result = auth_anthropic.subscriptionTokenFor(provider)
-  extraHeadersImpl = chatgptExtraHeaders
-  api.codexModelsHook = auth_openai.fetchCodexModels
-  api.bearerHook = subscriptionBearer
-  api.extraHeadersHook = extraHeadersFor
+  installProviderHooks()
 
   var activeColorKeys: Table[string, string]
   (activeCurrent, activeProviders, activeColorKeys) = loadStackOrEmpty()

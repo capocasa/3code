@@ -17,6 +17,10 @@ usage: 3code [options] [prompt...]
                                   # vllm, llamacpp; local urls need no flag
        3code sandbox [--policy FILE] restrict DIR -- CMD   # run CMD sandboxed (alias: sb)
        3code setup [--status]                       # elevated Windows sandbox setup / status
+       3code snap [name]                            # work in an isolated copy of this tree
+       3code snap -l                                # list this tree's snapshots
+       3code snap apply [yes] [NAME]                # merge that snapshot back, retire it
+       3code snap drop [NAME]                       # discard that snapshot
        3code --headless [options] [prompt...]       # zero-output oneshot run
        3code --gui [options]                        # host an in-process frontend plugin
 ```
@@ -28,6 +32,15 @@ usage: 3code [options] [prompt...]
 | `-C`, `--config-clear [FILE]` | clear the config stack — user config and project `.3code/config` are not read — then read FILE if given; later `-c` layers stack on top of it |
 | `-r`, `--resume[=TARGET]` | resume the latest session from this directory, or a specific one by ID, unique ID prefix, `:rename` name, or 0-based `--list` index (`-r1` is the previous session; `-r ID`, `-rID`, `-r=ID`, `-r:ID`, `--resume=ID` — every value option takes these forms) |
 | `-s`, `--snap NAME` | work in snapshot NAME (`.3code/snaps/NAME`), same as `3code snap NAME`. The directory lock is taken for that snapshot, not the directory you started in, so other snapshots can share it. `3code snap -l` (also `-s -l`, `-l -s`) lists the snapshots this tree has, shaped like the `-l` session list; with a NAME it lists that snapshot's sessions |
+
+`3code snap drop [NAME]` discards a snapshot and `3code snap apply [yes] [NAME]`
+merges it back into its parent and retires it, without opening a session.
+NAME defaults to the snapshot the current directory is inside (`.3code/snaps/
+<name>`); from the parent tree the name is required. `apply` is the approval:
+a hunk resolution that had a choice is printed as the proposed resolutions it
+applied. Exit code 0 means the snapshot was merged/discarded and retired;
+a refusal (busy parent, unsupported or unresolvable conflict) exits nonzero
+with the parent untouched and the snapshot intact.
 | `--session PATH` | write/use the `.3log` session transcript at PATH |
 | `-i`, `--interactive` | drop into the REPL after running an initial prompt; without it, a prompt argument runs once and exits |
 | `-l`, `--list` | list recent sessions for this directory (max 20) and exit; with `snap` (`3code snap -l`) the snapshots of this tree instead |
@@ -151,6 +164,10 @@ on the spot), or the turn's own conduct (`:streaming`, `:retry`,
 | `:resume [TARGET]` | list this directory's sessions; with TARGET (ID, unique prefix, `:rename` name, or 0-based index like `:resume 1`), swap the running REPL onto that session |
 | `:summarize` | collapse old turns into a synthetic recap |
 | `:btw Q` | ask the model a side question about the conversation; the `?` question item lands at once, the dim `!` answer + receipt async; never enters model context, replayed from `.3log` on resume, works mid-turn |
+| `:snap` | show the snapshot this session is in (name, title, path, parent, age); outside a snapshot, list this tree's snapshots. It never creates one |
+| `:snap NAME` / `:snap!` | enter a snapshot workspace (`.3code/snaps/NAME`), creating or reopening it; `:snap!` takes the next free auto name |
+| `:snap apply [yes]` | merge the snapshot back into the parent three-way and return the session to the parent; `yes` approves the proposed resolutions. A resolution with only one possible outcome applies without a proposal |
+| `:snap drop` | discard the snapshot and return to the parent |
 | `:version` | show the running 3code version |
 | `:sandbox` / `:sb` | the sandbox state line (`▤ on`/`off`), then the active rules when enforcing (`:sandbox show` is the same dump) |
 | `:sandbox on/off` | toggle sandbox enforcement live and save `sandbox` into the current directory's settings store |

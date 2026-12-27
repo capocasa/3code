@@ -770,6 +770,88 @@ suite "cli snap workspace entry":
     check fileExists(dw / "custom.txt")
     check not fileExists(dw / "ignored.txt")
 
+  test "snap drop discards a snapshot from the shell":
+    # The named form works from the parent tree; the bare form works from
+    # inside the snapshot directory. Only that snapshot is removed: the
+    # parent's files and the store's cache markers stay.
+    let snap = proj / ".3code" / "snaps" / "dropper"
+    check runIn(proj, ["snap", "dropper", "-l"]).code == 3
+    check dirExists(snap)
+    writeFile(snap / "notes.md", "edited in the snap\n")
+    let dropped = runIn(proj, ["snap", "drop", "dropper"])
+    check dropped.code == 0
+    check ("snap 'dropper' discarded; working in " & proj) in dropped.o
+    check not dirExists(snap)
+    check readFile(proj / "notes.md") == "hello snap\n"
+    check fileExists(proj / ".3code" / "snaps" / ".gitignore")
+    check fileExists(proj / ".3code" / "snaps" / "CACHEDIR.TAG")
+    let insidePath = proj / ".3code" / "snaps" / "outside"
+    check runIn(proj, ["snap", "outside", "-l"]).code == 3
+    let inside = runIn(insidePath, ["snap", "drop"])
+    check inside.code == 0
+    check ("snap 'outside' discarded; working in " & proj) in inside.o
+    check not dirExists(insidePath)
+    let missing = runIn(proj, ["snap", "drop", "ghost"])
+    check missing.code != 0
+    check "does not exist" in missing.o
+    let nowhere = runIn(proj, ["snap", "drop"])
+    check nowhere.code != 0
+    check "not inside a snapshot" in nowhere.o
+    check not dirExists(proj / ".3code" / "snaps" / "ghost")
+
+  test "snap apply merges a snapshot back and retires it":
+    let snap = proj / ".3code" / "snaps" / "merger"
+    check runIn(proj, ["snap", "merger", "-l"]).code == 3
+    writeFile(snap / "notes.md", "hello snap edited\n")
+    writeFile(snap / "snap_only.txt", "new\n")
+    writeFile(proj / "parent_only.txt", "parent\n")
+    let applied = runIn(proj, ["snap", "apply", "merger"])
+    check applied.code == 0
+    check ("snap 'merger' applied (2 files); working in " & proj) in applied.o
+    check readFile(proj / "notes.md") == "hello snap edited\n"
+    check readFile(proj / "snap_only.txt") == "new\n"
+    check readFile(proj / "parent_only.txt") == "parent\n"
+    check not dirExists(snap)
+    check fileExists(proj / ".3code" / "snaps" / ".gitignore")
+    # The bare form runs from inside the snapshot directory, and `yes` is
+    # accepted like the REPL's `:snap apply yes`.
+    let insidePath = proj / ".3code" / "snaps" / "inner"
+    check runIn(proj, ["snap", "inner", "-l"]).code == 3
+    writeFile(insidePath / "inner.txt", "inner\n")
+    let inside = runIn(insidePath, ["snap", "apply", "yes"])
+    check inside.code == 0
+    check "snap 'inner' applied (1 file)" in inside.o
+    check readFile(proj / "inner.txt") == "inner\n"
+    check not dirExists(insidePath)
+
+  test "snap apply merges a spanning conflict with one possible outcome":
+    # snap rewrote line 2 and line 5; the parent rewrote lines 2-3 into the
+    # text the snap's line-2 rewrite already produces. Both sides spell the
+    # same span, so there is nothing to choose: the shell applies it with
+    # no provider configured and no confirmation.
+    writeFile(proj / "span.txt", "a\nb\nc\nd\ne\n")
+    let snap = proj / ".3code" / "snaps" / "spanner"
+    check runIn(proj, ["snap", "spanner", "-l"]).code == 3
+    writeFile(snap / "span.txt", "a\nX\nc\nd\nZ\n")
+    writeFile(proj / "span.txt", "a\nX\nc\nd\ne\n")
+    let applied = runIn(proj, ["snap", "apply", "spanner"])
+    check applied.code == 0
+    check "proposed resolutions" notin applied.o
+    check readFile(proj / "span.txt") == "a\nX\nc\nd\nZ\n"
+    check not dirExists(snap)
+
+  test "snap apply refuses a real conflict with no provider configured":
+    writeFile(proj / "conflict.txt", "a\nb\nc\n")
+    let snap = proj / ".3code" / "snaps" / "conflicted"
+    check runIn(proj, ["snap", "conflicted", "-l"]).code == 3
+    writeFile(snap / "conflict.txt", "a\nsnap-b\nc\n")
+    writeFile(proj / "conflict.txt", "a\nparent-b\nc\n")
+    let refused = runIn(proj, ["snap", "apply", "conflicted"])
+    check refused.code != 0
+    check "conflicting hunks need a provider" in refused.o
+    check readFile(proj / "conflict.txt") == "a\nparent-b\nc\n"
+    check dirExists(snap)
+
   test "a bare run outside a snap creates nothing and holds no lock":
     let bare = tmp / "bare"
     createDir(bare)

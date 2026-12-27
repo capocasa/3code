@@ -1583,7 +1583,8 @@ proc handleCyberTurnBoundary(p: Profile; messages: var JsonNode;
       sendCyberMsg(session, messages, cyberPlanFeedbackPrompt(planDisplay,
         "The plan file `" & planDisplay & "` has not been created yet. " &
         "Write `" & planDisplay & "` with ## Background, ## Tasks (~10-20 " &
-        "`- [ ]` items), and an empty ## Implementation Learnings section."))
+        "`- [ ]` items), and an intentionally empty ## Implementation " &
+        "Learnings section (a placeholder implementors fill in during execution)."))
       return cbaContinue
     let verr = validateCyberPlan(planBody, requirePending = true)
     if verr.len > 0:

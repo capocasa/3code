@@ -2,6 +2,32 @@ Changelog
 
 Unreleased
 
+- **`3code snap apply` and `3code snap drop` work from the shell.** Both
+  snapshot lifecycle verbs are now `3code` subcommands, without a session:
+  `3code snap drop [NAME]` discards a snapshot and `3code snap apply
+  [yes] [NAME]` merges it back into its parent and retires it. `NAME`
+  defaults to the snapshot the invocation directory sits in
+  (`.3code/snaps/<name>`), so both `cd .3code/snaps/alpha && 3code snap
+  apply` and `3code snap apply alpha` from the parent tree work; `apply`
+  is the approval (a hunk resolution that had a choice is printed as the
+  proposed resolutions it applied), and `apply`/`drop` are no longer
+  mistaken for snapshot names.
+- **Bare `:snap` reports instead of creating.** `:snap` on its own is now
+  a query: inside a snapshot it shows the name, title, path, parent, age
+  and whether an apply is only waiting for cleanup, and outside one it
+  lists the snapshots this tree has. It no longer creates a snapshot
+  under the next free auto name — that entry is `:snap!`, and `:snap NAME`
+  still names the workspace.
+- **A snapshot resolution with only one possibility applies without
+  confirmation.** An overlapping text cluster whose two sides spell out
+  the same span text is no conflict in the planner: the span merges as a
+  plain step, so `:snap apply` (and `3code snap apply`) writes it and
+  returns to the parent with no proposed resolutions, no provider call
+  and no `:snap apply yes`. The confirmation gate itself now consults
+  `resolutionHasChoice`: only a resolution with a hunk whose two sides
+  differ is shown as a proposal and held for approval, so a
+  single-possibility resolution that does reach the gate commits straight
+  away.
 - **`3code snap -l` lists the snapshots of this tree.** `-l` / `--list`
   combined with a nameless `snap` (`3code snap -l`, `-s -l`, `-l -s`)
   lists the snapshot store instead of the parent's sessions, newest

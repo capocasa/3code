@@ -1,8 +1,9 @@
 ## The pure three-way snapshot planner: clean merges (additions,
 ## removals, same-size rewrites, disjoint and identical text changes,
-## exact final newline handling), parent-only preservation, structured
-## unresolved cases (add/add, edit/delete, overlapping hunks, binary,
-## type and mode conflicts), deterministic ordering, no writes, and the
+## exact final newline handling, overlapping spans whose two sides spell
+## the same text), parent-only preservation, structured unresolved cases
+## (add/add, edit/delete, overlapping hunks, binary, type and mode
+## conflicts), deterministic ordering, no writes, and the
 ## workspace-level `planSnap` entry over the pinned manifest policy.
 ##
 ## The last suite covers provider-assisted hunk resolution: a recording
@@ -326,6 +327,25 @@ suite "three-way planner: clean merges":
       check h.parentLines == @["B"]
       check h.contextBefore == @["a\n"]
 
+  test "an overlapping cluster whose two sides spell the same text merges":
+    # snap rewrote line 2 and line 5; the parent rewrote lines 2-3 into
+    # exactly the text the snap's rewrite of line 2 produces. The two
+    # hunks overlap and are not identical hunks, but both sides yield the
+    # same span text: there is only one possible resolution, so the span
+    # merges as a plain step — no conflict, no hunk id, no provider call.
+    withTrees proc (t: var ThreeTrees) =
+      putTree(t.base, [("f.txt", "a\nb\nc\nd\ne\n"),
+                       ("other.txt", "x\n")])
+      putTree(t.snap, [("f.txt", "a\nX\nc\nd\nZ\n"),
+                       ("other.txt", "x\n")])
+      putTree(t.parent, [("f.txt", "a\nX\nc\nd\ne\n"),
+                         ("other.txt", "x\n")])
+      let plan = planOf(t)
+      check plan.conflicts.len == 0
+      check plan.ops.len == 1
+      check plan.ops[0].path == "f.txt"
+      check plan.ops[0].content == "a\nX\nc\nd\nZ\n"
+
 suite "three-way planner: unresolved cases":
   test "add/add differs into a structured conflict; identical converges":
     withTrees proc (t: var ThreeTrees) =
@@ -614,6 +634,28 @@ suite "three-way planner: provider-assisted hunk resolution":
       check res.ops.mapIt(it.path) == @["f.txt", "new.txt"]
       check res.ops.mapIt(it.path) == plan.ops.mapIt(it.path)
       check treeSnapshot(t) == before
+
+  test "a proposal whose hunk sides spell the same text offers no choice":
+    # The gate both `:snap apply` and `3code snap apply` consult before
+    # showing a proposal: a resolution whose every hunk has identical snap
+    # and parent lines has only one possible outcome, so it is neither
+    # displayed nor sent through the confirmation step.
+    proc planWith(parentLines: seq[string]): SnapPlan =
+      SnapPlan(conflicts: @[PlanConflict(id: "f.txt:text", path: "f.txt",
+        kind: ckTextHunks, hunks: @[TextHunk(id: "f.txt#1", baseStart: 0,
+          baseLines: @["b\n"], snapLines: @["X\n"],
+          parentLines: parentLines)])])
+    let sameSides = ConflictResolution(ok: true, outcome: roProposed,
+      plan: planWith(@["X\n"]))
+    check not resolutionHasChoice(sameSides)
+    let differing = ConflictResolution(ok: true, outcome: roProposed,
+      plan: planWith(@["P\n"]))
+    check resolutionHasChoice(differing)
+    # Only a live proposal can carry a choice.
+    check not resolutionHasChoice(ConflictResolution(ok: true,
+      outcome: roClean, plan: planWith(@["P\n"])))
+    check not resolutionHasChoice(ConflictResolution(ok: false,
+      outcome: roRefused, plan: planWith(@["P\n"])))
 
   test "the request carries only the conflicting hunks and their context":
     withTrees proc (t: var ThreeTrees) =

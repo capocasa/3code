@@ -2584,6 +2584,34 @@ suite "snapshot apply (:snap apply)":
     check probeOsLockHeld(dirLockPathFor(projAbs))
     check not probeOsLockHeld(dirLockPathFor(snapPath))
 
+  test "a spanning conflict with one possible outcome applies without confirmation":
+    # snap rewrote line 2 and line 5; the parent rewrote lines 2-3 into
+    # exactly the text snap's line-2 rewrite produces. Both sides spell the
+    # same span, so there is no choice to present: no provider call, no
+    # proposed resolutions, no `:snap apply yes` — the merge just lands.
+    setupProject(proj)
+    writeFile(proj / "span.txt", "a\nb\nc\nd\ne\n")
+    let projAbs = absoluteRoot(proj)
+    var sess = freshSession()
+    var messages = %*[{"role": "system", "content": "s"}]
+    var prof = Profile()
+    var editor = LineEditor()
+    let entered = enterUi(sess, messages, prof, editor, ":snap alpha")
+    check entered.recognized and entered.ok
+    let snapPath = projAbs / ".3code" / "snaps" / "alpha"
+    writeFile(snapPath / "span.txt", "a\nX\nc\nd\nZ\n")
+    writeFile(proj / "span.txt", "a\nX\nc\nd\ne\n")
+    let applied = handleCommandResult(":snap apply", messages, sess, prof,
+                                      editor)
+    check applied.recognized and applied.ok
+    check "proposed resolutions" notin applied.body
+    check ":snap apply yes" notin applied.body
+    check "snap 'alpha' applied (1 file)" in applied.body
+    check readFile(proj / "span.txt") == "a\nX\nc\nd\nZ\n"
+    check not dirExists(snapPath)
+    check sess.cwd == projAbs
+    check canonicalPath(getCurrentDir()) == projAbs
+
   test "the :snap apply UI path with no changes returns to the parent":
     setupProject(proj)
     let projAbs = absoluteRoot(proj)
