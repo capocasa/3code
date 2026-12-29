@@ -345,7 +345,94 @@ func commandNamesTypedWith(prefix: char): seq[string] =
   for n in CommandNames:
     result.add prefix & n[1 .. ^1]
 
-proc completionFor*(line: string): seq[string] =
+type FileComplState = object
+  ## One active filesystem-completion cycle: the resolved directory, the
+  ## verbatim prefix through the last '/', the typed basename fragment,
+  ## the matches discovered so far (discovery order, never sorted), and
+  ## whether the directory walk ran out of entries.
+  active: bool
+  dir: string
+  relPrefix: string
+  baseName: string
+  found: seq[string]
+  exhausted: bool
+
+var fileComplState: FileComplState
+
+proc fileComplWord(word: string): tuple[ok: bool, dir, relPrefix,
+                                        baseName: string] =
+  ## Decompose a typed word into the directory it points into plus the
+  ## basename fragment. `ok = false` when the fragment is shorter than
+  ## three characters, or the directory is not completable: missing, or
+  ## refused by the sandbox policy — a denied or ask-gated directory
+  ## reads as nonexistent and never triggers an ask.
+  let slash = word.rfind('/')
+  let baseName = if slash < 0: word else: word[slash + 1 .. ^1]
+  let relPrefix = if slash < 0: "" else: word[0 .. slash]
+  if baseName.len < 3: return
+  let dirPart = if slash < 0: "" elif slash == 0: "/" else: word[0 ..< slash]
+  let dir = if dirPart.len == 0: safeCwd() else: resolvePath(dirPart)
+  if dir.len == 0: return
+  if not sandbox.checkRawPath(dir, needsWrite = false).allowed: return
+  if not dirExists(dir): return
+  (true, dir, relPrefix, baseName)
+
+proc scanFileComplOnce(): string =
+  ## Discover one new match for the active cycle: walk the directory and
+  ## stop at the first entry whose name starts with the typed basename
+  ## and whose completed word is not already known. The early exit keeps
+  ## a TAB from listing the whole directory. Marks the cycle exhausted
+  ## once the walk ends without finding anything new.
+  if not fileComplState.active or fileComplState.exhausted: return
+  try:
+    for kind, path in walkDir(fileComplState.dir):
+      let name = extractFilename(path)
+      if name.len == 0 or not name.startsWith(fileComplState.baseName):
+        continue
+      let suffix = if kind in {pcDir, pcLinkToDir}: "/" else: ""
+      let full = fileComplState.relPrefix & name & suffix
+      if full in fileComplState.found: continue
+      fileComplState.found.add full
+      return full
+  except CatchableError:
+    discard
+  fileComplState.exhausted = true
+
+proc resetFileCompl(dir, relPrefix, baseName: string) =
+  ## Keep the cache while the (dir, relPrefix, baseName) key is unchanged;
+  ## a different key starts a fresh cycle.
+  if fileComplState.dir == dir and fileComplState.relPrefix == relPrefix and
+      fileComplState.baseName == baseName:
+    return
+  fileComplState = FileComplState(active: true, dir: dir, relPrefix: relPrefix,
+                                  baseName: baseName, found: @[],
+                                  exhausted: false)
+
+proc firstFileCompl(word: string): string =
+  ## Fresh lookup for a completion cycle: replay the first cached match, or
+  ## scan for the first one when the key changed or nothing is cached yet.
+  let parsed = fileComplWord(word)
+  if not parsed.ok:
+    fileComplState.active = false
+    return
+  resetFileCompl(parsed.dir, parsed.relPrefix, parsed.baseName)
+  fileComplState.active = true
+  if fileComplState.found.len > 0: return fileComplState.found[0]
+  scanFileComplOnce()
+
+proc nextFileCompl(have: seq[string]): string =
+  ## Next match for the active cycle: replay the first cached match not yet
+  ## offered, else scan one new match, else return empty once exhausted
+  ## without walking the directory again.
+  if not fileComplState.active: return
+  for match in fileComplState.found:
+    if match notin have: return match
+  if fileComplState.exhausted: return
+  scanFileComplOnce()
+
+proc completionCandidates(line: string): seq[string] =
+  ## The command-driven completions: command names, `@` paths, and every
+  ## `:command` argument slot. Returns empty for a plain prompt word.
   var words = line.split(' ')
   if words.len == 0: return
   let last = words[^1]
@@ -501,6 +588,47 @@ proc completionFor*(line: string): seq[string] =
           words.len == 2)):
     for v in sandbox.DynamicVars: result.add "$" & v
     return
+
+proc completionFor*(line: string, cursor = -1): seq[string] =
+  ## Completions for `line` at byte `cursor` (negative or past the end
+  ## means the end of the line, which is what the older one-argument
+  ## callers pass). The command completions win; only a plain word they
+  ## do not serve falls back to the filesystem.
+  result = completionCandidates(line)
+  if result.len > 0:
+    fileComplState.active = false
+    return
+  let upto = if cursor < 0 or cursor > line.len: line.len else: cursor
+  var word = ""
+  var firstWord = ""
+  if upto > 0:
+    let words = line[0 ..< upto].split({' ', '\n'})
+    if words.len > 0:
+      firstWord = words[0]
+      word = words[^1]
+  # `@`, `$` and command-prefixed words belong to the sources above;
+  # they never fall through to the filesystem. A command line's
+  # argument slots are those sources' business too, not the filesystem's.
+  if word.len == 0 or word[0] in {'@', '$'} or isCommandPrefix(word[0]) or
+      (firstWord.len > 0 and isCommandPrefix(firstWord[0])):
+    fileComplState.active = false
+    return
+  let first = firstFileCompl(word)
+  if first.len == 0:
+    fileComplState.active = false
+    return
+  result = @[first]
+
+proc completionExtendFor*(have: seq[string]): seq[string] =
+  ## Lazy extension for the active file-completion cycle. Returns empty
+  ## unless the cycle is a file cycle and `have` starts with its first
+  ## match, so wizard fields and other completion sources are untouched.
+  if not fileComplState.active or have.len == 0 or
+      fileComplState.found.len == 0 or have[0] != fileComplState.found[0]:
+    return
+  let next = nextFileCompl(have)
+  if next.len == 0: return
+  result = @[next]
 
 proc readRequired*(editor: var minline.LineEditor, prompt: string,
                   hidden = false, noHistory = true): string =

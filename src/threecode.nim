@@ -1289,7 +1289,10 @@ proc main() =
   else:
     proc exitIfPendingTermSignal() = discard
   editor.completionCallback = proc(ed: minline.LineEditor): seq[string] =
-    completionFor(ed.lineText)
+    completionFor(ed.lineText, ed.line.position)
+  editor.completionExtendCallback = proc(ed: minline.LineEditor;
+      have: seq[string]): seq[string] =
+    completionExtendFor(have)
   # The bootstrap provider wizard (and every later prompt) reads via the
   # input thread, whose startup guard is `inputEditor != nil`. Wire the
   # module-global pointers before the wizard can run, or the first-run

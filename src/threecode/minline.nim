@@ -846,6 +846,10 @@ type
   WidthProc* = proc(): int {.closure.}
   LineEditor* = object
     completionCallback*: proc(ed: LineEditor): seq[string] {.closure.}
+    completionExtendCallback*: proc(ed: LineEditor; have: seq[string]): seq[string] {.closure.}
+      ## Supplies additional lazy matches for the active completion cycle.
+      ## `have` is the list of matches known so far; return only new ones.
+      ## nil keeps the existing completion behavior (no lazy extension).
     onMutate*: proc(ed: var LineEditor) {.closure.}
     onSubmit*: SubmitCallback
     onCancelDeferredSubmit*: proc(ed: var LineEditor) {.closure.}
@@ -4860,11 +4864,18 @@ proc complAdvance(ed: var LineEditor; offset: int) =
     if ed.complMatches.len == 0:
       ed.complIndex = -1
       return
+    var extended = false
+    if ed.complMatches.len == 1 and not ed.completionExtendCallback.isNil:
+      let prefix = ed.complPrefix.toLowerAscii
+      for extra in ed.completionExtendCallback(ed, ed.complMatches):
+        if extra.toLowerAscii.startsWith(prefix) and extra notin ed.complMatches:
+          ed.complMatches.add(extra)
+          extended = true
     ed.complIndex = 0
     if ed.complPrefix.len > 0:
       for _ in 0 ..< ed.complPrefix.len: ed.deletePrevious()
     ed.insertText(ed.complMatches[0])
-    if ed.complMatches.len == 1 and
+    if not extended and ed.complMatches.len == 1 and
         ed.line.position == ed.line.text.len and
         ed.complMatches[0].len > 0 and ed.complMatches[0][^1] != '/':
       ed.insertText(" ")
@@ -4872,7 +4883,17 @@ proc complAdvance(ed: var LineEditor; offset: int) =
   # Continue existing cycle
   if ed.complMatches.len == 0: return
   let oldIdx = ed.complIndex
-  ed.complIndex = (ed.complIndex + offset + ed.complMatches.len) mod ed.complMatches.len
+  var nextIdx = oldIdx + offset
+  if offset > 0 and nextIdx >= ed.complMatches.len and
+      not ed.completionExtendCallback.isNil:
+    let prefix = ed.complPrefix.toLowerAscii
+    let before = ed.complMatches.len
+    for extra in ed.completionExtendCallback(ed, ed.complMatches):
+      if extra.toLowerAscii.startsWith(prefix) and extra notin ed.complMatches:
+        ed.complMatches.add(extra)
+    if ed.complMatches.len > before:
+      nextIdx = before
+  ed.complIndex = (nextIdx + ed.complMatches.len) mod ed.complMatches.len
   for _ in 0 ..< ed.complMatches[oldIdx].len: ed.deletePrevious()
   ed.insertText(ed.complMatches[ed.complIndex])
 

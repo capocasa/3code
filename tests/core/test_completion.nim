@@ -7,7 +7,7 @@
 ## cover the key-reentry discoverability work: the verb vocabulary in
 ## the second completion slot and the hint line on the bare listing.
 import std/[json, os, strutils, unittest]
-import threecode/[config, minline, types, ui]
+import threecode/[config, minline, sandbox, types, ui]
 
 ## A temp cwd populated with a known tree, restored on scope exit. Each test
 ## builds its own so the cwd change is live while the test body runs (the
@@ -207,3 +207,203 @@ suite "completionFor: :snap command and snapshot names":
       writeFile(".3code" & $DirSep & "snaps" & $DirSep & ".gitignore", "*\n")
       check completionFor(":snap ") == @["alpha", "zeta"]
       check completionFor(":snap al") == @["alpha", "zeta"]
+
+suite "completionFor: file fallback for plain words":
+  test "a single matching file in the cwd completes":
+    withTempCwd:
+      check completionFor("app") == @["apple.nim"]
+      check completionFor("apple.") == @["apple.nim"]
+
+  test "a matching directory in the cwd completes with a trailing slash":
+    withTempCwd:
+      check completionFor("alph") == @["alpha/"]
+
+  test "alpha/foo completes inside a subdirectory":
+    withTempCwd:
+      check completionFor("alpha/foo") == @["alpha/foo.txt"]
+
+  test "an absolute word completes against its own directory":
+    withTempCwd:
+      let root = getCurrentDir()
+      check completionFor(root / "alpha" / "foo") ==
+        @[root / "alpha" / "foo.txt"]
+
+  test "a ~/-style word expands against the home directory":
+    withTempCwd:
+      let savedHome = getEnv("HOME")
+      putEnv("HOME", getCurrentDir())
+      defer:
+        if savedHome.len == 0: delEnv("HOME") else: putEnv("HOME", savedHome)
+      check completionFor("~/alpha/foo") == @["~/alpha/foo.txt"]
+
+  test "a basename shorter than three characters returns empty":
+    withTempCwd:
+      check completionFor("ap") == newSeq[string]()
+      check completionFor("alpha/fo") == newSeq[string]()
+
+  test "a nonexistent directory returns empty":
+    withTempCwd:
+      check completionFor("nope/foo") == newSeq[string]()
+      check completionFor("/definitely/not/here/foo") == newSeq[string]()
+
+  test ":command, @path and $ completions stay unchanged":
+    withTempCwd:
+      check ":help" in completionFor(":he")
+      check "apple.nim" notin completionFor(":he")
+      check completionFor("@a") == @["@alpha/", "@apple.nim"]
+      check completionFor(":sandbox allow $") == @["$tmp", "$usertmp",
+        "$config", "$data", "$cache", "$state", "$bin", "$repo"]
+
+  test "an unmatched command-prefixed word does not fall back to files":
+    withTempCwd:
+      let c = completionFor(":app")
+      check c.len > 0
+      for m in c:
+        check m.startsWith(":")
+      check "apple.nim" notin c
+      check completionFor(":zzz app") == newSeq[string]()
+
+  test "a cursor mid-line completes the word before the cursor":
+    withTempCwd:
+      check completionFor("app hello", 3) == @["apple.nim"]
+      check completionFor("alpha/foo world", 9) == @["alpha/foo.txt"]
+      check completionFor("app hello", 1) == newSeq[string]()
+      # A cursor past the end behaves like the default (end of line).
+      check completionFor("app hello", 999) == completionFor("app hello")
+
+suite "completionFor: file fallback cycling and cache":
+  # `walkDir` order is not sorted, so every assertion checks membership and
+  # distinctness rather than a fixed sequence.
+  test "cycling yields each matching file once and then exhausts":
+    withTempCwd:
+      let expected = @["cycle_a.txt", "cycle_b.txt", "cycle_c.txt"]
+      for name in expected:
+        writeFile(name, "")
+      let first = completionFor("cycle")
+      check first.len == 1
+      check first[0] in expected
+      var seen = first
+      for i in 0 ..< 3:
+        let more = completionExtendFor(seen)
+        if seen.len == expected.len:
+          check more == newSeq[string]()
+        else:
+          check more.len == 1
+          check more[0] in expected
+          check more[0] notin seen
+          seen.add more
+      check seen.len == expected.len
+      check completionExtendFor(seen) == newSeq[string]()
+
+  test "repeated lookups of the same word replay the cached first match":
+    withTempCwd:
+      let expected = @["replay_a.txt", "replay_b.txt"]
+      for name in expected:
+        writeFile(name, "")
+      let first = completionFor("replay")
+      check first.len == 1
+      check first[0] in expected
+      let ext = completionExtendFor(first)
+      check ext.len == 1
+      check ext[0] in expected
+      check ext[0] != first[0]
+      check completionFor("replay") == first
+
+  test "repeated calls for a nonmatching word return empty consistently":
+    withTempCwd:
+      for i in 0 ..< 3:
+        check completionFor("zzzznope") == newSeq[string]()
+      check completionExtendFor(@["zzzznope"]) == newSeq[string]()
+
+  test "changing the prefix resets the completion state":
+    withTempCwd:
+      let broad = @["reset_a.txt", "reset_b.txt", "resetlong.txt"]
+      for name in broad:
+        writeFile(name, "")
+      let first = completionFor("reset")
+      check first.len == 1
+      check first[0] in broad
+      let second = completionExtendFor(first)
+      check second.len == 1
+      check second[0] in broad
+      check second[0] != first[0]
+      let narrowed = completionFor("resetlong")
+      check narrowed == @["resetlong.txt"]
+      check completionExtendFor(narrowed) == newSeq[string]()
+      let again = completionFor("reset")
+      check again.len == 1
+      check again[0] in broad
+
+proc newSandboxFixture(name: string): tuple[base, proj: string] =
+  let base = getTempDir() / ("3code_complsb_" & name & "_" &
+    $getCurrentProcessId())
+  if dirExists(base): removeDir(base)
+  result = (base, base / "proj")
+  for d in ["vault", "locked", "ro", "rd", "plain"]:
+    createDir(result.proj / d)
+  writeFile(result.proj / "vault" / "vkey.txt", "x")
+  writeFile(result.proj / "locked" / "lkey.txt", "x")
+  writeFile(result.proj / "ro" / "rkey.txt", "x")
+  writeFile(result.proj / "rd" / "dkey.txt", "x")
+  writeFile(result.proj / "plain" / "pkey.txt", "x")
+  writeFile(result.proj / ".sandbox",
+    "deny /\nallow ./\nask ./vault\ndeny ./locked\nreadonly ./ro\nread ./rd\n")
+
+template withSandboxPolicy(proj: string; body: untyped) =
+  # Same shape as test_sandbox_ask's withPolicy: chdir into the fixture
+  # project and arm its policy, restoring cwd, active flag and policy on
+  # scope exit. Inlined so unittest's `check` keeps its status context.
+  let prevCwd = getCurrentDir()
+  let wasActive = sandbox.active
+  let saved = sandbox.current
+  setCurrentDir(proj)
+  sandbox.active = true
+  sandbox.current = sandbox.loadPolicy(proj)
+  try:
+    body
+  finally:
+    sandbox.active = wasActive
+    sandbox.current = saved
+    setCurrentDir(prevCwd)
+
+suite "completionFor: file fallback respects the sandbox gate":
+  test "a deny or ask directory produces no file completions":
+    let (base, proj) = newSandboxFixture("denyask")
+    defer: removeDir(base)
+    withSandboxPolicy(proj):
+      let policyBefore = readFile(proj / ".sandbox")
+      let grantsBefore = sandbox.sessionGrantsSnapshot()
+      let renderedBefore = sandbox.renderSandbox(sandbox.current)
+      check completionFor("locked/lke") == newSeq[string]()
+      check completionFor("vault/vke") == newSeq[string]()
+      check completionFor("locked/lke") == newSeq[string]()
+      # nothing was asked, granted, or written
+      check sandbox.sessionGrantsSnapshot() == grantsBefore
+      check readFile(proj / ".sandbox") == policyBefore
+      check sandbox.renderSandbox(sandbox.current) == renderedBefore
+
+  test "readonly and read rules still allow completion":
+    let (base, proj) = newSandboxFixture("readrules")
+    defer: removeDir(base)
+    withSandboxPolicy(proj):
+      # the read-only rules are in effect: writes are refused
+      check not sandbox.checkRawPath(proj / "ro" / "rkey.txt",
+        needsWrite = true).allowed
+      check not sandbox.checkRawPath(proj / "rd" / "dkey.txt",
+        needsWrite = true).allowed
+      check completionFor("ro/rke") == @["ro/rkey.txt"]
+      check completionFor("rd/dke") == @["rd/dkey.txt"]
+      check completionFor("plain/pke") == @["plain/pkey.txt"]
+
+  test "inactive or disabled sandbox behaves normally":
+    let (base, proj) = newSandboxFixture("inactive")
+    defer: removeDir(base)
+    withSandboxPolicy(proj):
+      let wasEnabled = sandboxEnabled
+      defer: sandboxEnabled = wasEnabled
+      sandboxEnabled = false
+      check completionFor("locked/lke") == @["locked/lkey.txt"]
+      sandboxEnabled = wasEnabled
+      sandbox.active = false
+      check completionFor("vault/vke") == @["vault/vkey.txt"]
+      check completionFor("plain/pke") == @["plain/pkey.txt"]

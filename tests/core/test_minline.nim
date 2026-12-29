@@ -2,6 +2,7 @@ import std/[deques, os, unittest, strutils, sequtils, tables, unicode]
 import threecode/fatprompt
 import threecode/minline
 import threecode/signals
+import threecode/ui
 import minline_testutils
 import ttty
 import ttty/grid
@@ -581,6 +582,82 @@ suite "minline editor: completion cycle":
     d.push Tab
     d.push Enter
     check d.run(ed, prompt = "> ") == ":model"
+
+suite "minline editor: lazy completion extension":
+  test "first Tab shows the first match, later Tabs extend, exhaustion wraps":
+    var ed = initEditor()
+    let all = @["alpha1", "alpha2", "alpha3"]
+    ed.completionCallback = proc(ed: LineEditor): seq[string] =
+      @["alpha1"]
+    ed.completionExtendCallback = proc(ed: LineEditor; have: seq[string]): seq[string] =
+      for m in all:
+        if m notin have:
+          return @[m]
+      return @[]
+    let d = newDriver()
+    d.pushString "alpha"
+    d.push Tab
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "alpha1"
+    # Each later Tab reaches the next lazily discovered match.
+    d.pushString "alpha"
+    d.push Tab
+    d.push Tab
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "alpha2"
+    d.pushString "alpha"
+    d.push Tab
+    d.push Tab
+    d.push Tab
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "alpha3"
+    # Past the last match the cycle wraps back to the first.
+    d.pushString "alpha"
+    d.push Tab
+    d.push Tab
+    d.push Tab
+    d.push Tab
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "alpha1"
+
+  test "unique match with an empty extend result keeps its trailing space":
+    var ed = initEditor()
+    ed.completionCallback = proc(ed: LineEditor): seq[string] =
+      @[":model", ":misc"]
+    ed.completionExtendCallback = proc(ed: LineEditor; have: seq[string]): seq[string] =
+      @[]
+    let d = newDriver()
+    d.pushString ":mod"
+    d.push Tab
+    d.pushString "x"
+    d.push Enter
+    check d.run(ed, prompt = "> ") == ":model x"
+
+  test "extend is not called until the last initial match is passed":
+    var ed = initEditor()
+    var extendCalls = 0
+    ed.completionCallback = proc(ed: LineEditor): seq[string] =
+      @["beta1", "beta2"]
+    ed.completionExtendCallback = proc(ed: LineEditor; have: seq[string]): seq[string] =
+      inc extendCalls
+      @[]
+    let d = newDriver()
+    # Two Tabs stay inside the initial matches: extend is never called.
+    d.pushString "beta"
+    d.push Tab
+    d.push Tab
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "beta2"
+    check extendCalls == 0
+    # The third Tab would wrap past the last known match: that is when
+    # the extend hook runs, and an empty result keeps the existing wrap.
+    d.pushString "beta"
+    d.push Tab
+    d.push Tab
+    d.push Tab
+    d.push Enter
+    check d.run(ed, prompt = "> ") == "beta1"
+    check extendCalls == 1
 
 # ---------------- Driver: cursor navigation ----------------
 
@@ -3403,3 +3480,80 @@ suite "minline editor: the ask card owns its answer keys":
     check fired == @["allow"]
     minline.CommandProcs.del("allow")
     minline.CommandProcsAll.del("allow")
+
+# ---------------- Driver: filesystem completion through the live wiring ----------------
+
+## Temp cwd fixture for the filesystem-completion suites below. The name
+## carries `tag` so each test gets its own cache key in `ui`'s single-entry
+## file-completion state (and its own directory on disk).
+template withFileComplCwd(tag: string; body: untyped) =
+  block:
+    let prev = try: getCurrentDir() except OSError: "/"
+    let root = getTempDir() / ("minline_compl_" & tag & "_" & $getCurrentProcessId())
+    if dirExists(root): removeDir(root)
+    createDir(root)
+    defer:
+      try: setCurrentDir(prev) except OSError: discard
+      removeDir(root)
+    setCurrentDir(root)
+    body
+
+suite "minline editor: filesystem completion via the live wiring":
+  test "first TAB inserts the first file and a second TAB cycles to another":
+    withFileComplCwd("cycle"):
+      writeFile("zzfile_a.txt", "")
+      writeFile("zzfile_b.txt", "")
+      var ed = initEditor()
+      ed.completionCallback = proc(ed: LineEditor): seq[string] =
+        completionFor(ed.lineText, ed.line.position)
+      ed.completionExtendCallback = proc(ed: LineEditor; have: seq[string]): seq[string] =
+        completionExtendFor(have)
+      let d = newDriver()
+      d.pushString "zzfile_"
+      d.push Tab
+      d.push Enter
+      let first = d.run(ed, prompt = "> ")
+      check first in ["zzfile_a.txt", "zzfile_b.txt"]
+      # The second TAB cycles off the first match to the other file.
+      d.pushString "zzfile_"
+      d.push Tab
+      d.push Tab
+      d.push Enter
+      let second = d.run(ed, prompt = "> ")
+      check second in ["zzfile_a.txt", "zzfile_b.txt"]
+      check second != first
+      # A third TAB wraps back to the first match.
+      d.pushString "zzfile_"
+      d.push Tab
+      d.push Tab
+      d.push Tab
+      d.push Enter
+      check d.run(ed, prompt = "> ") == first
+
+  test "unique file match gains a trailing space":
+    withFileComplCwd("unique"):
+      writeFile("uniquef.txt", "")
+      var ed = initEditor()
+      ed.completionCallback = proc(ed: LineEditor): seq[string] =
+        completionFor(ed.lineText, ed.line.position)
+      ed.completionExtendCallback = proc(ed: LineEditor; have: seq[string]): seq[string] =
+        completionExtendFor(have)
+      let d = newDriver()
+      d.pushString "uniquef"
+      d.push Tab
+      d.push Enter
+      check d.run(ed, prompt = "> ") == "uniquef.txt "
+
+  test "matching directory gains a trailing slash without a space":
+    withFileComplCwd("dir"):
+      createDir("dircand")
+      var ed = initEditor()
+      ed.completionCallback = proc(ed: LineEditor): seq[string] =
+        completionFor(ed.lineText, ed.line.position)
+      ed.completionExtendCallback = proc(ed: LineEditor; have: seq[string]): seq[string] =
+        completionExtendFor(have)
+      let d = newDriver()
+      d.pushString "dircan"
+      d.push Tab
+      d.push Enter
+      check d.run(ed, prompt = "> ") == "dircand/"
