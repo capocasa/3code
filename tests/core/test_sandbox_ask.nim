@@ -2340,3 +2340,91 @@ suite "host ask rules and % all-hosts":
       check sandbox.checkRawPath(trashLock, needsWrite = true).allowed
       # Retry budget accommodates multi-step commands (> 3 distinct grants).
       check turns.MaxBashAskRetries >= 16
+
+  test "uncorroborated write/exec denial asks even on exit 0 (piped commands)":
+    # A piped command like `vdirsyncer sync 2>&1 | tail -20` masks the
+    # producer's non-zero exit code to 0, and tools like sqlite/vdirsyncer
+    # often report `attempt to write a readonly database` without naming the
+    # denied file path. A structured tier-3 write/exec denial on an ask or
+    # `read`-covered path must still raise an ask card instead of falling
+    # through to an unrelated startup probe notice (`skipped .../site-packages`).
+    let (base, proj) = newFixture("piped_tier3_write")
+    defer: removeDir(base)
+    let sitePkgs = base / "site-packages"
+    let statusDir = base / "vdirsyncer" / "status"
+    let pycacheDir = sitePkgs / "__pycache__"
+    createDir(sitePkgs)
+    createDir(statusDir)
+    let holidaysDb = statusDir / "holidays.items"
+    let vacationDb = statusDir / "vacation.items"
+    writeFile(holidaysDb, "db")
+    writeFile(vacationDb, "db")
+    writeFile(proj / ".sandbox",
+      "ask /\nallow ./\nread " & statusDir & "\n")
+    withPolicy(proj):
+      let rawOut =
+        "Syncing holidays\n" &
+        "error: Unknown error occurred for holidays: attempt to write a readonly database\n" &
+        "error: Use `-vdebug` to see the full traceback.\n" &
+        "Syncing vacation\n" &
+        "error: Unknown error occurred for vacation: attempt to write a readonly database\n" &
+        "error: Use `-vdebug` to see the full traceback.\n"
+      let siteProbe = sandbox.DenyEvent(
+        op: doRead, call: "opendir", path: sitePkgs, err: "Permission denied")
+      let pycacheWrite = sandbox.DenyEvent(
+        op: doWrite, call: "mkdir", path: pycacheDir, err: "Permission denied")
+      let holidaysWrite = sandbox.DenyEvent(
+        op: doWrite, call: "open64", path: holidaysDb, err: "Permission denied")
+      let vacationWrite = sandbox.DenyEvent(
+        op: doWrite, call: "open64", path: vacationDb, err: "Permission denied")
+      # Piped exit 0: first real write denial wins over passive read/pycache probes.
+      let v0 = sandbox.detectAskNecessity(
+        "vdirsyncer sync 2>&1 | tail -20", rawOut, 0,
+        @[siteProbe, pycacheWrite, holidaysWrite, vacationWrite])
+      check v0.kind == avAsk
+      check not v0.readOnly
+      check sandbox.askCanonical(v0.path) == sandbox.askCanonical(holidaysDb)
+      # Semantic exit 1 (e.g. piped to `grep` with no matches) also asks.
+      let vSem = sandbox.detectAskNecessity(
+        "vdirsyncer sync 2>&1 | grep -i synced", "", 1,
+        @[siteProbe, holidaysWrite], semanticExit = true)
+      check vSem.kind == avAsk
+      check not vSem.readOnly
+      check sandbox.askCanonical(vSem.path) == sandbox.askCanonical(holidaysDb)
+      # Uncorroborated Python __pycache__ write alone stays a notice on exit 0.
+      let vPyc = sandbox.detectAskNecessity(
+        "python3 -c 'import mod'", "ok\n", 0, @[pycacheWrite])
+      check vPyc.kind == avOptionalNotice
+      check vPyc.path == pycacheDir
+      # Explicitly naming __pycache__ in the command still asks.
+      let vPycCmd = sandbox.detectAskNecessity(
+        "rm -rf " & pycacheDir, "", 1, @[pycacheWrite])
+      check vPycCmd.kind == avAsk
+      # Uncorroborated exec denial on exit 0 (piped) asks readOnly.
+      let helperBin = base / "helper"
+      writeFile(helperBin, "#!/bin/sh\n")
+      let execEv = sandbox.DenyEvent(
+        op: doExec, call: "execve", path: helperBin, err: "Permission denied")
+      let vExec = sandbox.detectAskNecessity(
+        "mytool 2>&1 | tail -20", "", 0, @[siteProbe, execEv])
+      check vExec.kind == avAsk
+      check vExec.readOnly
+      check sandbox.askCanonical(vExec.path) == sandbox.askCanonical(helperBin)
+      # A read event on a `read`-covered path is not ask-covered (only writes are).
+      let roReadEv = sandbox.DenyEvent(
+        op: doRead, call: "openat", path: holidaysDb, err: "Permission denied")
+      let vRoRead = sandbox.detectAskNecessity(
+        "vdirsyncer sync", "", 1, @[roReadEv])
+      check vRoRead.kind == avNone
+      # A hard-denied host still blocks falling through to uncorroborated tier-3
+      # writes on exit 0.
+      writeFile(proj / ".sandbox",
+        "ask /\nallow ./\nread " & statusDir & "\ndeny blocked.example\n")
+      sandbox.current = sandbox.loadPolicy(proj)
+      let hardHostEv = sandbox.DenyEvent(
+        op: doConnect, call: "connect", host: "blocked.example", port: 443,
+        err: "403 Forbidden")
+      let vHostDeny = sandbox.detectAskNecessity(
+        "myclient 2>&1 | tail -20", "", 0, @[hardHostEv, holidaysWrite])
+      check vHostDeny.kind == avNone
+      check vHostDeny.hardDenied

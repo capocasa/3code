@@ -2589,6 +2589,17 @@ proc isPassiveReadProbe(e: DenyEvent): bool =
     return true
   false
 
+func isPassiveWriteProbe(e: DenyEvent): bool =
+  ## Whether an uncorroborated write (`doWrite`, neither named in the
+  ## command nor in its output) is an opportunistic runtime cache write
+  ## that stays a quiet notice (`avOptionalNotice`) instead of popping
+  ## an ask card or masking a real write denial:
+  ## - Python bytecode cache (`__pycache__`, `*.pyc`) written lazily
+  ##   when importing modules from a `read`-covered library directory.
+  if e.op != doWrite: return false
+  let norm = e.path.replace('\\', '/')
+  norm.endsWith("/__pycache__") or "/__pycache__/" in norm
+
 const remoteShellCmds = [
   "ssh", "mosh", "sftp", "scp", "autossh", "sshpass", "plink", "putty"]
   ## Clients that run a command on another host and relay that host's
@@ -2656,14 +2667,18 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   ## 2. the path appears in the command, or is its parsed mutation
   ##    target;
   ## 3. a write or exec was denied (the command could not have been
-  ##    trying to do nothing);
+  ##    trying to do nothing; asks even on exit 0 or semantic exit so
+  ##    piped commands like `vdirsyncer sync 2>&1 | tail -20` that mask
+  ##    the producer's exit code and omit the path still trigger the ask
+  ##    gate);
   ## 4. a read of an existing ask-covered file, uncorroborated (on macOS
   ##    the traversal probe of the ask-coverage DIRECTORY stands in for it:
   ##    Seatbelt denies the metadata lookup before the read is attempted).
   ## Passive read probes (uncorroborated directory enumerations such as
   ## `opendir`, and uncorroborated reads under OS runtime trees like
-  ## `/run`) are held aside from tier 4 so an unrelated non-zero exit
-  ## never blames them with an ask card.
+  ## `/run`) and passive write probes (Python `__pycache__` bytecode
+  ## cache writes) are held aside from tiers 3-4 so they never trigger
+  ## spurious ask cards or mask a real denial.
   ## Phantom probes of nonexistent paths are dropped first, and a
   ## denial that hit a hard rule instead of an ask is reported as
   ## `hardDenied` for the policy hint.
@@ -2708,7 +2723,7 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
         continue
     elif e.op in {doMeta, doRead} and not pathExistsOnHost(e.path):
       continue
-    if askCoveredPath(e.path):
+    if askCoveredPath(e.path, forWrite = e.op == doWrite):
       askEvents.add e
     elif hardDeniedEvent(e) and
         (code != 0 or pathMentionedIn(e.path, rawOut) or
@@ -2764,7 +2779,13 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     let tier = if pathMentionedIn(e.path, evidence): 1
       elif pathMentionedIn(e.path, cmd) or
            (mutResolved.len > 0 and mutResolved == resolveRawPath(e.path)): 2
-      elif e.op in {doWrite, doExec}: 3
+      elif e.op in {doWrite, doExec}:
+        if isPassiveWriteProbe(e):
+          if passiveProbe.len == 0:
+            passiveProbe = e.path
+          0
+        else:
+          3
       elif e.op == doRead:
         if isPassiveReadProbe(e):
           if passiveProbe.len == 0:
@@ -2817,6 +2838,7 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if hasCorrHost: return askHost(corrHostEv)
     if hasTier[2]: return askPath(best[2])
     if hasAnyHost and allowedConnects == 0: return askHost(anyHostEv)
+    if hasTier[3] and not hardDeniedHost: return askPath(best[3])
     if denialShaped(rawOut):
       let p = deniedAskPath(cmd, rawOut)
       if p.len > 0 and scrapedAskCredible(cmd, p): return fallbackAsk(p)

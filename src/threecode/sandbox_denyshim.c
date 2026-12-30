@@ -51,6 +51,7 @@ static const char marker[] = "3code sandbox deny: ";
 static char log_path[PATH_MAX];
 static int log_ready;
 static int report_count;
+static int write_exec_count;
 static int enoent_count;
 static __thread int in_shim;
 
@@ -204,7 +205,8 @@ static void report_at(char op, const char *call, int dirfd, const char *path,
           emit = 1;
       }
     } else {
-      int cnt = __atomic_fetch_add(&report_count, 1, __ATOMIC_RELAXED);
+      int *counter = (op == 'W' || op == 'X') ? &write_exec_count : &report_count;
+      int cnt = __atomic_fetch_add(counter, 1, __ATOMIC_RELAXED);
       if (cnt >= DENYSHIM_CAP) {
         if (cnt == DENYSHIM_CAP)
           n = cplen(buf, cap, 0, sup, strlen(sup));
