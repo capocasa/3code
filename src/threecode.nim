@@ -1045,6 +1045,7 @@ proc main() =
   var session: Session
   var messages: JsonNode
   var restoredDraft = ""
+  var sessionLockClaimed = false
 
   # Heal the drafts store before any restore reads it: quit-command sidecars
   # the old teardown flush left behind must never prefill the prompt.
@@ -1064,7 +1065,13 @@ proc main() =
     messages = %* [{"role": "system", "content": DefaultSystemPrompt}]
     session.created = $now()
     session.cwd = safeCwd()
-    session.savePath = if sessionOut != "": sessionOut else: newSessionPath()
+    # No transcript is created here: a session that never receives a prompt
+    # leaves no `.3log` behind (the first save writes it).
+    if sessionOut != "":
+      session.savePath = sessionOut
+    else:
+      session.savePath = claimSessionPath()
+      sessionLockClaimed = true
     # Recover a prompt drafted by a previous run in this directory that was
     # killed before its first turn (so no `.3log` / session draft exists for
     # it). It was saved under a cwd-keyed pending path; restore it here so the
@@ -1176,7 +1183,11 @@ proc main() =
     die(e.msg, ExitConfig)
 
   try:
-    acquireSessionLock(session.savePath)
+    # A fresh session's path came back from `claimSessionPath` already
+    # locked; a resumed or explicit `--session` path still needs the lock
+    # taken here.
+    if not sessionLockClaimed:
+      acquireSessionLock(session.savePath)
   except SessionLocked as e:
     releaseDirLock(lockDir)
     die(e.msg, ExitConfig)

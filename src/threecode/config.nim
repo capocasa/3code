@@ -2704,27 +2704,42 @@ proc mostUsedCurrent*(providers: seq[ProviderRec]): string =
 proc resolveDefaultCurrent*(cwd, configCurrent: string;
                             providers: seq[ProviderRec]): string =
   ## The startup provider ladder in one place, shared by the CLI main
-  ## and library session init:
+  ## and library session init. Nothing here may hand back a spec that
+  ## does not resolve: a session that cannot run its own provider picks
+  ## the next rung down instead of a provider nobody chose.
   ##
   ## 1. the directory cascade — the nearest `.3code/config` store from
-  ##    `cwd` up that sets `current` (so a project root's pick holds in
-  ##    every subdirectory), when it still resolves;
-  ## 2. the config file's own `current`, verbatim (a stale value is the
-  ##    caller's diagnosis to make, not this ladder's to rewrite);
+  ##    `cwd` up whose `current` still resolves (so a project root's pick
+  ##    holds in every subdirectory). A stale pin (provider removed, model
+  ##    dropped, key gone) falls through to the next store up rather than
+  ##    blocking the parent's pick;
+  ## 2. the config file's own `current` — the global default — when it
+  ##    still resolves;
   ## 3. the usage ledger's most-used provider (`mostUsedCurrent`), the
-  ##    smarter floor for a config that names nothing;
+  ##    smarter floor for a config that names nothing runnable;
   ## 4. "" — buildProfile's first-[provider]-section floor.
   ##
   ## `configCurrent` is what the loaded config said; the return value is
   ## what the session should run on. Explicit beats automatic at every
   ## rung: a store entry or a config line always wins over the ledger.
-  let dirCurrent = dirsettings.dirCurrentFor(cwd)
-  if dirCurrent != "" and
-     buildProfile(dirCurrent, providers, "").name.len > 0:
-    return dirCurrent
-  if configCurrent == "" and providers.len > 0:
-    return mostUsedCurrent(providers)
-  configCurrent
+  proc resolves(spec: string): bool =
+    spec != "" and buildProfile(spec, providers, "").name.len > 0
+  for d in dirsettings.ancestorsNearestFirst(cwd):
+    let pinned = dirsettings.readStoreSettings(dirsettings.storeDirFor(d))
+                   .getOrDefault("current", "").strip
+    if resolves(pinned): return pinned
+  # The legacy per-directory file predates the store cascade; it names
+  # exactly `cwd`, so it sits behind every store rung.
+  let legacy = dirsettings.legacyDirCurrentFor(cwd)
+  if resolves(legacy): return legacy
+  if resolves(configCurrent): return configCurrent
+  # Nothing configured to resolve against: hand the config's own value back so
+  # the caller can diagnose it ("no [provider] section; add one or remove
+  # 'current'") instead of reporting a first run.
+  if providers.len == 0: return configCurrent
+  let used = mostUsedCurrent(providers)
+  if used != "": return used
+  ""
 
 proc buildVerifierProfile*(spec: string,
     providers: seq[ProviderRec]): tuple[prof: Profile, err: string] =

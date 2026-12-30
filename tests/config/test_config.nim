@@ -4,6 +4,13 @@ from threecode/api import effectiveStreamQuietMs, effectiveNonStreamQuietMs,
   streamSilenceExpired, nonStreamSilenceExpired, streamNetworkQuietMsg,
   nonStreamNetworkQuietMsg, networkQuietMsg,
   QuietTooLongMs, DefaultStreamQuietMs, NonStreamTooLongMs
+import store_isolation
+
+# Every suite in this file isolates XDG_CONFIG_HOME to a temp root; the
+# directory store has to follow it. Without this a `:provider` / `:model`
+# switch writes `<cwd>/.3code/config` — the checkout the test runs in — and
+# pins the developer's own repository to whatever provider the test picked.
+discard isolateDirStore()
 
 suite "config: [search]":
   var tmp = ""

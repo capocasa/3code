@@ -21,6 +21,21 @@ if paramCount() == 2 and paramStr(1) == "--allocate":
   for i in 0..<30: echo newSessionPath()
   quit(0)
 
+if paramCount() == 3 and paramStr(1) == "--claim":
+  # The startup path: claim ids without creating transcripts. The worker
+  # holds its claims until the parent drops a `.go` file beside the report:
+  # a released claim is free for reuse, because the id lives in the held
+  # lock and not in a leftover file.
+  putEnv("XDG_DATA_HOME", paramStr(2))
+  var report = ""
+  for i in 0..<30: report.add claimSessionPath() & "\n"
+  writeFile(paramStr(3), report)
+  var waited = 0
+  while not fileExists(paramStr(3) & ".go") and waited < 1000:
+    sleep(20)
+    inc waited
+  quit(0)
+
 # -----------------------------------------------------------------------
 # Cross-process lock helpers. The compiled test binary doubles as the
 # lock scenario worker (same self-exec pattern as --allocate above):
@@ -187,6 +202,59 @@ suite "session: atomic allocation":
     saveSession(s, %*[])
     check currentDraftPath(s) == draftPathFor(s.savePath)
     check s.savePath in listSessionPathsForCwd(s.cwd)
+
+  test "concurrent claims stay unique and create no transcript":
+    # Startup claims the id but writes no `.3log`: a session that never
+    # receives a prompt must leave nothing behind (half the sessions
+    # directory used to be empty reserved files).
+    let root = getTempDir() / ("3code-claim-" & $getCurrentProcessId())
+    createDir(root)
+    defer: removeDir(root)
+    var workers: seq[Process]
+    var reports: seq[string]
+    for i, suffix in ["a", "a", "b", "b"]:
+      let report = root / ("claims-" & $i & ".txt")
+      reports.add report
+      workers.add startProcess(getAppFilename(),
+        args = @["--claim", root / suffix, report],
+        options = {poStdErrToStdOut})
+    var paths: seq[string]
+    for report in reports:
+      var waited = 0
+      while not fileExists(report) and waited < 1000:
+        sleep(20)
+        inc waited
+      check fileExists(report)
+      for line in readFile(report).splitLines():
+        if line.strip.len > 0: paths.add line.strip
+    check paths.len == 120
+    check paths.deduplicate.len == paths.len
+    for path in paths:
+      check sessionIdFromPath(path).len > 0
+      check not fileExists(path)
+    for report in reports: writeFile(report & ".go", "")
+    for worker in workers:
+      check worker.waitForExit() == 0
+      worker.close()
+
+  test "a claimed session writes its transcript on the first save":
+    let oldData = getEnv("XDG_DATA_HOME")
+    let root = getTempDir() / ("3code-claimsave-" & $getCurrentProcessId())
+    createDir(root)
+    putEnv("XDG_DATA_HOME", root)
+    defer:
+      putEnv("XDG_DATA_HOME", oldData)
+      removeDir(root)
+    let path = claimSessionPath()
+    defer: releaseSessionLock(path)
+    check not fileExists(path)
+    let s = Session(created: "20260101T000000", cwd: root / "proj",
+                    savePath: path)
+    check not hasSavedSession(s.savePath)
+    check path notin listSessionPathsForCwd(s.cwd)
+    saveSession(s, %*[{"role": "system", "content": "sys"}])
+    check fileExists(path)
+    check path in listSessionPathsForCwd(s.cwd)
 
   test "lock identity separates roots and resolves symlink aliases":
     let root = getTempDir() / ("3code-identity-" & $getCurrentProcessId())

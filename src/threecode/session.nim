@@ -135,7 +135,9 @@ proc newSessionPath*(): string =
   ## Fresh unique `.3log` path: the plain sessions directory, or the
   ## private one while private mode is on, so a private session's
   ## transcript never lands beside (or inside the sandbox reach of) the
-  ## ordinary ones.
+  ## ordinary ones. Creates the (empty) file as part of the claim: startup
+  ## uses `claimSessionPath` instead, which leaves no file for a session
+  ## that never receives a prompt.
   let dir = if privateMode: privateSessionDir() else: sessionDir()
   let stamp = now().format("yyyyMMdd'T'HHmmss")
   createDir(dir)
@@ -276,11 +278,12 @@ proc appendSessionIndex*(cwd, id: string): bool {.discardable.} =
 # draft is for. Keeping it out of the `.3log` means the audit transcript stays
 # clean and the draft can never be mistaken for a real user turn.
 #
-# Two scopes, chosen by whether the `.3log` has committed content (allocation
-# reserves an empty file; the first turn saves content in turns.nim):
+# Two scopes, chosen by whether the `.3log` has committed content (startup
+# claims an id without creating the file; the first turn saves content in
+# turns.nim):
 #
-#   * Pending (pre-first-turn): `drafts/pending/<cwd-hash>.prompt`. The reserved
-#     `.3log` is still empty. The draft is keyed
+#   * Pending (pre-first-turn): `drafts/pending/<cwd-hash>.prompt`. No
+#     transcript exists yet. The draft is keyed
 #     by the working directory instead and loads into the next fresh session
 #     started in that directory. This is the "typed a prompt, got killed
 #     before sending" case.
@@ -631,6 +634,32 @@ proc acquireSessionLock*(path: string) =
     ownedSessionLocks.add att.owned
   of taHeld, taLegacyHeld:
     raise lockHeldError(path, lockPath, att.ownerPid)
+
+proc claimSessionPath*(): string =
+  ## A fresh unique `.3log` path whose id is claimed and whose file is NOT
+  ## created: a session that never receives a prompt must leave nothing
+  ## behind, so the transcript appears with the first save. The claim is the
+  ## session lock - persistent, never deleted, held until this process exits
+  ## - the same ownership primitive that guards the transcript, plus a skip
+  ## over ids whose transcript is already on disk (a dead session's lock is
+  ## free, its file is not reusable). The private directory is used while
+  ## private mode is on, exactly like `newSessionPath`.
+  ##
+  ## The returned path is already locked: callers must not acquire it again.
+  let dir = if privateMode: privateSessionDir() else: sessionDir()
+  let stamp = now().format("yyyyMMdd'T'HHmmss")
+  createDir(dir)
+  var n = 0
+  while true:
+    let id = if n == 0: stamp else: stamp & "-" & $n
+    let path = dir / (id & SessionExt)
+    if not fileExists(path):
+      try:
+        acquireSessionLock(path)
+        return path
+      except SessionLocked:
+        discard
+    inc n
 
 proc releaseSessionLock*(path: string) =
   ## Release the session lock for `path` if - and only if - this process
@@ -1727,15 +1756,14 @@ proc adoptPrivateTranscriptDir*(session: var Session): bool =
   clearDraft(session)
   releaseSessionLock(session.savePath)
   let oldPath = session.savePath
-  session.savePath = newSessionPath()
-  # A reserved-but-never-saved transcript (startup allocation, `:clear`)
-  # has no content to keep in the plain directory; drop it so the move
-  # does not strand a forever-empty `.3log` in the listing.
+  session.savePath = claimSessionPath()
+  # A transcript with no committed content yet has nothing to keep in the
+  # plain directory; drop any empty file left there so the move does not
+  # strand a forever-empty `.3log` in the listing.
   if not hasSavedSession(oldPath):
     removeIfExists(oldPath)
   session.created = $now()
   session.cwd = safeCwd()
-  acquireSessionLock(session.savePath)
   updateActiveDirLockSession(session.savePath)
   true
 
