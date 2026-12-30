@@ -1169,20 +1169,22 @@ proc parsePipeStatusFailed*(text: string): bool =
       return true
   false
 
-proc pipeStatusFooter(pipeStatusPath: string; isZsh: bool): string =
+proc pipeStatusFooter*(pipeStatusPath: string; isZsh: bool): string =
   ## Shell epilogue capturing the last pipeline's exit statuses without
   ## altering `$?`, stdout/stderr, or failing under `set -eu` / custom `IFS`.
   let target =
     when defined(windows): toPosixPath(pipeStatusPath)
     else: pipeStatusPath
   let q = target.quoteShellPosix
+  # `2>/dev/null` first: redirections apply left to right, so a refused
+  # `>` is reported by the shell after the silence is already in place.
   if isZsh:
     "_tc_rc=$? _tc_ps=\"${(j: :)pipestatus}\"\n" &
-    "printf '%s\\n' \"$_tc_ps\" > " & q & " 2>/dev/null || true\n" &
+    "printf '%s\\n' \"$_tc_ps\" 2>/dev/null > " & q & " || true\n" &
     "exit $_tc_rc\n"
   else:
     "_tc_rc=$? _tc_p=(\"${PIPESTATUS[@]:-}\")\n" &
-    "printf '%s ' \"${_tc_p[@]}\" > " & q & " 2>/dev/null || true\n" &
+    "printf '%s ' \"${_tc_p[@]}\" 2>/dev/null > " & q & " || true\n" &
     "exit $_tc_rc\n"
 
 proc runStreamingBash*(act: Action, cache: ReadCache,
@@ -1214,16 +1216,28 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
   createDir(tmp)
   let scriptPath = tmp / "cmd.sh"
   let stdinPath = tmp / "stdin"
-  # Linux deny shim bookkeeping: the shim appends to `<denyDir>/deny.log`
-  # (derived from its own loaded path, no env var); the dir is handed
-  # to box through the --config file's [deny] section.
+  # Fenced-command bookkeeping the shell writes back for the parent: the
+  # pipeline status footer, plus (on Linux) the deny shim's log, which the
+  # shim derives from its own loaded path, no env var. It lives inside
+  # the per-run temp dir, which box exposes read-only, so the directory
+  # holding it is handed to box as an explicit writable path: the tool's
+  # own bookkeeping is not the user's to allow. Without the grant a
+  # policy that leaves temp read-only (ask /, allow ./) fails the footer's
+  # write: the shell prints the refusal into the command's output, and the
+  # denied write is a tier-3 deny event that pops an ask card for the
+  # tool's own bookkeeping in place of the real one.
   when sandbox.DenyShimOnLinux:
     let denyDir = tmp / "deny"
     createDir(denyDir)
     writeFile(denyDir / "deny.log", "")
     let pipeStatusPath = denyDir / "pipestatus"
+    # box grants write to the [deny] dir itself.
+    let bookkeepingDir = ""
   else:
-    let pipeStatusPath = tmp / "pipestatus"
+    let statusDir = tmp / "status"
+    createDir(statusDir)
+    let pipeStatusPath = statusDir / "pipestatus"
+    let bookkeepingDir = statusDir
   var collectedEvents: seq[sandbox.DenyEvent]
   var wallCapturing = false
   var allowedConnCount = 0
@@ -1279,10 +1293,14 @@ export DEBIAN_FRONTEND=noninteractive
         var args = @["sandbox"]
         args.add ["--policy", policy]
         args.add "restrict"
-        # No explicit writable paths: those come from the policy
-        # inside box (a fully-locked policy simply yields none, which
-        # box accepts). The script temp dir is read-only; the shell only
-        # reads the script, never writes there.
+        # No explicit writable paths beyond the bookkeeping dir: those come
+        # from the policy inside box (a fully-locked policy simply yields
+        # none, which box accepts). The script temp dir is read-only; the
+        # shell only reads the script, and writes nothing but the
+        # bookkeeping file below. Must precede `--ro`, which turns every
+        # later positional into a read-only path.
+        if bookkeepingDir.len > 0:
+          args.add bookkeepingDir
         args.add ["--ro", tmp]
         # The box child recomputes the policy-file guards itself, but it
         # cannot know which stores the user config selected (its own
@@ -1535,6 +1553,7 @@ export DEBIAN_FRONTEND=noninteractive
             if sandbox.resolveRawPath(ro).toLowerAscii notin authKeys:
               readonlySelf.add ro
           if fenced: writable.add tmp else: readonly.add tmp
+          if bookkeepingDir.len > 0: writable.add bookkeepingDir
           # Ensure the bundled bash tree (PortableGit or legacy MSYS2) is
           # readable/executable by the shared `sandwall` user once per process,
           # rather than stamping 10k+ files per slot group.
