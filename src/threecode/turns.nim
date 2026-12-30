@@ -1103,6 +1103,7 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
       var events: seq[sandbox.DenyEvent]
       var fullOut = ""
       var allowedConns = 0
+      var pipeFailed = false
       proc cardLine(line: string) =
         view.addLine(line)
         renderView()
@@ -1138,7 +1139,8 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
                                   denyEvents = addr events,
                                   unclippedOut = addr fullOut,
                                   timeoutNote = timeoutNote, onSetup = showSetup,
-                                  allowedConnects = addr allowedConns)
+                                  allowedConnects = addr allowedConns,
+                                  upstreamFailed = addr pipeFailed)
       # Sandbox ask gate: a command denied by the sandbox on an
       # `ask`-covered path or host (not a hard deny) can be redeemed by
       # the user, one target at a time. The verdict comes from the
@@ -1152,19 +1154,34 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
         let verdict = sandbox.detectAskNecessity(act.body, fullOut,
                                                  result.code, events,
                                                  semanticExit = semExit,
-                                                 allowedConnects = allowedConns)
+                                                 allowedConnects = allowedConns,
+                                                 upstreamFailed = pipeFailed)
         if verdict.kind == avOptionalNotice:
           # The read/connect was skipped, the command did not need it: tell
           # the human in scrollback only; the model's output stays as is,
-          # so no tokens are spent on a non-problem.
-          let shown =
-            if verdict.isHost: sandbox.askHostTarget(verdict.host, verdict.port)
-            else: sandbox.askPathDisplay(verdict.path)
-          if shown.len > 0 and shown notin notifiedOptionalPaths:
-            notifiedOptionalPaths.add shown
-            commitTranscriptBytes(display.SandboxChangeIcon &
-              " skipped " & shown & "\r\n", true)
-            renderView()
+          # so no tokens are spent on a non-problem. Emit every distinct
+          # skipped path so an early probe cannot hide later ones.
+          if verdict.isHost:
+            let shown = sandbox.askHostTarget(verdict.host, verdict.port)
+            if shown.len > 0 and shown notin notifiedOptionalPaths:
+              notifiedOptionalPaths.add shown
+              commitTranscriptBytes(display.SandboxChangeIcon &
+                " skipped " & shown & "\r\n", true)
+              renderView()
+          else:
+            let paths = if verdict.skippedPaths.len > 0: verdict.skippedPaths
+                        elif verdict.path.len > 0: @[verdict.path]
+                        else: @[]
+            var emitted = false
+            for p in paths:
+              let shown = sandbox.askPathDisplay(p)
+              if shown.len > 0 and shown notin notifiedOptionalPaths:
+                notifiedOptionalPaths.add shown
+                commitTranscriptBytes(display.SandboxChangeIcon &
+                  " skipped " & shown & "\r\n", true)
+                emitted = true
+            if emitted:
+              renderView()
           break
         if verdict.kind != avAsk or not askGateAvailable(): break
         let askTarget =
@@ -1188,10 +1205,12 @@ proc runBashWithViewport*(act: Action; cache: ReadCache; stub: JsonNode;
             events.setLen(0)
             fullOut.setLen(0)
             allowedConns = 0
+            pipeFailed = false
             runActionStreaming(act, cache, onLine, denyEvents = addr events,
                                unclippedOut = addr fullOut,
                                timeoutNote = timeoutNote,
-                               allowedConnects = addr allowedConns),
+                               allowedConnects = addr allowedConns,
+                               upstreamFailed = addr pipeFailed),
           "command", clearCard, readOnly = verdict.readOnly)
         if not gate.fired: break
         if gate.granted: result = gate.result

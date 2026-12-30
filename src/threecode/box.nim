@@ -884,6 +884,12 @@ proc boxRestrict(args: seq[string]): int =
       if kept != inherited:
         if kept.len > 0: putEnv("LD_PRELOAD", kept)
         elif existsEnv("LD_PRELOAD"): delEnv("LD_PRELOAD")
+    # The parent 3code process ignores SIGPIPE so broken stdout/sockets
+    # surface as IOError instead of killing 3code. POSIX exec preserves
+    # SIG_IGN, which breaks standard pipelines like `yes | head -1` or
+    # `git log | head -20` (producers get EPIPE and exit 1 instead of
+    # dying cleanly with SIGPIPE/141). Restore SIG_DFL for the child.
+    discard signal(SIGPIPE, SIG_DFL)
     try:
       exec(a.cmd)
     except CatchableError as e:

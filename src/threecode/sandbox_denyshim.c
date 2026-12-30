@@ -269,6 +269,8 @@ typedef int (*stat_fn)(const char *, struct stat *);
 typedef int (*lstat_fn)(const char *, struct stat *);
 typedef int (*stat64_fn)(const char *, struct stat64 *);
 typedef int (*lstat64_fn)(const char *, struct stat64 *);
+typedef int (*fstatat_fn)(int, const char *, struct stat *, int);
+typedef int (*fstatat64_fn)(int, const char *, struct stat64 *, int);
 typedef int (*statx_fn)(int, const char *, int, unsigned, struct statx *);
 typedef int (*access_fn)(const char *, int);
 typedef int (*faccessat_fn)(int, const char *, int, int);
@@ -556,6 +558,28 @@ WRAP_STAT(lstat, stat, AT_SYMLINK_NOFOLLOW)
 #undef lstat64
 #endif
 WRAP_STAT(lstat64, stat64, AT_SYMLINK_NOFOLLOW)
+
+#ifdef fstatat
+#undef fstatat
+#endif
+int fstatat(int dirfd, const char *path, struct stat *st, int flags) {
+  RESOLVE(fstatat, fstatat_fn);
+  int r = real ? real(dirfd, path, st, flags)
+               : RAW_STAT(dirfd, path, st, flags);
+  if (r < 0 && reportable(errno)) report_at('M', "fstatat", dirfd, path, errno);
+  return r;
+}
+
+#ifdef fstatat64
+#undef fstatat64
+#endif
+int fstatat64(int dirfd, const char *path, struct stat64 *st, int flags) {
+  RESOLVE(fstatat64, fstatat64_fn);
+  int r = real ? real(dirfd, path, st, flags)
+               : RAW_STAT(dirfd, path, (struct stat *)st, flags);
+  if (r < 0 && reportable(errno)) report_at('M', "fstatat64", dirfd, path, errno);
+  return r;
+}
 
 #ifdef __GLIBC__
 #if __GLIBC_PREREQ(2, 28)

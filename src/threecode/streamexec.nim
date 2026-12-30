@@ -1152,12 +1152,46 @@ when defined(macosx):
     seatbeltEvents.setLen(0)
     seatbeltLock.release()
 
+proc parsePipeStatusFailed*(text: string): bool =
+  ## Whether an upstream stage (before the final command) of a shell
+  ## pipeline exited with a real failure (non-zero, excluding 141 =
+  ## 128 + SIGPIPE, which is normal for `cmd | head`).
+  var codes: seq[int]
+  for tok in text.splitWhitespace:
+    try:
+      codes.add parseInt(tok)
+    except ValueError:
+      discard
+  if codes.len < 2:
+    return false
+  for i in 0 ..< codes.len - 1:
+    if codes[i] != 0 and codes[i] != 141:
+      return true
+  false
+
+proc pipeStatusFooter(pipeStatusPath: string; isZsh: bool): string =
+  ## Shell epilogue capturing the last pipeline's exit statuses without
+  ## altering `$?`, stdout/stderr, or failing under `set -eu` / custom `IFS`.
+  let target =
+    when defined(windows): toPosixPath(pipeStatusPath)
+    else: pipeStatusPath
+  let q = target.quoteShellPosix
+  if isZsh:
+    "_tc_rc=$? _tc_ps=\"${(j: :)pipestatus}\"\n" &
+    "printf '%s\\n' \"$_tc_ps\" > " & q & " 2>/dev/null || true\n" &
+    "exit $_tc_rc\n"
+  else:
+    "_tc_rc=$? _tc_p=(\"${PIPESTATUS[@]:-}\")\n" &
+    "printf '%s ' \"${_tc_p[@]}\" > " & q & " 2>/dev/null || true\n" &
+    "exit $_tc_rc\n"
+
 proc runStreamingBash*(act: Action, cache: ReadCache,
                        onLine: proc(line: string) = nil,
                        denyEvents: ptr seq[sandbox.DenyEvent] = nil,
                        unclippedOut: ptr string = nil,
                        onSetup: proc(active: bool) = nil,
-                       allowedConnects: ptr int = nil):
+                       allowedConnects: ptr int = nil,
+                       upstreamFailed: ptr bool = nil):
     tuple[rawOut: string, code: int, cap: int] =
   # When the OS sandbox backend is unavailable, bash runs unconfined
   # here; that is announced once at startup (see main), not refused.
@@ -1187,17 +1221,25 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     let denyDir = tmp / "deny"
     createDir(denyDir)
     writeFile(denyDir / "deny.log", "")
+    let pipeStatusPath = denyDir / "pipestatus"
+  else:
+    let pipeStatusPath = tmp / "pipestatus"
   var collectedEvents: seq[sandbox.DenyEvent]
   var wallCapturing = false
   var allowedConnCount = 0
+  var pipeFailed = false
   if allowedConnects != nil: allowedConnects[] = 0
+  if upstreamFailed != nil: upstreamFailed[] = false
   when defined(macosx):
     var macCapturing = false
 
+  let isZsh =
+    when defined(posix): shPath().lastPathPart.toLowerAscii == "zsh"
+    else: false
   let script = """export PAGER=cat GIT_PAGER=cat PSQL_PAGER=cat MYSQL_PAGER=cat
 export LESS= TERM=dumb CI=1 NO_COLOR=1 GIT_TERMINAL_PROMPT=0
 export DEBIAN_FRONTEND=noninteractive
-""" & cmd & "\n"
+""" & cmd & "\n" & pipeStatusFooter(pipeStatusPath, isZsh)
   writeFile(scriptPath, script)
   writeFile(stdinPath, act.stdin)
   # Exact string the shell is handed for the wrapper: it echoes it back as the
@@ -1592,8 +1634,12 @@ export DEBIAN_FRONTEND=noninteractive
               feedLineChar(accIn, ch)
           emitFinalPartial(rawIn, accIn, onLine, partialShownIn,
                            partialTextIn, suppressIn)
+          if not cancelledIn and not timedOutIn and fileExists(pipeStatusPath):
+            try: pipeFailed = parsePipeStatusFailed(readFile(pipeStatusPath))
+            except CatchableError: discard
           if denyEvents != nil: denyEvents[] = collectedEvents
           if allowedConnects != nil: allowedConnects[] = allowedConnCount
+          if upstreamFailed != nil: upstreamFailed[] = pipeFailed
           if unclippedOut != nil: unclippedOut[] = rawIn
           try: removeDir(tmp) except CatchableError: discard
           if cancelledIn:
@@ -1659,12 +1705,15 @@ export DEBIAN_FRONTEND=noninteractive
     when defined(posix):
       if not childOwnGroup:
         untrackSessionChild(p.processID)
+    if not cancelled and not timedOut and fileExists(pipeStatusPath):
+      try: pipeFailed = parsePipeStatusFailed(readFile(pipeStatusPath))
+      except CatchableError: discard
     if sandboxEnabled and sandbox.active and not cancelled and not timedOut:
       when sandbox.DenyShimOnLinux:
         collectedEvents = collectDenyLog(denyDir)
       when defined(macosx):
         if macCapturing:
-          let expectEvents = code != 0 or (not sandbox.denialShaped(rawOut) and
+          let expectEvents = code != 0 or pipeFailed or (not sandbox.denialShaped(rawOut) and
             ('|' in cmd or ';' in cmd or "2>" in cmd or "||" in cmd))
           collectedEvents = seatbeltEndCapture(expectEvents)
           macCapturing = false
@@ -1685,6 +1734,7 @@ export DEBIAN_FRONTEND=noninteractive
         macCapturing = false
     if denyEvents != nil: denyEvents[] = collectedEvents
     if allowedConnects != nil: allowedConnects[] = allowedConnCount
+    if upstreamFailed != nil: upstreamFailed[] = pipeFailed
     if unclippedOut != nil: unclippedOut[] = rawOut
     try: removeDir(tmp) except CatchableError: discard
 

@@ -1706,6 +1706,9 @@ type
     kind*: AskVerdictKind
     isHost*: bool
     path*: string
+    skippedPaths*: seq[string]
+      ## All distinct skipped paths for `avOptionalNotice` (in order of
+      ## appearance) so an early probe cannot hide later skipped paths.
     host*: string
     port*: uint16
     readOnly*: bool
@@ -2566,39 +2569,15 @@ func isSystemRuntimePath(path: string): bool =
   else:
     false
 
-proc isPassiveReadProbe(e: DenyEvent): bool =
+proc isSystemRuntimeReadProbe(e: DenyEvent): bool =
   ## Whether an uncorroborated read (`doRead`, neither named in the
-  ## command nor in its output) is a passive discovery/runtime probe
-  ## that stays a quiet notice (`avOptionalNotice`) instead of being
-  ## promoted to an ask card when the command exits non-zero for an
-  ## unrelated reason:
-  ## - directory enumeration (`opendir`, or `open`/`openat` on an
-  ##   existing directory — e.g. `libnss_systemd` scanning
-  ##   `/run/systemd/userdb`, or a library scanning plugin/font dirs);
-  ## - uncorroborated reads under OS runtime trees (`/run`, `/var/run`).
-  ## Explicit `chdir` is excluded so a failing directory change can
-  ## still ask.
+  ## command nor in its output) targets an OS runtime / IPC tree
+  ## (`/run`, `/var/run`), where libc, NSS, systemd, and dbus routinely
+  ## probe sockets and directories in the background. Explicit mentions
+  ## (tiers 1-2) and writes/execs (tier 3) still ask normally.
   if e.op != doRead: return false
   let r = resolveRawPath(e.path)
-  if isSystemRuntimePath(e.path) or (r.len > 0 and isSystemRuntimePath(r)):
-    return true
-  if e.call == "opendir":
-    return true
-  if e.call in ["open", "open64", "openat", "openat64", "file-read-data"] and
-      r.len > 0 and dirExists(r):
-    return true
-  false
-
-func isPassiveWriteProbe(e: DenyEvent): bool =
-  ## Whether an uncorroborated write (`doWrite`, neither named in the
-  ## command nor in its output) is an opportunistic runtime cache write
-  ## that stays a quiet notice (`avOptionalNotice`) instead of popping
-  ## an ask card or masking a real write denial:
-  ## - Python bytecode cache (`__pycache__`, `*.pyc`) written lazily
-  ##   when importing modules from a `read`-covered library directory.
-  if e.op != doWrite: return false
-  let norm = e.path.replace('\\', '/')
-  norm.endsWith("/__pycache__") or "/__pycache__/" in norm
+  isSystemRuntimePath(e.path) or (r.len > 0 and isSystemRuntimePath(r))
 
 const remoteShellCmds = [
   "ssh", "mosh", "sftp", "scp", "autossh", "sshpass", "plink", "putty"]
@@ -2658,7 +2637,7 @@ proc scrapedAskCredible(cmd, path: string): bool =
 
 proc detectAskNecessity*(cmd, rawOut: string; code: int;
     events: openArray[DenyEvent]; semanticExit = false;
-    allowedConnects = 0): AskVerdict =
+    allowedConnects = 0; upstreamFailed = false): AskVerdict =
   ## Whether a finished sandboxed bash command needs the user's ask
   ## to proceed, and for which path or host. Structured deny events (the
   ## shim's log, Seatbelt's log, and the wall proxy's capture) are ranked
@@ -2667,30 +2646,28 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
   ## 2. the path appears in the command, or is its parsed mutation
   ##    target;
   ## 3. a write or exec was denied (the command could not have been
-  ##    trying to do nothing; asks even on exit 0 or semantic exit so
-  ##    piped commands like `vdirsyncer sync 2>&1 | tail -20` that mask
-  ##    the producer's exit code and omit the path still trigger the ask
-  ##    gate);
-  ## 4. a read of an existing ask-covered file, uncorroborated (on macOS
-  ##    the traversal probe of the ask-coverage DIRECTORY stands in for it:
-  ##    Seatbelt denies the metadata lookup before the read is attempted).
-  ## Passive read probes (uncorroborated directory enumerations such as
-  ## `opendir`, and uncorroborated reads under OS runtime trees like
-  ## `/run`) and passive write probes (Python `__pycache__` bytecode
-  ## cache writes) are held aside from tiers 3-4 so they never trigger
-  ## spurious ask cards or mask a real denial.
-  ## Phantom probes of nonexistent paths are dropped first, and a
-  ## denial that hit a hard rule instead of an ask is reported as
-  ## `hardDenied` for the policy hint.
+  ##    trying to do nothing; asks even on exit 0 or semantic exit);
+  ## 4. a read of an existing ask-covered file or directory,
+  ##    uncorroborated (on macOS the traversal probe of the ask-covered
+  ##    directory stands in for it on clean success).
+  ## Only uncorroborated reads under OS runtime trees (`/run`,
+  ## `/var/run`) are held aside from tier 4 so background NSS/systemd
+  ## probes do not hijack an unrelated failure. Phantom probes of
+  ## nonexistent paths are dropped first, and a denial that hit a hard
+  ## rule instead of an ask is reported as `hardDenied` for the policy
+  ## hint.
   ##
-  ## Host denials (`doConnect`) from the wall proxy are explicit network
-  ## connection attempts: on a failing command (or when zero connections
-  ## succeeded, e.g. plain-HTTP 403 where `curl` exits 0), an ask-covered
-  ## host asks immediately (outranking uncorroborated file probes like
-  ## `~/.curlrc`); on a succeeding command that already connected
-  ## elsewhere, an uncorroborated background host (like Windows OCSP)
-  ## becomes an `avOptionalNotice` instead of a prompt.
+  ## A failing command — including a pipeline whose upstream stage
+  ## failed (`upstreamFailed`, ignoring SIGPIPE 141) — asks for its
+  ## best tier (1..4) or host denial. A genuinely succeeding command
+  ## (`(code == 0 or semanticExit) and not upstreamFailed`) still asks
+  ## for tiers 1..3, corroborated hosts, and zero-success host denials,
+  ## while downgrading uncorroborated reads to `avOptionalNotice` with
+  ## every distinct skipped path recorded in `skippedPaths` so a clean
+  ## mutating command is never re-executed over a benign startup read.
   if not active or not sandboxEnabled: return
+  let failed = code != 0 or upstreamFailed
+  let succeeded = not upstreamFailed and (code == 0 or semanticExit)
   var hardDenied = false
   var hardDeniedHost = false
   var askEvents: seq[DenyEvent]
@@ -2726,7 +2703,7 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if askCoveredPath(e.path, forWrite = e.op == doWrite):
       askEvents.add e
     elif hardDeniedEvent(e) and
-        (code != 0 or pathMentionedIn(e.path, rawOut) or
+        (failed or pathMentionedIn(e.path, rawOut) or
          pathMentionedIn(e.path, cmd)):
       hardDenied = true
 
@@ -2745,14 +2722,24 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
 
   when defined(macosx):
     var metaProbe = ""
-  var passiveProbe = ""
+  var runtimeProbe = ""
+  var skippedPaths: seq[string]
+  var skippedKeys: seq[string]
+  proc recordSkipped(p: string) =
+    if p.len == 0: return
+    let key = askPathDisplay(p)
+    let dedup = if key.len > 0: key else: p
+    if dedup notin skippedKeys:
+      skippedKeys.add dedup
+      skippedPaths.add p
+
   var best: array[1 .. 4, DenyEvent]
   var hasTier: array[1 .. 4, bool]
   let mutResolved = if askEvents.len > 0: resolvedMutationPath(cmd) else: ""
   # SSH lists missing default identities even when it connects. Those
   # diagnostics alone don't make an optional read necessary.
   var evidence = rawOut
-  if askEvents.len > 0 and (code == 0 or semanticExit) and "no such identity: " in rawOut:
+  if askEvents.len > 0 and succeeded and "no such identity: " in rawOut:
     evidence = ""
     for line in rawOut.splitLines:
       if line.startsWith("no such identity: ") and
@@ -2779,19 +2766,15 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     let tier = if pathMentionedIn(e.path, evidence): 1
       elif pathMentionedIn(e.path, cmd) or
            (mutResolved.len > 0 and mutResolved == resolveRawPath(e.path)): 2
-      elif e.op in {doWrite, doExec}:
-        if isPassiveWriteProbe(e):
-          if passiveProbe.len == 0:
-            passiveProbe = e.path
-          0
-        else:
-          3
+      elif e.op in {doWrite, doExec}: 3
       elif e.op == doRead:
-        if isPassiveReadProbe(e):
-          if passiveProbe.len == 0:
-            passiveProbe = e.path
+        if isSystemRuntimeReadProbe(e):
+          if runtimeProbe.len == 0:
+            runtimeProbe = e.path
+          recordSkipped(e.path)
           0
         else:
+          recordSkipped(e.path)
           4
       else: 0
     if tier == 0:
@@ -2802,9 +2785,10 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
         # that only probed the directory reports no read at all. Remember
         # it for the skipped-access notice the success path paints; it
         # never becomes a question, so a stray `ls` cannot pop a card.
-        if metaProbe.len == 0 and e.op == doMeta and
-            dirExists(resolveRawPath(e.path)):
-          metaProbe = e.path
+        if e.op == doMeta and dirExists(resolveRawPath(e.path)):
+          if metaProbe.len == 0:
+            metaProbe = e.path
+          recordSkipped(e.path)
       continue
     # Within tiers 1..3 (corroborated or write/exec denials), keep the
     # first failure on equal opRank so a batch tool failing on a parent dir
@@ -2833,7 +2817,7 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     AskVerdict(kind: avAsk, isHost: true, host: e.host, port: e.port,
                hardDenied: hardDenied)
 
-  if code == 0 or semanticExit:
+  if succeeded:
     if hasTier[1]: return askPath(best[1])
     if hasCorrHost: return askHost(corrHostEv)
     if hasTier[2]: return askPath(best[2])
@@ -2854,14 +2838,14 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
                         hardDenied: hardDenied)
     if hasTier[4]:
       return AskVerdict(kind: avOptionalNotice, path: best[4].path,
-                        hardDenied: hardDenied)
-    if passiveProbe.len > 0:
-      return AskVerdict(kind: avOptionalNotice, path: passiveProbe,
-                        hardDenied: hardDenied)
+                        skippedPaths: skippedPaths, hardDenied: hardDenied)
+    if runtimeProbe.len > 0:
+      return AskVerdict(kind: avOptionalNotice, path: runtimeProbe,
+                        skippedPaths: skippedPaths, hardDenied: hardDenied)
     when defined(macosx):
       if metaProbe.len > 0:
         return AskVerdict(kind: avOptionalNotice, path: metaProbe,
-                          hardDenied: hardDenied)
+                          skippedPaths: skippedPaths, hardDenied: hardDenied)
     return AskVerdict(hardDenied: hardDenied)
 
   if hasTier[1]: return askPath(best[1])
@@ -2886,8 +2870,9 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
     if eisdir.hardDenied: return AskVerdict(hardDenied: true)
   let p = extractNoStrerrorAskPath(rawOut, cmd)
   if p.len > 0 and scrapedAskCredible(cmd, p): return fallbackAsk(p)
-  if passiveProbe.len > 0 and not hardDenied:
-    return AskVerdict(kind: avOptionalNotice, path: passiveProbe)
+  if runtimeProbe.len > 0 and not hardDenied:
+    return AskVerdict(kind: avOptionalNotice, path: runtimeProbe,
+                      skippedPaths: skippedPaths)
   AskVerdict(hardDenied: hardDenied)
 
 proc nodeExistsOnHost(path: string): bool =

@@ -81,6 +81,32 @@ suite "streamexec: basic streaming":
     let (_, code, _) = runStreamingBash(act, nil, nil)
     check code == 1
 
+  test "tracks upstream pipeline failure while ignoring SIGPIPE 141":
+    check parsePipeStatusFailed("1 0")
+    check parsePipeStatusFailed("0 2 0")
+    check not parsePipeStatusFailed("0 0")
+    check not parsePipeStatusFailed("141 0")
+    check not parsePipeStatusFailed("1")
+    check not parsePipeStatusFailed("")
+    var pipeFailed = false
+    let r1 = runStreamingBash(Action(kind: akBash, body: "false | tail -20"),
+      nil, nil, upstreamFailed = addr pipeFailed)
+    check r1.code == 0
+    check pipeFailed
+    let r2 = runStreamingBash(Action(kind: akBash, body: "true | tail -20"),
+      nil, nil, upstreamFailed = addr pipeFailed)
+    check r2.code == 0
+    check not pipeFailed
+    let r3 = runStreamingBash(Action(kind: akBash, body: "set -u; IFS=:; sh -c 'exit 3' | tail -5"),
+      nil, nil, upstreamFailed = addr pipeFailed)
+    check r3.code == 0
+    check pipeFailed
+    when defined(posix):
+      let r4 = runStreamingBash(Action(kind: akBash, body: "sh -c 'exit 141' | head -1"),
+        nil, nil, upstreamFailed = addr pipeFailed)
+      check r4.code == 0
+      check not pipeFailed
+
   test "missing command reports the bare message, not the wrapper path":
     # `cmd.sh: line 4:` (the temp wrapper's full path) used to lead every
     # shell diagnostic and read like a project file in the transcript.

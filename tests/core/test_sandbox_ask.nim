@@ -1251,63 +1251,75 @@ suite "ask necessity":
       let v2 = sandbox.detectAskNecessity("cat vault/nope.txt", "", 1, @[missing])
       check v2.kind == avNone
 
-  test "uncorroborated directory-enumeration probe stays a notice on unrelated failure":
+  test "directory reads ask on failure and list all skipped paths on clean success":
     let (base, proj) = newFixture("dirprobe")
     defer: removeDir(base)
+    createDir(proj / "other")
+    writeFile(proj / ".sandbox",
+      "deny /\nallow ./\nask ./vault\nask ./other\ndeny ./locked\n")
     withPolicy(proj):
-      let probe = sandbox.DenyEvent(op: doRead, call: "opendir",
+      let dirProbe = sandbox.DenyEvent(op: doRead, call: "opendir",
         path: proj / "vault", err: "Permission denied")
-      let v = sandbox.detectAskNecessity(
-        "ls -la missing.paths; head -20 missing.paths",
-        "head: cannot open 'missing.paths' for reading: No such file or directory\n",
-        1, @[probe])
-      check v.kind == avOptionalNotice
-      check v.path == proj / "vault"
-      check not v.hardDenied
-      # Direct openat on an existing directory (O_DIRECTORY) is the same passive scan.
       let openDir = sandbox.DenyEvent(op: doRead, call: "openat",
         path: proj / "vault", err: "Permission denied")
-      let vOpen = sandbox.detectAskNecessity("ls -la missing.paths", "", 1, @[openDir])
-      check vOpen.kind == avOptionalNotice
-      check vOpen.path == proj / "vault"
-      # Corroborated by command or output still asks.
-      check sandbox.detectAskNecessity("ls vault", "", 2, @[probe]).kind == avAsk
+      let otherProbe = sandbox.DenyEvent(op: doRead, call: "opendir",
+        path: proj / "other", err: "Permission denied")
+      # On a failing command, non-runtime directory reads (`opendir`/`openat`)
+      # ask instead of being silently suppressed (e.g. khard/td scanning data dirs).
+      let vFail = sandbox.detectAskNecessity("khard list", "", 1, @[dirProbe])
+      check vFail.kind == avAsk
+      check vFail.readOnly
+      check vFail.path == proj / "vault"
+      let vOpen = sandbox.detectAskNecessity("khard list", "", 1, @[openDir])
+      check vOpen.kind == avAsk
+      check vOpen.readOnly
+      # On a genuinely succeeding command (exit 0, no upstream pipe failure),
+      # uncorroborated reads stay a quiet notice (no duplicate rerun of mutating
+      # commands) and report EVERY distinct skipped path in order.
+      let vOk = sandbox.detectAskNecessity(
+        "td add task", "ok\n", 0, @[otherProbe, dirProbe, otherProbe])
+      check vOk.kind == avOptionalNotice
+      check vOk.skippedPaths == @[proj / "other", proj / "vault"]
+      # On a piped command whose upstream stage failed (`upstreamFailed = true`),
+      # even exit 0 asks for the uncorroborated read.
+      let vPipe = sandbox.detectAskNecessity(
+        "khard list | tail -20", "", 0, @[otherProbe, dirProbe],
+        upstreamFailed = true)
+      check vPipe.kind == avAsk
+      check vPipe.readOnly
+      check vPipe.path == proj / "vault"
+      # Corroborated by command or output always asks.
+      check sandbox.detectAskNecessity("ls vault", "", 0, @[dirProbe]).kind == avAsk
       check sandbox.detectAskNecessity("sh -c x",
         "ls: cannot open directory './vault': Permission denied\n",
-        2, @[probe]).kind == avAsk
-      # Explicit chdir is not a passive scan.
+        0, @[dirProbe]).kind == avAsk
       let chdirEv = sandbox.DenyEvent(op: doRead, call: "chdir",
         path: proj / "vault", err: "Permission denied")
       check sandbox.detectAskNecessity("sh -c x", "", 1, @[chdirEv]).kind == avAsk
 
-  test "passive directory probe does not mask a real read or fallback denial":
+  test "later tier-4 read wins over early probe and hard denies stay reported":
     let (base, proj) = newFixture("probemask")
     defer: removeDir(base)
     createDir(proj / "other")
     writeFile(proj / ".sandbox",
       "deny /\nallow ./\nask ./vault\nask ./other\ndeny ./locked\n")
     withPolicy(proj):
+      let earlyDir = sandbox.DenyEvent(op: doRead, call: "opendir",
+        path: proj / "other", err: "Permission denied")
       let fileRead = sandbox.DenyEvent(op: doRead, call: "fopen",
         path: proj / "vault" / "k.txt", err: "Permission denied")
-      let dirProbe = sandbox.DenyEvent(op: doRead, call: "opendir",
-        path: proj / "other", err: "Permission denied")
-      # Even when the passive probe arrives last, the real file read wins.
-      let v = sandbox.detectAskNecessity("myprog", "", 1, @[fileRead, dirProbe])
+      # Within tier 4, the later read overrides an earlier startup probe.
+      let v = sandbox.detectAskNecessity("myprog", "", 1, @[earlyDir, fileRead])
       check v.kind == avAsk
       check v.path == proj / "vault" / "k.txt"
-      # A passive probe also does not block strerror-less fallback scraping.
-      let v2 = sandbox.detectAskNecessity("nim r t.nim",
-        "cannot open: ./vault/k.txt [IOError]\n", 1, @[dirProbe])
-      check v2.kind == avAsk
-      check v2.path == "./vault/k.txt"
-      # A hard deny alongside a passive probe still reports hardDenied cleanly.
+      # Upstream pipeline failure with a hard deny sets hardDenied even on exit 0.
       writeFile(proj / "locked" / "f.txt", "f")
       let hardEv = sandbox.DenyEvent(op: doWrite, call: "openat",
         path: proj / "locked" / "out.txt", err: "Permission denied")
-      let v3 = sandbox.detectAskNecessity("echo x > locked/out.txt", "", 1,
-        @[dirProbe, hardEv])
-      check v3.kind == avNone
-      check v3.hardDenied
+      let vHard = sandbox.detectAskNecessity("myprog | tail -20", "", 0,
+        @[hardEv], upstreamFailed = true)
+      check vHard.kind == avNone
+      check vHard.hardDenied
 
   when defined(linux):
     test "uncorroborated /run runtime probe stays a notice on unrelated failure":
@@ -2352,7 +2364,6 @@ suite "host ask rules and % all-hosts":
     defer: removeDir(base)
     let sitePkgs = base / "site-packages"
     let statusDir = base / "vdirsyncer" / "status"
-    let pycacheDir = sitePkgs / "__pycache__"
     createDir(sitePkgs)
     createDir(statusDir)
     let holidaysDb = statusDir / "holidays.items"
@@ -2371,16 +2382,14 @@ suite "host ask rules and % all-hosts":
         "error: Use `-vdebug` to see the full traceback.\n"
       let siteProbe = sandbox.DenyEvent(
         op: doRead, call: "opendir", path: sitePkgs, err: "Permission denied")
-      let pycacheWrite = sandbox.DenyEvent(
-        op: doWrite, call: "mkdir", path: pycacheDir, err: "Permission denied")
       let holidaysWrite = sandbox.DenyEvent(
         op: doWrite, call: "open64", path: holidaysDb, err: "Permission denied")
       let vacationWrite = sandbox.DenyEvent(
         op: doWrite, call: "open64", path: vacationDb, err: "Permission denied")
-      # Piped exit 0: first real write denial wins over passive read/pycache probes.
+      # Piped exit 0: first write denial wins over earlier read probe.
       let v0 = sandbox.detectAskNecessity(
         "vdirsyncer sync 2>&1 | tail -20", rawOut, 0,
-        @[siteProbe, pycacheWrite, holidaysWrite, vacationWrite])
+        @[siteProbe, holidaysWrite, vacationWrite])
       check v0.kind == avAsk
       check not v0.readOnly
       check sandbox.askCanonical(v0.path) == sandbox.askCanonical(holidaysDb)
@@ -2391,15 +2400,24 @@ suite "host ask rules and % all-hosts":
       check vSem.kind == avAsk
       check not vSem.readOnly
       check sandbox.askCanonical(vSem.path) == sandbox.askCanonical(holidaysDb)
-      # Uncorroborated Python __pycache__ write alone stays a notice on exit 0.
-      let vPyc = sandbox.detectAskNecessity(
-        "python3 -c 'import mod'", "ok\n", 0, @[pycacheWrite])
-      check vPyc.kind == avOptionalNotice
-      check vPyc.path == pycacheDir
-      # Explicitly naming __pycache__ in the command still asks.
-      let vPycCmd = sandbox.detectAskNecessity(
-        "rm -rf " & pycacheDir, "", 1, @[pycacheWrite])
-      check vPycCmd.kind == avAsk
+      # Piped multi-host command with upstreamFailed = true asks even when
+      # allowedConnects > 0 (another host already succeeded).
+      let vHostPipe = sandbox.detectAskNecessity(
+        "vdirsyncer sync 2>&1 | tail -20", "", 0,
+        @[DenyEvent(op: doConnect, call: "connect", host: "cal.example.org",
+                    port: 443, err: "403 Forbidden")],
+        allowedConnects = 1, upstreamFailed = true)
+      check vHostPipe.kind == avNone # no `ask %` yet in this policy
+      writeFile(proj / ".sandbox",
+        "ask /\nallow ./\nread " & statusDir & "\nask %\n")
+      sandbox.current = sandbox.loadPolicy(proj)
+      let vHostPipeAsk = sandbox.detectAskNecessity(
+        "vdirsyncer sync 2>&1 | tail -20", "", 0,
+        @[DenyEvent(op: doConnect, call: "connect", host: "cal.example.org",
+                    port: 443, err: "403 Forbidden")],
+        allowedConnects = 1, upstreamFailed = true)
+      check vHostPipeAsk.kind == avAsk
+      check vHostPipeAsk.isHost and vHostPipeAsk.host == "cal.example.org"
       # Uncorroborated exec denial on exit 0 (piped) asks readOnly.
       let helperBin = base / "helper"
       writeFile(helperBin, "#!/bin/sh\n")
