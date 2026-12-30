@@ -1,5 +1,7 @@
 import std/[algorithm, atomics, json, os, sequtils, strutils, times, unittest]
 import threecode/[api, auth_openai, config, minline, prompts, types, ui]
+import threecode/dirsettings
+import store_isolation
 
 proc stripAnsiCsi(line: string): string =
   var i = 0
@@ -31,6 +33,7 @@ suite "provider wizard configuration":
     savedExperimental: bool
     savedParams: seq[ParamsRec]
     savedContextHook: LocalContextWindowHook
+    savedDirStore: string
     savedXdg: string
     hadXdg: bool
     tempConfig: string
@@ -45,6 +48,7 @@ suite "provider wizard configuration":
     savedExperimental = experimentalEnabled
     savedParams = activeParams
     savedContextHook = localContextWindowHook
+    savedDirStore = isolateDirStore()
     localContextWindowHook = proc(url, key, model: string): int = 0
     activeParams = @[]
     hadXdg = existsEnv("XDG_CONFIG_HOME")
@@ -86,6 +90,7 @@ suite "provider wizard configuration":
     experimentalEnabled = savedExperimental
     activeParams = savedParams
     localContextWindowHook = savedContextHook
+    restoreDirStore(savedDirStore)
     if hadXdg:
       putEnv("XDG_CONFIG_HOME", savedXdg)
     else:
@@ -1958,10 +1963,12 @@ suite "provider/model order":
     savedXdg: string
     hadXdg: bool
     tempConfig: string
+    savedDirStore: string
 
   setup:
     savedCurrent = activeCurrent
     savedProviders = activeProviders
+    savedDirStore = isolateDirStore()
     hadXdg = existsEnv("XDG_CONFIG_HOME")
     savedXdg = getEnv("XDG_CONFIG_HOME")
     tempConfig = getTempDir() / ("3code-model-order-" &
@@ -1977,6 +1984,7 @@ suite "provider/model order":
   teardown:
     activeCurrent = savedCurrent
     activeProviders = savedProviders
+    restoreDirStore(savedDirStore)
     if hadXdg:
       putEnv("XDG_CONFIG_HOME", savedXdg)
     else:
@@ -2010,3 +2018,25 @@ suite "provider/model order":
     let i20 = listing.find("laguna-xs-2.1")
     let iglm = listing.find("glm-5.3-flash")
     check i20 >= 0 and iglm >= 0 and i20 < iglm
+
+  test "a provider switch never writes a store into the working directory":
+    # Regression: the suite ran with the checkout as its cwd, so
+    # `:provider nvidia` pinned the developer's own repository to
+    # nvidia.poolside/laguna-xs-2.1 and every later session there started
+    # on it. The switch must land in the isolated user store only.
+    check dirConfigLocation == "user"
+    let projStore = getCurrentDir() / ".3code" / "config"
+    activeProviders = @[ProviderRec(name: "storecanary",
+      url: "https://example.test/v1", key: "k", models: @["canary-model"])]
+    activeCurrent = "storecanary.canary-model"
+    var editor: LineEditor
+    var prof = buildProfile(activeCurrent, activeProviders, "")
+    var messages = newJArray()
+    var session = Session()
+
+    discard handleCommand(":provider storecanary", messages, session, prof,
+                          editor)
+    check activeCurrent == "storecanary.canary-model"
+    # The sticky write went to the isolated root, not to the cwd's store.
+    check dirCurrentFor(getCurrentDir()) == "storecanary.canary-model"
+    check not fileExists(projStore) or "storecanary" notin readFile(projStore)

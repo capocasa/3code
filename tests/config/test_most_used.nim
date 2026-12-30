@@ -167,6 +167,34 @@ suite "config: default-provider ladder":
     check resolveDefaultCurrent(sub, "zai.glm-5.2", @[zai, openai]) ==
       "zai.glm-5.2"
 
-  test "a stale config current is passed through untouched":
+  test "a stale config current falls through to the ledger, never a bare spec":
+    # A config `current` that no longer resolves used to be handed back
+    # verbatim, which left the caller to fall through to whatever provider
+    # sat first in the file. The global default is the ledger's most-used
+    # provider instead, and the first-section floor only when the ledger is
+    # empty.
+    check resolveDefaultCurrent(sub, "gone.glm-5.3", @[zai, openai]) == ""
+    bumpProviderUsage("openai.gpt-5.4")
+    bumpProviderUsage("zai.glm-5.3")
+    bumpProviderUsage("zai.glm-5.3")
     check resolveDefaultCurrent(sub, "gone.glm-5.3", @[zai, openai]) ==
-      "gone.glm-5.3"
+      "zai.glm-5.3"
+
+  test "a stale store pin cascades to the parent store, not past it":
+    # The reported bug: a worktree's own `.3code/config` carried a pin whose
+    # provider was gone while the parent directory's pick was still valid.
+    # The dead pin must not block the parent's.
+    createDir(root / ".3code")
+    writeFile(root / ".3code" / "config",
+      "[settings]\ncurrent = \"openai.gpt-5.4\"\n")
+    createDir(sub / ".3code")
+    writeFile(sub / ".3code" / "config",
+      "[settings]\ncurrent = \"gone.glm-5.3\"\n")
+    check resolveDefaultCurrent(sub, "zai.glm-5.2", @[zai, openai]) ==
+      "openai.gpt-5.4"
+    # ...and when no ancestor store resolves either, the config's global
+    # default is the next rung.
+    writeFile(root / ".3code" / "config",
+      "[settings]\ncurrent = \"zai.gpt-gone\"\n")
+    check resolveDefaultCurrent(sub, "zai.glm-5.2", @[zai, openai]) ==
+      "zai.glm-5.2"

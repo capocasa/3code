@@ -326,13 +326,16 @@ suite "config: new known-good providers":
     # The -1017 rows stay for configs already pinned to that snapshot.
     check knownGoodWireModel("entrim", "deepseek-4.1-flash-1017") ==
       "deepseek-ai/DeepSeek-V4.1-Flash-1017"
-    check not knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
-    check not knownGoodVision("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+    # The -1214 snapshot is multimodal weights; the identity-wide sweep
+    # marks every hosting of it (entrim, sference, engy, cortecs,
+    # openrouter).
+    check knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+    check knownGoodVision("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+    check knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
 
-  test "entrim and inceptron rows start vision-off":
-    # Both declare image input for some models on /v1/models, but no
-    # live image probe backs it yet; `[params] vision = on` opts in.
-    check not knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+  test "text-only inceptron rows stay vision-off":
+    # Inceptron declares image input for some models on /v1/models, but
+    # Kimi K2.6 is text-only weights; `[params] vision = on` opts in.
     check not knownGoodVision("inceptron", "moonshotai/Kimi-K2.6")
 
   test "sailresearch covers its already-supported Sail models":

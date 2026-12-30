@@ -287,6 +287,9 @@ proc initAgentSession*(opts: AgentOptions): AgentSession =
         try: releaseActiveDirLock()
         except CatchableError: discard
       if reservation.len > 0:
+        # The claim holds the session lock and leaves no file; drop both.
+        try: releaseSessionLock(reservation)
+        except CatchableError: discard
         try: removeFile(reservation)
         except OSError: discard
       agentSessionOwned.store(false)
@@ -352,7 +355,9 @@ proc initAgentSession*(opts: AgentOptions): AgentSession =
         else: "no saved sessions for " & cwd)
     (s.state, s.messages) = loadSessionFile(path)
   else:
-    if opts.sessionPath.len == 0: reservation = newSessionPath()
+    # The id is claimed without creating a transcript: an embedding that
+    # never sends a prompt leaves no `.3log` behind (the first save writes it).
+    if opts.sessionPath.len == 0: reservation = claimSessionPath()
     s.messages = %* [{"role": "system", "content": DefaultSystemPrompt}]
     s.state = Session(created: $now(), cwd: cwd,
       savePath: if opts.sessionPath.len > 0: opts.sessionPath
@@ -380,7 +385,10 @@ proc initAgentSession*(opts: AgentOptions): AgentSession =
   except DirLocked as e:
     raise newException(AgentError, e.msg)
   try:
-    acquireSessionLock(s.state.savePath)
+    # A claimed reservation is already locked (`claimSessionPath`); an
+    # explicit `sessionPath` is not.
+    if reservation.len == 0:
+      acquireSessionLock(s.state.savePath)
   except SessionLocked as e:
     releaseDirLock(s.state.cwd)
     raise newException(AgentError, e.msg)

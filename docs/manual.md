@@ -1630,18 +1630,23 @@ model:
   follow-up message carries the pixels.
 
 Which models can see: the ones `--good` marks as `(vision)`. The mark
-is earned. Every curated combo was probed with a real image (grok looked
-at a button and said "Button."). Across the curated catalog that covers
+is a property of the model identity, not the hosting: every curated row
+of a vision-capable model carries it, and `visionIdentity` (in
+`prompts.nim`) folds routing, quantization and abliterated lanes
+(`-free`, `-uncensored`, `-cyber`, `-nvfp4`, `-fp8`, `:free`) onto their
+base weights. A test enforces the agreement, so a newly added hosting of
+an already-marked model cannot start out blind. The mark is earned: a
+real image probe or the provider's own image-input capability. Across
+the curated catalog that covers
 Gemini 3 and Gemini 4 (`carbon`, `neon`, `hydrogen`, `argon`), Grok, the
-GPT chat line, GLM-5.4 and GLM-5.3-Flash, DeepSeek V4.1 Flash (plus
-`v4-flash-vision-exp`), Meta Muse (all curated rows across Meta, OpenRouter,
-cheaperinference, Together, and DeepInfra), Kimi K3 / K3.1 Pro, MiniMax-M4,
-Qwen4-Max, Tencent Hy4, Mistral Large 4, and Mistral 5 Flash / Nano.
-Two exceptions stay off:
+GPT chat line, GLM-5.4 and GLM-5.3-Flash (including the uncensored and
+free lanes), DeepSeek V4.1 Flash (the base alias, `-1017`, `-1214`,
+`-uncensored`, `-cyber`, plus `v4-flash-vision-exp`), Meta Muse, Kimi K3
+/ K3.1 Pro, MiniMax-M4, Qwen4-Max, the Qwen3.5/3.8 line, Tencent Hy4,
+Mistral Large 4, Mistral 5 Flash / Nano, Gemma 4, and Nemotron 3.5
+Super VL. Two exceptions stay off:
 nebius, whose proxy rejects image parts outright, and the claude line,
-whose Anthropic Messages wire path has no image translation yet. Gemma 4
-and dated DeepSeek snapshots (`-1017`, `-1214`) stay unmarked except where a
-live probe earned the mark (Sail Research's rows).
+whose Anthropic Messages wire path has no image translation yet.
 
 DeepSeek V4/V3 text ids (`deepseek-v4-flash`, `deepseek-v4-pro`, `v3.2`,
 `deepseek-chat`) are text-only weights; `[params] vision = "on"` opts an
