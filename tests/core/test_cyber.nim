@@ -262,13 +262,17 @@ VERDICT: ADD_TASKS:
       check "update_plan" in planBody
       check "intentionally empty" in planBody
       check "placeholder" in planBody
+      check "cyber-state.json" in planBody
+      check "harness-internal state" in planBody
 
       check "intentionally empty" in PlanVerifierPreamble
       check "placeholder to be filled in by implementors" in PlanVerifierPreamble
       check "must NOT be flagged" in PlanVerifierPreamble
+      check "harness-internal or harness-mutated state" in PlanVerifierPreamble
 
       let fbMsg = cyberPlanFeedbackPrompt(".3code/cyber", "Add more detail")
       check "harness/verifier internals" in fbMsg{"content"}.getStr
+      check "cyber-state.json" in fbMsg{"content"}.getStr
       check "intentionally empty" in fbMsg{"content"}.getStr
       check cyberDisplayText(fbMsg{"content"}.getStr) == "Add more detail"
 
@@ -276,6 +280,7 @@ VERDICT: ADD_TASKS:
       let taskMsg = cyberTaskKickoffPrompt(doc, 1, ".3code/cyber")
       check agentPromptMarker(taskMsg) == CyberPromptMarker
       check cyberDisplayText(taskMsg{"content"}.getStr) == "Task 2/3: Wire parser into CLI"
+      check "cyber-state.json" in taskMsg{"content"}.getStr
 
       let updMsg = cyberUpdaterPrompt(".3code/cyber", 0, 3, "Add parser module",
                                       gvkSatisfied, "All tests green")

@@ -7,7 +7,9 @@
 ##   1. Planning (`cpPlanning`): the harness prompts the model to inspect the
 ##      codebase and author `<store>/cyber` with 3 sections: freeform
 ##      `## Background`, an ordered `## Tasks` list (~10-20 tasks), and an
-##      empty `## Implementation Learnings` section.
+##      empty `## Implementation Learnings` section. The harness-managed
+##      `<store>/cyber-state.json` sidecar is internal state that advances
+##      as the run progresses, so plans must never assert on it.
 ##   2. Plan verification: a side-call verifier checks the plan, returning
 ##      `SATISFIED`, `FEEDBACK` (sent back for revision), or `BLOCKED`
 ##      (unsuitable/too small/too vague -> abort and return to prompt).
@@ -512,6 +514,12 @@ proc cyberPlanningPrompt*(prompt, planPath: string): JsonNode =
     "symbols, and build/test commands. Do NOT modify any project source " &
     "files during planning and do NOT call `update_plan` — only write `" &
     planPath & "`.\n\n" &
+    "The harness-managed state sidecar `cyber-state.json` beside the plan " &
+    "file is internal to the harness: its `phase` and `currentTaskIndex` " &
+    "advance when the plan is accepted and between tasks. Do not read it " &
+    "and do not write tasks that assert on it, on plan-file checkboxes, " &
+    "or on any other harness-internal state — every task must verify " &
+    "concrete project work.\n\n" &
     "Use this exact markdown structure:\n\n" &
     "```markdown\n" &
     "# <Short plan title>\n\n" &
@@ -548,7 +556,10 @@ proc cyberPlanFeedbackPrompt*(planPath, feedback: string): JsonNode =
     "three sections (`## Background`, `## Tasks` with single-line `- [ ]` " &
     "items, and an intentionally empty `## Implementation Learnings` " &
     "placeholder). Do not search for " &
-    "harness/verifier internals and do not modify project source files yet."
+    "harness/verifier internals and do not modify project source files yet. " &
+    "Tasks must verify concrete project work, never the harness-managed " &
+    "`cyber-state.json` sidecar or other harness-internal state that " &
+    "changes during the run."
   cyberPromptMsg(content)
 
 proc cyberTaskKickoffPrompt*(doc: CyberPlanDoc; taskIdx: int;
@@ -569,6 +580,9 @@ proc cyberTaskKickoffPrompt*(doc: CyberPlanDoc; taskIdx: int;
     "\".\nVerify your work (build/tests as appropriate). Do NOT edit `" &
     planPath & "` during task implementation — the harness updates task " &
     "status and runs a dedicated learnings update after verification. " &
+    "The harness-managed `cyber-state.json` sidecar beside the plan is " &
+    "internal state — never edit it, and if a task's premise depends on " &
+    "it, treat that premise as stale. " &
     "If blocked by missing external input, access, or a broken premise, " &
     "state clearly what blocks progress and end the turn."
   cyberPromptMsg(content)
@@ -640,7 +654,7 @@ You receive:
 You have no tools and exactly one reply. Judge concisely (at most 60 words):
 1. Suitability: if the prompt is too small/trivial for a multi-task autonomous session, too vague/unspecific to break into verifiable tasks without user input, or otherwise unsuitable, end with:
    VERDICT: BLOCKED: <clear reason why it is unsuitable>
-2. Plan quality: check that the plan is grounded in the codebase, did not prematurely modify project source files, has a solid ## Background, has a well-ordered ~10-20 task list (or an appropriate count for the scope) of concrete, independently verifiable tasks, and includes the ## Implementation Learnings heading. That section is intentionally empty at planning time — it is a placeholder to be filled in by implementors as each task completes, so an empty section is expected and must NOT be flagged as missing content or grounds for FEEDBACK.
+2. Plan quality: check that the plan is grounded in the codebase, did not prematurely modify project source files, has a solid ## Background, has a well-ordered ~10-20 task list (or an appropriate count for the scope) of concrete, independently verifiable tasks, and includes the ## Implementation Learnings heading. Every task must verify concrete project work: if any task asserts on harness-internal or harness-mutated state (such as the live `cyber-state.json` sidecar's `phase`/`currentTaskIndex`, or the plan file's own checkboxes), that task cannot stay true across the run and must be flagged as FEEDBACK. That section is intentionally empty at planning time — it is a placeholder to be filled in by implementors as each task completes, so an empty section is expected and must NOT be flagged as missing content or grounds for FEEDBACK.
    - If improvements are needed, end with: VERDICT: FEEDBACK: <specific improvements needed>
    - If the plan is ready to execute, end with: VERDICT: SATISFIED"""
 
