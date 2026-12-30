@@ -1234,7 +1234,10 @@ proc runStreamingBash*(act: Action, cache: ReadCache,
     # box grants write to the [deny] dir itself.
     let bookkeepingDir = ""
   else:
-    let statusDir = tmp / "status"
+    # Sibling of tmp, not a child: Seatbelt emits read-only write-denies
+    # after the writable allows (last match wins), so a bookkeeping dir
+    # under the `--ro tmp` path would be write-denied there.
+    let statusDir = tmp & "_status"
     createDir(statusDir)
     let pipeStatusPath = statusDir / "pipestatus"
     let bookkeepingDir = statusDir
@@ -1344,6 +1347,8 @@ export DEBIAN_FRONTEND=noninteractive
             args.add ["--policy", policy]
             args.add "restrict"
             args.add tmp
+            if bookkeepingDir.len > 0:
+              args.add bookkeepingDir
             for p in sandbox.authorityGuardPaths(getCurrentDir()):
               args.add ["--deny", p]
             args.add "--"
@@ -1661,6 +1666,8 @@ export DEBIAN_FRONTEND=noninteractive
           if upstreamFailed != nil: upstreamFailed[] = pipeFailed
           if unclippedOut != nil: unclippedOut[] = rawIn
           try: removeDir(tmp) except CatchableError: discard
+          if bookkeepingDir.len > 0:
+            try: removeDir(bookkeepingDir) except CatchableError: discard
           if cancelledIn:
             if rawIn.len > 0 and not rawIn.endsWith("\n"):
               rawIn.add "\n"
@@ -1756,6 +1763,8 @@ export DEBIAN_FRONTEND=noninteractive
     if upstreamFailed != nil: upstreamFailed[] = pipeFailed
     if unclippedOut != nil: unclippedOut[] = rawOut
     try: removeDir(tmp) except CatchableError: discard
+    if bookkeepingDir.len > 0:
+      try: removeDir(bookkeepingDir) except CatchableError: discard
 
   if cancelled:
     if rawOut.len > 0 and not rawOut.endsWith("\n"):

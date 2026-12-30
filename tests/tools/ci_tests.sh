@@ -246,8 +246,8 @@ print_failures() {
   # run log right after the FAIL: line (the arm64 session fold's rc=1 with
   # 0 failed tests named nothing else).
   sed 's/\x1b\[[0-9;]*m//g' "$LOG" | awk '
-    /^\[[0-9]+\/[0-9]+\] FAIL / { inpar = 1 }
-    /^\[[0-9]+\/[0-9]+\] PASS / { inpar = 0 }
+    /^\[(run )?[0-9]+\/[0-9]+\] FAIL / || /^\[run\] FAIL / { inpar = 1 }
+    /^\[(run )?[0-9]+\/[0-9]+\] PASS / || /^\[run\] PASS / { inpar = 0 }
     /^(PASS|FAIL): fold_/    { inpar = ($1 == "FAIL:") }
     /^(fold_groups|run_core_units): / { inpar = 0 }
     inpar                       { print; next }
