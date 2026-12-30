@@ -40,6 +40,7 @@ current = "ollama.qwen3-coder:480b"
 ; patient_retry = off ; disable patient retry of 429/5xx/network errors (on by default: ~36h hold so a long-running session rides out a usage limit or network dropout without dropping to the prompt)
 ; network-quiet-timeout = 600 ; generation-silence allowance in seconds for streaming and non-streaming requests. Unset: 300s streaming, 1800s non-streaming; positive: that many seconds for both (not capped at 30 minutes); 0: no silence expiry on either path (a stalled stream is never retried or aborted on silence, but Ctrl-C still interrupts promptly and cleanup stays on its short fixed budget). Whole seconds only; `network_quiet_timeout` spelling accepted
 ; allow-empty-prompt = off ; make an empty submit a no-op again (on by default: Enter on the empty prompt continues the ongoing session, a turn runs with nothing appended)
+; app_attribution = off ; drop the OpenRouter app-attribution headers (HTTP-Referer, X-OpenRouter-Title, X-Title, X-OpenRouter-Categories) from model requests (on by default: openrouter profiles send them so 3code appears in OpenRouter rankings and per-app analytics)
 ; max_timeout = 1800 ; one setting for long builds: the bash timeout ceiling in seconds (default 600), and the default cap when the model passes no timeout (default 120). A 30-minute compile survives whether or not the model asks for more time
 ; force_timeout = 1800 ; force every bash run to this cap in seconds, ignoring what the model requested; wins over max_timeout, and rarely needed now that it also raises the default
 ; banner_lines = 4 ; lines of a multiline bash command shown in the $ banner (default 1, plus a linked "+N lines" tail; :cmd N shows the whole command, :cmd N edit opens it in $VISUAL/$EDITOR)
@@ -52,7 +53,18 @@ current = "ollama.qwen3-coder:480b"
 ; trace_file = "/tmp/3code.trace" ; write startup timing milestones (startup-trace builds)
 ; termdbg = "/tmp/3code.termdbg" ; log terminal-model probes for rendering bug reports
 ; force_sync_output = on   ; re-enable DEC 2026 synchronized repaints (off by default)
-; user_agent = "3code $version ($os $arch)" ; User-Agent header sent on model requests. Variables: $version (full build version), $branch (-main), $commit / $hash (-a1b2c3d4), $stage (-unstaged when sources differed from HEAD; each empty when not applicable), $os, $arch, $$ (literal $). Unknown $names pass through. Default: "3code $version"
+
+; [agent-identity] names the agent and the app it sends to providers. Every
+; value is a template over $name, $title, $binary (the executable's filename
+; minus extension), $version, $branch, $commit/$hash, $stage, $os, $arch, $$
+; (literal $); unknown $names pass through. Hyphenated keys only.
+; [agent-identity]
+; name = "3code" ; the agent's name ($name); also the default $title
+; title = "$name" ; the app's display name ($title); openrouter-title inherits it
+; identifier = "https://3code.app" ; the OpenRouter app URL (HTTP-Referer), the app's unique key in rankings/analytics
+; openrouter-title = "$title" ; OpenRouter display name (X-OpenRouter-Title / X-Title)
+; openrouter-categories = "cli-agent" ; OpenRouter marketplace categories (X-OpenRouter-Categories): comma- or whitespace-separated, max 2
+; user-agent = "$name $version ($os $arch)" ; User-Agent header sent on model requests. Default: "$name $version"
 ; bash_path = "C:\\tools\\msys64\\usr\\bin\\bash.exe"  ; Windows only: force a bash path (MSYS2 and Git for Windows are auto-detected)
 ; bash = auto  ; which shell runs the bash tool: auto (default: your login shell when it is a working bash-compatible shell, else bash, else zsh; never sh — 3code halts if none is found) or a full path to the shell (any OS)
 ; system-command-prefixes = ":" ; characters that introduce commands; whitespace between them is optional.

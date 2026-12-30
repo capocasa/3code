@@ -1230,6 +1230,26 @@ suite "api request shaping":
       for kv in requestHeaders(cg, "k", "text/event-stream"): names.add kv[0]
       check "session_id" notin names
 
+  test "openrouter requests carry app attribution headers":
+    let orp = Profile(name: "openrouter.openai/gpt-5.6", family: "gpt",
+                      model: "openai/gpt-5.6")
+    let oa = Profile(name: "openai.gpt-5.6", family: "gpt", model: "gpt-5.6")
+    let hdrs = extraHeadersFor(orp)
+    check ("HTTP-Referer", "https://3code.app") in hdrs
+    check ("X-OpenRouter-Title", "3code") in hdrs
+    check ("X-Title", "3code") in hdrs
+    check ("X-OpenRouter-Categories", "cli-agent") in hdrs
+    check extraHeadersFor(oa).len == 0
+    # Renamed provider section pointed at openrouter.ai still attributes.
+    let renamed = Profile(name: "or.openai/gpt-5.6", family: "gpt",
+                          model: "openai/gpt-5.6",
+                          url: "https://openrouter.ai/api/v1")
+    check ("HTTP-Referer", "https://3code.app") in extraHeadersFor(renamed)
+    # Opt-out drops them.
+    appAttributionEnabled = false
+    defer: appAttributionEnabled = true
+    check extraHeadersFor(orp).len == 0
+
   test "knownGoodReasonings for grok: 4.7/4.6 add xhigh, 4.20 adds off":
     check knownGoodReasonings("xai", "grok-4.7") == @["low", "medium", "high", "xhigh"]
     check knownGoodReasonings("xai", "grok-4.6") == @["low", "medium", "high", "xhigh"]

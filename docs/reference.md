@@ -375,9 +375,34 @@ Keys under `[settings]`:
 | `verifier_model` | `PROVIDER.MODEL` | the model goal mode's satisfaction check runs on (see [verifier models](index.html#verifier-models)); a decision model answers typed questions in one request. Not set = the session model checks (the default); `verifier-model` spelling accepted |
 | `verifier` | `on`/`off` | enable/disable the selected verifier without clearing it; absent means on while a model is selected |
 | `allow-empty-prompt` | `on`/`off` (default on) | submitting an empty prompt continues the ongoing session: a turn runs on the messages as they stand, appending no user message; `off` restores the old reject-everywhere behavior (the terminal prompt ignores Enter, the library raises `AgentError`, ACP answers invalid params, the HTTP surface answers 400); `allow_empty_prompt` spelling accepted |
-| `user_agent` | template (default `3code $version`) | User-Agent header sent on every model request. Variables: `$version` (the full build version, e.g. `0.9.0-main-a1b2c3d4`), `$branch` (`-main`), `$commit` / `$hash` (`-a1b2c3d4`), `$stage` (`-unstaged` when the build's sources differed from HEAD; each empty when not applicable), `$os`, `$arch`, and `$$` for a literal `$`. Unknown `$names` pass through verbatim; `user-agent` spelling accepted |
+| `user_agent` | template (default `$name $version`) | legacy alias for `[agent-identity] user-agent`; both spellings are accepted and write the same template |
 | `limitproviders` | comma-separated provider names (default empty) | the provider whitelist: when set, only the named providers may run turns, serve `:provider`/`:model` picks, completion and the verifier pool in this session; a configured `current` outside the list falls back to the first allowed provider. Provider management (`:provider add/edit/rm`, the CLI) always sees the full list, and the key is never written by 3code itself; `limit-providers`/`limit_providers` spellings accepted |
 | `browserfetch` | `on`/`off` (default off) | enable optional headless-Chrome `web_fetch` (inert unless compiled with `-d:browserFetch`) |
+| `app_attribution` | `on`/`off` (default on) | send the `[agent-identity]` OpenRouter headers (`HTTP-Referer`, `X-OpenRouter-Title`, `X-Title`, `X-OpenRouter-Categories`) on model requests to `openrouter` (or any profile whose url host is `openrouter.ai`) so the app appears in OpenRouter rankings and analytics; `off` drops them; `app-attribution` spelling accepted |
+
+### `[agent-identity]`
+
+Names the agent and the app it sends to providers. Hyphenated keys only;
+every value is a template over `$name`, `$title`, `$binary` (the running
+executable's filename minus its extension, not a setting), `$version` (the
+full build version, e.g. `0.9.0-main-a1b2c3d4`), `$branch` (`-main`),
+`$commit` / `$hash` (`-a1b2c3d4`), `$stage` (`-unstaged` when the build's
+sources differed from HEAD; each empty when not applicable), `$os`, `$arch`,
+and `$$` for a literal `$`; unknown `$names` pass through verbatim.
+
+| key | default | meaning |
+| --- | --- | --- |
+| `name` | `3code` | the agent's name: `$name`, and the default `title` |
+| `title` | `$name` | the app's display name: `$title`, which `openrouter-title` inherits |
+| `identifier` | `https://3code.app` | the OpenRouter app's URL, sent as `HTTP-Referer`: the app's unique key in rankings and analytics (the first request with a new URL creates a public app page), so change it only when you mean to attribute to a different app |
+| `openrouter-title` | `$title` | `X-OpenRouter-Title` and the legacy `X-Title` |
+| `openrouter-categories` | `cli-agent` | `X-OpenRouter-Categories`: up to 2 recognized marketplace categories, separated by commas and/or whitespace |
+| `user-agent` | `$name $version` | the `User-Agent` header on every model request |
+
+What the block above sends to an OpenRouter profile (with `app_attribution`
+on): `User-Agent: <user-agent>`, `HTTP-Referer: <identifier>`,
+`X-OpenRouter-Title` and `X-Title: <openrouter-title>`,
+`X-OpenRouter-Categories: <categories, comma-joined>`.
 
 Every `[settings]` key resolves through the cascade: compiled default <
 user config < the nearest `.3code/config` up the parent chain (or its twin

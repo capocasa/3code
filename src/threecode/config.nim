@@ -481,13 +481,54 @@ var extraHeadersImpl*: proc(provider: string): seq[(string, string)] {.closure.}
   ## Same indirection as `subscriptionTokenForImpl`: config stays free of
   ## the auth modules. Startup installs `chatgptExtraHeaders` below.
 
+func isOpenRouterProfile*(p: Profile): bool =
+  ## Provider prefix is the established dispatch; the URL host catches a
+  ## renamed section (`or.foo`) still pointed at openrouter.ai.
+  if providerOf(p) == "openrouter": return true
+  try:
+    parseUri(p.url).hostname.toLowerAscii == "openrouter.ai"
+  except CatchableError:
+    false
+
+proc openrouterAttributionHeaders*(): seq[(string, string)] =
+  ## App attribution (openrouter.ai/docs/app-attribution): the referer is
+  ## the app's identity in rankings, the title its display name, the
+  ## categories its marketplace placement. `X-Title` stays alongside the
+  ## current `X-OpenRouter-Title` for older OpenRouter-compatible gateways.
+  ## Every value is a template (`expandTemplate`), so a fork sets
+  ## `[settings] name` / `title` / `identifier` / `openrouter_title` /
+  ## `openrouter_categories` instead of inheriting 3code's identity.
+  let ident = expandTemplate(
+    if appIdentifierSetting != "": appIdentifierSetting
+    else: DefaultAppIdentifier)
+  if ident != "":
+    result.add ("HTTP-Referer", ident)
+  let title = expandTemplate(
+    if openrouterTitleSetting != "": openrouterTitleSetting
+    else: DefaultOpenRouterTitle)
+  if title != "":
+    result.add ("X-OpenRouter-Title", title)
+    result.add ("X-Title", title)
+  # Categories take any mix of commas and whitespace as the delimiter;
+  # OpenRouter wants one comma-separated list.
+  let rawCategories = expandTemplate(
+    if openrouterCategoriesSetting != "": openrouterCategoriesSetting
+    else: DefaultOpenRouterCategories)
+  var categories: seq[string]
+  for word in rawCategories.split({',', ' ', '\t', '\n', '\r'}):
+    if word.len > 0: categories.add word
+  if categories.len > 0:
+    result.add ("X-OpenRouter-Categories", categories.join(","))
+
 proc extraHeadersFor*(p: Profile): seq[(string, string)] =
   ## Extra request headers for `p`, resolved by provider prefix
   ## ("chatgpt.gpt-5.4" -> chatgpt). Installed as `api.extraHeadersHook`.
+  if appAttributionEnabled and isOpenRouterProfile(p):
+    for kv in openrouterAttributionHeaders(): result.add kv
   if extraHeadersImpl == nil: return
   let dot = p.name.find('.')
   if dot < 0: return
-  extraHeadersImpl(p.name[0 ..< dot])
+  for kv in extraHeadersImpl(p.name[0 ..< dot]): result.add kv
 
 proc chatgptExtraHeaders*(provider: string): seq[(string, string)] =
   ## Headers the ChatGPT Codex backend requires on every request, keyed
@@ -561,6 +602,7 @@ func canonicalSettingsKey*(key: string): string =
   of "user-agent": "user_agent"
   of "limit-providers", "limit_providers": "limitproviders"
   of "show-reasoning": "show_reasoning"
+  of "app-attribution", "app_attribution": "app_attribution"
   of "mode": "tone"
   else: key
 
@@ -664,6 +706,13 @@ proc applySettingsValue*(key, raw: string) =
     of "on", "true", "yes", "1": allowEmptyPromptEnabled = true
     of "off", "false", "no", "0": allowEmptyPromptEnabled = false
     else: discard
+  of "app_attribution", "app-attribution":
+    # Same boolean dialect. Default on (types.nim): an explicit `off`
+    # drops the OpenRouter attribution headers from every model request.
+    case v.toLowerAscii
+    of "on", "true", "yes", "1": appAttributionEnabled = true
+    of "off", "false", "no", "0": appAttributionEnabled = false
+    else: discard
   of "patient_retry", "patient-retry":
     # Same boolean dialect. Default on; an explicit `off` makes
     # retryable failures surface after the initial ramp-up (~1min)
@@ -762,8 +811,10 @@ else:
   const ComputerSettingKeys: seq[string] = @[]
 
 const
-  PermittedSections = ["settings", "search", "colors", "provider",
-                       "params", "shortcuts", "plugins", "test"]
+  PermittedSections = ["settings", "agent-identity", "search", "colors",
+                       "provider", "params", "shortcuts", "plugins", "test"]
+  AgentIdentityKeys = ["name", "title", "identifier", "openrouter-title",
+                       "openrouter-categories", "user-agent"]
   EditingModes = ["readline", "vim", "both"]
   SettingsKeys = @["editing-mode", "editing_mode", "editing",
                   "current", "notify", "streaming", "sandbox",
@@ -777,6 +828,7 @@ const
                   "tone", "mode", "bash_path", "bash-path",
                   "bash", "auto-update", "tab-title",
                   "allow-empty-prompt", "allow_empty_prompt",
+                  "app_attribution", "app-attribution",
                   "verifier", "verifier_model", "verifier-model",
                   "user_agent", "user-agent",
                   "dirconfig",
@@ -813,6 +865,7 @@ const
 proc permittedKey(section, key: string): bool =
   case section
   of "settings": key in SettingsKeys
+  of "agent-identity": key in AgentIdentityKeys
   of "search": key in SearchKeys
   of "colors":
     # Plain key or a `-light` suffixed variant of a permitted base.
@@ -878,7 +931,8 @@ proc validateConfig*(path: string; entries: seq[RawEntry]): string =
           "show-reasoning", "sandbox", "sandbox_enabled",
                       "patient_retry", "patient-retry",
           "sandbox_wall_warn", "auto-update", "tab-title", "verifier",
-          "allow-empty-prompt", "allow_empty_prompt"] and
+          "allow-empty-prompt", "allow_empty_prompt",
+          "app_attribution", "app-attribution"] and
           ent.value.strip.toLowerAscii notin BoolValues:
         return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
                "(expected on/off/true/false/yes/no/1/0)"
@@ -1200,6 +1254,17 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
         else:
           userSettingsRaw[canonicalSettingsKey(e.key)] = e.value
           applySettingsValue(e.key, e.value)
+      of "agent-identity":
+        # The identity templates: the one place name/title/identifier and
+        # the OpenRouter headers are configured. Hyphenated keys only.
+        case e.key
+        of "name": agentNameSetting = v
+        of "title": titleSetting = v
+        of "identifier": appIdentifierSetting = v
+        of "openrouter-title": openrouterTitleSetting = v
+        of "openrouter-categories": openrouterCategoriesSetting = v
+        of "user-agent": userAgentTemplate = v
+        else: discard
       of "test":
         # Harness hooks (see runtime.nim). Values ride verbatim: the fd
         # keys are integers on POSIX and pipe names on Windows.
@@ -1355,14 +1420,17 @@ proc mergeForeignEdits(path: string; current: var string,
        savedBash, savedBashSrc, savedTabTitle, savedVerifierOn,
        savedVerifierSpec, savedUserAgent, savedBannerLines,
        savedDirConfig, savedCommandPrefixes, savedWhitelist,
-       savedQuietTimeout) =
+       savedQuietTimeout, savedAppAttribution, savedName, savedTitle,
+       savedIdentifier, savedOpenRouterTitle, savedOpenRouterCategories) =
     (notifyEnabled, streamingEnabled, showReasoningEnabled, sandboxEnabled,
      patientRetryEnabled,
      sandboxWallWarn, maxTimeoutSetting, forceTimeoutSetting, colorModePref,
      bashPathOverride, bashSourcePref, tabTitleEnabled, verifierEnabled,
      verifierModelSpec, userAgentTemplate, bannerLinesSetting,
      dirsettings.dirConfigLocation, commandPrefixes, providerWhitelist,
-     networkQuietTimeoutSetting)
+     networkQuietTimeoutSetting, appAttributionEnabled, agentNameSetting,
+     titleSetting, appIdentifierSetting, openrouterTitleSetting,
+     openrouterCategoriesSetting)
   let savedParams = activeParams
   let savedWarnings = activeConfigWarnings
   let (diskCurrent, diskProviders, _, _, _, _) =
@@ -1382,6 +1450,7 @@ proc mergeForeignEdits(path: string; current: var string,
   forceTimeoutSetting = savedForceTimeout
   bannerLinesSetting = savedBannerLines
   networkQuietTimeoutSetting = savedQuietTimeout
+  appAttributionEnabled = savedAppAttribution
   colorModePref = savedColorMode
   bashPathOverride = savedBash
   bashSourcePref = savedBashSrc
@@ -1389,6 +1458,11 @@ proc mergeForeignEdits(path: string; current: var string,
   verifierEnabled = savedVerifierOn
   verifierModelSpec = savedVerifierSpec
   userAgentTemplate = savedUserAgent
+  agentNameSetting = savedName
+  titleSetting = savedTitle
+  appIdentifierSetting = savedIdentifier
+  openrouterTitleSetting = savedOpenRouterTitle
+  openrouterCategoriesSetting = savedOpenRouterCategories
   dirsettings.dirConfigLocation = savedDirConfig
   commandPrefixes = savedCommandPrefixes
   providerWhitelist = savedWhitelist
@@ -1606,6 +1680,8 @@ proc writeConfigFile*(path: string, current: string,
     buf.add "patient_retry = \"off\"\n"
   if not userSettingBool("allow-empty-prompt", allowEmptyPromptEnabled, true):
     buf.add "allow-empty-prompt = \"off\"\n"
+  if not userSettingBool("app_attribution", appAttributionEnabled, true):
+    buf.add "app_attribution = \"off\"\n"
   when browserFetchBuild:
     if userSettingBool("browserfetch", browserFetchEnabled, false):
       buf.add "browserfetch = \"on\"\n"
@@ -1651,10 +1727,18 @@ proc writeConfigFile*(path: string, current: string,
   if wTone != cmAuto:
     let label = if wTone == cmDark: "dark" else: "light"
     buf.add "tone = " & quoteVal(label) & "\n"
-  # Same non-default rule: the compiled `3code $version` UA is not written.
-  let wUserAgent = userSettingStr("user_agent", userAgentTemplate, "")
-  if wUserAgent != "":
-    buf.add "user_agent = " & quoteVal(wUserAgent) & "\n"
+  # `[agent-identity]`: written only when the user set a key, so the
+  # compiled defaults stay out of the file.
+  var identity = ""
+  for (key, eff) in [("name", agentNameSetting), ("title", titleSetting),
+                     ("identifier", appIdentifierSetting),
+                     ("openrouter-title", openrouterTitleSetting),
+                     ("openrouter-categories", openrouterCategoriesSetting),
+                     ("user-agent", userAgentTemplate)]:
+    if eff != "":
+      identity.add key & " = " & quoteVal(eff) & "\n"
+  if identity != "":
+    buf.add "\n[agent-identity]\n" & identity
   if activeSearchKeys.len > 0 or activeSearchEngine != "exa":
     buf.add "\n[search]\n"
     if activeSearchEngine != "exa":
@@ -2009,7 +2093,7 @@ type SettingsSnapshot* = object
   verifierEnabled, verifierExplicitSeen: bool
   verifierModelSpec: string
   sandboxEnabled, sandboxWallWarn: bool
-  computerUseEnabled, allowEmptyPromptEnabled: bool
+  computerUseEnabled, allowEmptyPromptEnabled, appAttributionEnabled: bool
   patientRetryEnabled, browserFetchEnabled: bool
   maxTimeoutSetting, forceTimeoutSetting, bannerLinesSetting: int
   colorModePref: ColorMode
@@ -2036,6 +2120,7 @@ proc snapshotSettings*(): SettingsSnapshot =
     sandboxWallWarn: sandboxWallWarn,
     computerUseEnabled: computerUseEnabled,
     allowEmptyPromptEnabled: allowEmptyPromptEnabled,
+    appAttributionEnabled: appAttributionEnabled,
     patientRetryEnabled: patientRetryEnabled,
     browserFetchEnabled: browserFetchEnabled,
     maxTimeoutSetting: maxTimeoutSetting,
@@ -2068,6 +2153,7 @@ proc restoreSettings*(s: SettingsSnapshot) =
   sandboxWallWarn = s.sandboxWallWarn
   computerUseEnabled = s.computerUseEnabled
   allowEmptyPromptEnabled = s.allowEmptyPromptEnabled
+  appAttributionEnabled = s.appAttributionEnabled
   patientRetryEnabled = s.patientRetryEnabled
   browserFetchEnabled = s.browserFetchEnabled
   maxTimeoutSetting = s.maxTimeoutSetting

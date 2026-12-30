@@ -72,6 +72,11 @@ var streamingEnabled*: bool = true
   ## the reliable fallback when a provider's SSE transport is flaky (empty
   ## 200 replies, ticker dying mid-response — the streamhttp TLS-read race).
   ## Toggled at runtime via `:streaming on/off`, persisted in `[settings]`.
+var appAttributionEnabled*: bool = true
+  ## When true, OpenRouter model requests carry the app attribution
+  ## headers (`HTTP-Referer`, `X-OpenRouter-Title`, categories) so 3code
+  ## appears in OpenRouter's rankings and per-app analytics. `[settings]
+  ## app_attribution = off` drops them.
 var showReasoningEnabled*: bool = false
   ## When true, model reasoning ("thinking") content streams into scrollback
   ## as its own reasoning item instead of being scrubbed across the ticker
@@ -199,6 +204,25 @@ var userAgentTemplate* = ""
   ## `[settings] user_agent`: the User-Agent template sent on every model
   ## request. Empty keeps the compiled default; see `modelUserAgent`
   ## (prompts.nim) for the variables and their values.
+var agentNameSetting* = ""
+  ## `[settings] name`: the `$name` variable every template expands, and
+  ## the fallback display title. Empty keeps the compiled default `3code`.
+var titleSetting* = ""
+  ## `[settings] title`: the `$title` variable, the app's display name;
+  ## `openrouter_title` inherits it. Empty keeps the compiled default
+  ## `$name`.
+var appIdentifierSetting* = ""
+  ## `[settings] identifier`: the OpenRouter app's URL (`HTTP-Referer`),
+  ## which is the app's unique identifier in rankings and analytics.
+  ## Empty keeps the compiled default.
+var openrouterTitleSetting* = ""
+  ## `[settings] openrouter_title`: the OpenRouter display name
+  ## (`X-OpenRouter-Title` / `X-Title`), expanded as a template. Empty
+  ## keeps the compiled default `$title`.
+var openrouterCategoriesSetting* = ""
+  ## `[settings] openrouter_categories`: the OpenRouter marketplace
+  ## categories (`X-OpenRouter-Categories`), comma-separated, expanded as
+  ## a template. Empty keeps the compiled default `cli-agent`.
 
 type
   ColorMode* = enum

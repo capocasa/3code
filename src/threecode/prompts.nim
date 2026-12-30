@@ -25,24 +25,56 @@ export types.ThinkBackMode, parseThinkBackMode
 export buildversion.Version, buildversion.VersionBranch,
   buildversion.VersionCommit, buildversion.VersionStage
 
-const DefaultUserAgentTemplate* = "3code $version"
+const DefaultUserAgentTemplate* = "$name $version"
+const DefaultAgentName* = "3code"
+const DefaultBinaryName* = "3code"
+const DefaultAppIdentifier* = "https://3code.app"
+const DefaultTitle* = "$name"
+const DefaultOpenRouterTitle* = "$title"
+const DefaultOpenRouterCategories* = "cli-agent"
+
+proc binaryName*(): string =
+  ## `$binary`: the running executable's filename minus its extension
+  ## (`3code.exe` -> `3code`), so a renamed or forked binary names itself
+  ## in every template with no setting to keep in sync.
+  let base = extractFilename(getAppFilename())
+  let dot = base.rfind('.')
+  let stem = if dot > 0: base[0 ..< dot] else: base
+  if stem.len > 0: stem else: DefaultBinaryName
+
+proc expandTemplate*(tpl: string): string =
+  ## Expand the `$vars` shared by every configurable identity template
+  ## (`user_agent`, `identifier`, `title`, `openrouter_title`,
+  ## `openrouter_categories`): `$name` (`[settings] name`, default
+  ## `3code`), `$binary` (the running binary's filename minus extension,
+  ## not a setting), `$title` (`[settings] title`, default `$name`),
+  ## `$version` (the full build version, itself assembled from
+  ## `$version$branch$commit$stage` at compile time), `$branch`,
+  ## `$commit` / `$hash`, `$stage` (same parts, empty when not
+  ## applicable), `$os`, `$arch`, `$$` for a literal `$`. Unknown `$words`
+  ## pass through verbatim. One pass: a value that itself contains `$vars`
+  ## is not expanded again, except `$title` whose default is `$name`.
+  let name = if agentNameSetting != "": agentNameSetting else: DefaultAgentName
+  let binary = binaryName()
+  let title =
+    (if titleSetting != "": titleSetting else: DefaultTitle).multiReplace(
+      ("$$", "$"), ("$name", name), ("$binary", binary))
+  tpl.multiReplace(("$$", "$"), ("$name", name), ("$binary", binary),
+                   ("$title", title),
+                   ("$version", Version),
+                   ("$branch", VersionBranch), ("$commit", VersionCommit),
+                   ("$hash", VersionCommit), ("$stage", VersionStage),
+                   ("$os", hostOS), ("$arch", hostCPU))
 
 proc modelUserAgent*(): string =
   ## The User-Agent sent on every model request (streaming, non-streaming,
   ## verify ping, summarizer, /models). Providers log UA to identify
   ## clients; OpenCode Zen/Go treat a missing User-Agent as an anonymous
   ## client. Built from the `[settings] user_agent` template, default
-  ## `3code $version`. Variables: `$version` (the full build version,
-  ## itself assembled from `$version$branch$commit$stage` at compile
-  ## time), `$branch`, `$commit` / `$hash`, `$stage` (same parts, empty
-  ## when not applicable), `$os`, `$arch`, `$$` for a literal `$`.
-  ## Unknown `$words` pass through verbatim.
+  ## `$name $version`; see `expandTemplate` for the variables.
   let tpl =
     if userAgentTemplate != "": userAgentTemplate else: DefaultUserAgentTemplate
-  tpl.multiReplace(("$$", "$"), ("$version", Version),
-                   ("$branch", VersionBranch), ("$commit", VersionCommit),
-                   ("$hash", VersionCommit), ("$stage", VersionStage),
-                   ("$os", hostOS), ("$arch", hostCPU))
+  expandTemplate(tpl)
 
 type
   KnownGoodCombo* = tuple[

@@ -185,6 +185,43 @@ suite "config: tab-title toggle":
     writeConfigFile(tmp, "p.m", @[])
     check readFile(tmp).find("tab-title") < 0  # on is the default
 
+suite "config: app attribution toggle":
+  var tmp = ""
+
+  setup:
+    tmp = getTempDir() / "3code-test-app-attribution.ini"
+    appAttributionEnabled = true
+
+  teardown:
+    removeFile(tmp)
+    appAttributionEnabled = true
+
+  test "appAttributionEnabled defaults on":
+    check appAttributionEnabled == true
+
+  test "parseConfigFile sets app_attribution off":
+    writeFile(tmp, "[settings]\napp_attribution = \"off\"\n")
+    discard parseConfigFile(tmp)
+    check appAttributionEnabled == false
+
+  test "canonical spelling round-trips":
+    check canonicalSettingsKey("app-attribution") == "app_attribution"
+    check canonicalSettingsKey("app_attribution") == "app_attribution"
+
+  test "bad value is rejected":
+    let entries = @[("settings", "app_attribution", "maybe", 2)]
+    check validateConfig("/tmp/x.ini", entries) ==
+      "/tmp/x.ini:2: bad value 'maybe' for 'app_attribution' " &
+      "(expected on/off/true/false/yes/no/1/0)"
+
+  test "writeConfigFile persists off and not when on":
+    appAttributionEnabled = false
+    writeConfigFile(tmp, "p.m", @[])
+    check readFile(tmp).find("app_attribution = \"off\"") >= 0
+    appAttributionEnabled = true
+    writeConfigFile(tmp, "p.m", @[])
+    check readFile(tmp).find("app_attribution") < 0
+
 suite "config: sandbox toggle":
   var tmp = ""
 
@@ -1125,13 +1162,120 @@ suite "config: user_agent template":
     discard parseConfigFile(tmp)
     check userAgentTemplate == "$os build"
 
-  test "writeConfigFile persists user_agent only when set":
+  test "writeConfigFile persists user-agent only when set":
     userAgentTemplate = "custom $version"
     writeConfigFile(tmp, "p.m", @[])
-    check readFile(tmp).find("user_agent = \"custom $version\"") >= 0
+    let body = readFile(tmp)
+    check body.find("[agent-identity]") >= 0
+    check body.find("user-agent = \"custom $version\"") >= 0
     userAgentTemplate = ""
     writeConfigFile(tmp, "p.m", @[])
-    check readFile(tmp).find("user_agent") < 0  # default is not written
+    # default is not written, and the block disappears with it
+    check readFile(tmp).find("user-agent") < 0
+    check readFile(tmp).find("[agent-identity]") < 0
+
+suite "config: identity templates (name/title/identifier)":
+  var tmp = ""
+
+  setup:
+    tmp = getTempDir() / "3code-test-identity.ini"
+    agentNameSetting = ""
+    titleSetting = ""
+    appIdentifierSetting = ""
+    openrouterTitleSetting = ""
+    openrouterCategoriesSetting = ""
+    userAgentTemplate = ""
+
+  teardown:
+    removeFile(tmp)
+    agentNameSetting = ""
+    titleSetting = ""
+    appIdentifierSetting = ""
+    openrouterTitleSetting = ""
+    openrouterCategoriesSetting = ""
+    userAgentTemplate = ""
+
+  test "$name defaults to 3code, $binary is the running binary":
+    check expandTemplate("$name") == "3code"
+    check expandTemplate("$binary") == binaryName()
+    check expandTemplate("$title") == "3code"
+    agentNameSetting = "mybot"
+    check expandTemplate("$name|$title") == "mybot|mybot"
+    titleSetting = "$name agent"
+    check expandTemplate("$title") == "mybot agent"
+    check modelUserAgent() == "mybot " & Version
+
+  test "attribution headers carry the defaults":
+    check openrouterAttributionHeaders() == @[
+      ("HTTP-Referer", "https://3code.app"),
+      ("X-OpenRouter-Title", "3code"),
+      ("X-Title", "3code"),
+      ("X-OpenRouter-Categories", "cli-agent")]
+
+  test "openrouter-title follows title, then its own setting wins":
+    agentNameSetting = "mybot"
+    appIdentifierSetting = "https://$name.example"
+    titleSetting = "$name agent"
+    openrouterCategoriesSetting = "cli-agent,personal-agent"
+    check openrouterAttributionHeaders() == @[
+      ("HTTP-Referer", "https://mybot.example"),
+      ("X-OpenRouter-Title", "mybot agent"),
+      ("X-Title", "mybot agent"),
+      ("X-OpenRouter-Categories", "cli-agent,personal-agent")]
+    openrouterTitleSetting = "$title ($binary)"
+    check openrouterAttributionHeaders()[1] ==
+      ("X-OpenRouter-Title", "mybot agent (" & binaryName() & ")")
+
+  test "categories accept any mix of commas and whitespace":
+    for raw in ["cli-agent,cloud-agent", "cli-agent cloud-agent",
+                "cli-agent, cloud-agent", "  cli-agent ,cloud-agent\t"]:
+      openrouterCategoriesSetting = raw
+      check openrouterAttributionHeaders()[3] ==
+        ("X-OpenRouter-Categories", "cli-agent,cloud-agent")
+
+  test "extraHeadersFor adds attribution only to openrouter profiles":
+    appAttributionEnabled = true
+    let orProfile =
+      Profile(name: "openrouter.kimi", url: "https://openrouter.ai/api/v1")
+    let other = Profile(name: "zai.glm", url: "https://api.z.ai/v1")
+    check extraHeadersFor(orProfile).len == 4
+    check extraHeadersFor(other).len == 0
+
+  test "parseConfigFile reads the [agent-identity] block":
+    writeFile(tmp, "[agent-identity]\nname = \"mybot\"\n" &
+      "title = \"$name agent\"\n" &
+      "identifier = \"https://$name.example\"\n" &
+      "openrouter-title = \"$title\"\n" &
+      "openrouter-categories = \"cli-agent cloud-agent\"\n" &
+      "user-agent = \"$name $version\"\n")
+    discard parseConfigFile(tmp)
+    check agentNameSetting == "mybot"
+    check titleSetting == "$name agent"
+    check appIdentifierSetting == "https://$name.example"
+    check openrouterTitleSetting == "$title"
+    check openrouterCategoriesSetting == "cli-agent cloud-agent"
+    check userAgentTemplate == "$name $version"
+
+  test "unknown keys and sections stay rejected":
+    writeFile(tmp, "[agent-identity]\napp-title = \"t\"\n")
+    let (_, _, _, _, _, _) = parseConfigFile(tmp)
+    check configWarnings(tmp, @[("agent-identity", "app-title", "t", 2)]).len == 1
+
+  test "writeConfigFile persists [agent-identity] keys only when set":
+    agentNameSetting = "mybot"
+    appIdentifierSetting = "https://mybot.example"
+    userAgentTemplate = "$name $version ($os)"
+    writeConfigFile(tmp, "p.m", @[])
+    let body = readFile(tmp)
+    check body.find("[agent-identity]") >= 0
+    check body.find("name = \"mybot\"") >= 0
+    check body.find("identifier = \"https://mybot.example\"") >= 0
+    check body.find("user-agent = \"$name $version ($os)\"") >= 0
+    check body.find("title") < 0
+    check body.find("openrouter-") < 0
+    check body.find("binary") < 0
+    check body.find("[settings]") >= 0
+    check body.find("user_agent") < 0
 
 suite "config: family name round-trip":
   var tmp = ""
