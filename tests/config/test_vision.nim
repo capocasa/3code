@@ -1,6 +1,6 @@
 ## Vision capability flag: [params] vision parsing, resolution,
 ## persistence, and the known-good curated flag.
-import std/[options, os, strutils, unittest]
+import std/[options, os, strutils, tables, unittest]
 import threecode/[config, prompts, types]
 
 suite "vision: [params] parsing":
@@ -58,10 +58,45 @@ suite "vision: known-good curation":
     # in (four Gemini 4, gpt-5.4-pro, the two gpt-6.2-sol rows, muse-ember
     # 1.1, mistral-large-2512, nemotron-3.5-super-vl:free, qwen4-35b-a3b)
     # and the retired openrouter o3 row out.
+    # 425 with the seven rows that read red on a live 128px probe
+    # (2026-12-30): hetzner and entrim GLM-5.3-Flash (plus entrim's
+    # uncensored build), entrim's DeepSeek V4.1 Flash -1214 pair,
+    # openrouter's -1214, and relace's -1017.
+    # 509 after the identity-wide sweep: every hosting of a
+    # vision-capable model now carries the mark (kimi-k3's twenty
+    # hostings, the qwen3.5/3.8 hostings, gemma-4, the remaining
+    # glm-5.3-flash and deepseek -1017/-1214 hostings, grok on
+    # bedrock, hy4 on venice, qwen4-max first-party). nebius and the
+    # claude family stay off as the documented exceptions.
     var visionRows = 0
     for combo in KnownGoodCombos:
       if combo.vision: inc visionRows
-    check visionRows == 418
+    check visionRows == 509
+
+  test "every hosting of a vision-capable model carries the mark":
+    # The vision flag is a property of the model identity, not the
+    # hosting: a new provider row for weights that already read a probe
+    # elsewhere must not silently start out blind. Group every row by
+    # `visionIdentity` and require agreement; the only vision-off rows
+    # allowed in a marked group are the documented endpoint exceptions
+    # (nebius rejects image parts, the claude wire has no image part).
+    var groups: Table[string, seq[int]]
+    for i, combo in KnownGoodCombos:
+      groups.mgetOrPut(visionIdentity(combo.model), @[]).add(i)
+    var checked = 0
+    for id, idxs in groups:
+      var anyTrue = false
+      for i in idxs:
+        if KnownGoodCombos[i].vision: anyTrue = true
+      if not anyTrue: continue
+      inc checked
+      for i in idxs:
+        let combo = KnownGoodCombos[i]
+        if combo.provider == "nebius" or combo.family == "claude":
+          check not combo.vision
+        else:
+          check combo.vision
+    check checked >= 30
 
   test "sailresearch curates vision from live probes":
     check knownGoodVision("sailresearch", "moonshotai/Kimi-K3")
@@ -80,13 +115,28 @@ suite "vision: known-good curation":
     # image_input for it; the plain GLM-5.3 weights are text-only.
     check knownGoodVision("sference", "zai-org/GLM-5.3-Flash")
     check not knownGoodVision("sference", "zai-org/GLM-5.3")
-    # The dated -1017 builder snapshot stays unmarked until a live
-    # image probe earns it, like every other gateway snapshot.
-    check not knownGoodVision("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+    # The dated -1017 builder snapshot is the same multimodal weights
+    # as -1214 (probed on relace and Sail) and carries the mark too.
+    check knownGoodVision("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
 
   test "glm-5.3-flash is vision on the first-party gateways":
     check knownGoodVision("zai", "glm-5.3-flash")
     check knownGoodVision("zaicode", "glm-5.3-flash")
+
+  test "glm-5.3-flash and deepseek -1214 hostings earn vision from live probes":
+    check knownGoodVision("hetzner", "zai-org/GLM-5.3-Flash")
+    check knownGoodVision("entrim", "zai-org/GLM-5.3-Flash")
+    check knownGoodVision("entrim", "zai-org/GLM-5.3-Flash-Uncensored")
+    check knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+    check knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214-Uncensored")
+    check knownGoodVision("openrouter", "deepseek/deepseek-v4.1-flash-1214")
+    check knownGoodVision("relace", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+    # the identity-wide sweep marks every hosting of the same weights
+    # (including the deprecated -1017 rows); nebius stays the exception.
+    check knownGoodVision("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+    check knownGoodVision("openrouter", "deepseek/deepseek-v4.1-flash-1017")
+    check knownGoodVision("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+    check not knownGoodVision("nebius", "zai-org/GLM-5.3-Flash")
 
   test "third-party hostings of vision models are curated too":
     check knownGoodVision("openrouter", "z-ai/glm-5.3-flash")
@@ -116,9 +166,9 @@ suite "vision: known-good curation":
     check knownGoodVision("openrouter", "mistralai/mistral-5-nano")
     check knownGoodVision("together", "thinkingmachines/Inkling")
     # qwen4-max sees on openrouter (live probe read ZORB off a real
-    # image); first-party stays unmarked until probed.
+    # image); the mark now covers first-party too (same weights).
     check knownGoodVision("openrouter", "qwen/qwen4-max")
-    check not knownGoodVision("qwen", "qwen4-max")
+    check knownGoodVision("qwen", "qwen4-max")
     check knownGoodVision("xiaomi", "mimo-v2.6-flash")
     # kimi k3.1 pro is natively multimodal; live image pings on the
     # hosts that took a key (novita, venice, cheaperinference).

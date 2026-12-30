@@ -371,8 +371,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("bedrock", "deepseek.v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbNone, false, 128_000, false, false),
     ("bedrock", "deepseek.v3-v1:0", "deepseek", "3", "", "medium", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("bedrock", "moonshotai.kimi-k2.5", "kimi", "2", "5", "on", 0.6, 8192, tbNone, false, 262_144, false, false),
-    ("bedrock", "xai.grok-4.7", "grok", "4", "7", "high", 0.2, 8192, tbNone, false, 500_000, false, false),
-    ("bedrock", "xai.grok-4.6", "grok", "4", "6", "high", 0.2, 8192, tbNone, false, 500_000, false, false),
+    ("bedrock", "xai.grok-4.7", "grok", "4", "7", "high", 0.2, 8192, tbNone, false, 500_000, false, true),
+    ("bedrock", "xai.grok-4.6", "grok", "4", "6", "high", 0.2, 8192, tbNone, false, 500_000, false, true),
     ("bedrock", "qwen.qwen3-235b-a22b-2507-v1:0", "qwen", "3", "235b-a22b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("bedrock", "qwen.qwen3-32b-v1:0", "qwen", "3", "32b", "on", 0.2, 8192, tbNone, false, 131_072, false, false),
     ("bedrock", "qwen.qwen3-coder-480b-a35b-v1:0", "qwen", "3", "coder-480b", "on", 0.2, 8192, tbNone, false, 256_000, false, false),
@@ -401,12 +401,12 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("huggingface", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("huggingface", "deepseek-ai/DeepSeek-V4-Flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("huggingface", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("huggingface", "Qwen/Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, false),
+    ("huggingface", "Qwen/Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, true),
     ("huggingface", "Qwen/Qwen3.5-27B", "qwen", "3.5", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("huggingface", "Qwen/Qwen3.5-35B-A3B", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("huggingface", "Qwen/Qwen3.5-35B-A3B", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("huggingface", "Qwen/Qwen3.6-27B", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("huggingface", "Qwen/Qwen3.6-35B-A3B", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("huggingface", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("huggingface", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("huggingface", "Qwen/Qwen3.8-2.4T-A95B", "qwen", "3.8", "2.4t-a95b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("inceptron", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("nebius", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
@@ -423,13 +423,13 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # relace serves the dated V4 snapshots in both flash and pro lines;
     # the 0423 pro id carries no date on the wire (it is the preview
     # build). V4.1-Flash keeps vision (the weights are multimodal);
-    # the -1017 snapshot stays unmarked like the other dated gateways.
+    # the -1017 snapshot read a live red probe (2026-12-30) too.
     ("relace", "deepseek-ai/DeepSeek-V4-Flash-0423", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "deepseek-ai/DeepSeek-V4-Pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("relace", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
-    ("relace", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("relace", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     # sference serves the same dated snapshots under the same ids; see
     # the sference block in the glm section for the catalog notes. The
     # dated snapshots stay unmarked even though sference's own /v1/models
@@ -437,8 +437,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # (see the vision notes in the manual), and `[params] vision = on`
     # opts one in once probed. The -1214 snapshot (2026-12-14) is the
     # successor to -1017, which stays for configs already pinned to it.
-    ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
-    ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
+    ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbNone, false, 1_000_000, false, true),
+    ("sference", "deepseek-ai/DeepSeek-V4.1-Flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbNone, false, 1_000_000, false, true),
     ("sference", "deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbNone, false, 1_000_000, false, false),
 
     # gemini (Google first-party; bare model ids on the native
@@ -486,8 +486,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # offers and sends no knob). Vision unverified, so off. Rows rest
     # on the list endpoints + docs; no live turn yet (the prepay
     # credits were depleted at curation time, 402 on every call).
-    ("google", "gemma-4-31b-it", "other", "4", "31b", "", 0.2, 32768, tbNone, false, 262_144, false, false),
-    ("google", "gemma-4-26b-a4b-it", "other", "4", "26b-a4b", "", 0.2, 32768, tbNone, false, 262_144, false, false),
+    ("google", "gemma-4-31b-it", "other", "4", "31b", "", 0.2, 32768, tbNone, false, 262_144, false, true),
+    ("google", "gemma-4-26b-a4b-it", "other", "4", "26b-a4b", "", 0.2, 32768, tbNone, false, 262_144, false, true),
 
     # claude (Anthropic Messages wire, /messages; see anthropic.nim).
     # First-party `anthropic` serves the wire; the `claudecode` twin
@@ -544,7 +544,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("commandcode", "z-ai/glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
     ("commandcode", "z-ai/glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbCurrentTurn, false, 1_000_000, false, true),
     ("commandcode", "zai-org/GLM-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("commandcode", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("commandcode", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("commandcode", "moonshotai/Kimi-K3.1-Pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("commandcode", "MiniMaxAI/MiniMax-M3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("commandcode", "xai/grok-4.6", "grok", "4", "6", "high", 0.2, 8192, tbNone, false, 500_000, false, true),
@@ -690,7 +690,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("novita", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, true, true),
     ("nanogpt", "tencent/hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("nanogpt", "tencent/hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
-    ("venice", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, false),
+    ("venice", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("cheaperinference", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("cheaperinference", "hy4-flash", "hy", "4", "flash", "high", 0.6, 65536, tbAllTurns, false, 1_048_576, false, true),
     ("tencent", "hy4", "hy", "4", "", "high", 0.6, 65536, tbAllTurns, false, 1_024_000, false, true),
@@ -757,7 +757,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # opencodego (OpenCode Go subscription gateway; bare model ids)
     ("opencodego", "qwen3.7-plus", "qwen", "3.7", "plus", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("opencodego", "minimax-m3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("opencodego", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
+    ("opencodego", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, true),
     ("opencodego", "kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("opencodego", "kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("opencodego", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
@@ -766,7 +766,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencodego", "deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
 
     # kimi (Kimi API Platform, api.moonshot.ai; bare model ids)
-    ("kimi", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("kimi", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     # K3.1 Pro (post-trained K3, 1M window, native vision): always
     # thinks, grades effort via top-level reasoning_effort (low/high/
     # max, default max), and pins temperature/top_p upstream — omit
@@ -778,7 +778,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # kimicode (Kimi Code subscription, api.kimi.com/coding; 3 model ids only)
     # k3 rejects any temperature != 1.0 (HTTP 400); omit the field so the
     # server default (1.0) applies. temperature < 0 means "omit".
-    ("kimicode", "k3", "kimi", "3", "", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("kimicode", "k3", "kimi", "3", "", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     # K3.1 twins carry K3's constraints verbatim (always-on thinking,
     # reasoning_effort low/high/max, temperature omitted), plus vision.
     ("kimicode", "k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
@@ -800,12 +800,12 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # the proxy strips temperature and chat_template_kwargs, so the
     # generic kimi row works there, but keep temperature -1 anyway for
     # symmetry with k3.
-    ("litellm", "k3", "kimi", "3", "", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("litellm", "k3", "kimi", "3", "", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("litellm", "k2.6", "kimi", "2", "6", "on", -1.0, 8192, tbAllTurns, false, 262_144, false, false),
     # qwen3.8-27b: groq behind the counting proxy; reasoning_effort
     # none/default is injected by usage_logger (see groq branch in
     # applyQwenReasoning, api.nim). Context 128K per Groq.
-    ("litellm", "qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
+    ("litellm", "qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, true),
 
     # neuralwatt: bare ids, one graded reasoning_effort knob (qwen3.6
     # is high/none binary, qwen3.8 grades xhigh/medium/low/none with
@@ -817,7 +817,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # model ids). Contexts per the Model Studio model list.
     ("qwen", "qwen3.8-max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("qwen", "qwen3.8-flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("qwen", "qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("qwen", "qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("qwen", "qwen3.8-2.4t-a95b", "qwen", "3.8", "2.4t-a95b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("qwen", "qwen3.7-max", "qwen", "3.7", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("qwen", "qwen3.7-plus", "qwen", "3.7", "plus", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
@@ -830,7 +830,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("qwen", "qwen3.5-397b-a17b", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("qwen", "qwen3.5-122b-a10b", "qwen", "3.5", "122b-a10b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("qwen", "qwen3.5-27b", "qwen", "3.5", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("qwen", "qwen3.5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("qwen", "qwen3.5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("qwen", "qwen3-max", "qwen", "3", "max", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("qwen", "qwen-plus", "qwen", "3", "plus", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     # qwen4-max: first Qwen4 model (Nov 2026), flagship MoE with native
@@ -839,7 +839,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # enable_thinking=false to cut it; see applyQwenReasoning. Vision
     # earned on openrouter by a live probe (read ZORB off a real image);
     # first-party stays unmarked until probed.
-    ("qwen", "qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, false),
+    ("qwen", "qwen4-max", "qwen", "4", "max", "high", 0.2, 65536, tbNone, false, 1_000_000, false, true),
     # Qwen4 hostings, each listed on the provider's live /v1/models at
     # curation time. Qwen4-Max speaks the same graded low/high/xhigh
     # ladder as first-party (see applyQwenReasoning; `off` maps to
@@ -913,7 +913,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("venice", "grok-build-0-1", "grok", "build", "0.1", "low", 0.2, 8192, tbNone, false, 256_000, false, false),
     ("venice", "kimi-k2-6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("venice", "kimi-k2-7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
-    ("venice", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("venice", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     # K3.1 Pro joined the fleet after the provider landed; catalog
     # metadata says multimodal + graded reasoning on the served 1M
     # window. Same effort-only knob and no-temp shape as the other
@@ -943,11 +943,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("venice", "qwen-3-7-max", "qwen", "3.7", "max", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("venice", "qwen-3-7-plus", "qwen", "3.7", "plus", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("venice", "qwen-3-8-2-4t-a95b", "qwen", "3.8", "2.4t-a95b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("venice", "qwen-3-8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("venice", "qwen-3-8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("venice", "qwen-3-8-max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("venice", "nvidia-nemotron-3-5-super-vl-120b-a12b", "nemotron", "3.5", "super-vl", "on", 0.2, 8192, tbNone, false, 1_048_576, false, true),
     ("venice", "qwen3-235b-a22b-instruct-2507", "qwen", "3", "235b-a22b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
-    ("venice", "qwen3-5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 256_000, false, false),
+    ("venice", "qwen3-5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 256_000, false, true),
     ("venice", "qwen3-5-397b-a17b", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("venice", "qwen3-6-27b", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("venice", "qwen3-6-35b-a3b", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
@@ -981,7 +981,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("cheaperinference", "gpt-5.6-terra", "gpt", "", "5.6-terra", "medium", 0.2, 4096, tbNone, false, 400_000, false, true),
     ("cheaperinference", "gpt-oss-120b", "gpt-oss", "", "120b", "medium", 0.2, 8192, tbNone, false, 131_072, false, false),
     ("cheaperinference", "grok-4.5", "grok", "4", "5", "high", 0.2, 8192, tbNone, false, 500_000, false, true),
-    ("cheaperinference", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("cheaperinference", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("cheaperinference", "kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("cheaperinference", "minimax-m2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("cheaperinference", "mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
@@ -991,7 +991,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
 
     ("nvidia", "poolside/laguna-xs-2.1", "laguna", "2", "xs", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("novita", "moonshotai/kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, true, false),
-    ("novita", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, true, false),
+    ("novita", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, true, true),
     # K3.1 upstream pins temperature to 1.0 and Novita's gateway
     # enforces it (400 on any other value, verified live); effort and
     # image input verified live here too.
@@ -1002,7 +1002,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("novita", "xiaomimimo/mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, true, true),
     ("novita", "xiaomimimo/mimo-v2.6-pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, true, true),
     ("openrouter", "moonshotai/kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
-    ("openrouter", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("openrouter", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("openrouter", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("openrouter", "openai/gpt-4.1", "gpt", "", "4.1", "medium", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("openrouter", "openai/gpt-4.1-mini", "gpt", "", "4.1-mini", "medium", 0.2, 4096, tbNone, false, 1_000_000, false, true),
@@ -1041,9 +1041,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("openrouter", "qwen/qwen3-next-80b-a3b-instruct", "qwen", "3", "next-80b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("openrouter", "qwen/qwen3.5-122b-a10b", "qwen", "3.5", "122b-a10b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("openrouter", "qwen/qwen3.5-27b", "qwen", "3.5", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("openrouter", "qwen/qwen3.5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("openrouter", "qwen/qwen3.5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("openrouter", "qwen/qwen3.5-397b-a17b", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("openrouter", "qwen/qwen3.5-9b", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, false),
+    ("openrouter", "qwen/qwen3.5-9b", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, true),
     ("openrouter", "qwen/qwen3.6-27b", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("openrouter", "qwen/qwen3.6-35b-a3b", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("openrouter", "qwen/qwen3.6-flash", "qwen", "3.6", "flash", "on", 0.2, 4096, tbNone, false, 128_000, false, false),
@@ -1051,30 +1051,31 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("openrouter", "qwen/qwen3.7-flash", "qwen", "3.7", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "qwen/qwen3.7-max", "qwen", "3.7", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "qwen/qwen3.7-plus", "qwen", "3.7", "plus", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("openrouter", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
+    ("openrouter", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, true),
     ("openrouter", "qwen/qwen3.8-flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "qwen/qwen3.8-2.4t-a95b", "qwen", "3.8", "2.4t-a95b", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "thinkingmachines/inkling", "inkling", "1", "", "medium", 0.2, 8192, tbNone, false, 256_000, false, true),
-    ("fireworks", "accounts/fireworks/models/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, true, false),
+    ("fireworks", "accounts/fireworks/models/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, true, true),
     # Fireworks spells the dot generation flat: k3p1 = 3.1.
     ("fireworks", "accounts/fireworks/models/kimi-k3p1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, true, true),
     ("fireworks", "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b", "nemotron", "3.5", "lightning", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("fireworks", "accounts/fireworks/models/minimax-m3", "minimax", "3", "", "on", 0.2, 8192, tbNone, false, 1_000_000, true, false),
     ("tensorx", "deepseek/deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("tensorx", "deepseek/deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("tensorx", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("tensorx", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("tensorx", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("tensorx", "z-ai/glm-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
-    ("groq", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
-    ("together", "Qwen/Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, true, false),
+    ("groq", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, true),
+    ("together", "Qwen/Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, true, true),
     ("together", "Qwen/Qwen3.6-Plus", "qwen", "3.6", "plus", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("together", "Qwen/Qwen3.7-Max", "qwen", "3.7", "max", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("together", "Qwen/Qwen3.7-Plus", "qwen", "3.7", "plus", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     # hetzner (Hetzner Inference API; vLLM, OpenAI-compatible). The
     # experiment qwen line ended with the service; the official product
-    # serves glm-5.3 / flash and kolibri.
+    # serves glm-5.3 / flash and kolibri. GLM-5.3-Flash read a live red
+    # 128px probe (2026-12-30); the non-flash glm-5.3 stays text-only.
     ("hetzner", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("hetzner", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("hetzner", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     ("hetzner", "Aleph-Alpha/Kolibri-1", "kolibri", "1", "", "high", 1.0, 65536, tbCurrentTurn, false, 262_144, false, false),
     # darkbloom's qwen line: four catalog builds (the 27B is their
     # 4bit-mtp build), MLX-quantized. All four are image-capable on the
@@ -1094,7 +1095,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("greenpt", "minimax-m2.5", "minimax", "2", "5", "low", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("greenpt", "kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("greenpt", "kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
-    ("greenpt", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("greenpt", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("greenpt", "gpt-oss-120b", "gpt-oss", "", "120b", "medium", 0.2, 8192, tbNone, false, 131_072, false, false),
     ("greenpt", "qwen3.6-35b-a3b", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     # aki (AKI.IO, EU-hosted; OpenAI-compatible at aki.io/openai/v1). Wire
@@ -1117,11 +1118,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("lyceum", "moonshotai/kimi-k2.5", "kimi", "2", "5", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("lyceum", "moonshotai/kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("lyceum", "moonshotai/kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
-    ("lyceum", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("lyceum", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("lyceum", "openai/gpt-oss-120b", "gpt-oss", "", "120b", "medium", 0.2, 8192, tbNone, false, 131_072, false, false),
-    ("lyceum", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
+    ("lyceum", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, true),
     ("together", "moonshotai/Kimi-K2.7-Code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, true, false),
-    ("together", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, true, false),
+    ("together", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, true, true),
     ("together", "moonshotai/Kimi-K3.1-Pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, true, true),
     ("opencode", "gpt-5", "gpt", "", "5", "medium", 0.2, 8192, tbNone, false, 400_000, false, true),
     ("opencode", "gpt-5-nano", "gpt", "", "5-nano", "medium", 0.2, 4096, tbNone, false, 400_000, false, true),
@@ -1141,13 +1142,13 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("opencode", "grok-4.6", "grok", "4", "6", "high", 0.2, 8192, tbNone, false, 500_000, false, true),
     ("opencode", "grok-4.5", "grok", "4", "5", "high", 0.2, 8192, tbNone, false, 500_000, false, true),
     ("opencode", "grok-build-0.1", "grok", "build", "0.1", "low", 0.2, 8192, tbNone, false, 256_000, false, false),
-    ("opencode", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("opencode", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("opencode", "mimo-v2.6-flash-free", "mimo", "2.6", "flash-free", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("opencode", "minimax-m2.5", "minimax", "2", "5", "low", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("opencode", "minimax-m2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("nanogpt", "Qwen/Qwen3.6-35B-A3B", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nanogpt", "TEE/deepseek-v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbAllTurns, false, 128_000, false, false),
-    ("nanogpt", "TEE/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("nanogpt", "TEE/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("nanogpt", "deepseek-chat", "deepseek", "3", "", "medium", 0.2, 8192, tbAllTurns, false, 128_000, false, false),
     ("nanogpt", "deepseek/deepseek-v3.2", "deepseek", "3.2", "", "medium", -1.0, 16384, tbAllTurns, false, 128_000, false, false),
     ("nanogpt", "deepseek/deepseek-v4-flash", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
@@ -1166,7 +1167,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "minimax/minimax-m2.7", "minimax", "2", "7", "on", 0.2, 8192, tbNone, false, 204_800, false, false),
     ("nanogpt", "moonshotai/kimi-k2.5", "kimi", "2", "5", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("nanogpt", "moonshotai/kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
-    ("nanogpt", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("nanogpt", "moonshotai/kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("nanogpt", "moonshotai/kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("nanogpt", "openai/gpt-4.1", "gpt", "", "4.1", "medium", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("nanogpt", "openai/gpt-4.1-mini", "gpt", "", "4.1-mini", "medium", 0.2, 4096, tbNone, false, 1_000_000, false, true),
@@ -1248,7 +1249,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("openrouter", "deepseek/deepseek-v4-flash-vision-exp", "deepseek", "4", "flash-vis", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("together", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, true, false),
     ("baseten", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("baseten", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("baseten", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("baseten", "moonshotai/Kimi-K3.1-Pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("nebius", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
     # nebius carries K3.1 Pro but its proxy still rejects image parts,
@@ -1260,29 +1261,29 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("deepinfra", "XiaomiMiMo/MiMo-V2.6-Flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("deepinfra", "XiaomiMiMo/MiMo-V2.6-Pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("deepinfra", "inclusionAI/Ling-3.0-flash", "ling", "3", "0-flash", "off", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("deepinfra", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("deepinfra", "moonshotai/Kimi-K3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("deepinfra", "moonshotai/Kimi-K3.1-Pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
-    ("ovh", "Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 128_000, true, false),
+    ("ovh", "Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 128_000, true, true),
     ("ovh", "Qwen3.6-27B", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 128_000, true, false),
-    ("ovh", "Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, true, false),
+    ("ovh", "Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, true, true),
     ("nanogpt", "qwen/qwen3.5-397b-a17b", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("nanogpt", "qwen/qwen3.5-9b", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, false),
+    ("nanogpt", "qwen/qwen3.5-9b", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, true),
     ("nanogpt", "qwen/qwen3.5-plus", "qwen", "3.5", "plus", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("tensorx", "qwen/qwen3.8-2.4t-a95b", "qwen", "3.8", "2.4t-a95b", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("tensorx", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
+    ("tensorx", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, true),
     ("novita", "qwen/qwen3.8-max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, true, false),
     ("novita", "qwen/qwen3.8-2.4t-a95b", "qwen", "3.8", "2.4t-a95b", "on", 0.2, 8192, tbNone, false, 1_000_000, true, false),
-    ("novita", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, true, false),
+    ("novita", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, true, true),
     ("novita", "qwen/qwen3.8-flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, true, false),
     ("novita", "qwen/qwen3.5-122b-a10b", "qwen", "3.5", "122b-a10b", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("novita", "qwen/qwen3.5-27b", "qwen", "3.5", "27b", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
-    ("novita", "qwen/qwen3.5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
+    ("novita", "qwen/qwen3.5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, true, true),
     ("novita", "qwen/qwen3.5-397b-a17b", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("deepinfra", "Qwen/Qwen3.8-Max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("deepinfra", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
-    ("deepinfra", "Qwen/Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, false),
+    ("deepinfra", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, true),
+    ("deepinfra", "Qwen/Qwen3.5-9B", "qwen", "3.5", "9b", "on", 0.2, 4096, tbNone, false, 262_144, false, true),
     ("deepinfra", "Qwen/Qwen3.5-27B", "qwen", "3.5", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("deepinfra", "Qwen/Qwen3.5-35B-A3B", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("deepinfra", "Qwen/Qwen3.5-35B-A3B", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("deepinfra", "Qwen/Qwen3.5-397B-A17B", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("deepinfra", "Qwen/Qwen3-14B", "qwen", "3", "14b", "on", 0.2, 4096, tbNone, false, 131_072, false, false),
     ("deepinfra", "Qwen/Qwen3-32B", "qwen", "3", "32b", "on", 0.2, 8192, tbNone, false, 131_072, false, false),
@@ -1290,10 +1291,10 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("deepinfra", "Qwen/Qwen3-235B-A22B-Instruct-2507", "qwen", "3", "235b-a22b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("deepinfra", "Qwen/Qwen3-Next-80B-A3B-Instruct", "qwen", "3", "next-80b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("deepinfra", "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo", "qwen", "3", "coder-480b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("aki", "qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
+    ("aki", "qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 128_000, false, true),
     ("together", "Qwen/Qwen3.6-35B-A3B-FP8", "qwen", "3.6", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, true, false),
     ("together", "Qwen/Qwen3.8-Flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, true, false),
-    ("cerebras", "qwen-3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("cerebras", "qwen-3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     # nvidia's GLM endpoint leaks <tool_call> tags into content; keep the
     # xmlToolCalls fallback that the retired z-ai/glm4.7 and glm-5.2 entries
     # carried
@@ -1351,7 +1352,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("together", "Qwen/Qwen3-8B", "qwen", "3", "8b", "on", 0.2, 4096, tbNone, false, 131_072, false, false),
     ("together", "Qwen/Qwen3-Coder-30B-A3B-Instruct", "qwen", "3", "coder-30b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("together", "Qwen/Qwen3-Next-80B-A3B-Instruct", "qwen", "3", "next-80b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("together", "Qwen/Qwen3.5-35B-A3B", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("together", "Qwen/Qwen3.5-35B-A3B", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("together", "Qwen/Qwen3.5-397B-A17B", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("together", "deepseek-ai/DeepSeek-V4.1-Flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("opencode", "deepseek-v4.1-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
@@ -1378,7 +1379,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "TEE/kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("nanogpt", "TEE/qwen3.5-27b", "qwen", "3.5", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nanogpt", "TEE/qwen3.5-397b-a17b", "qwen", "3.5", "397b-a17b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("nanogpt", "TEE/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("nanogpt", "TEE/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("nanogpt", "google/gemini-3-flash-preview", "gemini", "3", "0-flash", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("nanogpt", "google/gemini-3.1-flash-lite", "gemini", "3", "1-flash-lite", "low", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("nanogpt", "google/gemini-3.1-pro-preview", "gemini", "3", "1-pro", "high", 0.2, 65536, tbNone, false, 1_048_576, false, true),
@@ -1417,7 +1418,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "qwen/qwen3-next-80b-a3b-instruct", "qwen", "3", "next-80b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nanogpt", "qwen/qwen3.5-122b-a10b", "qwen", "3.5", "122b-a10b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nanogpt", "qwen/qwen3.5-27b", "qwen", "3.5", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
-    ("nanogpt", "qwen/qwen3.5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("nanogpt", "qwen/qwen3.5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("nanogpt", "qwen/qwen3.5-flash", "qwen", "3.5", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "qwen/qwen3.6-27b", "qwen", "3.6", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nanogpt", "qwen/qwen3.6-flash", "qwen", "3.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
@@ -1426,7 +1427,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("nanogpt", "qwen/qwen3.7-flash", "qwen", "3.7", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "qwen/qwen3.7-max", "qwen", "3.7", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "qwen/qwen3.7-plus", "qwen", "3.7", "plus", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("nanogpt", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("nanogpt", "qwen/qwen3.8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("nanogpt", "qwen/qwen3.8-flash", "qwen", "3.8", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "qwen/qwen3.8-max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("nanogpt", "qwen/qwen3.8-max-0902", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
@@ -1439,7 +1440,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("tencent", "deepseek-v4-flash-0731", "deepseek", "4", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("tencent", "deepseek-v4-pro", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
     ("tencent", "deepseek-v4-pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("tencent", "deepseek/deepseek-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("tencent", "deepseek/deepseek-flash", "deepseek", "4.1", "flash", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("tencent", "deepseek/deepseek-v4-flash-vision-exp", "deepseek", "4", "flash-vis", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("tencent", "glm-5.2", "glm", "5", "2", "high", 0.2, 8192, tbAllTurns, false, 1_000_000, false, false),
     ("tencent", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
@@ -1447,7 +1448,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("tencent", "hy3", "hy", "3", "", "no_think", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("tencent", "kimi-k2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("tencent", "kimi-k2.7-code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
-    ("tencent", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, false),
+    ("tencent", "kimi-k3", "kimi", "3", "", "on", 0.6, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("tencent", "kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
     ("tencent", "mimo-v2.6-flash", "mimo", "2.6", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
     ("tencent", "mimo-v2.6-pro", "mimo", "2.6", "pro", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
@@ -1466,9 +1467,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     ("cheaperinference", "gpt-6-astra", "gpt", "", "6-astra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("cheaperinference", "gpt-6.1-sol", "gpt", "", "6.1-sol", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
     ("cheaperinference", "gpt-6.1-terra", "gpt", "", "6.1-terra", "medium", 0.2, 8192, tbNone, false, 1_050_000, false, true),
-    ("cheaperinference", "qwen-3-8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("cheaperinference", "qwen-3-8-27b", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("cheaperinference", "qwen-3-8-max", "qwen", "3.8", "max", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("cheaperinference", "qwen3-5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("cheaperinference", "qwen3-5-35b-a3b", "qwen", "3.5", "35b-a3b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     ("nebius", "Qwen/Qwen3-235B-A22B-Instruct-2507", "qwen", "3", "235b-a22b", "on", 0.2, 8192, tbNone, false, 128_000, false, false),
     ("nebius", "Qwen/Qwen3-30B-A3B-Instruct-2507", "qwen", "3", "30b-a3b-instruct", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
     ("nebius", "deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek", "4", "pro", "high", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
@@ -1533,7 +1534,7 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # endpoint id is unconfirmed, so it waits for a live /models check
     # instead of a guess that preferCurated would force onto requests.
     ("volccode", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("volccode", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("volccode", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     # kimi-k3.1-pro landed on the plan 10.24 (Ark release notes);
     # Moonshot-served, so the K3.1 constraint set applies as-is.
     ("volccode", "kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
@@ -1545,9 +1546,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # a different host and key, so it is its own provider, not a qwen
     # alias.
     ("alibabatoken", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("alibabatoken", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("alibabatoken", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("alibabatoken-cn", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("alibabatoken-cn", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("alibabatoken-cn", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
 
     # engy: verified-inference gateway (api.engy.ai/v1) serving open
     # weights from a permissionless GPU fleet; responses carry a proof
@@ -1557,9 +1558,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # per-model ZDR badge is a site claim, not a published API terms
     # commitment, so allowPrivate stays opt-in.
     ("engy", "glm-5.3", "glm", "5", "3", "high", 0.2, 32768, tbAllTurns, false, 327_680, false, false),
-    ("engy", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 32768, tbAllTurns, false, 327_680, false, false),
-    ("engy", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
-    ("engy", "deepseek-v4.1-flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
+    ("engy", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 32768, tbAllTurns, false, 327_680, false, true),
+    ("engy", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, true),
+    ("engy", "deepseek-v4.1-flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, true),
 
     # aihubmix: Chinese aggregator (aihubmix.com/v1, `sk-gateway-...`
     # keys). The draw is the *-free coding tier: one-time $1 top-up
@@ -1568,9 +1569,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # models. The free twins rate-limit hard, so they are bulk-fallback
     # rows, not daily drivers; the paid rows ride normal quotas.
     ("aihubmix", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("aihubmix", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("aihubmix", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     ("aihubmix", "coding-glm-5.3-free", "glm", "5", "3-free", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("aihubmix", "coding-glm-5.3-flash-free", "glm", "5", "3-flash-free", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
+    ("aihubmix", "coding-glm-5.3-flash-free", "glm", "5", "3-flash-free", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
     ("aihubmix", "kimi-k3.1-pro", "kimi", "3.1", "pro", "on", -1.0, 8192, tbAllTurns, false, 1_000_000, false, true),
 
     # cortecs: Europe's AI Gateway (api.cortecs.ai/v1). A router, but
@@ -1580,9 +1581,9 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # Retention policy is per upstream route, not a gateway-wide
     # commitment, so allowPrivate stays an explicit opt-in.
     ("cortecs", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_048_576, false, false),
-    ("cortecs", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_048_576, false, false),
-    ("cortecs", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
-    ("cortecs", "deepseek-v4.1-flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, false),
+    ("cortecs", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_048_576, false, true),
+    ("cortecs", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, true),
+    ("cortecs", "deepseek-v4.1-flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_048_576, false, true),
 
     # jarvislabs: Jarvislabs' Token Factory (models.jarvislabs.net/v1),
     # the per-token API of their India GPU cloud. Open weights served on
@@ -1593,11 +1594,11 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # image probe yet, so every row starts vision-off (`[params] vision
     # = "on"` opts in after you've probed it).
     ("jarvislabs", "glm-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 235_520, false, false),
-    ("jarvislabs", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("jarvislabs", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("jarvislabs", "deepseek-v4.1-flash-1017-cyber", "deepseek", "4.1", "flash-1017-cyber", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("jarvislabs", "nemotron-3.5-super-vl-120b-a12b-nvfp4", "nemotron", "3.5", "super-vl", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
-    ("jarvislabs", "qwen-3.8-27b-fp8", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("jarvislabs", "glm-5.3-flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("jarvislabs", "deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("jarvislabs", "deepseek-v4.1-flash-1017-cyber", "deepseek", "4.1", "flash-1017-cyber", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("jarvislabs", "nemotron-3.5-super-vl-120b-a12b-nvfp4", "nemotron", "3.5", "super-vl", "on", 0.2, 8192, tbNone, false, 1_000_000, false, true),
+    ("jarvislabs", "qwen-3.8-27b-fp8", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
 
     # entrim (api.entrim.ai/v1): EU-owned serverless inference on GPUs in
     # their own data center, OpenAI-compatible chat/completions, prepaid
@@ -1608,23 +1609,24 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # config repairs back through the generic wire table. The -1214
     # snapshot is live (beta) and the -1017 pair is marked deprecated,
     # retiring 2026-12-28, so the -1017 rows stay only to keep existing
-    # configs running. Qwen3.8-27B is on /v1/models as deprecated,
-    # retiring 2026-12-21, same deal. No live image probe yet, so every
-    # row starts vision-off (`[params] vision = "on"` opts in after you
-    # have probed it).
+    # configs running (a live call now 404s: upgraded to -1214).
+    # Qwen3.8-27B is on /v1/models as deprecated, retiring 2026-12-21,
+    # same deal. Live red probes (2026-12-30) earned the vision mark for
+    # GLM-5.3-Flash and the -1214 pair; the non-flash glm-5.3 and
+    # Qwen3.8-27B stay text-only.
     ("entrim", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("entrim", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("entrim", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, false),
+    ("entrim", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("entrim", "Qwen/Qwen3.8-27B", "qwen", "3.8", "27b", "on", 0.2, 8192, tbNone, false, 262_144, false, true),
     # Abliterated ("Uncensored") builds of the same three weights, on
     # their own stable ids: same family, so the same prompt and tool
     # schema, and an `-uncensored` variant tag that the normalizer
     # derives straight from the id (glm-5.3-uncensored, and so on).
     ("entrim", "zai-org/GLM-5.3-Uncensored", "glm", "5", "3-uncensored", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("entrim", "zai-org/GLM-5.3-Flash-Uncensored", "glm", "5", "3-flash-uncensored", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017-Uncensored", "deepseek", "4.1", "flash-1017-uncensored", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214-Uncensored", "deepseek", "4.1", "flash-1214-uncensored", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("entrim", "zai-org/GLM-5.3-Flash-Uncensored", "glm", "5", "3-flash-uncensored", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1017-Uncensored", "deepseek", "4.1", "flash-1017-uncensored", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("entrim", "deepseek-ai/DeepSeek-V4.1-Flash-1214-Uncensored", "deepseek", "4.1", "flash-1214-uncensored", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
 
     # inceptron (api.inceptron.io/v1): another EU host (Sweden) on its
     # own GPUs, same shape as entrim. The DeepSeek V4 Flash row lives in
@@ -1633,8 +1635,8 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # the Kimi pair, but no live image probe backs that here, so vision
     # stays off until one does.
     ("inceptron", "zai-org/GLM-5.3", "glm", "5", "3", "high", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("inceptron", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, false),
-    ("inceptron", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    ("inceptron", "zai-org/GLM-5.3-Flash", "glm", "5", "3-flash", "low", 0.2, 65536, tbAllTurns, false, 1_000_000, false, true),
+    ("inceptron", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("inceptron", "moonshotai/Kimi-K2.6", "kimi", "2", "6", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
     ("inceptron", "moonshotai/Kimi-K2.7-Code", "kimi", "2", "7-code", "on", 0.6, 8192, tbAllTurns, false, 262_144, false, false),
 
@@ -1766,14 +1768,16 @@ const KnownGoodCombos*: seq[KnownGoodCombo] = @[
     # anthropic/claude-* is live on openrouter but stays out: family
     # claude sends the Anthropic Messages wire (x-api-key), and
     # openrouter's /api/v1/messages wants a Bearer.
-    ("openrouter", "deepseek/deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
-    ("openrouter", "deepseek/deepseek-v4.1-flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, false),
+    # -1214 read a live red probe (2026-12-30); -1017 has no openrouter
+    # endpoint on this account (guardrail 404) and stays unmarked.
+    ("openrouter", "deepseek/deepseek-v4.1-flash-1017", "deepseek", "4.1", "flash-1017", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
+    ("openrouter", "deepseek/deepseek-v4.1-flash-1214", "deepseek", "4.1", "flash-1214", "low", -1.0, 131072, tbAllTurns, false, 1_000_000, false, true),
     ("openrouter", "google/gemini-4-carbon", "gemini", "4", "carbon", "high", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "google/gemini-4-hydrogen", "gemini", "4", "hydrogen", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "google/gemini-4-neon", "gemini", "4", "neon", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "google/gemini-helium", "gemini", "4", "helium", "medium", 0.2, 65536, tbNone, false, 1_048_576, false, true),
-    ("openrouter", "google/gemma-4-31b-it", "other", "4", "31b", "", 0.2, 32768, tbNone, false, 262_144, false, false),
-    ("openrouter", "google/gemma-4-26b-a4b-it", "other", "4", "26b-a4b", "", 0.2, 32768, tbNone, false, 262_144, false, false),
+    ("openrouter", "google/gemma-4-31b-it", "other", "4", "31b", "", 0.2, 32768, tbNone, false, 262_144, false, true),
+    ("openrouter", "google/gemma-4-26b-a4b-it", "other", "4", "26b-a4b", "", 0.2, 32768, tbNone, false, 262_144, false, true),
     ("openrouter", "meta/muse-ember-1.1", "muse", "1", "1", "max", -1.0, 65536, tbNone, false, 1_048_576, false, true),
     ("openrouter", "minimax/minimax-m3.1-flash", "minimax", "3.1", "flash", "on", 0.2, 8192, tbNone, false, 1_000_000, false, false),
     ("openrouter", "mistralai/mistral-large-2512", "mistral", "", "large", "", 0.2, 8192, tbNone, false, 262_144, false, true),
@@ -4922,6 +4926,24 @@ proc knownGoodVision*(provider, model: string): bool =
     if combo.provider.toLowerAscii == p and matchesKnownGoodModel(combo.model, model):
       return combo.vision
   false
+
+func visionIdentity*(model: string): string =
+  ## The model-identity key the vision mark is curated by: the
+  ## normalized model name with routing, quantization and abliterated
+  ## lanes folded onto their base weights (`-free`, `-uncensored`,
+  ## `-cyber`, `-nvfp4`, `-fp8`, `:free`, author prefixes). Two rows
+  ## with the same identity are the same weights and must agree on
+  ## `vision`, except the documented endpoint exceptions: nebius (its
+  ## proxy rejects image parts) and the claude family (3code's
+  ## Anthropic wire has no image-part translation).
+  result = normalizeModelName(model)
+  let slash = result.rfind('/')
+  if slash >= 0: result = result[slash + 1 .. ^1]
+  let colon = result.find(':')
+  if colon >= 0: result = result[0 ..< colon]
+  for suffix in ["-free", "-uncensored", "-cyber", "-nvfp4", "-fp8"]:
+    if result.endsWith(suffix):
+      result = result[0 ..< result.len - suffix.len]
 
 type
   TierSpec* = object

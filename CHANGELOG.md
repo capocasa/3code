@@ -2,6 +2,18 @@ Changelog
 
 Unreleased
 
+- **Vision marks cover every hosting of a vision-capable model.**
+  The vision flag had been curated per row, so hostings added after the
+  vision rollout (entrim/hetzner GLM-5.3-Flash, the DeepSeek V4.1 Flash
+  `-1214` rows, kimi-k3, the qwen3.5/3.8 hostings, Gemma 4) were left
+  vision-off and 3code refused images with "this model cannot see
+  images". `visionIdentity` now folds routing, quantization and
+  abliterated lanes onto their base weights, every row of a
+  vision-capable model carries the mark (84 rows updated, 509 total),
+  and a test asserts hostings of a marked model agree — the only
+  vision-off rows left in a marked group are nebius (its proxy rejects
+  image parts) and the claude family (no image-part translation on the
+  Anthropic wire).
 - **`3code snap apply` and `3code snap drop` work from the shell.** Both
   snapshot lifecycle verbs are now `3code` subcommands, without a session:
   `3code snap drop [NAME]` discards a snapshot and `3code snap apply
