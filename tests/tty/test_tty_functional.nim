@@ -1941,21 +1941,19 @@ max-tokens = "8192"
     # DraftDebounceS (750ms) plus the 200ms poll tick granularity: the save
     # lands within ~1s of the last key. No turn has run, so this is the
     # pre-first-turn case: the draft lands under the cwd-keyed pending path;
-    # the reserved .3log has no committed messages.
+    # no .3log exists yet (startup claims an id without creating a file).
     sleep 1500
     tty1.drain(100)
     let draftPath = draftPathForDir(root)
     check fileExists(draftPath)
     check readFile(draftPath) == draftText
-    # Session allocation atomically reserves an empty file before first turn.
-    # Reservation is not a committed transcript and must not contain the draft.
+    # A launch that never receives a prompt leaves no transcript behind.
     let sessDir = root / "data" / "3code" / "sessions"
-    var reservations = 0
+    var transcripts = 0
     for kind, p in walkDir(sessDir):
       if kind == pcFile and p.endsWith(".3log"):
-        inc reservations
-        check readFile(p).len == 0
-    check reservations == 1
+        inc transcripts
+    check transcripts == 0
 
     # Phase 2: simulate an unexpected shutdown (kill / power-off / Ctrl-C).
     # SIGTERM triggers cleanup()'s final draft flush; SIGKILL is the fallback.
