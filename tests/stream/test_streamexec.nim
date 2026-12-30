@@ -107,6 +107,24 @@ suite "streamexec: basic streaming":
       check r4.code == 0
       check not pipeFailed
 
+  test "pipeline status footer stays silent when its file cannot be written":
+    # The footer's write target is the tool's own bookkeeping, not the user's
+    # to allow: a fence that leaves it unwritable must cost the statuses, not
+    # the command's output. `> file 2>/dev/null` reports the refusal on the
+    # still-open stderr, which the bash tool merges into the output (macOS
+    # CI: the file sat in a read-only temp dir, so the leaked line broke
+    # sandboxed parity and popped an ask card for the bookkeeping path), so
+    # the silence has to come first.
+    when defined(posix):
+      let dir = getTempDir() / ("3code-footer-" & $getCurrentProcessId())
+      createDir(dir)
+      defer: removeDir(dir)
+      writeFile(dir / "f.sh", "sh -c 'exit 3' | cat" & "\n" &
+        pipeStatusFooter(dir / "absent" / "pipestatus", false))
+      let (outp, code) = execCmdEx("bash " & quoteShell(dir / "f.sh"))
+      check code == 0
+      check outp == ""
+
   test "missing command reports the bare message, not the wrapper path":
     # `cmd.sh: line 4:` (the temp wrapper's full path) used to lead every
     # shell diagnostic and read like a project file in the transcript.
