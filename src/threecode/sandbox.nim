@@ -76,7 +76,7 @@ export sandwall.AccessKind, sandwall.Rule,
        wp.AllHostsTarget, wp.isAllHosts,
        wp.HostMatcher, wp.HostList,
        wp.HostConnectEvent, wp.toHostList,
-       wp.checkHost, wp.allows, wp.parseHostTarget
+       wp.checkHost, wp.allows, wp.allowsAllHosts, wp.parseHostTarget
 
 const embeddedDenyShimPath {.strdefine.}: string = ""
   ## Build-time path to the compiled deny shim (config.nims builds it
@@ -320,8 +320,19 @@ when defined(posix):
       ## Per-run temp dir holding the merged policy file + unix socket.
 
 proc wallProxyNeeded*(pol: Policy): bool =
-  ## Fencing is off until the effective policy names its first host.
-  pol.resolve().hosts.len > 0
+  ## Fencing is off when no host rules are present, or (on POSIX) when the
+  ## host rules unconditionally allow every host and port (e.g. `allow %` /
+  ## `allow *` with no later `deny`/`ask`): entering an isolated network
+  ## namespace just to proxy everything breaks direct DNS/TCP clients like
+  ## `mbsync`. On Windows the persistent WFP kernel fence blocks direct
+  ## egress for the sandbox user unconditionally, so any host rule
+  ## (including `allow %`) still needs the wall proxy to carry traffic out.
+  let hosts = pol.resolve().hosts
+  if hosts.len == 0: return false
+  when defined(windows):
+    true
+  else:
+    not wp.toHostList(hosts).allowsAllHosts()
 
 proc checkRawHostAccess*(host: string; port: uint16): AccessKind =
   ## Effective host access (`akWritable`, `akDeny`, or `akAsk`) under the
@@ -1989,8 +2000,25 @@ proc collectShellStmts(cmd, startDir: string): seq[ShellStmt] =
   walkShellScript(state, cmd)
   state.stmts
 
+func collapseDoubleSlashes(s: string): string =
+  ## Collapse runs of `/` into a single `/` so canonical paths (`/a/b`)
+  ## match tool output or command tokens spelled with repeated separators
+  ## (`/a//b`, e.g. `mbsync` joining a trailing-slash `Path` with `/`).
+  result = newStringOfCap(s.len)
+  var prevSlash = false
+  for c in s:
+    if c == '/':
+      if not prevSlash:
+        result.add c
+      prevSlash = true
+    else:
+      result.add c
+      prevSlash = false
+
 func normMatchPath(s: string): string =
   result = s.strip(chars = {'\'', '"'}).replace('\\', '/')
+  if "//" in result:
+    result = collapseDoubleSlashes(result)
   while result.len > 2 and result.startsWith("./"):
     result = result[2 .. ^1]
   while result.len > 1 and result[^1] == '/':
@@ -2323,41 +2351,56 @@ proc pathMentionedIn*(path, text: string): bool =
   ## Whether `text` (command or output) names `path` in any of its
   ## spellings: as given, canonical, display-contracted (`./x`,
   ## `~/y`, or `.\x`, `~\y` on Windows), MSYS drive spelling on Windows,
-  ## or relative to the cwd.
+  ## or relative to the cwd. Also tolerates repeated `/` separators in
+  ## `text` (e.g. `/home/u/Maildir//.mbsyncstate.lock`).
   if path.len == 0 or text.len == 0: return false
   if path in text: return true
   let r = resolveRawPath(path)
   if r.len == 0: return false
   if r in text: return true
+  let collapsed = if "//" in text: collapseDoubleSlashes(text) else: ""
+  if collapsed.len > 0 and r in collapsed: return true
   when defined(windows):
     let textLow = text.toLowerAscii
+    let collapsedLow = if collapsed.len > 0: collapsed.toLowerAscii else: ""
     if r.toLowerAscii in textLow: return true
-    if r.replace('\\', '/').toLowerAscii in textLow: return true
+    let rSlashLow = r.replace('\\', '/').toLowerAscii
+    if rSlashLow in textLow or
+        (collapsedLow.len > 0 and rSlashLow in collapsedLow): return true
     let mp = toMsysDrivePath(r)
-    if mp.len > 0 and mp.toLowerAscii in textLow: return true
+    if mp.len > 0:
+      let mpLow = mp.toLowerAscii
+      if mpLow in textLow or
+          (collapsedLow.len > 0 and mpLow in collapsedLow): return true
   when defined(macosx):
     # Seatbelt reports canonical /private/{tmp,var,etc} paths while commands
     # and error output normally spell them /tmp, /var, /etc.
     for pfx in ["/private/tmp", "/private/var", "/private/etc"]:
       if r == pfx or r.startsWith(pfx & "/"):
-        if r["/private".len ..^ 1] in text: return true
+        let short = r["/private".len ..^ 1]
+        if short in text or (collapsed.len > 0 and short in collapsed):
+          return true
   let d = askPathDisplay(path)
   if d.len > 0:
-    if d in text: return true
+    if d in text or (collapsed.len > 0 and d in collapsed): return true
     when defined(windows):
-      if d.toLowerAscii in textLow or d.replace('\\', '/').toLowerAscii in textLow:
+      let dSlashLow = d.replace('\\', '/').toLowerAscii
+      if d.toLowerAscii in textLow or dSlashLow in textLow or
+          (collapsedLow.len > 0 and dSlashLow in collapsedLow):
         return true
   let cwd = getCurrentDir()
   when defined(windows):
     let cwdPrefix = (if cwd.endsWith(DirSep): cwd else: cwd & DirSep).toLowerAscii
     if r.toLowerAscii.startsWith(cwdPrefix):
       let rel = r[cwdPrefix.len ..^ 1]
-      if rel.toLowerAscii in textLow or rel.replace('\\', '/').toLowerAscii in textLow:
+      let relSlashLow = rel.replace('\\', '/').toLowerAscii
+      if rel.toLowerAscii in textLow or relSlashLow in textLow or
+          (collapsedLow.len > 0 and relSlashLow in collapsedLow):
         return true
   else:
     if r.startsWith(cwd & DirSep):
       let rel = r[cwd.len + 1 ..^ 1]
-      if rel in text: return true
+      if rel in text or (collapsed.len > 0 and rel in collapsed): return true
   false
 
 proc pathExistsOnHost*(path: string): bool =
@@ -2742,7 +2785,16 @@ proc detectAskNecessity*(cmd, rawOut: string; code: int;
             dirExists(resolveRawPath(e.path)):
           metaProbe = e.path
       continue
-    if not hasTier[tier] or opRank[e.op] >= opRank[best[tier].op]:
+    # Within tiers 1..3 (corroborated or write/exec denials), keep the
+    # first failure on equal opRank so a batch tool failing on a parent dir
+    # and its subdirectories asks for the primary/first error first; within
+    # tier 4 (uncorroborated reads), let a later read override an early
+    # startup probe.
+    let beats =
+      if not hasTier[tier]: true
+      elif tier <= 3: opRank[e.op] > opRank[best[tier].op]
+      else: opRank[e.op] >= opRank[best[tier].op]
+    if beats:
       best[tier] = e
       hasTier[tier] = true
 

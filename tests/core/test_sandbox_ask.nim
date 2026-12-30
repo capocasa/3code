@@ -2269,3 +2269,74 @@ suite "host ask rules and % all-hosts":
     let cap2 = wallproxy.endCapture(proxy)
     check cap2.allowedCount == 1
     check cap2.events.len == 0
+
+  test "allow * / allow % allows all hosts and disables POSIX wall fencing":
+    let (base, proj) = newFixture("host_allow_all")
+    defer: removeDir(base)
+    proc hostsAllowAll(text: string): bool =
+      let pol = sandbox.parsePolicy(text, proj)
+      sandbox.toHostList(pol.resolve().hosts).allowsAllHosts()
+    check hostsAllowAll("ask /\nallow ./\n")
+    check hostsAllowAll("ask /\nallow ./\nallow *\n")
+    check hostsAllowAll("ask /\nallow ./\nallow %\n")
+    check hostsAllowAll("ask /\nallow ./\nask %\nallow *\n")
+    check hostsAllowAll("ask /\nallow ./\ndeny evil.com\nallow %\n")
+    check hostsAllowAll("ask /\nallow ./\nallow %\nallow example.com\n")
+    check not hostsAllowAll("ask /\nallow ./\nask %\n")
+    check not hostsAllowAll("ask /\nallow ./\ndeny %\n")
+    check not hostsAllowAll("ask /\nallow ./\nallow %\ndeny evil.com\n")
+    check not hostsAllowAll("ask /\nallow ./\nallow %\nask evil.com\n")
+    check not hostsAllowAll("ask /\nallow ./\nallow %:443\n")
+    check not hostsAllowAll("ask /\nallow ./\nallow example.com\n")
+    check not hostsAllowAll("ask /\nallow ./\ndeny evil.com\n")
+    when defined(posix):
+      check not sandbox.wallProxyNeeded(sandbox.parsePolicy("ask /\nallow ./\nallow *\n", proj))
+      check not sandbox.wallProxyNeeded(sandbox.parsePolicy("ask /\nallow ./\nask %\nallow %\n", proj))
+      check sandbox.wallProxyNeeded(sandbox.parsePolicy("ask /\nallow ./\nallow %\ndeny evil.com\n", proj))
+      check sandbox.wallProxyNeeded(sandbox.parsePolicy("ask /\nallow ./\nallow %:443\n", proj))
+    else:
+      # Windows WFP blocks direct egress for the sandbox user unconditionally,
+      # so any host rule still needs the wall proxy to carry traffic out.
+      check sandbox.wallProxyNeeded(sandbox.parsePolicy("ask /\nallow ./\nallow *\n", proj))
+
+  test "double path separators match output and batch denials ask first failure":
+    let (base, proj) = newFixture("double_slash")
+    defer: removeDir(base)
+    let maildir = base / "Maildir"
+    createDir(maildir / ".Archive")
+    createDir(maildir / ".Trash")
+    writeFile(proj / ".sandbox", "ask /\nallow ./\n")
+    withPolicy(proj):
+      let rootLock = maildir / ".mbsyncstate.lock"
+      let archLock = maildir / ".Archive" / ".mbsyncstate.lock"
+      let trashLock = maildir / ".Trash" / ".mbsyncstate.lock"
+      let rawOut =
+        "Error: cannot create lock file " & maildir & "//.mbsyncstate.lock: Permission denied\n" &
+        "Error: cannot create lock file " & maildir & "//.Archive/.mbsyncstate.lock: Permission denied\n" &
+        "Error: cannot create lock file " & maildir & "//.Trash/.mbsyncstate.lock: Permission denied\n"
+      # Canonical single-slash event paths match double-slash output.
+      check sandbox.pathMentionedIn(rootLock, rawOut)
+      check sandbox.pathMentionedIn(archLock, rawOut)
+      # Fallback scraper extracts the first double-slash lock path.
+      let scraped = sandbox.deniedAskPath("mbsync -a", rawOut)
+      check sandbox.askCanonical(scraped) == sandbox.askCanonical(rootLock)
+      # Multiple tier-1 write denials pick the FIRST failure (Maildir root),
+      # not the last (.Trash), even when events carry canonical single slashes
+      # and output carries `//` (including on exit code 0).
+      let events = @[
+        sandbox.DenyEvent(op: doWrite, call: "openat", path: rootLock, err: "Permission denied"),
+        sandbox.DenyEvent(op: doWrite, call: "openat", path: archLock, err: "Permission denied"),
+        sandbox.DenyEvent(op: doWrite, call: "openat", path: trashLock, err: "Permission denied")
+      ]
+      let v1 = sandbox.detectAskNecessity("mbsync -a", rawOut, 1, events)
+      check v1.kind == avAsk
+      check not v1.readOnly
+      check sandbox.askCanonical(v1.path) == sandbox.askCanonical(rootLock)
+      let v0 = sandbox.detectAskNecessity("mbsync -a", rawOut, 0, events)
+      check v0.kind == avAsk
+      check sandbox.askCanonical(v0.path) == sandbox.askCanonical(rootLock)
+      # Widening the missing lock file grants Maildir itself, covering all boxes.
+      check sandbox.grantAskAllow(sandbox.askCanonical(v1.path), widenMissing = true)
+      check sandbox.checkRawPath(trashLock, needsWrite = true).allowed
+      # Retry budget accommodates multi-step commands (> 3 distinct grants).
+      check turns.MaxBashAskRetries >= 16

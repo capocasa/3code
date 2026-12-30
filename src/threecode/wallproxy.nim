@@ -181,6 +181,20 @@ func checkHost*(l: HostList; host: string; port: uint16): AccessKind =
 func allows*(l: HostList; host: string; port: uint16): bool =
   checkHost(l, host, port) == akWritable
 
+func allowsAllHosts*(l: HostList): bool =
+  ## True when the host list permits every host and port unconditionally:
+  ## either there are no host rules at all, or an unrestricted `allow %`
+  ## (port 0) appears with no subsequent `deny` or `ask` host rule.
+  if l.matchers.len == 0:
+    return true
+  for i in countdown(l.matchers.len - 1, 0):
+    let m = l.matchers[i]
+    if m.access != akWritable:
+      return false
+    if m.isAll and m.port == 0:
+      return true
+  false
+
 proc coveringAskHostRule*(rules: openArray[Rule]; host: string;
                           port: uint16): tuple[found: bool, host: string,
                                                port: uint16] =

@@ -404,7 +404,7 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
   var readonlySelf: seq[string]
   var deniedSelf: seq[string]
   var maskRo: seq[string]
-  var hostRules = 0
+  var fence = false
   if a.policies.len > 0:
     # Exactly one active policy file: 3code passes the repo `.sandbox`
     # when it exists, else the user file. Multiple --policy args are
@@ -491,7 +491,7 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
     writableSelf.add r.writableSelf
     readonlySelf.add r.readonlySelf
     deniedSelf.add r.deniedSelf
-    hostRules = r.hosts.len
+    fence = not sandbox.toHostList(r.hosts).allowsAllHosts()
     # The sandboxed command may read its policy but never change it.
     for f in a.policies:
       if fileExists(f): readonly.add absolutePath(f)
@@ -596,7 +596,7 @@ proc resolvePolicy(a: BoxArgs): tuple[writable, readonly, denied,
         masked.add p
         break
   (writable, readonly, denied, writableSelf, readonlySelf, deniedSelf,
-   masked, hostRules > 0)
+   masked, fence)
 
 when defined(linux):
   const

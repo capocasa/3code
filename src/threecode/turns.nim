@@ -909,7 +909,7 @@ proc toolAskGateApplies(act: Action): bool =
   else:
     false
 
-const MaxBashAskRetries = 3
+const MaxBashAskRetries* = 32
   ## Upper bound on the ask-retry loop: each grant lets the command/fetch run
   ## again and may surface the next ask path/host, each asked once.
 

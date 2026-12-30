@@ -297,6 +297,36 @@ when defined(linux):
           options = {poDaemon})
         check "403" in r3.output
 
+    test "allow * and ask % + allow % leave host networking open (no netns)":
+      # `allow *` / `allow %` (without a subsequent deny/ask host rule) means
+      # every host is allowed — identical to having no host rules. Entering an
+      # isolated netns just to proxy everything breaks non-proxy-aware tools
+      # like mbsync (DNS fails with EAI_AGAIN). Verify direct host loopback
+      # TCP works with no wall proxy running at all.
+      let dir = getTempDir() / ("3code-wallopen-" & $getCurrentProcessId())
+      createDir(dir)
+      defer: removeDir(dir)
+      let echoSock = newSocket(buffered = false)
+      echoSock.setSockOpt(OptReuseAddr, true)
+      echoSock.bindAddr(Port(0), "127.0.0.1")
+      echoSock.listen()
+      defer: echoSock.close()
+      let echoPort = int(echoSock.getLocalAddr()[1])
+      for idx, hostRules in ["allow *\n", "ask %\nallow %\n"]:
+        let pol = dir / ("policy_" & $idx)
+        writeFile(pol, "deny /\n" & baselinePolicyText & "allow " & dir &
+          "\nallow " & getTempDir() & "\n" & hostRules)
+        let r = execCmdEx(binPath() & " sandbox --policy " & pol.quoteShell &
+          " restrict -- bash -c 'exec 3<>/dev/tcp/127.0.0.1/" & $echoPort &
+          "' </dev/null", options = {poStdErrToStdOut})
+        check r.exitCode == 0
+        var afds = [TPollfd(fd: echoSock.getFd().cint, events: POLLIN,
+                            revents: 0)]
+        check posix.poll(addr afds[0], 1, 2_000) > 0
+        let cfd = posix.accept(echoSock.getFd(), nil, nil)
+        check cfd.int >= 0
+        if cfd.int >= 0: discard posix.close(cfd)
+
     test "netns: ssh tunnels through the wall shim, allowlisted":
       # The fence is protocol-agnostic at the proxy (SOCKS5 carries
       # any TCP); what makes ssh work is the PATH shim's ProxyCommand
