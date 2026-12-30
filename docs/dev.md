@@ -94,6 +94,18 @@ library's `command()`) are the one exception: they join the worker and
 fold the answer into their return value, because their whole API blocks
 by design.
 
+### Manual visual previews
+
+`tests/tools/cyber_look.nim` runs the real stub binary live in your terminal
+through the full cybernetic cycle with dummy responses: `:cyber`, plan
+verification, three tasks, and the final plan verification, each verify
+failing once and then succeeding. It is for looking at the rendered output,
+not for assertions:
+
+```
+nim c -r tests/tools/cyber_look.nim
+```
+
 ## Regenerating
 
 These pages are generated, never hand edited. The doc comment in the source

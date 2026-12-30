@@ -25,6 +25,7 @@ else:
 const CommandNames* = @[":help", ":tokens", ":clear", ":goal"] & CyberCommandNames &
                       @[":snap", ":model",
                       ":provider", ":reasoning", ":tier", ":streaming", ":notify", ":tab-title", ":prompt",
+                      ":setting",
                       ":verifier",
                       ":show", ":s", ":unshow", ":cmd", ":log", ":sessions", ":session", ":resume", ":rename", ":summarize", ":btw",
                       ":version", ":sandbox", ":sb", ":a", ":f", ":d", ":allow", ":allow-dir",

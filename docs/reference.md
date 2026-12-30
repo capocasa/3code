@@ -106,7 +106,7 @@ the conversation (`:clear`, `:summarize`, `:resume`, `:! CMD`), the session
 snapshot and applies at the turn boundary), `:cmd [N] edit`, the sandbox
 policy (except when an ask card waits, where answers and rule commands apply
 on the spot), or the turn's own conduct (`:streaming`, `:retry`,
-`:plugin`).
+`:setting KEY VALUE`, `:plugin`).
 
 | command | effect |
 | --- | --- |
@@ -144,6 +144,9 @@ on the spot), or the turn's own conduct (`:streaming`, `:retry`,
 | `:notify on/off` | toggle the desktop notification that fires when a turn ends or an ask waits (mid-turn flips at once, config saves at rest) |
 | `:tab-title` | show tab-title mode |
 | `:tab-title on/off` | toggle the `3code` brand + spinner glyph in the terminal tab (same mid-turn rule as `:notify`) |
+| `:setting` | list every `[settings]` key with its live value |
+| `:setting KEY` | show KEY's live value |
+| `:setting KEY VALUE` | change any `[settings]` key live and persist it to the config file; values validate against the same schema the parser uses, aliases (`max-timeout`, `mode`, ...) resolve, and a quoted value keeps its spaces |
 | `:retry` | send the current state as a request, like Enter on an empty prompt (cuts an active retry backoff short) |
 | `:retry list` | show patient-retry mode |
 | `:retry on/off` | toggle patient retry of 429/5xx/network errors |

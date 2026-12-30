@@ -48,6 +48,7 @@ proc autoUpdateEnabled*(): bool =
   ## doesn't drag in the rest of the config machinery. `configPath()` is
   ## as far as the shared state goes, so `-c/--config` applies here too.
   ## `auto-update` is the setting's only spelling.
+  if autoUpdateSetting != "": return autoUpdateSetting == "on"
   let path = configPath()
   if fileExists(path):
     try:

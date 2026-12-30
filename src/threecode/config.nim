@@ -178,6 +178,11 @@ proc stashRuntime(section, key, value: string) =
   runtime.put(if section == "plugins": "plugin_" & key else: key, value)
   activeExtraConf.add (section, key, value)
 
+var autoUpdateSetting* = ""
+  ## `[settings] auto-update`: "on"/"off" once the user set it, "" while
+  ## the build-time default decides (update.nim). `:setting` writes it
+  ## live; `writeConfigFile` persists it as an explicit line.
+
 var bashPathOverride*: string
   ## Windows-only. `[settings]` `bash_path = "..."` overrides bash
   ## detection in `streamexec.resolveBash` for users with bash at a
@@ -206,6 +211,15 @@ var storeOverlayKeys* = initHashSet[string]()
   ## `writeConfigFile` persists the `userSettingsRaw` line instead.
   ## An in-session setting command removes its key via `claimSetting`:
   ## the user just spoke, and this session's write must record it.
+
+var settingOverrides = initTable[string, string]()
+  ## Canonical `[settings]` keys assigned in-session through `:setting`
+  ## that `writeConfigFile` has no dedicated serializer for
+  ## (editing-mode, bash, bash_path, limitproviders, auto-update,
+  ## computer). Emitting only explicitly-set keys keeps a project layer's
+  ## value from leaking into the user config on an unrelated write.
+  ## Cleared by a fresh `parseConfigFile`, kept across the disk re-parse
+  ## in `writeConfigFile`.
 
 var verifierExplicitSeen* = false
   ## True once a `verifier = on|off` line was applied this parse (from
@@ -603,6 +617,7 @@ func canonicalSettingsKey*(key: string): string =
   of "limit-providers", "limit_providers": "limitproviders"
   of "show-reasoning": "show_reasoning"
   of "app-attribution", "app_attribution": "app_attribution"
+  of "editing_mode", "editing": "editing-mode"
   of "mode": "tone"
   else: key
 
@@ -731,6 +746,12 @@ proc applySettingsValue*(key, raw: string) =
       if browserFetchBuild: browserFetchEnabled = true
     of "off", "false", "no", "0": browserFetchEnabled = false
     else: discard
+  of "auto-update":
+    # Same boolean dialect. Tri-state: "" keeps the build-time default.
+    case v.strip.toLowerAscii
+    of "on", "true", "yes", "1": autoUpdateSetting = "on"
+    of "off", "false", "no", "0": autoUpdateSetting = "off"
+    else: discard
   of "sandbox_wall_warn":
     # Silences only the Windows "wall not set up" warning; the
     # fence itself is unaffected.
@@ -838,6 +859,16 @@ const
                   "allow_root", "trace_file", "debug_log",
                   "force_sync_output", "termdbg", "ask_timeout_ms", "rpc"] &
     ComputerSettingKeys
+  SettingsRuntimeKeys = ["allow_root", "trace_file", "debug_log",
+                         "force_sync_output", "termdbg", "ask_timeout_ms",
+                         "rpc"]
+    ## `[settings]` keys served by the `runtime.nim` store; their raw lines
+    ## round-trip through `activeExtraConf`.
+  SettingOverrideKeys = ["editing-mode", "bash", "bash_path",
+                         "auto-update", "computer"]
+    ## `[settings]` keys with no dedicated serializer in `writeConfigFile`:
+    ## their lines round-trip from the write target's own parsed settings
+    ## (`userSettingsRaw`) and `:setting` overrides them explicitly.
   SearchKeys = ["exa-key", "brave-key", "key", "engine"]
   ColorKeys = ["bright-white", "off-white", "dim-white", "token-bar",
                "private-bar"]
@@ -888,6 +919,66 @@ func validFamilyName*(s: string): bool =
     if c notin {'A'..'Z', 'a'..'z', '0'..'9', '.', '_', '-'}: return false
   true
 
+proc validateSettingValue*(key, value: string): string =
+  ## Schema check for one `[settings]` key/value pair: the body of a
+  ## `validateConfig` violation (no `path:line:` prefix), shared by the
+  ## file parser and `:setting` so both reject the same values with the
+  ## same words. Empty values are the caller's check (the file parser's
+  ## `current` exception does not apply to `:setting`).
+  if key in ["notify", "streaming", "show_reasoning",
+      "show-reasoning", "sandbox", "sandbox_enabled",
+                  "patient_retry", "patient-retry",
+      "sandbox_wall_warn", "auto-update", "tab-title", "verifier",
+      "allow-empty-prompt", "allow_empty_prompt",
+      "app_attribution", "app-attribution", "computer", "browserfetch"] and
+      value.strip.toLowerAscii notin BoolValues:
+    return &"bad value '{value}' for '{key}' " &
+           "(expected on/off/true/false/yes/no/1/0)"
+  if key in ["verifier_model", "verifier-model"]:
+    let v = value.strip
+    let dot = v.find('.')
+    if dot <= 0 or dot == v.len - 1:
+      return &"bad value '{v}' for '{key}' " &
+             "in [settings] (expected provider.model, e.g. " &
+             "openrouter.typesafe/jev-latest)"
+  if key in ["max_timeout", "max-timeout",
+             "force_timeout", "force-timeout"]:
+    try: discard parseInt(value.strip)
+    except ValueError:
+      return &"bad value '{value}' for '{key}' " &
+             "in [settings] (expected a whole number of seconds)"
+  if key in ["network-quiet-timeout", "network_quiet_timeout"]:
+    var secs = 0
+    if not parseNetworkQuietTimeout(value, secs):
+      return &"bad value '{value}' for '{key}' " &
+             "in [settings] (expected a non-negative whole number of " &
+             "seconds whose millisecond form fits in an int; 0 means unlimited)"
+  if key in ["banner_lines", "banner-lines"]:
+    try:
+      if parseInt(value.strip) < 1:
+        raise newException(ValueError, "")
+    except ValueError:
+      return &"bad value '{value}' for '{key}' " &
+             "in [settings] (expected a whole number of lines, 1 or more)"
+  if key in ["tone", "mode"] and
+      value.strip.toLowerAscii notin ColorModes:
+    return &"unknown tone '{value}' " &
+           "(expected one of: auto, dark, light)"
+  if key in ["editing-mode", "editing_mode", "editing"] and
+      value.strip.toLowerAscii notin EditingModes:
+    return &"unknown editing mode '{value}' " &
+           "(expected one of: readline, vim, both)"
+  if key == "dirconfig" and
+      value.strip.toLowerAscii notin DirConfigValues:
+    return &"bad value '{value}' for 'dirconfig' " &
+           "in [settings] (expected one of: project, user)"
+  if key == "ask_timeout_ms":
+    try: discard parseInt(value.strip)
+    except ValueError:
+      return &"bad value '{value}' for '{key}' " &
+             "(expected a whole number of milliseconds)"
+  ""
+
 proc validateConfig*(path: string; entries: seq[RawEntry]): string =
   ## Reject unknown sections, bad enum values, empty values, and an
   ## unsafe [provider] `family`. Returns
@@ -927,58 +1018,8 @@ proc validateConfig*(path: string; entries: seq[RawEntry]): string =
         return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
                "(expected on/off/true/false/yes/no/1/0)"
     of "settings":
-      if ent.key in ["notify", "streaming", "show_reasoning",
-          "show-reasoning", "sandbox", "sandbox_enabled",
-                      "patient_retry", "patient-retry",
-          "sandbox_wall_warn", "auto-update", "tab-title", "verifier",
-          "allow-empty-prompt", "allow_empty_prompt",
-          "app_attribution", "app-attribution"] and
-          ent.value.strip.toLowerAscii notin BoolValues:
-        return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
-               "(expected on/off/true/false/yes/no/1/0)"
-      if ent.key in ["verifier_model", "verifier-model"]:
-        let v = ent.value.strip
-        let dot = v.find('.')
-        if dot <= 0 or dot == v.len - 1:
-          return &"{path}:{ent.line}: bad value '{v}' for '{ent.key}' " &
-                 "in [settings] (expected provider.model, e.g. " &
-                 "openrouter.typesafe/jev-latest)"
-      if ent.key in ["max_timeout", "max-timeout",
-                     "force_timeout", "force-timeout"]:
-        try: discard parseInt(ent.value.strip)
-        except ValueError:
-          return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
-                 "in [settings] (expected a whole number of seconds)"
-      if ent.key in ["network-quiet-timeout", "network_quiet_timeout"]:
-        var secs = 0
-        if not parseNetworkQuietTimeout(ent.value, secs):
-          return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
-                 "in [settings] (expected a non-negative whole number of " &
-                 "seconds whose millisecond form fits in an int; 0 means unlimited)"
-      if ent.key in ["banner_lines", "banner-lines"]:
-        try:
-          if parseInt(ent.value.strip) < 1:
-            raise newException(ValueError, "")
-        except ValueError:
-          return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
-                 "in [settings] (expected a whole number of lines, 1 or more)"
-      if ent.key in ["tone", "mode"] and
-          ent.value.strip.toLowerAscii notin ColorModes:
-        return &"{path}:{ent.line}: unknown tone '{ent.value}' " &
-               "(expected one of: auto, dark, light)"
-      if ent.key in ["editing-mode", "editing_mode", "editing"] and
-          ent.value.strip.toLowerAscii notin EditingModes:
-        return &"{path}:{ent.line}: unknown editing mode '{ent.value}' " &
-               "(expected one of: readline, vim, both)"
-      if ent.key == "dirconfig" and
-          ent.value.strip.toLowerAscii notin DirConfigValues:
-        return &"{path}:{ent.line}: bad value '{ent.value}' for 'dirconfig' " &
-               "in [settings] (expected one of: project, user)"
-      if ent.key == "ask_timeout_ms":
-        try: discard parseInt(ent.value.strip)
-        except ValueError:
-          return &"{path}:{ent.line}: bad value '{ent.value}' for '{ent.key}' " &
-                 "(expected a whole number of milliseconds)"
+      let m = validateSettingValue(ent.key, ent.value)
+      if m != "": return &"{path}:{ent.line}: {m}"
     of "params":
       # `provider` and `model` are scope keys (plain strings, `model` may
       # be empty for a provider-wide entry); the rest carry typed values
@@ -1130,6 +1171,7 @@ proc parseConfigFile*(path: string, isProjectStore = false): (string, seq[Provid
   # set it (the overlay re-applies its own keys afterwards).
   providerWhitelist = @[]
   userSettingsRaw.clear()
+  settingOverrides.clear()
   activeExtraConf = @[]
   applyPluginConfigDefaults()
   let stream = newFileStream(path, fmRead)
@@ -1433,6 +1475,14 @@ proc mergeForeignEdits(path: string; current: var string,
      openrouterCategoriesSetting)
   let savedParams = activeParams
   let savedWarnings = activeConfigWarnings
+  let savedExtraConf = activeExtraConf
+  let savedOverrides = settingOverrides
+  let savedEditingMode = vim.editingMode
+  let savedAllowEmpty = allowEmptyPromptEnabled
+  let savedBrowserFetch = browserFetchEnabled
+  let savedComputer = computerUseEnabled
+  let savedAutoUpdate = autoUpdateSetting
+  let savedVerifierSeen = verifierExplicitSeen
   let (diskCurrent, diskProviders, _, _, _, _) =
     try: parseConfigFile(path)
     except CatchableError as e:
@@ -1468,6 +1518,14 @@ proc mergeForeignEdits(path: string; current: var string,
   providerWhitelist = savedWhitelist
   activeParams = savedParams
   activeConfigWarnings = savedWarnings
+  activeExtraConf = savedExtraConf
+  settingOverrides = savedOverrides
+  vim.editingMode = savedEditingMode
+  allowEmptyPromptEnabled = savedAllowEmpty
+  browserFetchEnabled = savedBrowserFetch
+  computerUseEnabled = savedComputer
+  autoUpdateSetting = savedAutoUpdate
+  verifierExplicitSeen = savedVerifierSeen
   var diskByName: Table[string, ProviderRec]
   for pr in diskProviders: diskByName[pr.name] = pr
   var baselineByName: Table[string, ProviderRec]
@@ -1538,6 +1596,161 @@ proc claimSetting*(key: string) =
   ## config's pre-overlay line. The store's value re-applies on the
   ## next startup, the same contract `:sandbox on|off` follows.
   storeOverlayKeys.excl(canonicalSettingsKey(key))
+
+func boolSettingLabel(b: bool): string =
+  if b: "on" else: "off"
+
+proc setOverride(canon, value, default: string) =
+  ## Record the explicit `:setting` line for a key with no dedicated
+  ## `writeConfigFile` serializer. An empty stored value means "explicitly
+  ## the default, omit the line": the key stays present so a stale line
+  ## from the file is not resurrected on the next write.
+  if value == default or value == "": settingOverrides[canon] = ""
+  else: settingOverrides[canon] = value
+
+const SettableSettingKeysBase* = [
+  "current", "notify", "streaming", "tab-title", "show_reasoning",
+  "sandbox", "sandbox_wall_warn", "patient_retry", "browserfetch",
+  "max_timeout", "force_timeout", "network-quiet-timeout",
+  "banner_lines", "tone", "editing-mode", "bash", "bash_path",
+  "limitproviders", "system-command-prefixes", "allow-empty-prompt",
+  "app_attribution", "verifier", "verifier_model", "user_agent",
+  "dirconfig", "auto-update", "allow_root", "trace_file", "debug_log",
+  "force_sync_output", "termdbg", "ask_timeout_ms", "rpc"]
+
+proc settableSettingKeys*(): seq[string] =
+  ## The canonical `[settings]` keys `:setting` lists and completes, in
+  ## listing order.
+  result = @SettableSettingKeysBase
+  when computerUseBuild: result.add "computer"
+
+proc settingValue*(key: string): string =
+  ## The live value of one `[settings]` key, formatted the way `:setting`
+  ## prints it (aliases resolve to their canonical key).
+  let canon = canonicalSettingsKey(key)
+  case canon
+  of "current": activeCurrent
+  of "notify": boolSettingLabel(notifyEnabled)
+  of "streaming": boolSettingLabel(streamingEnabled)
+  of "tab-title": boolSettingLabel(tabTitleEnabled)
+  of "show_reasoning": boolSettingLabel(showReasoningEnabled)
+  of "sandbox": boolSettingLabel(sandboxEnabled)
+  of "sandbox_wall_warn": boolSettingLabel(sandboxWallWarn)
+  of "patient_retry": boolSettingLabel(patientRetryEnabled)
+  of "browserfetch": boolSettingLabel(browserFetchEnabled)
+  of "allow-empty-prompt": boolSettingLabel(allowEmptyPromptEnabled)
+  of "app_attribution": boolSettingLabel(appAttributionEnabled)
+  of "verifier": boolSettingLabel(verifierEnabled)
+  of "computer": boolSettingLabel(computerUseEnabled)
+  of "max_timeout": $maxTimeoutSetting
+  of "force_timeout": $forceTimeoutSetting
+  of "network-quiet-timeout":
+    if networkQuietTimeoutSetting < 0: "" else: $networkQuietTimeoutSetting
+  of "banner_lines": $bannerLinesSetting
+  of "tone":
+    case colorModePref
+    of cmDark: "dark"
+    of cmLight: "light"
+    else: "auto"
+  of "editing-mode":
+    case vim.editingMode
+    of vim.emVim: "vim"
+    of vim.emBoth: "both"
+    else: "readline"
+  of "bash":
+    if bashSourcePref == "": "auto" else: bashSourcePref
+  of "bash_path": bashPathOverride
+  of "limitproviders": providerWhitelist.join(", ")
+  of "system-command-prefixes": commandPrefixes
+  of "verifier_model": verifierModelSpec
+  of "user_agent": userAgentTemplate
+  of "dirconfig": dirsettings.dirConfigLocation
+  of "auto-update": autoUpdateSetting
+  else:
+    if canon in SettingsRuntimeKeys: runtime.get(canon) else: ""
+
+proc settingValueHints*(key: string): seq[string] =
+  ## Static completion candidates for one `[settings]` key's value slot.
+  let canon = canonicalSettingsKey(key)
+  if canon in ["notify", "streaming", "tab-title", "show_reasoning",
+      "sandbox", "sandbox_wall_warn", "patient_retry", "browserfetch",
+      "allow-empty-prompt", "app_attribution", "verifier", "computer",
+      "auto-update"]:
+    return @["on", "off"]
+  case canon
+  of "tone": @["auto", "dark", "light"]
+  of "editing-mode": @["readline", "vim", "both"]
+  of "dirconfig": @["project", "user"]
+  else: @[]
+
+proc setSetting*(key, raw: string): string =
+  ## Apply one in-session `:setting KEY VALUE` live: validate against the
+  ## same schema the file parser uses, move the process global, and drop
+  ## any directory-store overlay claim so the next `writeConfigFile`
+  ## records the user's own value. Returns "" on success or a user-facing
+  ## error. `current` is left to the caller (it owns profile resolution)
+  ## and persistence stays with the caller's `writeConfigFile`.
+  if key notin SettingsKeys:
+    return "unknown setting: " & key
+  let canon = canonicalSettingsKey(key)
+  if canon == "current":
+    return "current is chosen with :model or :provider"
+  if raw.strip == "":
+    return &"empty value for '{key}' in [settings]"
+  let err = validateSettingValue(key, raw)
+  if err != "": return err
+  if canon == "dirconfig":
+    dirsettings.dirConfigLocation = raw.strip.toLowerAscii
+    claimSetting("dirconfig")
+    return ""
+  # The directory-store security switches carry extra bookkeeping: the
+  # store overlay's claim has to drop too, or writeConfigFile would keep
+  # serializing the store's value instead of the one just chosen.
+  if canon == "sandbox":
+    let on = raw.strip.toLowerAscii in ["on", "true", "yes", "1"]
+    sandboxEnabled = on
+    dirsettings.globalSandboxEnabled = on
+    dirsettings.dirSandboxOverridden = false
+    claimSetting("sandbox")
+    return ""
+  if canon == "sandbox_wall_warn":
+    let on = raw.strip.toLowerAscii in ["on", "true", "yes", "1"]
+    sandboxWallWarn = on
+    dirsettings.globalWallWarn = on
+    dirsettings.dirWallWarnOverridden = false
+    claimSetting("sandbox_wall_warn")
+    return ""
+  applySettingsValue(key, raw)
+  claimSetting(canon)
+  case canon
+  of "editing-mode":
+    vim.configureEditing(activeShortcuts)
+    let label = case vim.editingMode
+      of vim.emVim: "vim"
+      of vim.emBoth: "both"
+      else: "readline"
+    setOverride(canon, label, "readline")
+  of "bash": setOverride(canon, bashSourcePref, "auto")
+  of "bash_path": setOverride(canon, bashPathOverride, "")
+  of "limitproviders": setOverride(canon, raw.strip, "")
+  of "auto-update": setOverride(canon, autoUpdateSetting, "")
+  of "computer": setOverride(canon, boolSettingLabel(computerUseEnabled), "off")
+  of "verifier_model":
+    # A selected verifier is an enabled one unless an explicit `verifier`
+    # line already said otherwise, the same rule the parse applies.
+    if not verifierExplicitSeen: verifierEnabled = true
+  else:
+    if canon in SettingsRuntimeKeys:
+      var updated = false
+      for i in 0 ..< activeExtraConf.len:
+        if activeExtraConf[i].section == "settings" and
+            canonicalSettingsKey(activeExtraConf[i].key) == canon:
+          activeExtraConf[i].value = raw
+          updated = true
+          break
+      if not updated:
+        activeExtraConf.add ("settings", canon, raw)
+  ""
 
 proc userSettingBool(key: string; eff, default: bool): bool =
   ## The value `writeConfigFile` should serialize for `key`: the live
@@ -1637,6 +1850,7 @@ proc writeConfigFile*(path: string, current: string,
     pr.models = if isLocalUrl(pr.url): dedupModelsExact(mapped)
                 else: dedupModels(mapped)
   var current = current
+  let targetExisted = fileExists(path)
   if not mergeForeignEdits(path, current, providers): return
   # A current naming a provider that is not being persisted (it lives in
   # another layer) must not land in the target: it would never resolve
@@ -1718,6 +1932,10 @@ proc writeConfigFile*(path: string, current: string,
     buf.add "verifier_model = " & quoteVal(wVModel) & "\n"
     if not userSettingBool("verifier", verifierEnabled, true):
       buf.add "verifier = " & quoteVal("off") & "\n"
+  elif userSettingBool("verifier", verifierEnabled, false):
+    # Explicit `verifier = on` with no model selected (e.g. `:setting
+    # verifier on`): otherwise the default off would swallow the choice.
+    buf.add "verifier = " & quoteVal("on") & "\n"
   # Same bare-number shape; the default (1) keeps a clean config.
   let wBannerLines = userSettingInt("banner_lines", bannerLinesSetting, 1)
   if wBannerLines != 1:
@@ -1727,6 +1945,27 @@ proc writeConfigFile*(path: string, current: string,
   if wTone != cmAuto:
     let label = if wTone == cmDark: "dark" else: "light"
     buf.add "tone = " & quoteVal(label) & "\n"
+  # Keys with no dedicated serializer above (editing-mode, bash,
+  # bash_path, limitproviders, auto-update, computer): an explicit
+  # `:setting` value wins; otherwise the write target's own line
+  # round-trips (userSettingsRaw was refreshed from `path` by
+  # mergeForeignEdits, so a value another layer supplied never leaks
+  # into this file). An override of "" means the user reset the key to
+  # its default and the line must not come back.
+  for key in SettingOverrideKeys:
+    let v =
+      if settingOverrides.hasKey(key): settingOverrides[key]
+      elif targetExisted: userSettingsRaw.getOrDefault(key, "")
+      else: ""
+    if v != "":
+      buf.add key & " = " & quoteVal(v) & "\n"
+  # `limitproviders` is never written by 3code on its own (a project
+  # layer's whitelist must not leak into the user config); only an
+  # explicit `:setting limitproviders ...` persists it.
+  if settingOverrides.hasKey("limitproviders") and
+      settingOverrides["limitproviders"] != "":
+    buf.add "limitproviders = " & quoteVal(settingOverrides["limitproviders"]) &
+      "\n"
   # `[agent-identity]`: written only when the user set a key, so the
   # compiled defaults stay out of the file.
   var identity = ""
@@ -2097,6 +2336,8 @@ type SettingsSnapshot* = object
   patientRetryEnabled, browserFetchEnabled: bool
   maxTimeoutSetting, forceTimeoutSetting, bannerLinesSetting: int
   colorModePref: ColorMode
+  autoUpdateSetting: string
+  settingOverrides: Table[string, string]
   bashPathOverride, bashSourcePref, userAgentTemplate: string
   commandPrefixes: string
   providerWhitelist: seq[string]
@@ -2127,6 +2368,8 @@ proc snapshotSettings*(): SettingsSnapshot =
     forceTimeoutSetting: forceTimeoutSetting,
     bannerLinesSetting: bannerLinesSetting,
     colorModePref: colorModePref,
+    autoUpdateSetting: autoUpdateSetting,
+    settingOverrides: settingOverrides,
     bashPathOverride: bashPathOverride,
     bashSourcePref: bashSourcePref,
     userAgentTemplate: userAgentTemplate,
@@ -2160,6 +2403,8 @@ proc restoreSettings*(s: SettingsSnapshot) =
   forceTimeoutSetting = s.forceTimeoutSetting
   bannerLinesSetting = s.bannerLinesSetting
   colorModePref = s.colorModePref
+  autoUpdateSetting = s.autoUpdateSetting
+  settingOverrides = s.settingOverrides
   bashPathOverride = s.bashPathOverride
   bashSourcePref = s.bashSourcePref
   userAgentTemplate = s.userAgentTemplate

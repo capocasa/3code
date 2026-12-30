@@ -158,6 +158,11 @@ proc classifyCommand*(cmd: string): CommandKind =
      ":verifier":
     if parts.len == 0 or (parts.len == 1 and parts[0] in ["list", "status"]): ckSafeImmediate
     else: ckMutating
+  of ":setting":
+    # Reads (`:setting`, `:setting KEY`) are introspection; a write
+    # (`:setting KEY VALUE`) queues behind a running turn like the other
+    # config-writing commands.
+    if parts.len <= 1: ckSafeImmediate else: ckMutating
   of ":provider":
     if parts.len == 0:
       ckSafeImmediate
@@ -546,6 +551,19 @@ proc completionCandidates(line: string): seq[string] =
     result.add "on"
     result.add "off"
     return
+  if words[0] == ":setting":
+    if words.len == 2:
+      for k in settableSettingKeys(): result.add k
+      return
+    if words.len == 3:
+      result = settingValueHints(words[1])
+      case canonicalSettingsKey(words[1])
+      of "verifier_model":
+        for spec in availableVerifiers(activeProviders): result.add spec
+      of "limitproviders":
+        for pr in activeProviders: result.add pr.name
+      else: discard
+      return
   if words[0] == ":retry" and words.len == 2:
     result.add "on"
     result.add "off"
@@ -2235,6 +2253,63 @@ proc cmdTabTitle(arg: string): string =
   else:
     return errLnS("usage: :tab-title [on|off]")
 
+proc settingDisplayValue(key: string, prof: Profile): string =
+  if canonicalSettingsKey(key) == "current" and prof.name != "":
+    return prof.name
+  settingValue(key)
+
+proc cmdSettingList(prof: Profile): string =
+  for key in settableSettingKeys():
+    let v = settingDisplayValue(key, prof)
+    result.add hintLnS(key & " = " & (if v == "": "(unset)" else: v))
+
+proc unquoteSettingValue(s: string): string =
+  ## Strip one pair of surrounding double quotes (and their backslash
+  ## escapes) from a `:setting` value, so a path or template with spaces
+  ## can be typed the way it would appear in the config file.
+  if s.len >= 2 and s[0] == '"' and s[^1] == '"':
+    var res = ""
+    var i = 1
+    while i < s.len - 1:
+      if s[i] == '\\' and i + 1 < s.len - 1 and s[i+1] in {'\\', '"'}:
+        res.add s[i+1]
+        i += 2
+      else:
+        res.add s[i]
+        inc i
+    return res
+  s
+
+proc cmdSetting(arg: string, prof: var Profile): string =
+  let parts = arg.splitWhitespace()
+  if parts.len == 0 or (parts.len == 1 and parts[0] == "list"):
+    return cmdSettingList(prof)
+  let sp = arg.find(Whitespace)
+  let key = (if sp < 0: arg else: arg[0 ..< sp]).strip.toLowerAscii
+  let raw = if sp < 0: "" else: unquoteSettingValue(arg[sp+1 .. ^1].strip)
+  let canon = canonicalSettingsKey(key)
+  if canon notin settableSettingKeys():
+    return errLnS("unknown setting: " & key)
+  if raw == "":
+    let v = settingDisplayValue(canon, prof)
+    return hintLnS(canon & " = " & (if v == "": "(unset)" else: v))
+  if canon == "current":
+    # The profile pointer has its own resolution and gates: delegate so
+    # `:setting current P.M` behaves exactly like `:model P.M`.
+    return cmdModelSelect(raw, prof)
+  let err = setSetting(key, raw)
+  if err != "": return errLnS(err)
+  # Live side effects the raw global move does not perform.
+  if canon == "sandbox":
+    if sandboxEnabled: sandbox.arm(getCurrentDir()) else: sandbox.disarm()
+  elif canon == "tone":
+    util.applyPalette(util.detectColorMode(colorModePref))
+  elif canon == "tab-title" and not turnActive():
+    tabtitle.paintTabTitleIdle()
+  writeConfigFile(configPath(), activeCurrent, activeProviders)
+  let v = settingDisplayValue(canon, prof)
+  hintLnS(canon & " = " & (if v == "": "(unset)" else: v))
+
 proc cmdRetryList(): string =
   let mark = if patientRetryEnabled: "on" else: "off"
   hintLnS("patient retry: " & mark &
@@ -2500,6 +2575,8 @@ proc commandTitle(name, arg: string; ok: bool): string =
     "verifier"
   of ":notify":
     "notify"
+  of ":setting":
+    "setting"
   of ":retry":
     "retry"
   of ":computer":
@@ -4213,6 +4290,8 @@ proc handleCommandResult*(cmd: string, messages: var JsonNode,
       body.add cmdNotify(arg)
     of ":tab-title":
       body.add cmdTabTitle(arg)
+    of ":setting":
+      body.add cmdSetting(arg, prof)
     of ":retry":
       body.add cmdRetry(arg)
     of ":private":

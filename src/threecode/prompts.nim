@@ -4502,6 +4502,10 @@ commands:
   :notify on|off      toggle turn-end desktop notification
   :tab-title          show tab-title mode (on = 3 brand + spinner glyph in the tab)
   :tab-title on|off   toggle the terminal tab title
+  :setting            list every [settings] key with its live value
+  :setting KEY        show KEY's live value
+  :setting KEY VALUE  change KEY live and persist it to the config file
+                      (e.g. :setting max_timeout 900, :setting tone dark)
   :verifier           show the goal-mode verifier (off = the session model checks)
   :verifier list      list verification-class models (decision models like jev)
   :verifier X         run goal checks on X (a listed verifier or a provider model)

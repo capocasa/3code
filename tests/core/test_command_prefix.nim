@@ -43,7 +43,7 @@ suite "command prefix resolution":
     # `:q` is :quit's own prefix, not a separate alias command.
     check canonicalCommandName(":q") == (":quit", "")
     check canonicalCommandName(":qu") == (":quit", "")
-    check canonicalCommandName(":se") == (":se", ":sessions :session")
+    check canonicalCommandName(":se") == (":se", ":setting :sessions :session")
     # `:s` is :show's own alias, not a prefix of the :s... family.
     check canonicalCommandName(":s") == (":s", "")
     check classifyCommand(":s 2") == ckSafeImmediate

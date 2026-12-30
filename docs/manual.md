@@ -3538,6 +3538,14 @@ the same in both. Every white-family color plus the two bar colors can be
 overridden with quoted ANSI escapes under `[colors]`; see
 [colors in the reference](reference.html#colors).
 
+Any `[settings]` key can be changed without editing the file: bare
+`:setting` lists the keys with their live values, `:setting KEY` shows one,
+and `:setting KEY VALUE` applies the change to the running session and
+writes it back to the config file. Values are checked against the same
+schema the parser uses, aliases (`max-timeout`, `mode`, `sandbox_enabled`,
+...) resolve to their canonical key, and a quoted value keeps its spaces
+(`:setting bash_path "/my bash/bin/sh"`).
+
 ## Design decisions
 
 Why 3code looks and behaves the way it does. The through-line is economy:

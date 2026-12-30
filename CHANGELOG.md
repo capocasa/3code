@@ -2,6 +2,18 @@ Changelog
 
 Unreleased
 
+- **`:setting KEY VALUE` changes any `[settings]` key live and on disk.**
+  Bare `:setting` lists every `[settings]` key with its live value,
+  `:setting KEY` shows one, and `:setting KEY VALUE` validates the value
+  against the same schema the config parser uses (rejecting bad
+  booleans, numbers, enums and unknown keys with the parser's wording),
+  applies it to the running session, and writes it back to the config
+  file. Aliases (`max-timeout`, `mode`, `sandbox_enabled`, ...) resolve to
+  their canonical key, values with spaces can be quoted, and keys that
+  previously had no config writer (`editing-mode`, `bash`, `bash_path`,
+  `limitproviders`, `auto-update`, runtime knobs) now round-trip instead
+  of being dropped on the next write. `:setting current P.M` delegates to
+  the `:model` switch path.
 - **`3code snap apply` and `3code snap drop` work from the shell.** Both
   snapshot lifecycle verbs are now `3code` subcommands, without a session:
   `3code snap drop [NAME]` discards a snapshot and `3code snap apply
